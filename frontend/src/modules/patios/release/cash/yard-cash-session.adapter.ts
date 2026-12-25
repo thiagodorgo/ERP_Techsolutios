@@ -55,7 +55,7 @@ export function adaptYardCashBoard(payload: unknown): YardCashLine[] {
           expected: money(current.expected),
         };
       }),
-      previous: nullable(line.previous, (value) => {
+      previous: !("previous" in line) ? null : nullable(line.previous, (value) => {
         const previous = record(value);
         return {
           counted: money(previous.counted),
@@ -63,7 +63,7 @@ export function adaptYardCashBoard(payload: unknown): YardCashLine[] {
           closedBy: text(previous.closedBy),
         };
       }),
-      others: list(line.others).map((value) => {
+      others: !("others" in line) ? [] : list(line.others).map((value) => {
         const other = record(value);
         return {
           id: text(other.id),

@@ -210,7 +210,7 @@ async function openCash(h: Harness, c: Counter, openingAmount: string): Promise<
 async function seedProcess(h: Harness, tenantId: string, yardId: string, plate: string, model: string): Promise<string> {
   const [profile] = await h.admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
-    VALUES (${tenantId}::uuid, 'Perfil da página', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
+    VALUES (${tenantId}::uuid, ${`Perfil da página ${plate}`}, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
   const [process] = await h.admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO impound_processes (
       tenant_id, profile_id, yard_id, origin_authority, vehicle_plate, vehicle_model,
@@ -387,6 +387,7 @@ async function seedReversal(
 }
 
 type Movement = {
+  yardId: string;
   id: string;
   kind: string;
   method: string;
@@ -413,6 +414,7 @@ function movementsOf(reply: { body: unknown }): MovementsBody {
 }
 
 type HistoryBody = {
+  people: Array<{ id: string; name: string }>;
   total: number;
   toReview: { count: number; short: string; over: string };
   items: Array<{ id: string; yardId: string; counted: string | null; previousCounted: string | null }>;
@@ -678,6 +680,49 @@ test("T-05: excluido e patio vizinho da mesma conta ficam fora", opcoes(120_000)
   assert.equal(hist.total, 1);
   assert.equal(hist.items[0]?.yardId, c.yardId);
   assert.equal(hist.items[0]?.counted, "150.00");
+});
+
+test("T-F2-01: patio escolhido recorta movimento, total e recebido antes da pagina", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio B", address: "Endereço B", financial_account_id: c.accountId } });
+  await h.admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: yardB.id, created_by: c.userId, updated_by: c.userId } });
+  for (const [yardId, plate, amountCents] of [[c.yardId, "AAA1A11", 10000], [yardB.id, "BBB2B22", 55500]] as const) {
+    const processId = await seedProcess(h, c.tenantId, yardId, plate, "Modelo");
+    await seedSettlement(h, { tenantId: c.tenantId, accountId: c.accountId, yardId, processId, method: "pix", amountCents, createdBy: c.userId, openedBy: c.userId });
+  }
+  const allReply = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements", { headers: c.headers });
+  assert.equal(allReply.status, 200, JSON.stringify(allReply.body));
+  const all = movementsOf(allReply);
+  assert.equal(all.total, 2);
+  assert.equal(all.items.length, 2);
+  assert.equal(all.totals.received, "655.00");
+  assert.equal(all.totals.byMethod.pix, "655.00");
+  const reply = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/movements?yard_id=${c.yardId}&limit=1`, { headers: c.headers });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const selected = movementsOf(reply);
+  assert.equal(selected.total, 1);
+  assert.equal(selected.items.length, 1);
+  assert.equal(selected.items[0]?.yardId, c.yardId);
+  assert.equal(selected.items[0]?.amount, "100.00");
+  assert.equal(selected.totals.received, "100.00");
+  assert.equal(selected.totals.byMethod.pix, "100.00");
+});
+
+test("T-F2-02: people e toReview do historico respeitam o alcance por patio", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  const outsider = await seedExtraUser(h, c.tenantId, "Pessoa do pátio vizinho");
+  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio fora do alcance", address: "Endereço B", financial_account_id: c.accountId } });
+  for (const [yardId, userId, counted, difference] of [[c.yardId, c.userId, 90, -10], [yardB.id, outsider, 155, 55]] as const) {
+    await h.admin.financialCashSession.create({ data: { tenant_id: c.tenantId, yard_id: yardId, account_id: c.accountId, status: "closed", opening_amount: 100, expected_amount: 100, counted_amount: counted, difference_amount: difference, difference_justification: "Conferência", opened_by: userId, closed_by: userId, opened_at: new Date(Date.now() - 3_600_000), closed_at: new Date() } });
+  }
+  const reply = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/history", { headers: c.headers });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const hist = historyOf(reply);
+  assert.equal(hist.total, 1);
+  assert.deepEqual(hist.people.map((p) => p.id), [c.userId]);
+  assert.deepEqual(hist.toReview, { count: 1, short: "10.00", over: "0.00" });
 });
 
 test("T-13: patio desativado diz o estado do quadro", opcoes(120_000), async () => {

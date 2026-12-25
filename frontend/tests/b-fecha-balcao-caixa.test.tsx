@@ -453,7 +453,14 @@ test("tela do caixa: queda de rede rele antes de falar", async (t) => {
 
   await t.test("contrato: campo ausente é erro, nunca zero; o valor digitado não passa por arredondamento", () => {
     for (const key of Object.keys(detail())) assert.throws(() => adaptYardCashDetail({ data: { ...detail(), [key]: undefined } }), key);
-    for (const key of Object.keys(line())) assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), [key]: undefined }] }), key);
+    for (const key of Object.keys(line()).filter((key) => key !== "previous" && key !== "others")) assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), [key]: undefined }] }), key);
+    const legacy = adaptYardCashBoard({ data: [{ yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta do Norte", problem: null, current: null }] });
+    assert.equal(legacy[0]?.previous, null);
+    assert.deepEqual(legacy[0]?.others, []);
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), previous: undefined }] }));
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), others: undefined }] }));
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), previous: 42 }] }));
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), others: null }] }));
     const typed = { "0": "0.00", "1.500": "1500.00", "1.500,5": "1500.50", "1500,55": "1500.55", "10.5": "10.50", "R$ 2,00": "2.00", "007": "7.00" };
     for (const [raw, expected] of Object.entries(typed)) assert.equal(parseDrawerAmount(raw), expected, raw);
     for (const raw of ["", "abc", "-1", "1,234", "1.50,00", "12345678901", "1e3"]) assert.equal(parseDrawerAmount(raw), null, raw);

@@ -161,7 +161,7 @@ export async function mountMovements(
 ): Promise<YardCashMovementsResponse> {
   const { day, start, end, yardId, method, search, limit, offset } = query;
   if (yardId !== undefined && !reaches(scope, yardId)) throw counterCashNotFound(); // MOVEMENTS_YARD_SCOPE
-  const yardIds = scope.organizationWide ? null : [...scope.yardIds];
+  const yardIds = yardId !== undefined ? [yardId] : scope.organizationWide ? null : [...scope.yardIds];
   const totals = await ctx.sumDayByMethod(actor.tenantId, yardIds, start, end); // WHOLE_DAY_TOTALS
   const page = await ctx.findDayRows(actor.tenantId, yardIds, start, end, { method, search }, limit, offset);
   const names = await ctx.findUserNames(actor.tenantId, page.rows.map((row) => row.createdBy));
