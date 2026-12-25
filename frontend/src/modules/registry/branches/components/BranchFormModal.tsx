@@ -461,7 +461,7 @@ export function BranchFormModal({
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer style={footerStyle} className="exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
