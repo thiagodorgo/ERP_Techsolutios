@@ -147,18 +147,6 @@ class _FakeRemoteApi implements ChecklistRemoteApi {
   }) => Future.error(const ApiNetworkError());
 }
 
-RemoteChecklistRun _remote(
-  String id,
-  MobileChecklistRunKind kind, {
-  String status = 'in_progress',
-  String checklistId = _cl,
-}) => RemoteChecklistRun(
-  id: id,
-  checklistId: checklistId,
-  status: status,
-  kind: kind,
-);
-
 final _answer = MobileChecklistAnswer(
   fieldId: 'f-retrovisor',
   textValue: 'Trincado',
