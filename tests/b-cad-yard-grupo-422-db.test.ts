@@ -124,4 +124,29 @@ if (!connectionString) {
     assert.equal(criado.corpo.data.yardGroupId, grupoAtivo);
     assert.equal((await h!.admin.yard.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: criado.corpo.data.id } } })).yard_group_id, grupoAtivo);
   });
+
+  test("PATCH move grupo só para empresa inteira e recusa destino indisponível", async () => {
+    const admin = h!.admin;
+    const destino = await admin.yardGroup.create({ data: { tenant_id: org, name: `Destino ${randomUUID()}` } });
+    const patio = await admin.yard.create({ data: { tenant_id: org, branch_id: filial, yard_group_id: grupoAtivo, name: `Mover ${randomUUID()}`, address: "Endereço sintético" } });
+    const restrito = await pessoa("restrito-mover", "manager", { tipo: "YARD", patio: patio.id });
+    const campoNoBanco = async () => (await admin.yard.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: patio.id } } })).yard_group_id;
+
+    const negado = await chamar(restrito.headers, "PATCH", `/yards/${patio.id}`, { yardGroupId: destino.id });
+    assert.equal(negado.status, 403, JSON.stringify(negado.corpo));
+    assert.equal(negado.corpo.error.reason, "org_wide_required");
+    assert.equal(await campoNoBanco(), grupoAtivo);
+
+    for (const grupo of [grupoAlheio, grupoInativo, randomUUID()]) {
+      const indisponivel = await chamar(amplo, "PATCH", `/yards/${patio.id}`, { yardGroupId: grupo });
+      assert.equal(indisponivel.status, 422, JSON.stringify(indisponivel.corpo));
+      assert.equal(indisponivel.corpo.error.reason, "yard_group_not_available");
+      assert.equal(await campoNoBanco(), grupoAtivo);
+    }
+
+    const movido = await chamar(amplo, "PATCH", `/yards/${patio.id}`, { yardGroupId: destino.id });
+    assert.equal(movido.status, 200, JSON.stringify(movido.corpo));
+    assert.equal(movido.corpo.data.yardGroupId, destino.id);
+    assert.equal(await campoNoBanco(), destino.id);
+  });
 }
