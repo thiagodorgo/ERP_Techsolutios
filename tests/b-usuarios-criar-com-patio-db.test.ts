@@ -293,6 +293,10 @@ if (!connectionString) {
     const criado = noA.corpo.data.user as Json;
     assert.deepEqual(await perfisDe(criado.id), ["field_technician"]);
     assert.deepEqual(await linhas(criado.id), [`YARD:${patioA}`]);
+    assert.equal((await admin.user.findUniqueOrThrow({ where: { id: criado.id } })).document_key, CPF, "o CPF do dar acesso fica gravado");
+    assert.equal("document_key" in criado, false, "a resposta do dar acesso não devolve o CPF");
+    const semCpf = await chamar(adminPessoa, "POST", "/users/access-grants", { name: `Sem CPF ${tag}`, email, ...corpoComAlcance(emA()) });
+    assert.deepEqual([semCpf.status, motivo(semCpf)], [422, "cpf_required"], semCpf.texto);
 
     const noB = await chamar(gestorA, "POST", "/users/access-grants", {
       name: `Tecnico do B ${tag}`, email, cpf: CPF, ...corpoComAlcance(emB()),

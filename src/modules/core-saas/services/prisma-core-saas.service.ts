@@ -257,6 +257,7 @@ export class PrismaCoreSaasService {
         name,
         email,
         actorUserId: actor.userId,
+        ...(input.cpf !== undefined ? { cpf: input.cpf } : {}),
         ...(input.scopes !== undefined ? { scopes: input.scopes } : {}),
       });
     } catch (error) {
