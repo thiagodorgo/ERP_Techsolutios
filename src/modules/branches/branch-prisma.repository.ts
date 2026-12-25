@@ -155,7 +155,7 @@ export async function createPrismaBranchRepository(): Promise<RlsPrismaBranchRep
 }
 
 function buildWhere(input: ListBranchInput): Prisma.BranchWhereInput {
-  return {
+  const where: Prisma.BranchWhereInput = {
     tenant_id: input.tenantId,
     ...(input.status !== undefined ? { status: input.status } : {}),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
@@ -173,6 +173,17 @@ function buildWhere(input: ListBranchInput): Prisma.BranchWhereInput {
         }
       : {}),
   };
+  if (input.scope !== undefined && !input.scope.organizationWide) {
+    const branchIds = [...input.scope.branchIds];
+    where.AND = [{
+      OR: [
+        { id: { in: branchIds } },
+        { kind: "SETOR", parent_branch_id: { in: branchIds } },
+        { kind: "UOP", parent_branch: { parent_branch_id: { in: branchIds } } },
+      ],
+    }];
+  }
+  return where;
 }
 
 function searchDigits(search: string): string {

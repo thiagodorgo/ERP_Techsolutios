@@ -21,7 +21,7 @@
 //   2. TAP sem `# tests`, ou com `# tests 0` -> falha alto (o processo rodou, mas não executou teste)
 // Os guards são MONOTÔNICOS: só podem transformar um verde em vermelho, nunca um vermelho em verde.
 //
-// O relatório é forçado para TAP (`--test-reporter=tap`) em vez de depender do default, que muda
+// O reporter do backend delega ao TAP do Node, em vez de depender do default, que muda
 // conforme stdout seja TTY (`spec`) ou não (`tap`). Um guard que lê a saída não pode ter o formato
 // dessa saída decidido pelo terminal de quem chamou.
 //
@@ -60,8 +60,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { loadWeights, partitionFiles, resolvePartArg } from "./partition-tests.mjs";
+
 const TEST_SUFFIX = ".test.ts";
-const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set([
+export const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set([
   "bapporg2s_latencia-db.test.ts",
   // Compila o programa TypeScript inteiro. Em paralelo com ~800 arquivos, o isolate abortou por OOM
   // duas vezes no CI do PR #687; a workflow o executa logo depois, sozinho e com teto explícito.
@@ -179,6 +181,27 @@ export function findSilentTestFiles(tapOutput, files, repoRoot = ".") {
   }
 
   return mudos;
+}
+
+/** Arquivos passados que não produziram evento de conclusão do processo de arquivo. */
+export function findUnreportedTestFiles(tapOutput, files, repoRoot = ".") {
+  const key = (value) => {
+    const norm = normalizeTapPath(value);
+    const testRoot = norm.lastIndexOf("/tests/");
+    if (testRoot >= 0) return norm.slice(testRoot + 1);
+    if (norm.startsWith("tests/")) return norm;
+    return normalizeTapPath(path.resolve(repoRoot, value));
+  };
+  const text = String(tapOutput ?? "");
+  const durations = [...text.matchAll(/^# duration_ms \d+(?:\.\d+)?\r?$/gm)];
+  const lastDuration = durations.at(-1);
+  const afterSummary = lastDuration ? text.slice(lastDuration.index + lastDuration[0].length) : "";
+  const footer = afterSummary.match(/^# file-results-begin\r?\n([\s\S]*?)^# file-results-end\r?$/m);
+  const completed = new Set();
+  for (const match of (footer?.[1] ?? "").matchAll(/^# executed (.+)\r?$/gm)) {
+    completed.add(key(match[1].trim()));
+  }
+  return files.filter((file) => !completed.has(key(file)));
 }
 
 /** O default da CI (job `backend`) e o default do `env.ts`. O runner não inventa um terceiro. */
@@ -384,12 +407,37 @@ function main(argv = process.argv.slice(2)) {
   const persistence = resolvePersistenceMode(process.env);
   console.error(describePersistenceMode(persistence));
 
-  let files;
+  // `--part i/N` (matriz de 4 partes da CI): a suíte COMPLETA é fatia por tempo, e este processo roda
+  // só a fatia i. Sem o argumento, o comportamento é o de sempre (`npm test` roda a suíte inteira).
+  let part = null;
   try {
-    files = resolveTestTargets(argv, testsDir).map((file) => shortenPath(repoRoot, file));
+    part = resolvePartArg(argv);
   } catch (error) {
     console.error(error.message);
     process.exit(1);
+  }
+  if (part) console.error(`[run-backend-tests] fatia ${part.index + 1}/${part.total} — participando...`);
+
+  let files;
+  try {
+    files = resolveTestTargets(part ? part.rest : argv, testsDir).map((file) => shortenPath(repoRoot, file));
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+
+  if (part) {
+    const weights = loadWeights();
+    const slices = partitionFiles(files, weights, part.total);
+    files = slices[part.index];
+    console.error(
+      `[run-backend-tests] fatia ${part.index + 1}/${part.total}: ${files.length} arquivo(s) · ` +
+        `suíte completa ${slices.reduce((n, s) => n + s.length, 0)} arquivo(s)`,
+    );
+    // Lista EXATA que esta fatia passa ao `node --test`, gravada no TAP (stdout) para o agregador
+    // conferir a cobertura por arquivo (nenhuma contagem cravada). Vai ANTES do spawn: fica no topo
+    // do TAP, antes da saída do processo filho.
+    for (const file of files) process.stdout.write(`# file ${file}\n`);
   }
 
   console.error(`[run-backend-tests] ${files.length} arquivo(s) de teste — executando...`);
@@ -400,7 +448,7 @@ function main(argv = process.argv.slice(2)) {
       "--test",
       "--import",
       "tsx",
-      "--test-reporter=tap",
+      `--test-reporter=${pathToFileURL(path.join(repoRoot, "scripts", "backend-test-reporter.mjs")).href}`,
       "--test-reporter-destination=stdout",
       ...files,
     ],
@@ -465,6 +513,12 @@ function main(argv = process.argv.slice(2)) {
           "não dá para saber quanto — testes que não rodaram não aparecem como falha. Sair 0 aqui é " +
           "publicar um denominador que a execução não sustenta (P-O6R-B02-RUNNER-SUMICO-SEM-SKIP).",
       );
+      process.exit(childExit === 0 ? 1 : childExit);
+    }
+
+    const unreported = findUnreportedTestFiles(tap, files, repoRoot);
+    if (unreported.length > 0) {
+      console.error(`[run-backend-tests] arquivo sem resultado de execução: ${unreported.join(", ")}`);
       process.exit(childExit === 0 ? 1 : childExit);
     }
 

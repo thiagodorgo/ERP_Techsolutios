@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { PrismaClient } from "@prisma/client";
@@ -53,6 +53,7 @@ function screenGrantBodyStatements(): string[] {
     .filter((s) => s && !/^(BEGIN|COMMIT)$/i.test(s));
 }
 
+// Só papéis globais, como a migração: outras suítes criam, em paralelo, papéis de organização com a mesma chave.
 async function screenGrants(): Promise<string[]> {
   const db = await getPrisma();
   const rows = (await db.$queryRawUnsafe(
@@ -61,6 +62,7 @@ async function screenGrants(): Promise<string[]> {
        JOIN roles r ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id
       WHERE p.key = $1
+        AND r.tenant_id IS NULL
       ORDER BY 1`,
     SCREEN_KEY,
   )) as Array<{ role: string }>;
@@ -72,6 +74,18 @@ if (!connectionString) {
     skip: "Defina DATABASE_URL para executar o drill da migração da tela de conferência de vistorias.",
   });
 } else {
+  // A suíte provisiona o RBAC GLOBAL que mede: o job `backend` só roda `prisma migrate deploy` (sem
+  // seed), então `super_admin`/`tenant_admin` globais não existem quando a migração roda e o grant dela
+  // (INSERT ... SELECT FROM roles) fica sem papel para pendurar. Cria os dois sob a trava consultiva do
+  // provisionamento e re-aplica o corpo da migração (idempotente, ON CONFLICT DO NOTHING). `legacy_*` já
+  // nasce da migração 20261201190000_add_user_permission_grants.
+  before(async () => {
+    const db = await getPrisma();
+    await ensureSharedGlobalRole(db, { key: "super_admin" });
+    await ensureSharedGlobalRole(db, { key: "tenant_admin" });
+    await db.$transaction(screenGrantBodyStatements().map((statement) => db.$executeRawUnsafe(statement)));
+  });
+
   test(`${SCREEN_MIGRATION}: a chave existe e os grants batem com o catálogo`, async () => {
     const db = await getPrisma();
     const count = (await db.$queryRawUnsafe(

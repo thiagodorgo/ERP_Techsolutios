@@ -75,6 +75,8 @@ export type M09ProjectionTarget = {
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   resolveSupplierId(sourceKey: string): Promise<string | null>;
   resolveYardId(sourceKey: string): Promise<string | null>;
+  /** Se o pátio (já resolvido por id no tenant) está ATIVO; falso para inexistente ou inativo. */
+  resolveYardActive(yardId: string): Promise<boolean>;
   resolveBranchId(code: string): Promise<string | null>;
   resolveCityName(sourceKey: string): Promise<string | null>;
   resolveAuthorityUnit(sourceTable: string, sourceKey: string): Promise<{ readonly id: string; readonly name: string } | null>;
@@ -100,9 +102,17 @@ export type M09ProjectionTarget = {
   /** Todos os reboques que a linha de `veiculos_autorizados` já autorizou, em qualquer carga. */
   listProviderVehiclesAuthorizedBy(sourceKey: string): Promise<readonly LegacyAuthorizedProviderVehicle[]>;
   resolveMotoristaUserId(sourceKey: string): Promise<string | null>;
+  /** Pátio único de lotação do usuário vinculado; `null` quando não há usuário ou há mais de um pátio no alcance. */
+  resolveTowDriverYard(userId: string | null): Promise<string | null>;
+  /** O pátio do de-para existe nesta organização? Id mal formado, inexistente ou alheio responde `false`. */
+  confirmTowDriverYard(yardId: string): Promise<boolean>;
+  /** Nome da pessoa ligada ao motorista (a Party que o M08 projetou); `null` quando não há pessoa ou nome. */
+  resolveTowDriverName(sourceKey: string): Promise<string | null>;
   ensureTowDriver(input: {
     readonly sourceKey: string;
     readonly supplierId: string;
+    readonly fullName: string | null;
+    readonly yardId: string | null;
     readonly usualVehicleId: string | null;
     readonly userId: string | null;
     readonly isActive: boolean;
@@ -157,6 +167,9 @@ export type ApplyLegacyM09FoundationInput = {
   readonly userRows?: readonly LegacyM09Row[];
   /** De-para aprovado empresa antiga → filial (D-M02-7); nunca fornece tenant_id. */
   readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+  /** B-CADASTROS-COMPLETOS (F7, desvio 2) — de-para aprovado motorista (mt_id) → id do pátio de lotação,
+   *  para guincheiros da virada sem conta de usuário (ou com alcance ambíguo). O valor é o id ERP do pátio. */
+  readonly towDriverYardMap?: Readonly<Record<string, string>>;
   readonly target: M09ProjectionTarget;
 };
 
@@ -176,6 +189,7 @@ export type ApplyLegacyM09FoundationResult = {
 export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationInput): Promise<ApplyLegacyM09FoundationResult> {
   const columns = compileLegacyM09ColumnPlan(input.inventory);
   const organizationMap = input.sourceOrganizationMap ?? {};
+  const towDriverYardMap = input.towDriverYardMap ?? {};
   const result = {
     archived: 0,
     held: 0,
@@ -266,13 +280,25 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
           continue;
         }
       }
+      // B-ORGAO-NASCE-COM-PATIO — unidade só nasce com pátio ATIVO da organização. Sem pátio no
+      // sistema antigo (setor/delegacia) ou pátio não resolvido/inativo: vai para a conferência e
+      // NÃO nasce. Reimport de unidade JÁ existente não apaga o pátio posto por pessoa (segue com
+      // defaultYardId nulo e o ensureAuthorityUnit preserva o default_yard_id atual).
       let defaultYardId: string | null = null;
       if (unit.yardSourceKey) {
-        defaultYardId = await input.target.resolveYardId(unit.yardSourceKey);
-        if (!defaultYardId) {
+        const yardId = await input.target.resolveYardId(unit.yardSourceKey);
+        if (!yardId) {
           await hold(unit.sourceTable, unit.sourceKey, "Pátio padrão não resolvido por id.", "ORPHAN_PARENT");
           continue;
         }
+        if (!(await input.target.resolveYardActive(yardId))) {
+          await hold(unit.sourceTable, unit.sourceKey, "Pátio padrão inativo.", "ORPHAN_PARENT");
+          continue;
+        }
+        defaultYardId = yardId;
+      } else if (!(await input.target.resolveMap(unit.sourceTable, unit.sourceKey, "AuthorityUnit"))) {
+        await hold(unit.sourceTable, unit.sourceKey, "Unidade sem pátio no sistema antigo.", "ORPHAN_PARENT");
+        continue;
       }
       const created = await input.target.ensureAuthorityUnit({
         sourceTable: unit.sourceTable,
@@ -378,11 +404,33 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
       usualVehicleId = ids[0]!;
     }
     const userId = await input.target.resolveMotoristaUserId(driver.sourceKey);
+    // B-CADASTROS-COMPLETOS (F7): o nome vem da pessoa ligada (M08); o M09 não traz coluna de nome. O pátio de
+    // lotação vem do pátio único no alcance do usuário vinculado ou do de-para aprovado, conferido na organização.
+    const fullName = await input.target.resolveTowDriverName(driver.sourceKey);
+    let yardId = await input.target.resolveTowDriverYard(userId);
+    const mappedYardId = towDriverYardMap[driver.sourceKey] ?? null;
+    let invalidMappedYard = false;
+    if (!yardId && mappedYardId) {
+      if (await input.target.confirmTowDriverYard(mappedYardId)) yardId = mappedYardId;
+      else invalidMappedYard = true;
+    }
+    // Guincheiro novo nunca nasce sem nome ou sem pátio; o que já existe só tem os vazios preenchidos.
+    const exists = await input.target.resolveMap("motoristas", driver.sourceKey, "TowDriver");
+    if (!exists && (!yardId || !fullName)) {
+      const reasons: string[] = [];
+      if (!fullName) reasons.push("Nome do motorista não informado: sem nome no legado e sem pessoa ligada.");
+      if (invalidMappedYard) reasons.push("Pátio do motorista não resolvido: o pátio do de-para não existe nesta organização.");
+      else if (!yardId) reasons.push("Pátio do motorista não resolvido: sem pátio único no alcance do usuário vinculado e sem de-para de pátio aprovado.");
+      await hold("motoristas", driver.sourceKey, reasons.join(" "), "ORPHAN_PARENT");
+      continue;
+    }
     const branchId = await branchIdFor("motoristas", driver.sourceKey, driver.branchCode);
     if (driver.branchCode && !branchId) continue;
     const created = await input.target.ensureTowDriver({
       sourceKey: driver.sourceKey,
       supplierId,
+      fullName,
+      yardId,
       usualVehicleId,
       userId,
       isActive: driver.isActive,
@@ -405,6 +453,12 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     }
     if (!unit) {
       await hold("autoridades", credential.sourceKey, "Unidade da autoridade não resolvida por id (órgão/delegacia/UOP/setor).", "ORPHAN_PARENT");
+      continue;
+    }
+    // B-ORGAO-NASCE-COM-PATIO — credencial só nasce de unidade com pátio ATIVO (mesma regra da unidade).
+    const unitYard = await input.target.resolveUnitYard(unit.id);
+    if (!unitYard || !unitYard.active) {
+      await hold("autoridades", credential.sourceKey, "Unidade da autoridade sem pátio ativo.", "ORPHAN_PARENT");
       continue;
     }
     const branchId = await branchIdFor("autoridades", credential.sourceKey, credential.branchCode);

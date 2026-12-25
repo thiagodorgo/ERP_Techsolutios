@@ -154,6 +154,7 @@ if (!connectionString) {
         /Branch does not belong to tenant/,
       );
     } finally {
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: [tenantA.id, tenantB.id] } } });
       await client.userRoleAssignment.deleteMany({
         where: {
           tenant_id: {
@@ -263,12 +264,14 @@ if (!connectionString) {
         name: "Persisted User A",
         email: `persisted-a-${suffix}@example.com`,
         roles: ["tenant_admin"],
+        scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
       });
       const userB = await service.createUser({
         tenantId: tenantB.id,
         name: "Persisted User B",
         email: `persisted-b-${suffix}@example.com`,
         roles: ["tenant_admin"],
+        scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
       });
 
       const tenantAUsers = await service.listUsersForTenant(tenantA.id);
@@ -350,6 +353,7 @@ if (!connectionString) {
           },
         },
       });
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.userRoleAssignment.deleteMany({
         where: {
           tenant_id: {
@@ -469,6 +473,7 @@ if (!connectionString) {
       );
     } finally {
       await client.auditLog.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.userRoleAssignment.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.user.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.branch.deleteMany({ where: { id: { in: branchIds } } });
@@ -558,6 +563,7 @@ if (!connectionString) {
       assert.equal(orphanInDb, null, "User must not persist when role is from another tenant");
     } finally {
       await client.auditLog.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.userRoleAssignment.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.user.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.role.deleteMany({ where: { id: { in: roleIds } } });
@@ -672,6 +678,7 @@ if (!connectionString) {
         name: "Actor User",
         email: `actor-${suffix}@example.com`,
         roles: ["tenant_admin"],
+        scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
       });
 
       // Create second user, passing actor.id as actorUserId
@@ -680,6 +687,7 @@ if (!connectionString) {
         name: "Target User",
         email: `target-${suffix}@example.com`,
         roles: ["tenant_admin"],
+        scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
         actorUserId: actor.id,
       });
 
@@ -704,6 +712,7 @@ if (!connectionString) {
       assert.equal(usersForTenant.length, 2);
     } finally {
       await client.auditLog.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.userRoleAssignment.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.user.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.role.deleteMany({ where: { id: { in: roleIds } } });

@@ -10,6 +10,8 @@ type CreateUserData = {
   readonly name: string;
   readonly email: string;
   readonly status?: string;
+  // B-USUARIOS-POR-PATIO F2 — CPF do cadastro novo (só dígitos); ausente quando o console cria o primeiro admin.
+  readonly document_key?: string | null;
 };
 
 export class UserRepository {
@@ -97,6 +99,7 @@ export class UserRepository {
         name: data.name,
         email: data.email.toLowerCase(),
         status: data.status ?? "active",
+        ...(data.document_key !== undefined ? { document_key: data.document_key } : {}),
       },
     });
   }
@@ -124,6 +127,7 @@ export class UserRepository {
         name: data.name,
         email: data.email.toLowerCase(),
         status: data.status ?? "active",
+        ...(data.document_key !== undefined ? { document_key: data.document_key } : {}),
       },
       include: {
         role_assignments: {
@@ -141,5 +145,13 @@ export class UserRepository {
         },
       },
     });
+  }
+
+  // B-USUARIOS-POR-PATIO F2 — grava o alcance INICIAL da pessoa recém-criada, na MESMA transação da criação. Vive no
+  // repositório que as duas criações (createUser e grantAccess) já instanciam, para a guarda T13 não contar uma chave
+  // nova de acesso: mesma linha `new UserRepository(tx)`, mesma contagem de classes.
+  createInitialAccessScopes(rows: Prisma.UserAccessScopeCreateManyInput[]): Promise<void> {
+    if (rows.length === 0) return Promise.resolve();
+    return this.client.userAccessScope.createMany({ data: rows }).then(() => undefined);
   }
 }

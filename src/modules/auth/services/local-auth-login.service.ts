@@ -32,6 +32,11 @@ type LocalAuthCredentialRepositoryLike = {
     email: string,
     tenantId: string,
   ): Promise<LocalAuthCredentialRecord | null>;
+  // B-SEG-2FA-PASSE (F3) — leitura com FOR UPDATE (serializa a corrida do contador no login).
+  findByEmailForTenantForUpdate?(
+    email: string,
+    tenantId: string,
+  ): Promise<LocalAuthCredentialRecord | null>;
   incrementFailedAttempts(id: string, tenantId: string): Promise<unknown>;
   markSuccessfulLogin(id: string, tenantId: string): Promise<unknown>;
 };
@@ -83,10 +88,36 @@ type PairIdentityResolver = (tenantId: string, userId: string) => Promise<string
 // transação do login que as pediu, par a par (1.8.3.17 §2.2); `tenantId` é o pátio do login, onde o GUC volta.
 // Sem a porta (dublês de teste), o serviço faz o que a `main` fazia: só o próprio par.
 export type SharedPasswordPort = {
+  // B-SEG-2FA-PASSE — a trava da família (`lockPasswordFamily`), na transação do login.
+  lockFamily?(tenantId: string, userId: string): Promise<void>;
   pairsOf(tenantId: string, credentialId: string, email: string): Promise<readonly SharedPasswordPair[]>;
   registerFailureAcrossPairs(tenantId: string, pairs: readonly SharedPasswordPair[]): Promise<void>;
   clearAcrossPairs(tenantId: string, pairs: readonly SharedPasswordPair[], ownCredentialId: string): Promise<void>;
 };
+
+// B-SEG-2FA-PASSE — a entrada sem organização confere E conta na MESMA transação travada: as travas de família dos
+// candidatos são tomadas em ordem crescente de chave antes da primeira conferência.
+export type AnonymousLoginOperations = {
+  verifyCandidate(
+    tenantId: string,
+    email: string,
+    password: string,
+    verifyPasswordFn: typeof verifyPassword,
+  ): Promise<AnonymousCandidateResult>;
+  registerFailure(tenantId: string, credentialId: string, email: string, auditContext: LocalAuthAuditContext): Promise<void>;
+  finalizeSuccess(
+    tenantId: string,
+    credentialId: string,
+    user: { readonly id: string; readonly email: string },
+    roleCount: number,
+    auditContext: LocalAuthAuditContext,
+  ): Promise<void>;
+};
+
+export type AnonymousLockedRunner = <R>(
+  candidates: readonly { readonly tenantId: string; readonly userId: string }[],
+  work: (operations: AnonymousLoginOperations) => Promise<R>,
+) => Promise<R>;
 
 // Resultado da verificação anônima de um candidato (interno; `credential_id` alimenta só a
 // finalização — nunca sai da borda do serviço).
@@ -118,6 +149,9 @@ type LocalAuthAuditContext = Pick<
 >;
 
 export class LocalAuthLoginService {
+  // Só a composição de banco a fornece (`auth-runtime.ts`).
+  declare readonly runAnonymousLocked?: AnonymousLockedRunner;
+
   constructor(
     private readonly credentials: LocalAuthCredentialRepositoryLike,
     private readonly tenants: TenantRepositoryLike,
@@ -160,7 +194,7 @@ export class LocalAuthLoginService {
       };
     }
 
-    const credential = await this.credentials.findByEmailForTenant(email, tenantId);
+    const credential = await this.readCredentialLocked(email, tenantId);
 
     if (!credential) {
       await this.recordLoginFailure(tenantId, email, "invalid_credentials", auditContext);
@@ -248,6 +282,20 @@ export class LocalAuthLoginService {
     };
   }
 
+  // B-SEG-2FA-PASSE — a ordem é: descobrir o usuário (leitura solta), travar a família, e SÓ ENTÃO ler a linha com
+  // FOR UPDATE. `locked_until` e `failed_attempts` que valem são os dessa segunda leitura.
+  private async readCredentialLocked(email: string, tenantId: string): Promise<LocalAuthCredentialRecord | null> {
+    if (this.sharedPassword?.lockFamily) {
+      const found = await this.credentials.findByEmailForTenant(email, tenantId);
+      if (!found) return null;
+      await this.sharedPassword.lockFamily(tenantId, found.user_id);
+    }
+
+    return "findByEmailForTenantForUpdate" in this.credentials
+      ? this.credentials.findByEmailForTenantForUpdate!(email, tenantId)
+      : this.credentials.findByEmailForTenant(email, tenantId);
+  }
+
   // B-O6R-01 (§6.2/§6.4 do plano) — verificação de UM candidato do caminho anônimo. O scrypt é
   // executado pela função INJETADA (espião do contador nos testes — §6.4.4).
   //
@@ -277,7 +325,7 @@ export class LocalAuthLoginService {
       return { ok: false, reason: "invalid_credentials" };
     }
 
-    const credential = await this.credentials.findByEmailForTenant(email, tenantId);
+    const credential = await this.readCredentialLocked(email, tenantId);
 
     if (!credential) {
       return { ok: false, reason: "invalid_credentials" };

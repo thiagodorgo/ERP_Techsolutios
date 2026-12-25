@@ -16,6 +16,10 @@ function formatDateTime(value: string): string {
 
 export function ProcessExitDetail({ act, currency = "BRL", onClose }: { readonly act: ProcessExitAct; readonly currency?: string; readonly onClose?: () => void }) {
   const judicial = act.kind === "JUDICIAL";
+  const documentText = act.document
+    ? `${act.document.fileName ?? "Arquivo sem nome"} · ${act.document.documentType === "mandado" ? "Mandado" : "Ofício"} · Guardado em ${formatDateTime(act.document.uploadedAt)}${act.document.uploadedByName ? ` · por ${act.document.uploadedByName}` : ""}`
+    : null;
+  const debtRow: [string, string][] = act.debtHidden ? [] : [["Débito na saída", act.debtOpenAmount === null ? "—" : `${formatMoney(act.debtOpenAmount, currency)} · em aberto`]];
   const rows: [string, string][] = judicial
     ? [
         ["Tipo", "Saída por ordem judicial"],
@@ -23,14 +27,17 @@ export function ProcessExitDetail({ act, currency = "BRL", onClose }: { readonly
         ["Vara", act.courtName ?? "—"],
         ["Oficial de justiça", act.officerName ?? "—"],
         ["Documento da ordem", act.orderReference ?? "—"],
+        ["Mandado", documentText ?? (act.orderDocumentId ? "Anexado" : "Sem mandado anexado (antes da regra)")],
         ["Saída", formatDateTime(act.exitAt)],
-        ["Débito na saída", act.debtOpenAmount === null ? "—" : `${formatMoney(act.debtOpenAmount, currency)} · em aberto`],
+        ...debtRow,
       ]
     : [
         ["Tipo", "Saída para outro destino"],
         ["Destino", act.destinationLabel],
         ["Saída", formatDateTime(act.exitAt)],
         ["Motivo", act.reason ?? "—"],
+        ...(documentText ? ([["Documento", documentText]] as [string, string][]) : []),
+        ...(act.debtOpenAmount === null ? [] : debtRow),
       ];
   return (
     <section className="pat-banner" role="status" aria-label="Saída registrada" data-saida-registrada={act.kind}>

@@ -222,9 +222,12 @@ test("T-13 · cadastro rápido de FORNECEDOR cria e vincula (party_type supplier
   resetAll();
   const titles = createMemoryFinancialTitleService();
   const ctx = titleActor(randomUUID());
+  // Cadastros 2412: fornecedor novo nasce completo (documento, contato e vínculo) também pelo atalho.
+  const branch = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(ctx.tenantId, "BRANCH", branch);
   const { title, party } = await titles.createWithParty(ctx, {
     direction: "payable", party_type: "supplier", amount: 900, due_date: "2026-08-10", issue_date: "2026-07-10",
-    party: { name: "Fornecedor Novo", document: "98765432100", category: "Peças" },
+    party: { name: "Fornecedor Novo", document: "98765432100", category: "Peças", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: branch }] },
   });
   assert.equal(party.type, "supplier");
   assert.equal(party.created, true);

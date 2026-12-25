@@ -40,7 +40,8 @@ export type InventoryItem = {
   readonly minQuantity: number;
   readonly maxQuantity: number | null;
   readonly abcClass: InventoryAbcClass | null;
-  readonly avgCost: number;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO — null quando o ator não vê a organização inteira (custo escondido; nunca 0).
+  readonly avgCost: number | null;
   readonly leadTimeDays: number | null;
   readonly safetyStock: number | null;
   // F7b — ponto de pedido (R7.5): uso_medio_diario × lead_time + estoque_seguranca.
@@ -58,6 +59,9 @@ export type InventoryItem = {
   readonly salePrice: number | null;
   readonly description: string | null;
   readonly isActive: boolean;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal do contrato: false = ator restrito por pátio/filial
+  // (custo/preço vêm null e o formulário esconde/não envia Compra/Venda). Ausente em mock/legado vira true.
+  readonly costsVisible: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -104,6 +108,8 @@ export type InventoryItemsData = {
   readonly pagination: InventoryPagination;
   readonly source: InventorySource;
   readonly fallbackReason?: string;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal do topo da lista (a lista vazia guarda aqui).
+  readonly costsVisible: boolean;
 };
 
 export type StockMovementsData = {

@@ -27,9 +27,9 @@ test("T-001 CRUD de unidade: cria órgão/filha/neta, lista com filtros e desati
   const service = new AuthorityUnitService(repository, ORGANIZATION_READER);
   const a = actor();
 
-  const orgao = await service.create(a, { kind: "ORGAO", name: "Órgão Central" });
-  const delegacia = await service.create(a, { kind: "DELEGACIA", name: "1ª Delegacia", parent_unit_id: orgao.id });
-  const uop = await service.create(a, { kind: "uop", name: "UOP Norte", parent_unit_id: delegacia.id });
+  const orgao = await service.create(a, { kind: "ORGAO", name: "Órgão Central", default_yard_id: randomUUID() });
+  const delegacia = await service.create(a, { kind: "DELEGACIA", name: "1ª Delegacia", parent_unit_id: orgao.id, default_yard_id: randomUUID() });
+  const uop = await service.create(a, { kind: "uop", name: "UOP Norte", parent_unit_id: delegacia.id, default_yard_id: randomUUID() });
   assert.equal(orgao.parentUnitId, null);
   assert.equal(delegacia.parentUnitId, orgao.id);
   assert.equal(uop.kind, "UOP", "kind normalizado (maiúsculas)");
@@ -37,12 +37,12 @@ test("T-001 CRUD de unidade: cria órgão/filha/neta, lista com filtros e desati
 
   // Pai inexistente (ou de outro tenant — invisível) → 404 fail-closed.
   await assert.rejects(
-    () => service.create(a, { kind: "SETOR", name: "Setor X", parent_unit_id: randomUUID() }),
+    () => service.create(a, { kind: "SETOR", name: "Setor X", parent_unit_id: randomUUID(), default_yard_id: randomUUID() }),
     (error: { statusCode?: number }) => error.statusCode === 404,
   );
   const other = actor();
   await assert.rejects(
-    () => service.create(other, { kind: "SETOR", name: "Setor Y", parent_unit_id: orgao.id }),
+    () => service.create(other, { kind: "SETOR", name: "Setor Y", parent_unit_id: orgao.id, default_yard_id: randomUUID() }),
     (error: { statusCode?: number }) => error.statusCode === 404,
     "pai de outro tenant é invisível (FK composta tenant-first)",
   );
@@ -73,13 +73,36 @@ test("T-001 CRUD de unidade: cria órgão/filha/neta, lista com filtros e desati
   );
 });
 
+test("B-ORGAO-NASCE-COM-PATIO: create sem pátio → 422 authority_unit_yard_required (mesmo erro da edição)", async () => {
+  const repository = new InMemoryAuthorityUnitRepository();
+  const service = new AuthorityUnitService(repository, ORGANIZATION_READER);
+  const a = actor();
+
+  // Vazio/nulo → recusado com o MESMO texto/reason da edição (update).
+  await assert.rejects(
+    () => service.create(a, { kind: "ORGAO", name: "Órgão sem pátio" }),
+    (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "authority_unit_yard_required",
+  );
+  // Órgão de cima (raiz, sem pai) também exige pátio.
+  await assert.rejects(
+    () => service.create(a, { kind: "ORGAO", name: "Órgão raiz sem pátio", parent_unit_id: null }),
+    (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "authority_unit_yard_required",
+  );
+
+  // Com pátio, a criação passa (em memória só o null é barrado; ativo/tenant ficam no repositório Prisma).
+  const yardId = randomUUID();
+  const criada = await service.create(a, { kind: "ORGAO", name: "Órgão com pátio", default_yard_id: yardId });
+  assert.ok(criada.id);
+  assert.equal(criada.defaultYardId, yardId);
+});
+
 test("T-002 descendantUnitIds: self+filhos+neta, EXCLUI ancestrais e outro tenant, com teto e guarda de ciclo", async () => {
   const repository = new InMemoryAuthorityUnitRepository();
   const service = new AuthorityUnitService(repository, ORGANIZATION_READER);
   const a = actor();
-  const orgao = await service.create(a, { kind: "ORGAO", name: "Órgão Raiz" });
-  const delegacia = await service.create(a, { kind: "DELEGACIA", name: "Delegacia A", parent_unit_id: orgao.id });
-  const uop = await service.create(a, { kind: "UOP", name: "UOP A1", parent_unit_id: delegacia.id });
+  const orgao = await service.create(a, { kind: "ORGAO", name: "Órgão Raiz", default_yard_id: randomUUID() });
+  const delegacia = await service.create(a, { kind: "DELEGACIA", name: "Delegacia A", parent_unit_id: orgao.id, default_yard_id: randomUUID() });
+  const uop = await service.create(a, { kind: "UOP", name: "UOP A1", parent_unit_id: delegacia.id, default_yard_id: randomUUID() });
 
   // Raiz vê a árvore inteira (self + filhos + neta).
   const daRaiz = await service.descendantUnitIds(a.tenantId, orgao.id);
@@ -92,8 +115,8 @@ test("T-002 descendantUnitIds: self+filhos+neta, EXCLUI ancestrais e outro tenan
 
   // Outro tenant: unidades homônimas não vazam; raiz alheia → VAZIO (fail-closed).
   const b = actor();
-  const orgaoB = await service.create(b, { kind: "ORGAO", name: "Órgão Raiz" });
-  await service.create(b, { kind: "DELEGACIA", name: "Delegacia B", parent_unit_id: orgaoB.id });
+  const orgaoB = await service.create(b, { kind: "ORGAO", name: "Órgão Raiz", default_yard_id: randomUUID() });
+  await service.create(b, { kind: "DELEGACIA", name: "Delegacia B", parent_unit_id: orgaoB.id, default_yard_id: randomUUID() });
   const doOutroTenant = await service.descendantUnitIds(b.tenantId, orgao.id);
   assert.deepEqual(doOutroTenant, [], "raiz de outro tenant → conjunto VAZIO");
   const raizB = await service.descendantUnitIds(b.tenantId, orgaoB.id);
@@ -106,7 +129,7 @@ test("T-002 descendantUnitIds: self+filhos+neta, EXCLUI ancestrais e outro tenan
   let pai: string | null = null;
   let raizCadeia = "";
   for (let level = 0; level < AUTHORITY_UNIT_MAX_DEPTH + 8; level += 1) {
-    const unidade = await servicoCadeia.create(a, { kind: "SETOR", name: `Nível ${level}`, ...(pai ? { parent_unit_id: pai } : {}) });
+    const unidade = await servicoCadeia.create(a, { kind: "SETOR", name: `Nível ${level}`, default_yard_id: randomUUID(), ...(pai ? { parent_unit_id: pai } : {}) });
     if (level === 0) raizCadeia = unidade.id;
     pai = unidade.id;
   }
@@ -170,7 +193,7 @@ test("T-017 matriz 403 das unidades: manager bloqueado em GET/POST/PATCH; legacy
     const post201 = await fetch(url, {
       method: "POST",
       headers: permitido,
-      body: JSON.stringify({ kind: "ORGAO", name: "Órgão Permitido" }),
+      body: JSON.stringify({ kind: "ORGAO", name: "Órgão Permitido", default_yard_id: randomUUID() }),
     });
     assert.equal(post201.status, 201);
     const criado = (await post201.json()) as { data: { id: string; kind: string; name: string; isActive: boolean; tenantId?: string } };
@@ -232,7 +255,7 @@ test("B-FIX-761 (T-032): PATCH e GET de unidade de outra organizacao dao 404 uni
     const post = await fetch(url, {
       method: "POST",
       headers: adminA,
-      body: JSON.stringify({ kind: "ORGAO", name: "Unidade de A" }),
+      body: JSON.stringify({ kind: "ORGAO", name: "Unidade de A", default_yard_id: randomUUID() }),
     });
     assert.equal(post.status, 201);
     const unidadeA = ((await post.json()) as { data: { id: string } }).data;

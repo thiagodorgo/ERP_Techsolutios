@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 607;
+const TETO_LEGADO = 598;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -105,7 +105,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   // /impound-processes/entry-charge-suggestion. O recorte é provado em tests/b-fecha-recepcao-acesso-db.test.ts (T-REC-11b e 11c).
   // + 2 das fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1), provadas em tests/leg-fotos-antigo-processo-db.test.ts.
 // + 1 dos pátios em que a pessoa pode abrir OS (B-REQUISITOS-OS-PATIO), provada em tests/b-requisitos-os-patio-opcoes-db.test.ts.
-  assert.equal(patio.length, 65, "65 rotas PATIO (12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1)");
+// + 1 do seletor enxuto de pessoas (B-USUARIOS-POR-PATIO F2), provado em tests/b-usuarios-criar-com-patio-db.test.ts.
+  assert.equal(patio.length, 66, "66 rotas PATIO (12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1)");
   for (const valor of patio) assert.ok(censo.provaConfere(valor.prova), `prova ${valor.prova} existe no código`);
 });
 

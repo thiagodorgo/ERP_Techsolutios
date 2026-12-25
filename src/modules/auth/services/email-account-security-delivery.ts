@@ -84,8 +84,8 @@ export class EmailAccountSecurityDelivery implements AccountSecurityDelivery {
   isAvailable(): boolean { return this.sender.enabled; }
 
   // ESPIA (não consome) os dois baldes. Falso = acima do limite; a linha de log não leva id nenhum.
-  admit(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string }): boolean {
-    const blocked = this.blockedScope(input.purpose, input.tenantId, input.userId, this.clock());
+  admit(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean {
+    const blocked = this.blockedScope(input.purpose, input.tenantId, input.personId ?? input.userId, this.clock());
     if (blocked) this.logger.warn({ purpose: input.purpose, limit: blocked }, "email_delivery_rate_limited");
     return blocked === null;
   }
@@ -109,13 +109,14 @@ export class EmailAccountSecurityDelivery implements AccountSecurityDelivery {
 
   private async deliver(purpose: AccountEmailPurpose, input: AccountSecurityDeliveryInput): Promise<void> {
     const nowMs = this.clock();
-    const blocked = this.blockedScope(purpose, input.tenantId, input.userId, nowMs);
+    const personId = input.personId ?? input.userId;
+    const blocked = this.blockedScope(purpose, input.tenantId, personId, nowMs);
     if (blocked) {
       this.logger.warn({ purpose, limit: blocked }, "email_delivery_rate_limited");
       throw new EmailDeliveryError("rate_limited");
     }
     const buckets = this.buckets[purpose];
-    buckets.user.consume(emailBucketKey(this.bucketSecret, purpose, "user", input.userId), nowMs);
+    buckets.user.consume(emailBucketKey(this.bucketSecret, purpose, "user", personId), nowMs);
     buckets.organization.consume(emailBucketKey(this.bucketSecret, purpose, "organization", input.tenantId), nowMs);
 
     const link = buildAccountActionLink(this.linkBaseUrl, PURPOSE_PATH[purpose], input.token);

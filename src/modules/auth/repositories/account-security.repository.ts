@@ -14,9 +14,10 @@ import type {
   SecurityUser,
   StoredMfaEnrollment,
 } from "../services/account-security.service.js";
-import { readActorPasswordFamily } from "../services/password-family.js";
+import { lockPasswordFamily, readActorPasswordFamily } from "../services/password-family.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { LocalAuthCredentialRepository } from "./local-auth-credential.repository.js";
+import { revokeOpenLoginChallenges, revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 
 type PasswordConsumptionInput = Parameters<AccountSecurityRepository["consumePasswordRecoveryAndSetPassword"]>[0];
 
@@ -122,7 +123,9 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       `;
       const row = rows[0];
       if (!row) return null;
-      return setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+      const result = await setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+      await revokeOpenLoginChallenges(tx, input.tenantId, row.user_id, input.now);
+      return result;
     });
   }
 
@@ -167,7 +170,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       const result = await setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.password.recovered");
       // B-FECHA-M11-05R — a senha recuperada vale na FAMÍLIA inteira do par do token (um login e uma senha em
       // todos os pátios), na MESMA transação: ou todos os pares mudam, ou nenhum. O convite não muda.
-      await writeRecoveredPasswordToFamily(tx, { tenantId: input.tenantId, userId: row.user_id }, { password_hash: input.passwordHash, password_algorithm: input.passwordAlgorithm });
+      await writeRecoveredPasswordToFamily(tx, { tenantId: input.tenantId, userId: row.user_id }, { password_hash: input.passwordHash, password_algorithm: input.passwordAlgorithm }, input.now);
       return result;
     });
   }
@@ -219,22 +222,24 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
   }
 
   findEnrollment(tenantId: string, userId: string): Promise<StoredMfaEnrollment | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => readEnrollmentRow(tx, tenantId, userId));
+  }
+
+  // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator: sob as travas `mfa` e `mfa-login` do par (a mesma ordem
+  // da revogação), tudo o que `work` fizer pelo repositório recebido roda nesta ÚNICA transação — reconferir o
+  // passe, gastar código, consumir o passe, ativar e zerar falhas valem juntos ou não valem.
+  runSecondFactorUnit<R>(
+    tenantId: string,
+    userId: string,
+    work: (repository: AccountSecurityRepository) => Promise<R>,
+  ): Promise<R> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const value = await tx.mfaEnrollment.findUnique({
-        where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } },
-      });
-      if (!value || !isEnrollmentStatus(value.status)) return null;
-      return {
-        id: value.id,
-        tenantId: value.tenant_id,
-        userId: value.user_id,
-        status: value.status,
-        encrypted: value.encrypted_secret,
-        iv: value.secret_iv,
-        authTag: value.secret_auth_tag,
-        failedAttempts: value.failed_attempts,
-        lockedUntil: value.locked_until,
-      };
+      await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
+      await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
+      const joinedToTx = {
+        $transaction: <T>(inner: (client: Prisma.TransactionClient) => Promise<T>) => inner(tx),
+      } as unknown as PrismaClient;
+      return work(new PrismaAccountSecurityRepository(joinedToTx));
     });
   }
 
@@ -388,24 +393,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
   }
 
   registerMfaFailure(tenantId: string, userId: string, now: Date) {
-    return withTenantRls(this.client, tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ failed_attempts: number; locked_until: Date | null }>>`
-        UPDATE mfa_enrollments
-        SET failed_attempts = failed_attempts + 1,
-            locked_until = CASE
-              WHEN failed_attempts + 1 >= ${LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS}
-                THEN ${now}::timestamptz + make_interval(mins => ${LOGIN_LOCKOUT_MINUTES})
-              ELSE locked_until
-            END,
-            updated_at = ${now}
-        WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid AND status = 'active'
-        RETURNING failed_attempts, locked_until
-      `;
-      const row = rows[0];
-      return row
-        ? { failedAttempts: row.failed_attempts, lockedUntil: row.locked_until }
-        : { failedAttempts: 0, lockedUntil: null };
-    });
+    return withTenantRls(this.client, tenantId, async (tx) => registerMfaFailureInTx(tx, tenantId, userId, now));
   }
 
   clearMfaFailures(tenantId: string, userId: string): Promise<void> {
@@ -430,7 +418,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         include: {
           tenant: { select: { id: true, name: true } },
           role_assignments: { include: { role: { select: { id: true, key: true, name: true } } } },
-          local_auth_credentials: { select: { must_change_password: true }, take: 1 },
+          local_auth_credentials: { select: { must_change_password: true, password_updated_at: true }, take: 1 },
         },
       });
       if (!user) return null;
@@ -439,6 +427,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         tenant: user.tenant,
         roles: user.role_assignments.map((assignment) => assignment.role),
         mustChangePassword: user.local_auth_credentials[0]?.must_change_password ?? false,
+        passwordUpdatedAt: user.local_auth_credentials[0]?.password_updated_at ?? null,
       };
     });
   }
@@ -453,6 +442,52 @@ async function lockUserSecurityFlow(
   await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:${flow}`);
 }
 
+async function readEnrollmentRow(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+): Promise<StoredMfaEnrollment | null> {
+  const value = await tx.mfaEnrollment.findUnique({
+    where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } },
+  });
+  if (!value || !isEnrollmentStatus(value.status)) return null;
+  return {
+    id: value.id,
+    tenantId: value.tenant_id,
+    userId: value.user_id,
+    status: value.status,
+    encrypted: value.encrypted_secret,
+    iv: value.secret_iv,
+    authTag: value.secret_auth_tag,
+    failedAttempts: value.failed_attempts,
+    lockedUntil: value.locked_until,
+  };
+}
+
+async function registerMfaFailureInTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  now: Date,
+): Promise<{ failedAttempts: number; lockedUntil: Date | null }> {
+  const rows = await tx.$queryRaw<Array<{ failed_attempts: number; locked_until: Date | null }>>`
+    UPDATE mfa_enrollments
+    SET failed_attempts = failed_attempts + 1,
+        locked_until = CASE
+          WHEN failed_attempts + 1 >= ${LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS}
+            THEN ${now}::timestamptz + make_interval(mins => ${LOGIN_LOCKOUT_MINUTES})
+          ELSE locked_until
+        END,
+        updated_at = ${now}
+    WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid AND status = 'active'
+    RETURNING failed_attempts, locked_until
+  `;
+  const row = rows[0];
+  return row
+    ? { failedAttempts: row.failed_attempts, lockedUntil: row.locked_until }
+    : { failedAttempts: 0, lockedUntil: null };
+}
+
 // B-FECHA-M11-05R — o laço de `writePasswordToFamily` (identity-link.service.ts), para a recuperação: o par do token
 // já foi gravado por `setPasswordAndRevoke`; os outros pares da família recebem o mesmo hash, sob o GUC de
 // organização de cada um, e perdem as sessões ativas. Par `religacao` e par de outra identidade não são família
@@ -462,6 +497,7 @@ async function writeRecoveredPasswordToFamily(
   tx: Prisma.TransactionClient,
   own: RecoveryPair,
   newPassword: { readonly password_hash: string; readonly password_algorithm: string },
+  now: Date,
 ): Promise<void> {
   const written: RecoveryPair[] = [own];
   let pending: RecoveryPair[];
@@ -481,6 +517,10 @@ async function writeRecoveredPasswordToFamily(
 
       written.push(...pending);
     } while (pending.length > 0);
+    // B-SEG-2FA-PASSE (F2) — a senha recuperada vale na FAMÍLIA inteira: fecha os desafios abertos de
+    // todos os pares que receberam a senha nova (o do token incluído), numa ORDEM ÚNICA de travas: nenhum par é
+    // travado antes da volta ordenada.
+    await revokeOpenLoginChallengesForPairs(tx, written, now);
   } finally {
     await setTenantRlsContext(tx, own.tenantId);
   }
@@ -493,6 +533,7 @@ async function setPasswordAndRevoke(
   email: string,
   action: string,
 ) {
+  await lockPasswordFamily(tx, input.tenantId, userId);
   await tx.localAuthCredential.upsert({
     where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: userId } },
     create: {

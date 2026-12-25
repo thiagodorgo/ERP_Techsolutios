@@ -17,6 +17,7 @@ import {
   type TenantRlsBudget,
 } from "../../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
+import { revokeOpenLoginChallengesForPairs } from "../repositories/mfa-login-challenge-revocation.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
 import { LocalAuthCredentialRepository } from "../repositories/local-auth-credential.repository.js";
 import {
@@ -26,7 +27,7 @@ import {
 import { IdentityLinkEventRepository } from "../repositories/identity-link-event.repository.js";
 import { normalizePairIdentity } from "./identity-resolver.js";
 import { revokeIdentitySessionsForPairs } from "./identity-session-revocation.js";
-import { readActorPasswordFamily } from "./password-family.js";
+import { lockPasswordFamily, readActorPasswordFamily } from "./password-family.js";
 import { validateLocalPassword } from "./local-auth-credential.service.js";
 import { isTemporaryPasswordExpired } from "../temporary-password.rules.js";
 import {
@@ -535,11 +536,23 @@ export class IdentityLinkService {
   // A senha atual da PRÓPRIA pessoa, com o bloqueio por tentativas (a senha errada conta para toda a família). Serve à
   // troca de senha e, desde B-CONFIGURACOES-USUARIO (F2), à ativação do segundo fator.
   async verifyOwnPassword(actor: AuthenticatedActor, password: string): Promise<{ readonly email: string }> {
+    return this.verifyPasswordForPair(actor.tenantId, actor.userId, password);
+  }
+
+  // B-SEG-2FA-PASSE (F1) — a MESMA prova da senha do PRÓPRIO usuário, mas para um par (organização, usuário)
+  // sem sessão/ator: serve ao cadastro forçado do 2º fator vindo da troca de pátio (`origin=tenant_switch`), que
+  // chega por uma rota PÚBLICA (só o passe) e precisa pedir a senha com o mesmo bloqueio de 5 erros, contando na
+  // família. Reusa `chargeSharedPasswordFailure` (a senha errada soma em todos os pares ativos da família).
+  async verifyPasswordForPair(
+    tenantId: string,
+    userId: string,
+    password: string,
+  ): Promise<{ readonly email: string }> {
     const proof = await this.prisma.$transaction(async (tx) => {
-      await setTenantRlsContext(tx, actor.tenantId);
+      await setTenantRlsContext(tx, tenantId);
 
       const user = await tx.user.findFirst({
-        where: { id: actor.userId, tenant_id: actor.tenantId },
+        where: { id: userId, tenant_id: tenantId },
         select: { status: true },
       });
 
@@ -547,8 +560,11 @@ export class IdentityLinkService {
         return { kind: "inactive" as const };
       }
 
+      // B-SEG-2FA-PASSE — trava da família ANTES de ler `locked_until`: a conferência e a contagem são um ato só.
+      await lockPasswordFamily(tx, tenantId, userId);
+
       const credentials = new LocalAuthCredentialRepository(tx);
-      const credential = await credentials.findByUserForTenant(actor.userId, actor.tenantId);
+      const credential = await credentials.findByUserForTenant(userId, tenantId);
 
       if (!credential) {
         return { kind: "unavailable" as const };
@@ -561,7 +577,7 @@ export class IdentityLinkService {
       const matches = await this.verifyPasswordFn(password, credential.password_hash);
 
       if (!matches) {
-        await this.chargeSharedPasswordFailure(tx, actor, credential.id);
+        await this.chargeSharedPasswordFailure(tx, { tenantId, userId }, credential.id);
 
         return { kind: "invalid" as const };
       }
@@ -663,6 +679,9 @@ export class IdentityLinkService {
 
         written.push(...pending);
       } while (pending.length > 0);
+      // B-SEG-2FA-PASSE (F2) — a troca da senha vale na família inteira: fecha os desafios abertos de todos os
+      // pares que receberam a senha nova, na MESMA transação, para o passe antigo não completar `mfa/verify`.
+      await revokeOpenLoginChallengesForPairs(tx, written, new Date());
     } finally {
       await setTenantRlsContext(tx, actor.tenantId);
     }
@@ -673,7 +692,7 @@ export class IdentityLinkService {
   // em ordem fixa por par. Roda na transação da prova, que sobrevive à recusa. O GUC volta ao pátio do ator.
   private async chargeSharedPasswordFailure(
     tx: Prisma.TransactionClient,
-    actor: AuthenticatedActor,
+    actor: Pick<AuthenticatedActor, "tenantId" | "userId">,
     credentialId: string,
   ): Promise<void> {
     const family = await readActorPasswordFamily(tx, actor);
@@ -799,6 +818,9 @@ export class IdentityLinkService {
           // de pátios menores recebem FOR SHARE, em ordem de id; depois o próprio par recebe FOR UPDATE. Duas
           // redefinições da mesma identidade seguem a mesma ordem e não formam o ciclo que causava impasse.
           // Se a religação mover a identidade no meio, a conferência logo abaixo classifica e nada muda.
+          // B-SEG-2FA-PASSE — a trava da família vem ANTES das travas de vínculo e de credencial (a troca pelo
+          // próprio usuário toma nesta ordem; invertida, as duas se esperariam).
+          await lockPasswordFamily(tx, actor.tenantId, target.id);
           const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
           if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, deadline);
           let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
@@ -855,6 +877,10 @@ export class IdentityLinkService {
             const revoked = await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
             revokedSessions += revoked.count;
           }
+
+          // B-SEG-2FA-PASSE (F2) — o reset por administrador também fecha os desafios abertos da família
+          // (o passe antigo não completa `mfa/verify` depois), sob as mesmas travas do reset do 2º fator.
+          await revokeOpenLoginChallengesForPairs(tx, written, password.written_at);
 
           for (const pair of family) await this.recordPeerResetAudit(tx, pair, actorTenantName);
 
@@ -1351,6 +1377,8 @@ export class IdentityLinkService {
       const identityId = await setIdentityRlsContext(tx, actor);
 
       if (applyPasswordUpdate) {
+        // B-SEG-2FA-PASSE — gravar a senha da família exige a trava dela, antes de qualquer linha travada.
+        await lockPasswordFamily(tx, actor.tenantId, actor.userId);
         await applyPasswordUpdate(tx);
       }
 
@@ -1511,6 +1539,8 @@ export class IdentityLinkService {
       if (!reauthUserId) {
         return { kind: "unavailable" as const };
       }
+
+      await lockPasswordFamily(tx, reauthTenantId, reauthUserId);
 
       const credentials = new LocalAuthCredentialRepository(tx);
       const credential = await credentials.findByUserForTenant(reauthUserId, reauthTenantId);

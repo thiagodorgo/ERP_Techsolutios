@@ -1013,9 +1013,25 @@ if (!connectionString) {
     assert.deepEqual(await state(h, t, session.id), { status: "fechando", isActive: true, ajustes: 2, entries: 5, carimbadas: 2, dup: 0 });
     await rawMovement(h, t, items[2]!, "entrada", 9, { unitCost: 2 });
 
+    // AJUSTE-PEQUENO-SEM-EMENDA: o controller de `close` agora esconde `totalVarianceValue` de quem não vê a
+    // empresa inteira (custo). Este caso mede o TOTAL da sessão e a auditoria: o ator precisa de alcance de
+    // empresa inteira, então semeamos um usuário com escopo ORGANIZATION e o usamos no pedido.
+    const fiscalId = randomUUID();
+    await h.admin.$executeRawUnsafe(
+      `INSERT INTO users (id, tenant_id, name, email) VALUES ($1::uuid, $2::uuid, 'Ciclo escopo', $3)`,
+      fiscalId,
+      t,
+      `inv-close-${fiscalId}@exemplo.test`,
+    );
+    await h.admin.$executeRawUnsafe(
+      `INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)`,
+      t,
+      fiscalId,
+    );
+
     // Pelo controller (a auditoria grava o mesmo `totalVarianceValue` do 200).
     const request = {
-      tenantContext: { tenantId: t, roles: [], permissions: [] },
+      tenantContext: { tenantId: t, userId: fiscalId, roles: [], permissions: [] },
       params: { cycleCountId: session.id },
       header: () => undefined,
     } as any;
@@ -1213,5 +1229,8 @@ async function teardownTenants(admin: any, tenants: readonly string[]): Promise<
   await admin.$executeRawUnsafe(`DELETE FROM cycle_counts WHERE tenant_id = ANY($1::uuid[])`, ids);
   await admin.$executeRawUnsafe(`DELETE FROM inventory_items WHERE tenant_id = ANY($1::uuid[])`, ids);
   await admin.$executeRawUnsafe(`DELETE FROM vehicles WHERE tenant_id = ANY($1::uuid[])`, ids);
+  // Usuário semeado pelo B14 (ator de empresa inteira do controller de `close`): limpar antes do tenant.
+  await admin.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = ANY($1::uuid[])`, ids);
+  await admin.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = ANY($1::uuid[])`, ids);
   await admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, ids);
 }

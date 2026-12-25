@@ -7,7 +7,7 @@ import test from "node:test";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { authorizedExit } from "./helpers/exit-authorization.js";
+import { authorizedExit, judicialMandado } from "./helpers/exit-authorization.js";
 
 // B-LEG-M01-01a (T-09) - a ROTA de saida para outro destino recusa perfis sem impound:transition e deny
 // individual. A autenticacao local (dev) usa os mesmos headers que as rotas exigem; a FONTE da autoridade
@@ -82,8 +82,8 @@ test("T-09: perfis auditor/support e deny individual nao executam a saida judici
       repo.seedProcessForTests(buildProcess(seed.tenantA.id, processId));
     }
 
-    const route = (processId: string, headers: Record<string, string>) =>
-      requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, { method: "POST", headers, body: judicialBody() });
+    const route = (processId: string, headers: Record<string, string>, documentId?: string) =>
+      requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, { method: "POST", headers, body: judicialBody(documentId) });
 
     const auditor = await route(processA, authHeaders(seed.tenantA, seed.auditorA, "auditor"));
     assert.equal(auditor.status, 403, JSON.stringify(auditor.body));
@@ -102,7 +102,8 @@ test("T-09: perfis auditor/support e deny individual nao executam a saida judici
     assert.equal(deny.status, 403, JSON.stringify(deny.body));
     assert.equal(deny.body.error.reason, "permission_required");
 
-    const manager = await route(processD, authHeaders(seed.tenantA, seed.managerA, "manager"));
+    const managerDoc = await judicialMandado({ tenantId: seed.tenantA.id }, processD);
+    const manager = await route(processD, authHeaders(seed.tenantA, seed.managerA, "manager"), managerDoc.document_id);
     assert.notEqual(manager.status, 403, "manager tem impound:transition + release:process; nao pode ser 403");
     assert.equal(manager.status, 409, JSON.stringify(manager.body));
     assert.equal(manager.body.error.reason, "no_charges_posted");
@@ -215,13 +216,14 @@ test("T-B2-03b: agregado mantém a permissão da fila e isola os números por or
   });
 });
 
-function judicialBody(): Record<string, unknown> {
+function judicialBody(documentId?: string): Record<string, unknown> {
   return {
     court_case_number: "0001234-56.2026.8.26.0100",
     court_name: "1a Vara Civel",
     officer_name: "Oficial de Justica",
     officer_functional_id: "FUNC-123",
     order_reference: "Oficio 123/2026",
+    ...(documentId ? { document_id: documentId } : {}),
     exit_at: new Date().toISOString(),
   };
 }

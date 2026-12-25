@@ -23,6 +23,7 @@ function makeItem(partial: Partial<InventoryItem> & Pick<InventoryItem, "id" | "
     salePrice: null,
     description: null,
     isActive: true,
+    costsVisible: true,
     createdAt: "2026-06-01T10:00:00.000Z",
     updatedAt: "2026-06-01T10:00:00.000Z",
     ...partial,
@@ -544,4 +545,73 @@ test("cycle-counts adapter (F7b): 422 invalid-status → mensagem de contagem j�
   assert.match(forbidden.message, /permissão/);
 
   assert.equal(interpretCycleCountError(new Error("Falha de rede")).message, "Falha de rede");
+});
+
+// ── B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, T-OE-06 · CA-05) ────────────────────
+test("T-OE-06 valor escondido aparece como traço", async () => {
+  const {
+    adaptInventoryItemsResponse,
+    adaptInventoryItemResponse,
+    adaptStockMovementsResponse,
+    buildInventoryItemPayload,
+  } = await import("../src/modules/inventory/inventory.adapter");
+
+  // 1) Item restrito: custo/preço nulos SEGUEM nulos (nunca 0 — a tela mostra "—").
+  const restrictedItem = adaptInventoryItemResponse({
+    data: {
+      id: "item-1",
+      sku: "MAT-001",
+      name: "Parafuso",
+      unit: "un",
+      avg_cost: null,
+      purchase_price: null,
+      sale_price: null,
+      min_quantity: 4,
+      saldo: 12,
+      item_type: "product",
+    },
+  });
+  assert.equal(restrictedItem?.avgCost, null);
+  assert.equal(restrictedItem?.purchasePrice, null);
+  assert.equal(restrictedItem?.salePrice, null);
+
+  // A lista também preserva o sinal `costsVisible:false` no topo e no item (lista vazia guarda no topo).
+  const restrictedList = adaptInventoryItemsResponse({
+    data: { items: [{ id: "item-1", sku: "MAT-001", name: "Parafuso", avg_cost: null }], pagination: { limit: 20, offset: 0, total: 1 }, costsVisible: false },
+  });
+  assert.equal(restrictedList.costsVisible, false);
+  assert.equal(restrictedList.items[0]?.avgCost, null);
+
+  // 2) Movimento restrito: custo unitário nulo segue nulo.
+  const restrictedMovement = adaptStockMovementsResponse({
+    data: { items: [{ id: "mov-1", item_id: "item-1", type: "entrada", quantidade_sinalizada: 5, unit_cost: null }], pagination: { limit: 20, offset: 0, total: 1 } },
+  });
+  assert.equal(restrictedMovement.items[0]?.unitCost, null);
+
+  // 3) Contagem: o fechamento ignora o valor monetário da diferença (restrito → null no servidor);
+  //    o relatório da tela continua em UNIDADES (nunca vira R$ 0,00).
+  const { adaptCycleCountCloseResponse } = await import("../src/modules/inventory/cycle-counts.adapter");
+  const closed = adaptCycleCountCloseResponse({
+    data: {
+      cycleCount: { id: "cc-1", status: "concluida", entries: [{ id: "e1", item_id: "i1", system_quantity: 10, counted_quantity: 12, variance: 2 }] },
+      total_variance_value: null,
+    },
+  });
+  assert.equal(closed.report.totalVariance, 2); // unidades, não dinheiro
+  assert.equal("totalVarianceValue" in closed.report, false);
+
+  // 4) Editar só o nome SEM ver custo não envia compra/venda (chave AUSENTE, nunca null).
+  const draft = { sku: "MAT-001", name: "Parafuso", unit: "un", itemType: "product" as const };
+  const hiddenPayload = buildInventoryItemPayload(draft, false) as Record<string, unknown>;
+  assert.equal("purchasePrice" in hiddenPayload, false);
+  assert.equal("salePrice" in hiddenPayload, false);
+
+  // A tela mostra o traço, nunca R$ 0,00.
+  const { formatValor } = await import("../src/modules/inventory/inventory.adapter");
+  assert.equal(formatValor(restrictedItem?.avgCost), "—");
+
+  // Quem VÊ custo continua enviando os campos (null limpa o preço).
+  const visiblePayload = buildInventoryItemPayload({ ...draft, purchasePrice: 9.9 }, true) as Record<string, unknown>;
+  assert.equal(visiblePayload.purchasePrice, 9.9);
+  assert.equal("salePrice" in visiblePayload, true);
 });

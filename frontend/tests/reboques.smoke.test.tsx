@@ -166,6 +166,7 @@ test("[CA-03] CRUD usa o recurso provider-vehicles e suppliers", async () => {
       isActive: true,
       authorizedUntil: "2027-01-31",
       supplierId: "sup-1",
+      yardId: "yard-1",
     });
     await updateReboque(context, "pveh-1", { isActive: false });
     await listSuppliersFromApi(context, {});
@@ -191,7 +192,7 @@ test("[CA-03] CRUD usa o recurso provider-vehicles e suppliers", async () => {
   });
 });
 
-test("[CA-04] a tela nao envia tenant_id/yard_id/modulo no corpo", async () => {
+test("[CA-04] a tela envia o patio em camelCase e nunca tenant_id/yard_id/modulo", async () => {
   process.env.VITE_USE_MOCKS = "false";
   const permissions: string[] = ["provider_vehicles:read", "provider_vehicles:create"];
   const context = { token: "tok", tenantId: "ten-industrial-01", role: "Gestor Operacional", permissions };
@@ -205,13 +206,15 @@ test("[CA-04] a tela nao envia tenant_id/yard_id/modulo no corpo", async () => {
       isActive: true,
       authorizedUntil: "2027-01-31",
       supplierId: "sup-1",
+      yardId: "yard-1",
     });
 
     const post = calls.find((call) => call.init?.method === "POST");
     assert.ok(post, "houve uma criacao POST");
     const body = JSON.parse(String(post?.init?.body ?? "{}")) as Record<string, unknown>;
 
-    assert.deepEqual(Object.keys(body).sort(), ["authorizedUntil", "isActive", "kind", "plate", "supplierId"]);
+    // Pátio é obrigatório no cadastro (linha 14) e vai em camelCase no corpo; nunca no snake_case legado.
+    assert.deepEqual(Object.keys(body).sort(), ["authorizedUntil", "isActive", "kind", "plate", "supplierId", "yardId"]);
     for (const forbidden of ["tenant_id", "yard_id", "branchId", "tenantId"]) {
       assert.ok(!(forbidden in body), `corpo nao pode conter ${forbidden}`);
     }
