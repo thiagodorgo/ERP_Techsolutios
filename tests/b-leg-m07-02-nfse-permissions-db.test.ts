@@ -1,8 +1,13 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
 import test, { after } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -44,52 +49,84 @@ if (!connectionString) {
     await client.$disconnect();
   });
 
+  // A migração insere concessões para TODO papel com essas chaves, inclusive os de organizações que outras suítes
+  // criam e apagam em paralelo (23503). O rerun roda num banco só deste teste, migrado e provisionado como o do job.
+  async function createProvisionedDatabase() {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const base = decodeURIComponent(new URL(connectionString!).pathname.replace(/^\//, "")) || "postgres";
+    const name = `${base.slice(0, 40)}_m0702_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
+    assert.match(name, /^[a-z0-9_]+$/);
+    await client.$executeRawUnsafe(`CREATE DATABASE "${name}" TEMPLATE template0`);
+    const drop = async () => {
+      await client.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    };
+    try {
+      const target = new URL(connectionString!);
+      target.pathname = `/${name}`;
+      const options = { cwd: root, env: { ...process.env, DATABASE_URL: target.toString() }, stdio: "pipe" as const };
+      const prismaCli = createRequire(path.join(root, "package.json")).resolve("prisma/build/index.js");
+      execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], options);
+      execFileSync(process.execPath, ["--import", "tsx", "prisma/seed.ts"], options);
+      return { url: target.toString(), drop };
+    } catch (error) {
+      await drop();
+      throw error;
+    }
+  }
+
   if (PROVISIONADO) test("T-09-P2-DB migração concede conjunto exato das duas chaves aos três papéis, rerun não duplica e não cria grant individual", async () => {
-    const migrationSql = await readFile(
-      new URL("../prisma/migrations/20261211150000_grant_nfse_issue_screen/migration.sql", import.meta.url),
-      "utf8",
-    );
-    const individualBefore = await client.userPermissionGrant.count({
-      where: { permission: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } } },
-    });
-    await withRoleCatalogLock(client, async (tx) => {
-      await tx.$executeRawUnsafe(migrationSql);
-      await tx.$executeRawUnsafe(migrationSql);
-    });
+    const own = await createProvisionedDatabase();
+    const db = createPrismaClient(own.url);
+    try {
+      const migrationSql = await readFile(
+        new URL("../prisma/migrations/20261211150000_grant_nfse_issue_screen/migration.sql", import.meta.url),
+        "utf8",
+      );
+      const individualBefore = await db.userPermissionGrant.count({
+        where: { permission: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } } },
+      });
+      await withRoleCatalogLock(db, async (tx) => {
+        await tx.$executeRawUnsafe(migrationSql);
+        await tx.$executeRawUnsafe(migrationSql);
+      });
 
-    const grants = (await client.$queryRawUnsafe(
-      `SELECT p.key AS permission, r.key AS role
-         FROM role_permissions rp
-         JOIN roles r ON r.id = rp.role_id
-         JOIN permissions p ON p.id = rp.permission_id
-        WHERE p.key IN ('fiscal_documents:issue', 'screen:patios:processo:nfse')
-          AND r.tenant_id IS NULL
-        ORDER BY p.key, r.key`,
-    )) as Array<{ permission: string; role: string }>;
-    const byPermission = (permission: string) => grants.filter((row) => row.permission === permission).map((row) => row.role);
+      const grants = (await db.$queryRawUnsafe(
+        `SELECT p.key AS permission, r.key AS role
+           FROM role_permissions rp
+           JOIN roles r ON r.id = rp.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+          WHERE p.key IN ('fiscal_documents:issue', 'screen:patios:processo:nfse')
+            AND r.tenant_id IS NULL
+          ORDER BY p.key, r.key`,
+      )) as Array<{ permission: string; role: string }>;
+      const byPermission = (permission: string) => grants.filter((row) => row.permission === permission).map((row) => row.role);
 
-    // Só corre sob RBAC_DB_PARITY=1 (banco semeado): o conjunto é o provisionado. `super_admin` recebe
-    // `fiscal_documents:issue` e a chave de tela pela herança global do catálogo semeado; a migração 02a-2
-    // reconcilia tenant_admin/manager/finance; os três `legacy_*` vêm da concessão legada anterior.
-    assert.deepEqual(
-      byPermission("fiscal_documents:issue"),
-      ["finance", "legacy_complement_issue_fiscal_document", "legacy_unit_authority_manager", "legacy_unit_manager", "manager", "super_admin", "tenant_admin"],
-    );
-    assert.deepEqual(
-      byPermission("screen:patios:processo:nfse"),
-      ["finance", "manager", "super_admin", "tenant_admin"],
-    );
+      // Só corre sob RBAC_DB_PARITY=1 (banco semeado): o conjunto é o provisionado. `super_admin` recebe
+      // `fiscal_documents:issue` e a chave de tela pela herança global do catálogo semeado; a migração 02a-2
+      // reconcilia tenant_admin/manager/finance; os três `legacy_*` vêm da concessão legada anterior.
+      assert.deepEqual(
+        byPermission("fiscal_documents:issue"),
+        ["finance", "legacy_complement_issue_fiscal_document", "legacy_unit_authority_manager", "legacy_unit_manager", "manager", "super_admin", "tenant_admin"],
+      );
+      assert.deepEqual(
+        byPermission("screen:patios:processo:nfse"),
+        ["finance", "manager", "super_admin", "tenant_admin"],
+      );
 
-    const duplicates = (await client.$queryRawUnsafe(
-      `SELECT role_id, permission_id, count(*)::int AS n
-         FROM role_permissions
-        GROUP BY role_id, permission_id HAVING count(*) > 1`,
-    )) as Array<{ n: number }>;
-    assert.deepEqual(duplicates, [], "o rerun idempotente não duplica grants");
-    const individualAfter = await client.userPermissionGrant.count({
-      where: { permission: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } } },
-    });
-    assert.equal(individualAfter, individualBefore, "a migração não cria concessão individual");
+      const duplicates = (await db.$queryRawUnsafe(
+        `SELECT role_id, permission_id, count(*)::int AS n
+           FROM role_permissions
+          GROUP BY role_id, permission_id HAVING count(*) > 1`,
+      )) as Array<{ n: number }>;
+      assert.deepEqual(duplicates, [], "o rerun idempotente não duplica grants");
+      const individualAfter = await db.userPermissionGrant.count({
+        where: { permission: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } } },
+      });
+      assert.equal(individualAfter, individualBefore, "a migração não cria concessão individual");
+    } finally {
+      await db.$disconnect();
+      await own.drop();
+    }
   });
 
   test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", async () => {

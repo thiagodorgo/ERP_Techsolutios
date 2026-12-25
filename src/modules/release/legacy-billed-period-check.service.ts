@@ -5,7 +5,6 @@ import type { AccrualContext, AccrueProcessResult, ChargeActorContext } from "..
 import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import {
-  legacyFinancialScopeError,
   notMappedError,
   type LegacyCheckQueueFilter,
   type LegacyCheckRepository,
@@ -35,8 +34,10 @@ export class LegacyBilledPeriodCheckService {
   async register(actor: ChargeActorContext, processId: string, body: unknown) {
     const id = await this.assertProcessAccess(actor, processId);
     const input = parseLegacyCheckBody(body);
-    if ((input.otherCharges?.newItems.length ?? 0) > 0 && !actor.permissions.includes("charging:create")) {
-      throw new ReleaseError(403, "FORBIDDEN", "charge_permission_required", "Acesso não permitido. Lançar cobrança exige a permissão própria; marque uma já lançada ou peça a quem a tem."); // LEGACY_CHECK_CREATE
+    const scope = await this.resolveScope(actor);
+    const canPostNewItems = this.canPostNewItems(actor, scope);
+    if ((input.otherCharges?.newItems.length ?? 0) > 0 && !canPostNewItems) {
+      throw new ReleaseError(403, "FORBIDDEN", "charge_permission_required", "Acesso não permitido. Lançar cobrança com valor digitado exige a permissão própria e a organização inteira; marque uma já lançada ou peça a quem a tem."); // LEGACY_CHECK_CREATE
     }
     const now = this.now();
     const registered = await this.ports.repository.register({ ...input, tenantId: actor.tenantId, processId: id, actor, now });
@@ -54,15 +55,17 @@ export class LegacyBilledPeriodCheckService {
 
   async review(actor: ChargeActorContext, processId: string, throughQuery: unknown) {
     const id = await this.assertProcessAccess(actor, processId);
+    const scope = await this.resolveScope(actor);
+    const canPostNewItems = this.canPostNewItems(actor, scope);
     // Sem data = "o sistema antigo não cobrou nada".
     const through = throughQuery === undefined || throughQuery === "" ? null : parseDay(throughQuery);
     const source = await this.ports.repository.review(actor, id);
     const now = this.now();
-    if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null);
+    if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null, canPostNewItems);
     const context: AccrualContext & { enteredAt: Date } = { ...source.context, enteredAt: source.context.enteredAt };
     const days = legacyCheckDays(context, now);
     if (source.block === "legacy_billed_period_not_applicable" || source.block === "legacy_billed_period_promoted_undecided") {
-      return toLegacyCheckReviewDto(source, days, null);
+      return toLegacyCheckReviewDto(source, days, null, canPostNewItems);
     }
     // Só o limite de datas: a revisão mostra o efeito do adiantado antes de a pessoa escrever o motivo.
     if (through !== null) assertLegacyThroughDay({ prepaid: true }, through, "", days);
@@ -76,12 +79,11 @@ export class LegacyBilledPeriodCheckService {
         date: context.enteredAt, // a mesma data que o motor usa: a tarifa vigente na entrada
       })
       : undefined;
-    return toLegacyCheckReviewDto(source, days, buildLegacyCheckEffect({ context, lines: source.lines, through, days, unitPrice: tariff?.unitPrice, now }));
+    return toLegacyCheckReviewDto(source, days, buildLegacyCheckEffect({ context, lines: source.lines, through, days, unitPrice: tariff?.unitPrice, now }), canPostNewItems);
   }
 
   async queue(actor: ChargeActorContext, query: Record<string, unknown>) {
     this.assertTenantIdentity(actor);
-    this.assertOrganizationWide(await this.resolveScope(actor));
     const filter = parseQueueFilter(query);
     return toLegacyCheckQueueDto(await this.ports.repository.queue(actor, filter), filter);
   }
@@ -98,12 +100,11 @@ export class LegacyBilledPeriodCheckService {
     }
   }
 
-  // Fora do recorte, de outra organização ou inexistente: o mesmo 404. Dentro do recorte, sem a organização inteira: 403.
+  // Fora do recorte, de outra organização ou inexistente: o mesmo 404.
   private async assertProcessAccess(actor: ChargeActorContext, processId: string): Promise<string> {
     this.assertTenantIdentity(actor);
     const id = parseRequiredUuid(processId, "processId");
     await assertChargeProcessInScope(actor, id, this.ports.getProcess, chargeProcessNotFoundError);
-    this.assertOrganizationWide(await this.resolveScope(actor));
     return id;
   }
 
@@ -111,9 +112,10 @@ export class LegacyBilledPeriodCheckService {
     return resolveActorAccessScope(this.ports.accessScopes, actor);
   }
 
-  // "Já vê o financeiro antigo" é, hoje, ter a organização inteira (regra do arquivo financeiro). O predicado fica só aqui.
-  private assertOrganizationWide(scope: EffectiveUserAccessScope): void {
-    if (!scope.organizationWide) throw legacyFinancialScopeError(); // LEGACY_CHECK_ORG_SCOPE
+  // Valor digitado só para quem lança cobrança nova (charging:create) E vê a empresa inteira. A revisão devolve o
+  // mesmo valor ao frontend para esconder ou mostrar o botão de "nova cobrança".
+  private canPostNewItems(actor: ChargeActorContext, scope: EffectiveUserAccessScope): boolean {
+    return actor.permissions.includes("charging:create") && scope.organizationWide; // TYPED_AMOUNT_WHOLE_COMPANY
   }
 
   private assertTenantIdentity(actor: ChargeActorContext): void {

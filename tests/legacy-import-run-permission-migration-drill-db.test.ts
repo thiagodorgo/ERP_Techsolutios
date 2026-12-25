@@ -27,7 +27,7 @@ test("B-LEG-M14-05 M2: catálogo PostgreSQL aplicado preserva o grant exclusivo"
   try {
     await provisionMigrationGrants(db, ["super_admin", "tenant_admin", "manager", "operator"], grantStatements(MIGRATION_NAME));
     const rows = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = $1 ORDER BY 1`,
+      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`,
       PERMISSION,
     );
     assert.deepEqual(rows.map((row) => row.role), ["super_admin"]);

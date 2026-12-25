@@ -1,6 +1,7 @@
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_sync.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
@@ -186,6 +187,24 @@ void main() {
         );
       });
     }
+
+    test('versão do gestor com id real mantém religação da foto', () async {
+      final raw = InMemorySyncQueueRepository();
+      final store = InMemoryWorkOrderLocalStore([_order('wo-1')]);
+      final conflict = _criacao(
+        status: SyncStatus.conflict,
+        resultRef: 'srv-wo-1',
+      );
+      await raw.enqueue(
+        resolveConflictAction(conflict, ConflictChoice.useServer),
+      );
+      await raw.enqueue(_fotoNova());
+      await _servico(
+        queue: _escopada(raw, 'u'),
+        store: store,
+      ).replayTenant('org');
+      expect((await _acao(raw, 'ev-1')).payload['work_order_id'], 'srv-wo-1');
+    });
 
     test('foto NOVA · app fechou no meio: o aceite fica gravado, a foto não, e '
         'a sincronização seguinte religa', () async {

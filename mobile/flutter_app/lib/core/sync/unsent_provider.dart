@@ -1,0 +1,73 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../features/checklists/data/checklist_repository.dart';
+import '../../features/expenses/data/expense_repository.dart';
+import '../../features/work_orders/data/work_order_repository.dart';
+import '../auth/auth_notifier.dart';
+import 'auto_sync_coordinator.dart';
+import 'sync_models.dart';
+import 'sync_providers.dart';
+import 'sync_queue_repository.dart';
+import 'sync_user_scope.dart';
+
+/// Tudo o que a pessoa da sessão ainda tem no aparelho para enviar na
+/// organização [tenantId]: as ações da fila (OS, despesas, vistorias…) e as
+/// fotos cujo arquivo ainda não subiu e que já não têm ação própria na fila.
+/// [refs] são os ids locais que essas ações citam (para não contar duas vezes).
+final unsentProvider =
+    FutureProvider.family<({int count, Set<String> refs}), String>((
+      ref,
+      tenantId,
+    ) async {
+      // Quem mostra a conta a pede enquanto a tela está sendo montada, e ler a
+      // pessoa ali avisaria outras telas no meio da montagem. Lê logo depois.
+      await Future<void>.value();
+      if (!ref.mounted) return (count: 0, refs: const <String>{});
+      ref.watch(sessionKeyProvider);
+      final userId = ref.watch(currentSyncUserIdProvider);
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      if (queue case final ObservableSyncQueue observable) {
+        final changes = observable.changes.listen((_) => ref.invalidateSelf());
+        ref.onDispose(changes.cancel);
+      }
+      // O arquivo da foto sobe sem mexer na fila: relê ao fim de cada passada
+      // e quando os dados do aparelho mudam.
+      ref.watch(autoSyncCoordinatorProvider);
+      ref.watch(workOrderRepositoryProvider);
+      ref.watch(expenseRepositoryProvider);
+
+      final all = await queue.actionsForTenant(tenantId);
+      final open = all.where((a) => a.status != SyncStatus.synced).toList();
+      final mine = partitionByUser(
+        open,
+        userId,
+      ).mine.where((a) => a.status != SyncStatus.local).toList();
+      final refs = <String>{
+        for (final a in open) ...[
+          a.clientActionId,
+          for (final key in const ['local_id', 'local_att_id'])
+            if (a.payload[key] case final String id) id,
+        ],
+      };
+
+      var photos = 0;
+      final evidence = await ref
+          .read(workOrderLocalStoreProvider)
+          .loadAllEvidence();
+      for (final item in evidence) {
+        if (item.tenantId == tenantId &&
+            item.localBlobRef != null &&
+            item.uploadStatus != SyncStatus.synced &&
+            !refs.contains(item.localId)) {
+          photos++;
+        }
+      }
+      final checklists = ref.read(checklistLocalStoreProvider);
+      for (final att in await checklists.loadAttachmentsPendingUpload()) {
+        if (refs.contains(att.localId)) continue;
+        if ((await checklists.loadRun(att.runId))?.tenantId == tenantId) {
+          photos++;
+        }
+      }
+      return (count: mine.length + photos, refs: refs);
+    }, retry: (_, _) => null);

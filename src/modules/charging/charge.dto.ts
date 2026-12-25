@@ -245,6 +245,7 @@ function toManualSettlementReceiptV2Dto(receipt: ManualSettlementReceiptV2) {
   const letterhead = receipt.letterhead;
   return {
     version: 2 as const,
+    ...(receipt.dailyGroupingVersion === 1 ? { dailyGroupingVersion: 1 as const } : {}),
     id: receipt.settlementId,
     processId: receipt.processId,
     titleId: receipt.titleId,

@@ -6,7 +6,7 @@ import { withTenantRls, withTenantRlsBudget } from "../../database/rls.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "../charging/charge.process-access.js";
 import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
-import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
@@ -92,7 +92,8 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   const charges = new PrismaChargeRepository(tx);
   const locked = await readProcessForCheck(tx, input.tenantId, input.processId, { forUpdate: true }); // LEGACY_CHECK_LOCK
   await assertChargeProcessInScopeInTx(tx, input.actor, locked); // LEGACY_CHECK_SCOPE
-  await assertOrganizationWideTx(tx, input.actor);
+  const postsTypedItems = (input.otherCharges?.newItems.length ?? 0) > 0; // TYPED_AMOUNT_UNDER_LOCK
+  if (postsTypedItems) await assertOrganizationWideTx(tx, input.actor);
 
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
   if (!origin.legacyMapped) throw notMappedError(origin); // LEGACY_CHECK_P2
@@ -268,7 +269,8 @@ async function isReleaseActive(tx: Prisma.TransactionClient, tenantId: string, p
   })) > 0;
 }
 
-// "Já vê o financeiro antigo" hoje é ter a organização inteira. Relido aqui porque a concessão pode ter mudado depois do portão.
+// Valor digitado só para quem vê a organização inteira. Relido aqui (só quando há item novo) porque a concessão pode
+// ter mudado depois do portão.
 async function assertOrganizationWideTx(tx: Prisma.TransactionClient, actor: ChargeActorContext): Promise<void> {
   const scope = await resolveActorAccessScope(
     { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
@@ -281,7 +283,6 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
   const { tenantId } = actor;
   const process = await readProcessForCheck(tx, tenantId, processId, { forUpdate: false });
   await assertChargeProcessInScopeInTx(tx, actor, process);
-  await assertOrganizationWideTx(tx, actor);
   const { origin, status } = await readOrigin(tx, tenantId, processId);
   const charges = new PrismaChargeRepository(tx);
   const block: LegacyCheckBlock | null = !origin.legacyMapped
@@ -341,7 +342,12 @@ function legacyPaidOnOfPageSql(): Prisma.Sql {
 }
 
 // A fila: processos que vieram do antigo e ainda estão no pátio, com a MESMA regra de situação do motor de diárias.
-function queueBaseSql(tenantId: string): Prisma.Sql {
+// O recorte entra na consulta-base (lista, totais, contadores e por-pátio saem todos daqui), com o critério do portão:
+// pátio OU autoridade do processo. Sem nenhum acesso, fila vazia.
+function queueBaseSql(tenantId: string, scope: EffectiveUserAccessScope): Prisma.Sql {
+  const inReach = scope.organizationWide
+    ? Prisma.sql`TRUE`
+    : Prisma.sql`(ip.yard_id = ANY(${[...scope.yardIds]}::uuid[]) OR ip.profile_id = ANY(${[...scope.authorityIds]}::uuid[]))`; // QUEUE_IN_REACH
   return Prisma.sql`
     SELECT ip.id, ip.tenant_id, ip.vehicle_plate, NULLIF(concat_ws(' ', ip.vehicle_brand, ip.vehicle_model), '') AS vehicle,
            ip.yard_id, y.name AS yard_name, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
@@ -369,7 +375,8 @@ function queueBaseSql(tenantId: string): Prisma.Sql {
         SELECT 1 FROM historical_links hl
         WHERE hl.tenant_id = ip.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
           AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = ip.id
-      ))`;
+      ))
+      AND (${inReach})`;
 }
 
 type QueueSqlRow = {
@@ -386,8 +393,11 @@ type QueueSqlRow = {
 };
 
 async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue> {
-  await assertOrganizationWideTx(tx, actor);
-  const base = queueBaseSql(actor.tenantId);
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
+    actor,
+  );
+  const base = queueBaseSql(actor.tenantId, scope);
   const term = filter.q ? `%${filter.q.replace(/[\\%_]/g, (char) => `\\${char}`)}%` : null;
   const where = Prisma.sql`
     (${filter.status ?? null}::text IS NULL OR q.conference = ${filter.status ?? null}::text)
@@ -460,7 +470,7 @@ function conflict(reason: string, message: string): ReleaseError {
 }
 
 export function legacyFinancialScopeError(): ReleaseError {
-  return new ReleaseError(403, "FORBIDDEN", "organization_scope_required", "Acesso não permitido. A conferência exige acesso à organização inteira.");
+  return new ReleaseError(403, "FORBIDDEN", "organization_scope_required", "Acesso não permitido. Lançar cobrança nova com valor digitado exige acesso à organização inteira; marque uma cobrança já lançada ou peça a quem vê a empresa inteira.");
 }
 
 export function notMappedError(origin: { readonly promotedFromArchive: boolean }): ReleaseError {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'mobile_kit.dart';
@@ -29,15 +30,22 @@ class ErpScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final location = GoRouterState.of(context).uri.path;
-    return Scaffold(
-      appBar: showAppBar
-          ? AppBar(title: Text(title ?? ''), actions: actions)
-          : null,
-      floatingActionButton: floatingActionButton,
-      body: body,
-      bottomNavigationBar: MobileBottomNav(
-        currentIndex: _selectedIndex(location),
-        onTap: (index) => context.go(_pathForIndex(index)),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value:
+          Theme.of(context).appBarTheme.systemOverlayStyle ??
+          (Theme.of(context).brightness == Brightness.light
+              ? SystemUiOverlayStyle.dark
+              : SystemUiOverlayStyle.light),
+      child: Scaffold(
+        appBar: showAppBar
+            ? AppBar(title: Text(title ?? ''), actions: actions)
+            : null,
+        floatingActionButton: floatingActionButton,
+        body: body,
+        bottomNavigationBar: MobileBottomNav(
+          currentIndex: _selectedIndex(location),
+          onTap: (index) => context.go(_pathForIndex(index)),
+        ),
       ),
     );
   }

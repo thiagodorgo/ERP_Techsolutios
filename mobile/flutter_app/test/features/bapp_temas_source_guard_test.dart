@@ -112,7 +112,7 @@ void main() {
     test('o azul da Informação aparece uma vez, no token do Claro', () {
       final achados = _ocorrencias(
         fontes,
-        RegExp('1D4ED8', caseSensitive: false),
+        RegExp('0B4F8A', caseSensitive: false),
       );
       expect(achados, hasLength(1), reason: achados.join('\n'));
       expect(achados.single, startsWith('$_tokens:'));
@@ -124,7 +124,7 @@ void main() {
       expect(fim, greaterThan(inicio));
       expect(
         tokens.substring(inicio, fim),
-        contains('informacao: Color(0xFF1D4ED8)'),
+        contains('informacao: Color(0xFF0B4F8A)'),
       );
     });
   });

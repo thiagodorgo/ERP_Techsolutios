@@ -297,7 +297,7 @@ test("[CA-03] cotação e pedido recusam dinheiro em number e congelam Decimal(1
       { description: "Disco", quantity: "0.5", unit_value: "199.99" },
     ],
   });
-  const draftDto = w.dto.toPurchaseQuoteDto(created);
+  const draftDto = w.dto.toPurchaseQuoteDto(created, true);
   assert.equal(draftDto.status, "draft");
   assert.equal(draftDto.items[0]?.unitValue, "10.10");
   assert.equal(typeof draftDto.items[0]?.unitValue, "string");
@@ -307,7 +307,7 @@ test("[CA-03] cotação e pedido recusam dinheiro em number e congelam Decimal(1
 
   await w.quotes.update(buyer as never, created.id, { status: "submitted" });
   const approved = await w.quotes.approve(approver as never, created.id, { note: "Melhor preço" });
-  const dto = w.dto.toPurchaseQuoteDto(approved);
+  const dto = w.dto.toPurchaseQuoteDto(approved, true);
   assert.equal(dto.status, "approved");
   assert.equal(dto.frozenTotal, "130.30");
   assert.equal(typeof dto.frozenTotal, "string");
@@ -338,7 +338,7 @@ test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance ap
   // Controle positivo: outro manager, sem o papel finance, aprova a cotação (o portão finance NÃO alcança a cotação).
   const approved = await w.quotes.approve(other as never, quote.id, { note: "ok" });
   assert.equal(approved.status, "approved");
-  assert.equal(w.dto.toPurchaseQuoteDto(approved).frozenTotal, "168.00");
+  assert.equal(w.dto.toPurchaseQuoteDto(approved, true).frozenTotal, "168.00");
 
   // Sem purchase_quotes:approve, mesmo a porta genérica de aprovações recusa decidir a cotação.
   const q2 = await w.quotes.create(requester as never, { supplier_id: w.supplierB.id, title: "Filtro", items: [{ description: "Filtro", quantity: "1", unit_value: "30.00" }] });
@@ -352,7 +352,7 @@ test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance ap
   await assert.rejects(() => w.quotes.reject(other as never, q2.id, {}), isQuoteErr(400));
   const rejected = await w.quotes.reject(other as never, q2.id, { reason: "Preço acima do mercado" });
   assert.equal(rejected.status, "rejected");
-  assert.equal(w.dto.toPurchaseQuoteDto(rejected).frozenTotal, null, "rejeitada não congela");
+  assert.equal(w.dto.toPurchaseQuoteDto(rejected, true).frozenTotal, null, "rejeitada não congela");
 });
 
 test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenant_admin; autoaprovação recusada (serviço de aprovações, as 2 portas)", async () => {
