@@ -79,6 +79,9 @@ if (!connectionString) {
 
     const tokenFor = async (tenantId: string): Promise<string> => {
       const userId = randomUUID();
+      // Quem cria só alcança o que está gravado: o autor precisa existir e ter a empresa inteira.
+      await admin.user.create({ data: { id: userId, tenant_id: tenantId, name: "autor", email: `actor-${userId}@example.com`, status: "active" } });
+      await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
       return signAccessToken({ user_id: userId, tenant_id: tenantId, email: `actor-${suffix}@example.com`, roles: ["tenant_admin"] });
     };
 
@@ -86,7 +89,7 @@ if (!connectionString) {
       const response = await fetch(`${baseUrl}/api/v1/users`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: email.split("@")[0], email, roles: [ROLE_KEY], scopes: [{ scope_type: "ORGANIZATION" }] }),
+        body: JSON.stringify({ cpf: "11144477735", name: email.split("@")[0], email, roles: [ROLE_KEY], scopes: [{ scope_type: "ORGANIZATION" }] }),
       });
       return { status: response.status, body: await response.json() };
     };

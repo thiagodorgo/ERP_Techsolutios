@@ -244,7 +244,7 @@ if (!connectionString) {
     const email = `s2a-novo-${Date.now()}@example.com`;
     const created = await call(h, "s2a-criacao", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "Usuário Novo S2a", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+      body: { cpf: "11144477735", name: "Usuário Novo S2a", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201);
@@ -302,7 +302,7 @@ if (!connectionString) {
     const email = `s2b-novo-${Date.now()}@example.com`;
     const created = await call(h, "s2b-criacao", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "Usuário Novo S2b", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+      body: { cpf: "11144477735", name: "Usuário Novo S2b", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201);
@@ -322,11 +322,11 @@ if (!connectionString) {
     });
     const duplicate = await call(h, "s2b-duplicado", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "Repetido", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+      body: { cpf: "11144477735", name: "Repetido", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
     const invalid = await call(h, "s2b-invalido", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "", email: "nao-e-email", roles: [] },
+      body: { cpf: "11144477735", name: "", email: "nao-e-email", roles: [] },
     });
 
     assert.equal(list.status, 200);
