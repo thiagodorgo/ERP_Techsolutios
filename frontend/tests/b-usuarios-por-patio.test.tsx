@@ -347,4 +347,3 @@ test("T-20 CA-15 · UserFormModal da empresa inteira mantém as redefinições (
   assert.equal(hasButton(edit.container, /Redefinir 2º fator/), true, "empresa inteira redefine 2º fator");
   await edit.unmount();
 });
-
