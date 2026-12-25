@@ -43,7 +43,6 @@ import { isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.vali
 import { workOrderYardReadWhere } from "./work-order-yard-scope.js";
 import { yardChangeBusyError, type ChangeWorkOrderYardUnit, type ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
 import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
-import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
 import {
   CREATE_CODE_ATTEMPTS,
   isCreateReceiptCollision,
@@ -1287,6 +1286,8 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
               message: fromYardId ? "Pátio responsável trocado." : "Pátio responsável informado.",
               metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}) },
             });
+            // Importado aqui: o repositório de auditoria abre o cliente do banco ao carregar, e este arquivo também carrega em memória.
+            const { AuditLogRepository } = await import("../core-saas/repositories/audit-log.repository.js");
             await new EnterpriseAuditLogService(new AuditLogRepository(tx), { publishEvent: false }).record({
               ...audit,
               tenantId,
