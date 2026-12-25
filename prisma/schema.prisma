@@ -59,6 +59,7 @@ model Tenant {
   price_tables                  PriceTable[]
   tariffs                       Tariff[]
   yards                         Yard[]
+  yard_groups                   YardGroup[]
   yard_areas                    YardArea[]
   yard_spots                    YardSpot[]
   yard_price_sheets             YardPriceSheet[]
@@ -4582,6 +4583,7 @@ model Yard {
   tenant_id            String            @db.Uuid
   branch_id            String?           @db.Uuid
   party_id             String?           @db.Uuid
+  yard_group_id        String?           @db.Uuid
   name                 String
   address              String
   // B-LEG-M01-10 — dados fiscais, bancarios, contato, responsavel e coordenadas (aditivos e opcionais).
@@ -4623,6 +4625,7 @@ model Yard {
   tenant               Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch               Branch?           @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   party                Party?            @relation("YardLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  yard_group           YardGroup?        @relation(fields: [tenant_id, yard_group_id], references: [tenant_id, id], onDelete: Restrict)
   uop_branches         Branch[]          @relation("BranchUopYard")
   police_station       Poi?              @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
   financial_account    FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
@@ -4657,8 +4660,30 @@ model Yard {
   @@index([tenant_id, active])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, party_id])
+  @@index([tenant_id, yard_group_id])
     fiscal_documents     FiscalDocument[]
 @@map("yards")
+}
+
+// B-CADASTROS-COMPLETOS (F3) — grupo de pátios (cadastro NOVO). Nome único por organização entre os grupos
+// ATIVOS (índice parcial no banco); sem rota de apagar — desativação lógica (active=false). Pátio lê o grupo
+// FOR SHARE; desativar faz FOR UPDATE + contagem de pátios ativos em SEGUNDO comando (TOCTOU fechado no banco).
+model YardGroup {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String    @db.Uuid
+  name       String
+  active     Boolean   @default(true)
+  created_by String?   @db.Uuid
+  updated_by String?   @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yards      Yard[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id])
+  @@index([tenant_id, name])
+  @@map("yard_groups")
 }
 
 // B-LEG-M01-10 — Planilha de custos do patio (paridade com patios_planilha do velho): uma planilha por

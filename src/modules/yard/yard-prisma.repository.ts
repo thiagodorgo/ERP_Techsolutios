@@ -50,6 +50,7 @@ export class PrismaYardRepository implements YardRepository {
         data: {
           tenant_id: input.tenantId,
           branch_id: input.branchId,
+          yard_group_id: input.yardGroupId ?? null,
           name: input.name,
           address: input.address,
           capacity_hint: input.capacityHint ?? null,
@@ -128,6 +129,7 @@ export class PrismaYardRepository implements YardRepository {
         where: { tenant_id: input.tenantId, id: input.yardId },
         data: compact({
           branch_id: input.branchId,
+          yard_group_id: input.yardGroupId,
           name: input.name,
           address: input.address,
           capacity_hint: input.capacityHint,
@@ -648,6 +650,7 @@ function mapYard(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly branch_id: string | null;
+  readonly yard_group_id: string | null;
   readonly name: string;
   readonly address: string;
   readonly capacity_hint: number | null;
@@ -687,6 +690,7 @@ function mapYard(record: {
     id: record.id,
     tenantId: record.tenant_id,
     branchId: record.branch_id ?? undefined,
+    yardGroupId: record.yard_group_id ?? undefined,
     name: record.name,
     address: record.address,
     capacityHint: record.capacity_hint ?? undefined,

@@ -89,6 +89,7 @@ export class InMemoryYardRepository implements YardRepository {
       id: randomUUID(),
       tenantId: input.tenantId,
       branchId: input.branchId,
+      yardGroupId: input.yardGroupId,
       name: input.name,
       address: input.address,
       capacityHint: input.capacityHint,
@@ -165,6 +166,7 @@ export class InMemoryYardRepository implements YardRepository {
     const updated: Yard = {
       ...current,
       branchId: input.branchId ?? current.branchId,
+      yardGroupId: input.yardGroupId ?? current.yardGroupId,
       name: input.name ?? current.name,
       address: input.address ?? current.address,
       capacityHint: input.capacityHint === undefined ? current.capacityHint : input.capacityHint ?? undefined,

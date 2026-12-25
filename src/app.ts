@@ -54,7 +54,7 @@ import { createPlatformRouter } from "./modules/platform/index.js";
 import { createServiceCatalogRouter } from "./modules/service-catalog/index.js";
 import { createPriceTableRouter } from "./modules/price-tables/index.js";
 import { createTariffRouter } from "./modules/tariffs/index.js";
-import { createYardRouter } from "./modules/yard/index.js";
+import { createYardGroupRouter, createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
 import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
@@ -268,6 +268,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob yard:read/create/update; a ocupação
   // (allocate/vacate/move) é serviço interno em PR-01 (superfície HTTP dirigida pela autoridade = PR-06).
   app.use("/api/v1", attachAuthenticatedActor(), createYardRouter());
+  // B-CADASTROS-COMPLETOS (F3) — grupo de pátios (sem rota de apagar), mesma família yard de permissões.
+  app.use("/api/v1", attachAuthenticatedActor(), createYardGroupRouter());
   // Ω5P PR-02 — Perfis normativos (parametrização nacional: prazos legais, diária, teto, checklist de liberação).
   // Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob jurisdiction:read/create/
   // update + GET /jurisdiction-defaults (foundation dos defaults federais que charging PR-07/auction PR-09 leem).

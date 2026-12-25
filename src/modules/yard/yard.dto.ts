@@ -46,6 +46,7 @@ export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: bo
   const dto = {
     id: yard.id,
     branchId: yard.branchId ?? null,
+    yardGroupId: yard.yardGroupId ?? null,
     name: yard.name,
     address: yard.address,
     capacityHint: yard.capacityHint ?? null,
@@ -94,6 +95,7 @@ export function toYardListDto(result: ListYardResult) {
     items: result.items.map((yard) => ({
       id: yard.id,
       branchId: yard.branchId ?? null,
+      yardGroupId: yard.yardGroupId ?? null,
       name: yard.name,
       address: yard.address,
       capacityHint: yard.capacityHint ?? null,

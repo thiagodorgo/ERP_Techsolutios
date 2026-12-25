@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 179
+  "n": 181
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 85
+  "n": 86
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -1735,6 +1735,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/yard-groups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/yard-spots/:spotId": {
   "classe": "LEITURA",
   "n": 1
@@ -2052,6 +2056,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/yard-areas/:areaId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/yard-groups/:groupId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3279,6 +3287,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-groups": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yards": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3361,7 +3373,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 94
+  "n": 95
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
