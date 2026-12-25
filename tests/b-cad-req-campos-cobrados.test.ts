@@ -133,7 +133,7 @@ const filialDoPrestador = async () => {
   registraAlvo(id);
   return id;
 };
-const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
+const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
 const tabela = () => cria("/price-tables", { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" });
 const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow" });
 const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj() });
@@ -163,8 +163,8 @@ const CASOS: Record<string, Caso> = {
     campos: { area_id: "no-endereco", vehicle_class: ["vehicle_class"] },
   },
   user: {
-    monta: async () => ({ rota: "/users", corpo: { name: `Usuário ${n()}`, email: `u-${n()}@example.com`, roles: ["operator"] } }),
-    campos: { email: ["email"], roles: ["roles"] },
+    monta: async () => ({ rota: "/users", corpo: { name: `Usuário ${n()}`, email: `u-${n()}@example.com`, cpf: cpf(), roles: ["operator"] } }),
+    campos: { email: ["email"], roles: ["roles"], cpf: ["cpf"] },
   },
   operatorProfile: {
     monta: async () => ({ rota: "/operator-profiles", corpo: { user_id: uuid(), full_name: "Nome Completo", phone: "11999990000" } }),
@@ -179,12 +179,12 @@ const CASOS: Record<string, Caso> = {
     campos: { team_id: "no-endereco", user_id: ["user_id"], role_in_team: ["role_in_team"] },
   },
   towDriver: {
-    monta: async () => ({ rota: "/tow-drivers", corpo: { full_name: `Guincheiro ${n()}`, supplier_id: await prestador(), branch_id: await filial() } }),
-    campos: { name: ["full_name"], supplier_id: ["supplier_id"], yard_id: [] },
+    monta: async () => ({ rota: "/tow-drivers", corpo: { full_name: `Guincheiro ${n()}`, supplier_id: await prestador(), yard_id: await patio() } }),
+    campos: { name: ["full_name"], supplier_id: ["supplier_id"], yard_id: ["yard_id"] },
   },
   providerVehicle: {
-    monta: async () => ({ rota: "/provider-vehicles", corpo: { plate: placa(), kind: "RAMPA", supplier_id: await prestador() } }),
-    campos: { supplier_id: ["supplier_id"] },
+    monta: async () => ({ rota: "/provider-vehicles", corpo: { plate: placa(), kind: "RAMPA", supplier_id: await prestador(), yard_id: await patio(), authorized_until: "2027-12-31" } }),
+    campos: { supplier_id: ["supplier_id"], yard_id: ["yard_id"], authorized_until: ["authorized_until"] },
   },
   vehicle: {
     monta: async () => ({ rota: "/vehicles", corpo: { plate: placa(), model: "Modelo" } }),
@@ -204,8 +204,8 @@ const CASOS: Record<string, Caso> = {
     campos: { party_id: "no-endereco" },
   },
   supplier: {
-    monta: async () => ({ rota: "/suppliers", corpo: { name: `Prestador ${n()}`, document: cnpj(), accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] } }),
-    campos: { document: ["document"], access_scopes: ["accessScopes"] },
+    monta: async () => ({ rota: "/suppliers", corpo: { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] } }),
+    campos: { document: ["document"], contact: ["phone"], access_scopes: ["accessScopes"] },
   },
   authorityUnit: {
     monta: async () => ({ rota: "/authority-units", corpo: { kind: "ORGAO", name: `Unidade ${n()}`, default_yard_id: await patio() } }),

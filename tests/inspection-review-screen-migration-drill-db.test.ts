@@ -53,6 +53,7 @@ function screenGrantBodyStatements(): string[] {
     .filter((s) => s && !/^(BEGIN|COMMIT)$/i.test(s));
 }
 
+// Só papéis globais, como a migração: outras suítes criam, em paralelo, papéis de organização com a mesma chave.
 async function screenGrants(): Promise<string[]> {
   const db = await getPrisma();
   const rows = (await db.$queryRawUnsafe(
@@ -61,6 +62,7 @@ async function screenGrants(): Promise<string[]> {
        JOIN roles r ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id
       WHERE p.key = $1
+        AND r.tenant_id IS NULL
       ORDER BY 1`,
     SCREEN_KEY,
   )) as Array<{ role: string }>;
