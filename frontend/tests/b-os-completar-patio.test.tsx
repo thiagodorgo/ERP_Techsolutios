@@ -49,7 +49,7 @@ const SUL = { id: "22222222-2222-4222-8222-222222222222", name: "Pátio Sul" };
 const EDITA = ["work_orders:read", "work_orders:create", "work_orders:update"];
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const order = (extra: Json = {}) => ({ id: "os-9", code: "OS-000009", title: "Remoção", status: "open", priority: "medium", createdAt: "2026-12-23T12:00:00.000Z", ...extra });
+const order = (extra: Json = {}) => ({ id: "os-9", code: "OS-000009", title: "Remoção", status: "open", priority: "medium", mayChangeYard: true, createdAt: "2026-12-23T12:00:00.000Z", ...extra });
 const antiga = order({ yardId: null, yardName: null, yardPending: true, suggestedYard: SUL });
 
 let opcoes = [NORTE, SUL];
@@ -170,6 +170,22 @@ test("T-9b tela: Trocar pátio só para quem alcança o atual, tem permissão e 
     serve({ antigas: total, opcoes: lista });
     const m = await mount(detail(raw, permissions), permissions);
     assert.equal(buttons(m, "Trocar pátio").length, esperado, nome);
+    await m.unmount();
+  }
+});
+
+test("campo com empresa inteira não recebe ações; gestor recebe ambas", async () => {
+  const casos: ReadonlyArray<readonly [string, Json, number | null, number]> = [
+    ["campo antiga", { ...antiga, mayChangeYard: false }, null, 0],
+    ["campo com pátio alcançado", order({ yardId: NORTE.id, yardName: NORTE.name, mayChangeYard: false }), null, 0],
+    ["gestor antiga", antiga, 3, 1],
+    ["gestor com pátio", order({ yardId: NORTE.id, yardName: NORTE.name }), null, 1],
+  ];
+  for (const [nome, raw, total, esperado] of casos) {
+    serve({ antigas: total, opcoes: [NORTE, SUL] });
+    const m = await mount(detail(raw));
+    const label = raw.yardPending ? "Completar pátio" : "Trocar pátio";
+    assert.equal(buttons(m, label).length, esperado, nome);
     await m.unmount();
   }
 });

@@ -1094,7 +1094,7 @@ export class WorkOrderService {
     // duas vistorias; meia-verdade sobre prova é o mesmo que mentira.
     const checklists = await this.checklistSetOf(actor, workOrder);
 
-    return { workOrder, links, checklists };
+    return { workOrder, links, checklists, mayChangeYard: !actorMutatesAssignedOnly(actor) };
   }
 
   private async resolveLinks(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<WorkOrderLinks> {
@@ -1364,7 +1364,11 @@ export class WorkOrderService {
       if (reach && !(currentYardId ? canAccessRequiredYard(reach, currentYardId) : reach.organizationWide)) {
         throw workOrderNotFoundError(); // OS-PATIO-F3:alcance-atual
       }
-      if (currentYardId !== expected) return { kind: "yard_changed", currentYard: current.yard }; // OS-PATIO-F3:esperado
+      if (currentYardId !== expected) {
+        // O JOIN da trava pode ter começado antes da troca concorrente. Relê após obter a trava para pegar o nome do pátio atual.
+        const latest = current.yard ? await unit.read() : undefined;
+        return { kind: "yard_changed", currentYard: current.yard ? { id: current.yard.id, name: latest?.yardName ?? current.yard.name } : null };
+      } // OS-PATIO-F3:esperado
       if (currentYardId === yardId) return { kind: "ok", workOrder: await unit.read(), changed: false }; // OS-PATIO-F3:mesmo
       if (unit.newYardRefusal) throw unit.newYardRefusal; // OS-PATIO-F3:alcance-novo
       if (!unit.reach && reach && !canAccessRequiredYard(reach, yardId)) throw yardNotAvailableError();
@@ -1379,6 +1383,7 @@ export class WorkOrderService {
 
   /** F3 — "vê a empresa inteira" é a mesma conta da criação. Em memória não há alcance gravado: só o papel de campo fica de fora. */
   private async assertMayListYardPending(actor: WorkOrderActorContext): Promise<void> {
+    if (actorMutatesAssignedOnly(actor)) throw yardFilterForbiddenError();
     const resolver = this.references.resolveCreationReach;
     const wholeCompany = resolver
       ? (await resolver({ tenantId: actor.tenantId, userId: actor.userId })).organizationWide // OS-PATIO-F3:filtro

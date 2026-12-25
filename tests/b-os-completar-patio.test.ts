@@ -69,3 +69,9 @@ test("F3 OS antiga sem pátio: só a empresa inteira completa e filtra", async (
   assert.deepEqual([feito.kind, inteiro.patio()], ["ok", norte]);
   assert.equal((await inteiro.service.list(gestor, { yard: "none" })).total, 0);
 });
+
+test("F3 papel de campo com alcance da empresa não filtra; campo com gestão pode", async () => {
+  const inteiro = await mundo(alcance(true));
+  await assert.rejects(inteiro.service.list(ator(["field_technician"]), { yard: "none" }), recusa(403, "yard_filter_requires_whole_company"));
+  assert.equal((await inteiro.service.list(ator(["field_technician", "manager"]), { yard: "none" })).total, 1);
+});

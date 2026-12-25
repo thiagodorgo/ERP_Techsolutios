@@ -138,7 +138,7 @@ export function WorkOrderYardAction({
   // Sem `yardPending` nem pátio informado não se sabe o que esperar (resposta de escrita): nada a oferecer.
   const completing = Boolean(workOrder.yardPending);
   const closed = workOrder.status === "completed" || workOrder.status === "cancelled";
-  const offered = permissions.includes("work_orders:update") && (completing || (Boolean(workOrder.yardId) && !closed));
+  const offered = workOrder.mayChangeYard === true && permissions.includes("work_orders:update") && (completing || (Boolean(workOrder.yardId) && !closed));
   if (!offered) return null;
   return <YardActionButton key={`${context.tenantId}|${workOrder.id}`} workOrder={workOrder} context={context} onChanged={onChanged} />;
 }

@@ -41,6 +41,8 @@ export type WorkOrderListItem = {
   // de escrita não traz `yardName`, e isso não é "Sem pátio" (rótulo em `workOrderYardLabel`).
   readonly yardId?: string | null;
   readonly yardName?: string | null;
+  // O detalhe informa se o papel do ator pode trocar pátio; permissão e alcance continuam verificados à parte.
+  readonly mayChangeYard?: boolean;
   // OS de antes, sem pátio gravado. A sugestão é o padrão da unidade do órgão: só informa, nunca vem marcada.
   readonly yardPending?: boolean;
   readonly suggestedYardName?: string;

@@ -355,6 +355,7 @@ function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
     vehicleId: readNullableString(item, ["vehicleId", "vehicle_id"]),
     yardId: readInformedString(item, ["yardId", "yard_id"]),
     yardName: readInformedString(item, ["yardName", "yard_name"]),
+    mayChangeYard: item.mayChangeYard === true,
     ...(item.yardPending === true
       ? { yardPending: true, suggestedYardName: readString(readRecord(item.suggestedYard) ?? {}, ["name"]) ?? undefined }
       : {}),

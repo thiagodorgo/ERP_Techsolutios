@@ -62,12 +62,12 @@ export class WorkOrderController {
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const { workOrder, links, checklists } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
+    const { workOrder, links, checklists, mayChangeYard } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
     // B-SAN3-15b (P7) — o detalhe leva o tipo pela mesma regra da lista; só este handler passa a chave.
     const serviceKind = await service.describeServiceKind(actor, workOrder);
 
     return {
-      data: toWorkOrderDto(workOrder, links, checklists, serviceKind),
+      data: { ...toWorkOrderDto(workOrder, links, checklists, serviceKind), mayChangeYard },
     };
   }
 

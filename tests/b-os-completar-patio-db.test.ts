@@ -203,7 +203,8 @@ if (!connectionString) {
       const [a, b] = await comTrava(TRAVA_OS, id, [() => trocar(empresa, id, sul, norte, "A"), () => trocar(empresa2, id, leste, norte, "B")]);
       const [ganhou, perdeu] = a!.status === 200 ? [a!, b!] : [b!, a!];
       assert.deepEqual([ganhou.status, ...resposta(perdeu)], [200, 409, "yard_changed"], `volta ${volta}: ${a!.status}/${b!.status}`);
-      assert.equal(perdeu.body.error.currentYard.id, await patioDaOs(id));
+      const atual = await admin.yard.findUniqueOrThrow({ where: { id: (await patioDaOs(id))! }, select: { id: true, name: true } });
+      assert.deepEqual(perdeu.body.error.currentYard, atual, `volta ${volta}: nome do pátio atual`);
       assert.equal((await eventos(id)).length, 1, `volta ${volta}: um evento`);
       assert.equal((await auditorias(id)).length, 1);
     }
@@ -262,6 +263,22 @@ if (!connectionString) {
     const mesmo = await trocar(empresa, aberta, norte, norte);
     assert.equal(mesmo.status, 200);
     await intacta(aberta, norte, "mesmo pátio");
+  });
+
+  test("campo com empresa inteira não lista pendentes nem recebe autorização de troca no detalhe", async () => {
+    const antiga = await novaOs();
+    const noNorte = await novaOs({ yard_id: norte });
+    await admin.workOrder.updateMany({ where: { id: { in: [antiga, noNorte] } }, data: { assigned_user_id: campo.userId } });
+    const lista = await chamar(campo, "GET", "/work-orders?yard=none");
+    assert.equal(lista.status, 403, "campo com empresa inteira não pode listar pendentes");
+    for (const id of [antiga, noNorte]) {
+      const detalhe = await chamar(campo, "GET", `/work-orders/${id}`);
+      assert.equal(detalhe.status, 200);
+      assert.equal(detalhe.body.data.mayChangeYard, false);
+      const gerente = await chamar(empresa, "GET", `/work-orders/${id}`);
+      assert.equal(gerente.status, 200);
+      assert.equal(gerente.body.data.mayChangeYard, true);
+    }
   });
 
   test("T-6 papel de campo e quem não edita OS recebem 403", async () => {
