@@ -14,19 +14,19 @@ const locationConsentTextVersion = locationNoticeTextVersion;
 
 /// Quando a localização é capturada (detalhe da linha "quando" da tela).
 const locationConsentWhenText =
-    'Quando você toca em Enviar localização na OS e, com o app aberto, a cada minuto.';
+    'Durante todo o uso do app, a cada minuto, sem você precisar tocar em nada.';
 
-/// Só em primeiro plano (detalhe da linha "fechado" da tela).
+/// Minimizado segue; encerrado, para (detalhe da linha "fechado" da tela).
 const locationConsentClosedAppText =
-    'Só com o app aberto: nada é capturado com o app fechado ou minimizado.';
+    'Continua com o app minimizado ou a tela apagada, e o aparelho mostra um aviso. Se você encerrar o app, o envio para.';
 
 /// O texto inteiro, para quem mostra as duas frases juntas (o cartão da OS).
 const manualLocationConsentText =
     '$locationConsentWhenText $locationConsentClosedAppText';
 
-/// O que acontece com o que já foi registrado depois de revogar (P7 (a)).
+/// O que acontece com o que já foi registrado.
 const locationConsentHistoryText =
-    'Quando a retirada chega à sua organização, o mapa e o despacho param de mostrar a localização enviada pelo app; o que já foi registrado continua guardado para a auditoria das OS, só para quem já pode ver o histórico.';
+    'O que já foi registrado continua guardado para a auditoria das OS, só para quem já pode ver o histórico.';
 
 /// De quem é o consentimento: a pessoa (usuário) numa organização.
 class LocationConsentOwner {

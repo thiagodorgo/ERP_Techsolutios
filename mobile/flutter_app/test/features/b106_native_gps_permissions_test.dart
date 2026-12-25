@@ -148,7 +148,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('nada é capturado com o app fechado ou minimizado'),
+        find.textContaining('Se você encerrar o app, o envio para.'),
         findsOneWidget,
       );
       expect(find.text('Aceitar captura manual'), findsOneWidget);
@@ -162,17 +162,17 @@ void main() {
       expect(provider.currentLocationCalls, 0);
     });
 
-    testWidgets('12. botao Enviar localizacao agora chama provider uma vez', (
+    // Sem botão de enviar localização (D-DONO-2412): o envio é automático.
+    testWidgets('12. o cartão não tem botão de enviar localização', (
       tester,
     ) async {
       final provider = _CountingDeviceLocationProvider(_fix());
       await tester.pumpWidget(_cardApp(deviceProvider: provider));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Enviar localização agora'));
-      await tester.pumpAndSettle();
-
-      expect(provider.currentLocationCalls, 1);
+      expect(find.text('Enviar localização agora'), findsNothing);
+      expect(find.text('Abrir mapa'), findsOneWidget);
+      expect(provider.currentLocationCalls, 0);
     });
 
     // D-DONO-2512-APP-TRES-RESPOSTAS: a localização segue com o app

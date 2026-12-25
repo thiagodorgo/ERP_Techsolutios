@@ -74,8 +74,8 @@ void main() {
   });
 
   test('G3 versão do aviso novo é válida e difere da antiga', () {
-    const newVersion = '2026-12.b-loc-gate.v2';
-    const oldVersion = '2026-11.b-san3-17.v1';
+    const newVersion = '2026-12.b-loc-gate.v3';
+    const oldVersion = '2026-12.b-loc-gate.v2';
 
     expect(newVersion, isNot(oldVersion));
     expect(newVersion, matches(RegExp(r'^[a-z0-9][a-z0-9._@-]{0,63}$')));

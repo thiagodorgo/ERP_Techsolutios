@@ -580,7 +580,7 @@ void main() {
         await estado('desatualizado');
         expect(find.textContaining('em 10/11'), findsWidgets);
         await estado('concedido');
-        expect(find.byKey(const Key('consent-revoke')), findsOneWidget);
+        expect(find.byKey(const Key('consent-revoke')), findsNothing);
         expect(find.text('Aviso aceito'), findsOneWidget);
       });
 

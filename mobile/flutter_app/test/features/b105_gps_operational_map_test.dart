@@ -366,7 +366,7 @@ void main() {
       expect(projected.single.y, 0.5);
     });
 
-    testWidgets('18. card mostra politica de captura manual', (tester) async {
+    testWidgets('18. card mostra a politica de localizacao', (tester) async {
       await tester.pumpWidget(
         _wrap(
           OperationalLocationCard(
@@ -384,12 +384,12 @@ void main() {
 
       expect(find.text('Localização operacional'), findsOneWidget);
       expect(
-        find.textContaining('nada é capturado com o app fechado ou minimizado'),
+        find.textContaining('Se você encerrar o app, o envio para.'),
         findsOneWidget,
       );
     });
 
-    testWidgets('19. card mostra ultimo envio e botao chama service mock', (
+    testWidgets('19. card mostra ultimo envio e nao tem botao de enviar', (
       tester,
     ) async {
       final store = InMemoryFieldLocationStore();
@@ -416,10 +416,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Último envio'), findsOneWidget);
-      await tester.tap(find.text('Enviar localização agora'));
-      await tester.pumpAndSettle();
-
-      expect(service.captureCalls, 1);
+      // Sem botão de enviar (D-DONO-2412): o envio é automático.
+      expect(find.text('Enviar localização agora'), findsNothing);
+      expect(service.captureCalls, 0);
     });
 
     testWidgets('20. rota /field-map renderiza mapa operacional simples', (

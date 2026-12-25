@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:erp_techsolutions_mobile/app/router.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_providers.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/change_password_screen.dart';
 import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
@@ -162,7 +163,7 @@ void main() {
       final world = GateWorld();
       final c = await _open(tester, world);
       await _everyProtectedRouteEndsAtGate(tester, c, world);
-      expect(find.text('Falta aceitar o aviso'), findsOneWidget);
+      expect(find.text('Falta ler o aviso'), findsOneWidget);
     });
   });
 
@@ -240,8 +241,8 @@ void main() {
       await settleGate(tester, frames: 20);
       expect(gateRoute(c), '/location-gate');
       expect(find.text(_neutralText), findsNothing);
-      expect(find.text('Falta aceitar o aviso'), findsOneWidget);
-      expect(find.text('Li e aceito'), findsOneWidget);
+      expect(find.text('Falta ler o aviso'), findsOneWidget);
+      expect(find.text('Entendi'), findsOneWidget);
       _noProtectedScreen(world);
     });
   });
@@ -366,14 +367,14 @@ void main() {
     });
   });
 
-  testWidgets('T2 "Li e aceito" grava o aviso novo e segue para a permissão', (
+  testWidgets('T2 "Entendi" grava o aviso novo e segue para a permissão', (
     tester,
   ) async {
     final world = GateWorld();
     world.port.permission = geo.LocationPermission.denied;
     final c = await _open(tester, world);
-    expect(find.text('Falta aceitar o aviso'), findsOneWidget);
-    expect(find.text('Li e aceito'), findsOneWidget);
+    expect(find.text('Falta ler o aviso'), findsOneWidget);
+    expect(find.text('Entendi'), findsOneWidget);
 
     await _tapPrimary(tester);
     final status = await world.store.status();
@@ -449,7 +450,7 @@ void main() {
   });
 
   group('T6 — revogação com o app aberto', () {
-    testWidgets('(a) retirar o aceite na Privacidade fecha na hora', (
+    testWidgets('(a) a Privacidade não retira; revogação recebida fecha', (
       tester,
     ) async {
       final world = GateWorld(accepted: true);
@@ -457,19 +458,13 @@ void main() {
       expect(gateRoute(c), '/');
       await gateGo(tester, c, '/location');
       expect(find.byType(LocationConsentScreen), findsOneWidget);
-      final revoke = find.byKey(const Key('consent-revoke')).first;
-      await tester.ensureVisible(revoke);
-      await tester.pump();
-      await tester.tap(revoke);
-      await settleGate(tester);
-      expect(find.text('Retirar o aceite da localização?'), findsOneWidget);
-      await tester.tap(find.text('Retirar e bloquear'));
+      expect(find.byKey(const Key('consent-revoke')), findsNothing);
+      await world.sync.revoke(gateTenant);
+      c.invalidate(locationConsentStatusProvider);
       await settleGate(tester, frames: 20);
       expect(gateRoute(c), '/location-gate');
       expect(
-        find.text(
-          'Você retirou o aceite. O app fica bloqueado até aceitar de novo.',
-        ),
+        find.text('O app fica bloqueado até você confirmar o aviso.'),
         findsOneWidget,
       );
     });
@@ -587,7 +582,7 @@ void main() {
     expect(node.flagsCollection.isButton, isTrue);
     expect(node.flagsCollection.isFocused, isNot(Tristate.none));
     expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
-    expect(node.label, 'Li e aceito');
+    expect(node.label, 'Entendi');
 
     final logout = find.ancestor(
       of: find.text('Sair da conta'),

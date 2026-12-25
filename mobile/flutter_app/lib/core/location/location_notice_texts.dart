@@ -1,4 +1,4 @@
-const locationNoticeTextVersion = '2026-12.b-loc-gate.v2';
+const locationNoticeTextVersion = '2026-12.b-loc-gate.v3';
 
 const locationGateTitle = 'A localização é condição para usar o app';
 
@@ -8,8 +8,9 @@ const locationGateDescription =
 
 const locationGateHighlight =
     'Usar a localização faz parte do seu trabalho com a organização. '
-    'Sem aceitar este aviso e sem permitir a localização no aparelho, '
-    'não é possível usar o app.';
+    'Ela fica ligada e é enviada durante todo o uso do app, também com o app '
+    'minimizado. Sem permitir a localização no aparelho, não é possível usar '
+    'o app.';
 
 const locationGateOfflineNotice =
     'Aceite guardado. Será registrado na sua organização quando houver conexão.';
