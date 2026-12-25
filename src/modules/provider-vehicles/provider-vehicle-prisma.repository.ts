@@ -154,14 +154,17 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       }
 
       const updated = await this.client.providerVehicle.updateManyAndReturn({
-        // Renovação sem atropelar: a validade lida entra no WHERE do próprio UPDATE (janela de 1 ms: a coluna guarda
+        // Sem atropelar: a validade lida entra no WHERE do próprio UPDATE (janela de 1 ms: a coluna guarda
         // microssegundos e o Date do JS, milissegundos). Se outra pessoa mudou ou retirou a data, nenhuma linha casa.
+        // F2: "sem data" lida → authorized_until IS NULL, sem janela de instante.
         where: {
           tenant_id: input.tenantId,
           id: input.vehicleId,
-          ...(input.expectedAuthorizedUntil !== undefined
-            ? { authorized_until: { gte: input.expectedAuthorizedUntil, lt: new Date(input.expectedAuthorizedUntil.getTime() + 1) } }
-            : {}),
+          ...(input.expectedAuthorizedUntil === undefined
+            ? {}
+            : input.expectedAuthorizedUntil === null
+              ? { authorized_until: null }
+              : { authorized_until: { gte: input.expectedAuthorizedUntil, lt: new Date(input.expectedAuthorizedUntil.getTime() + 1) } }),
         },
         data: compactRecord({
           plate: input.plate,

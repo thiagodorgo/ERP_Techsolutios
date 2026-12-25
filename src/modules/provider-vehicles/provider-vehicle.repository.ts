@@ -236,8 +236,10 @@ async function memoryYardFilter(actor: ChildActor): Promise<(yardId: string | un
   return (yardId) => yardId === undefined || canAccessRequiredYard(reach, yardId);
 }
 
-function sameInstant(left: Date | undefined, right: Date): boolean {
-  return left !== undefined && left.getTime() === right.getTime();
+function sameInstant(left: Date | undefined, right: Date | null): boolean {
+  if (left == null && right == null) return true; // "sem data" lida contra autorização sem data
+  if (left == null || right == null) return false;
+  return left.getTime() === right.getTime();
 }
 
 function matchesSearch(vehicle: ProviderVehicle, search: string | undefined): boolean {

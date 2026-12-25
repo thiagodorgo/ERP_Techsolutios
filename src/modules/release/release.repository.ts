@@ -20,6 +20,8 @@ import {
 } from "./release-legacy-billed-period.js";
 import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
+import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite } from "./release-version.js";
+import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
 import {
   approvalChanged,
   approvedInPortal,
@@ -46,6 +48,7 @@ import {
   type ReleaseView,
   type RequirementSnapshot,
   type RecipientContactFields,
+  type RecipientRegistration,
   type ReleaseAuthorityReversal,
   type ReleaseInternalApprovalUndo,
   type ReturnFromRepairInput,
@@ -209,6 +212,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly occurredAt: Date;
       readonly actorId?: string;
     }) => Promise<unknown>,
+    // F1 — registro do terceiro NO PROCESSO dentro da "transação" da gravação (memória: single-thread). Sem a função
+    // o repositorio recusa parties_unavailable antes de gravar papel.
+    private registerRecipientForWrite?: (input: {
+      readonly tenantId: string;
+      readonly processId: string;
+      readonly partyId: string;
+      readonly snapshot: PartyRoleSnapshot;
+      readonly source: string;
+      readonly actorId?: string;
+    }) => Promise<ProcessPartyRole>,
   ) {}
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
@@ -276,6 +289,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       recipientRelationship: input.recipientRelationship,
       recipientPartyId: input.recipientPartyId,
       invoiceRecipientRole: input.invoiceRecipientRole,
+      contentVersion: 1,
+      fieldVersions: {},
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -334,8 +349,43 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async setRecipient(input: SetRecipientInput): Promise<ImpoundRelease> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const current = this.releases[index];
-    const apply = (field: string | undefined, patch: string | undefined): string | undefined =>
-      patch === undefined ? field : patch;
+    const patch: Record<string, unknown> = {
+      recipientPartyId: input.recipientPartyId,
+      recipientName: input.recipientName,
+      recipientDocument: input.recipientDocument,
+      recipientRelationship: input.recipientRelationship,
+      invoiceRecipientRole: input.invoiceRecipientRole,
+      releaseDateInformed: input.releaseDateInformed,
+      recipientPhone: input.recipientPhone,
+      recipientPostalCode: input.recipientPostalCode,
+      recipientStreet: input.recipientStreet,
+      recipientNumber: input.recipientNumber,
+      recipientComplement: input.recipientComplement,
+      recipientNeighborhood: input.recipientNeighborhood,
+      recipientCity: input.recipientCity,
+      recipientState: input.recipientState,
+    };
+    const plan = planContentWrite(current, patch, input.expectedVersion, RECIPIENT_GROUP, {
+      id: input.actorId,
+      readsPersonal: input.readsPersonal === true,
+    });
+    if (!plan) return current;
+    // Terceiro registrado NO PROCESSO na mesma "operação" (memória: single-thread), depois da conferência da versão.
+    if (input.recipientRegistration) {
+      if (!this.registerRecipientForWrite) {
+        throw new ReleaseError(409, "RELEASE_PARTIES_UNAVAILABLE", "parties_unavailable", "Process people are not available in this runtime.");
+      }
+      await this.registerRecipientForWrite({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        partyId: input.recipientRegistration.partyId,
+        snapshot: input.recipientRegistration.snapshot,
+        source: input.recipientRegistration.source,
+        actorId: input.actorId,
+      });
+    }
+    const apply = (field: string | undefined, patchValue: string | undefined): string | undefined =>
+      patchValue === undefined ? field : patchValue;
     const updated: ImpoundRelease = {
       ...current,
       recipientName: apply(current.recipientName, input.recipientName),
@@ -347,6 +397,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       // correntes da Party; body explícito vence o pré-preenchimento (T-10); null apaga o da pessoa anterior.
       releaseDateInformed: input.releaseDateInformed ?? current.releaseDateInformed,
       ...patchContacts(current, input),
+      contentVersion: plan.contentVersion,
+      fieldVersions: plan.fieldVersions,
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -368,10 +420,20 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!ACTIVE_STATUSES.has(current.status)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
+    const plan = planContentWrite(current, {
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate,
+    }, input.expectedVersion, TRANSPORT_GROUP, {
+      id: input.actorId,
+      readsPersonal: input.readsPersonal === true,
+    });
+    if (!plan) return current;
     const updated: ImpoundRelease = {
       ...current,
       transportMode: input.transportMode,
       carrierPlate: input.carrierPlate ?? undefined,
+      contentVersion: plan.contentVersion,
+      fieldVersions: plan.fieldVersions,
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -497,6 +559,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
+    assertReleaseFresh(release, input.expectedVersion, ALL_CONTENT); // versão do consume em memória
     const legacyBilledPeriod = this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
     // RE-VERIFICAÇÃO do gate I5 sob "lock" (single-thread). O charging-side (débitos/reconciliação) foi checado
     // pelo serviço via resolveTransition imediatamente antes (single-thread ⇒ sem TOCTOU; a re-verificação
@@ -616,6 +679,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       carrierPlate: input.carrierPlate,
       ...patchContacts({}, input),
       repairDeadline: input.repairDeadline,
+      contentVersion: 1,
+      fieldVersions: {},
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -631,6 +696,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
+    assertReleaseFresh(release, input.expectedVersion, ALL_CONTENT); // versão do reparo em memória
     if (release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_kind_mismatch", "This release is not a for-repair release.");
     }

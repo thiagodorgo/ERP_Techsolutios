@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
-import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
 import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
@@ -28,6 +27,7 @@ import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { approvalProcessNotFound, parseApproval, releaseDocumentTypeFor } from "./release-approval.js";
 import { isVehicleInYard, mayUndoApproval, parseUndoApproval } from "./release-approval-undo.js";
+import { ALL_CONTENT, assertReleaseFresh, versionRequiredError } from "./release-version.js";
 import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type SamePersonNotice, type UndoApprovalNotice } from "./release-approval.notifications.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
@@ -48,6 +48,7 @@ import {
   type InvoiceRecipientRole,
   type RecipientContactFields,
   type RecipientRelationship,
+  type RecipientRegistration,
   type ReleaseApprovalView,
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
@@ -111,13 +112,6 @@ function parseRevertReference(value: unknown): string {
 // Port do estado do ledger p/ o gate I5 (dono = charging). Injetado no runtime; testável por DI.
 export type ReleaseChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
 export type ReleaseCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
-export type ReleaseReconcileRemovalExitPort = (
-  tenantId: string,
-  processId: string,
-  releaseId: string,
-  now: Date,
-  actorId?: string,
-) => Promise<{ readonly deltaCents: number }>;
 
 // J-624 C1-01: só o portão 1 (legalidade) de resolveTransition, com o portão 2 neutro. Roda ANTES do fechamento
 // das diárias, para que uma chamada recusada pelo estado do processo não escreva no livro.
@@ -145,7 +139,6 @@ export class ReleaseService {
     private readonly parties?: ReleasePartiesPort,
     private readonly termReaders?: ReleaseTermReaders,
     private readonly yardExitProof?: YardExitProofPort,
-    private readonly reconcileRemovalExit?: ReleaseReconcileRemovalExitPort,
     private readonly legacyBilledPeriod: ReleaseLegacyBilledPeriodPort | null = async () => ({
       applies: false,
       status: "not_applicable",
@@ -309,6 +302,7 @@ export class ReleaseService {
     recipientRelationship?: RecipientRelationship;
     recipientPartyId?: string;
     invoiceRecipientRole?: InvoiceRecipientRole;
+    recipientRegistration?: RecipientRegistration;
   }> {
     const invoiceRecipientRole = parseInvoiceRecipientRole(body.invoice_recipient ?? body.invoiceRecipient);
     const recipientPartyId = parseOptionalUuid(body.recipient_party_id ?? body.recipientPartyId, "recipientPartyId");
@@ -349,15 +343,18 @@ export class ReleaseService {
       if (!authorization) {
         throw new ReleaseError(422, "RELEASE_INVALID", "third_party_authorization_required", "A recipient outside the process people requires an explicit authorization.");
       }
-      await this.parties!.registerRecipient({
-        tenantId: actor.tenantId,
-        processId,
-        partyId: party.id,
-        snapshot: buildPartySnapshot(party, { authorization }),
-        source: "release",
-        actorId: actor.userId,
-      });
+      // F1 — o registro do terceiro NÃO acontece aqui: o serviço entrega os DADOS (pessoa, retrato, origem) à
+      // gravação, que os registra dentro da transação, depois da conferência da versão. A abertura e a montagem
+      // do reparo registram logo depois de resolver, como hoje (via registerNow).
       relationship = "THIRD_PARTY";
+      return {
+        recipientName: party.displayName,
+        recipientDocument: party.documentKey,
+        recipientRelationship: relationship,
+        recipientPartyId,
+        invoiceRecipientRole,
+        recipientRegistration: { partyId: party.id, processId, snapshot: buildPartySnapshot(party, { authorization }), source: "release" },
+      };
     }
     return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
   }
@@ -506,13 +503,17 @@ export class ReleaseService {
 
     const startFrozenAt = process.frozenAt ?? occurredAt;
     const requirements = (await this.repository.loadReleaseRequirements(actor.tenantId, normalizedId)) ?? [];
+    const resolved = await this.resolveRecipientFields(actor, normalizedId, body);
+    // A abertura registra o terceiro logo depois de resolver, como hoje (o 409 da abertura desfaz tudo na mesma tx).
+    await this.registerNow(actor, resolved.recipientRegistration);
+    const { recipientRegistration: _registration, ...startFields } = resolved;
     return this.repository.startReleaseAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
       kind: "STANDARD", // PR-10a: caminho padrão. FOR_REPAIR = PR-10b.
       requirements,
-      ...(await this.resolveRecipientFields(actor, normalizedId, body)),
+      ...startFields,
       actorId: actor.userId,
       occurredAt,
       chargeBasis: {
@@ -523,22 +524,43 @@ export class ReleaseService {
     });
   }
 
+  // A abertura e a montagem do reparo registram o terceiro imediatamente; a troca em setRecipient entrega os DADOS
+  // à gravação (o repositório os registra dentro da transação, depois da conferência da versão). Grava e devolve undefined.
+  private async registerNow(actor: { tenantId: string; userId?: string }, recipientRegistration?: RecipientRegistration): Promise<undefined> {
+    if (recipientRegistration) {
+      await this.parties!.registerRecipient({
+        tenantId: actor.tenantId,
+        processId: recipientRegistration.processId,
+        partyId: recipientRegistration.partyId,
+        snapshot: recipientRegistration.snapshot,
+        source: recipientRegistration.source,
+        actorId: actor.userId,
+      });
+    }
+    return undefined;
+  }
+
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
-  async setRecipient(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
+  async setRecipient(actor: { tenantId: string; userId?: string; permissions?: readonly string[] }, processId: string, body: RawRecord, expectedVersion?: string): Promise<ImpoundRelease> {
     const scope = await this.requireScope(actor);
     const process = await this.assertWriteScope(scope, actor, processId);
     const view = await this.resolveActiveReleaseView(actor, processId);
-    // O corpo inteiro é validado antes: resolveRecipientFields pode registrar o terceiro no processo.
+    // O corpo inteiro é validado antes; o terceiro é VALIDADO aqui, mas só REGISTRADO na transação da gravação.
     const explicit = parseRecipientContacts(body);
     const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
     const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
-    const partyId = fields.recipientPartyId;
+    const { recipientRegistration, ...recipient } = fields;
+    const partyId = recipient.recipientPartyId;
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
+      processId: view.release.processId,
       releaseId: view.release.id,
-      ...fields,
+      ...recipient,
       ...(await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId)),
       releaseDateInformed,
+      expectedVersion,
+      readsPersonal: actor.permissions?.includes("parties:read_personal") ?? false,
+      recipientRegistration, // gravado na transação
       actorId: actor.userId,
     });
   }
@@ -548,9 +570,10 @@ export class ReleaseService {
   // transportador; a trava é do consume. Ordem do precedente de setRecipient: escopo e processo PRIMEIRO (404 uniforme),
   // depois o corpo. findLatestReleaseByProcess acha também a liberação COMPLETED, para o 409 release_completed.
   async setTransport(
-    actor: { tenantId: string; userId?: string },
+    actor: { tenantId: string; userId?: string; permissions?: readonly string[] },
     processId: string,
     body: RawRecord,
+    expectedVersion?: string,
   ): Promise<{ readonly release: ImpoundRelease; readonly carrierCheck: CarrierCheckView | null }> {
     const scope = await this.requireScope(actor);
     const process = await this.assertWriteScope(scope, actor, processId);
@@ -567,6 +590,8 @@ export class ReleaseService {
       releaseId: latest.id,
       transportMode,
       carrierPlate: carrierPlate ?? null,
+      expectedVersion,
+      readsPersonal: actor.permissions?.includes("parties:read_personal") ?? false,
       actorId: actor.userId,
     });
     const carrierCheck = transportMode === "THIRD_PARTY"
@@ -758,7 +783,7 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/consume — SALTO B (impound:transition): consuma a liberação (I5 real).
   // As 5 pré-condições viram flags; resolveTransition (guardReleaseGate PURA) lança o 409 DISTINTO; a consumação
   // RE-VERIFICA sob lock e aplica o efeito atômico (RELEASE + release COMPLETED + vacate).
-  async consume(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
+  async consume(actor: { tenantId: string; userId?: string }, processId: string, expectedVersion?: string): Promise<ReleaseView> {
     const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
     const occurredAt = new Date();
@@ -774,7 +799,9 @@ export class ReleaseService {
     }
     await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // consume
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
-    await this.reconcileRemovalExit?.(actor.tenantId, normalizedId, view.release.id, occurredAt, actor.userId);
+    // Conferência antecipada, sem efeito: "outra liberação" (revogada e reaberta) não pode aparecer como
+    // "falta autorização". Quem decide é a da transação (consumeReleaseAtomic).
+    assertReleaseFresh(view.release, expectedVersion, ALL_CONTENT); // versão antes dos portões
     resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
     const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
     const consumeChargeState = chargeState;
@@ -833,6 +860,7 @@ export class ReleaseService {
         frozenAt: chargeState.frozenAt ?? null,
       },
       closeDailiesInsideTransaction: true,
+      expectedVersion,
     });
   }
 
@@ -846,6 +874,7 @@ export class ReleaseService {
     actor: { tenantId: string; userId?: string },
     processId: string,
     body: RawRecord,
+    expectedVersion?: string,
   ): Promise<{ readonly view: ReleaseView; readonly transitioned: boolean }> {
     const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
@@ -868,6 +897,9 @@ export class ReleaseService {
       const explicit = parseRecipientContacts(body);
       const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
       const fields = await this.resolveRecipientFields(actor, normalizedId, body);
+      // A montagem do reparo registra o terceiro logo depois de resolver, como hoje.
+      await this.registerNow(actor, fields.recipientRegistration);
+      const { recipientRegistration: _registration, ...startFields } = fields;
       const view = await this.repository.startForRepairDossier({
         tenantId: actor.tenantId,
         processId: normalizedId,
@@ -875,8 +907,8 @@ export class ReleaseService {
         repairDeadline,
         ...transport,
         releaseDateInformed,
-        ...fields,
-        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, fields.recipientPartyId, false)),
+        ...startFields,
+        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, startFields.recipientPartyId, false)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };
@@ -886,6 +918,8 @@ export class ReleaseService {
     if (existing.release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A standard release is already in progress for this process.");
     }
+    // F1 — a SAÍDA exige a versão (na MONTAGEM não há versão).
+    if (expectedVersion === undefined) throw versionRequiredError();
 
     // (2) SAÍDA: gate PURO (deadline presente + autoridade + quem-transporta). resolveTransition barra a dupla-saída
     // (processo já RELEASED_FOR_REPAIR ⇒ from===to ⇒ 409 invalid_transition).
@@ -907,6 +941,7 @@ export class ReleaseService {
       processId: normalizedId,
       releaseId: existing.release.id,
       expectedFrom: decision.from,
+      expectedVersion,
       actorId: actor.userId,
       occurredAt,
     });
@@ -957,6 +992,8 @@ const memoryReleaseRepository = new InMemoryReleaseRepository(
   (input) => memoryChargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId),
   (tenantId, processId) => memoryChargeService.getReleaseChargeState(tenantId, processId, new Date()),
   (input) => memoryChargeService.reconcileRemovalToExit(input),
+  // F1 — o terceiro entra NO PROCESSO dentro da "transação" da gravação; memória: single-thread, mesmo repositório singleton.
+  (input) => createMemoryProcessPartyService().registerRecipient(input),
 );
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
 let memoryTermAccessScopes: UserAccessScopeReader | undefined;
@@ -1001,7 +1038,6 @@ export function createMemoryReleaseService(): ReleaseService {
     createMemoryProcessPartyService(),
     memoryReleaseTermReaders(),
     undefined,
-    (tenantId, processId, releaseId, now, actorId) => memoryChargeService.reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }),
     async (tenantId, processId) => memoryReleaseRepository.readLegacyBilledPeriodForTests(tenantId, processId),
   );
 }
@@ -1067,7 +1103,6 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
       }
       return true;
     },
-    (tenantId, processId, releaseId, now, actorId) => reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }, prisma),
     createPrismaLegacyBilledPeriodReader(prisma),
     createSamePersonNotice({
       readAudience: readSamePersonAudience(prisma),
