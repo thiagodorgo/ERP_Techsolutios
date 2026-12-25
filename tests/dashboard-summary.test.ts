@@ -405,7 +405,7 @@ async function createVehicle(baseUrl: string, headers: Record<string, string>, p
   const response = await requestJson(baseUrl, "/api/v1/vehicles", {
     method: "POST",
     headers,
-    body: { plate, model: "Modelo Teste" },
+    body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate, model: "Modelo Teste" },
   });
   assert.equal(response.status, 201, `createVehicle failed: ${JSON.stringify(response.body)}`);
 }

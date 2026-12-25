@@ -155,7 +155,7 @@ const PAGAR = { party_type: "supplier", party_name: "Posto Central", amount: 320
 
 test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a pagar, e a OS não fatura", async () => {
   const semFinanceiro = await atorCom(["vehicles", "master_data", "work_orders"]);
-  const veiculo = await gate.chamar("POST", "/api/v1/vehicles", { token: semFinanceiro.token, body: { plate: "GTE0001", model: "Guincho" } });
+  const veiculo = await gate.chamar("POST", "/api/v1/vehicles", { token: semFinanceiro.token, body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "GTE0001", model: "Guincho" } });
   assert.equal(veiculo.status, 201, `cadastro da viatura: ${JSON.stringify(veiculo.body)}`);
   const abastecimento = await gate.chamar("POST", "/api/v1/fuel-logs", {
     token: semFinanceiro.token,
@@ -175,7 +175,7 @@ test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a
   }
 
   const comFinanceiro = await atorCom(["vehicles", "master_data", "work_orders", "finance"]);
-  const v2 = await gate.chamar("POST", "/api/v1/vehicles", { token: comFinanceiro.token, body: { plate: "GTE0002", model: "Guincho" } });
+  const v2 = await gate.chamar("POST", "/api/v1/vehicles", { token: comFinanceiro.token, body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "GTE0002", model: "Guincho" } });
   const f2 = await gate.chamar("POST", "/api/v1/fuel-logs", {
     token: comFinanceiro.token,
     body: { vehicle_id: v2.body.data.id, liters: 40, total_value: 320.5, odometer: 1000 },

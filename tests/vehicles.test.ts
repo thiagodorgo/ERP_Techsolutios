@@ -16,13 +16,13 @@ test("vehicles service cria, lista, busca, atualiza, desativa e isola tenants", 
   const managerB = actor(tenantB, randomUUID(), ["manager"], ["vehicles:read", "vehicles:create"]);
 
   try {
-    const first = await service.create(managerA, {
+    const first = await service.create(managerA, { base_yard_id: "00000000-0000-4000-8000-0000000000b1",
       plate: "ABC1D23",
       model: "Mercedes Atego 1719",
       type: "guincho",
       year: 2020,
     });
-    const second = await service.create(managerA, { plate: "XYZ9K88", model: "Viatura Secundaria" });
+    const second = await service.create(managerA, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "XYZ9K88", model: "Viatura Secundaria" });
 
     assert.equal(first.isActive, true);
     assert.equal(first.status, "active");
@@ -48,11 +48,11 @@ test("vehicles service cria, lista, busca, atualiza, desativa e isola tenants", 
     assert.equal(inactive.items[0].id, second.id);
 
     await assert.rejects(
-      () => service.create(managerA, { plate: "ABC1D23", model: "Duplicada" }),
+      () => service.create(managerA, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "Duplicada" }),
       /already exists/,
     );
 
-    const samePlateOtherTenant = await service.create(managerB, { plate: "ABC1D23", model: "Viatura B" });
+    const samePlateOtherTenant = await service.create(managerB, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "Viatura B" });
     assert.equal(samePlateOtherTenant.tenantId, tenantB);
 
     await assert.rejects(() => service.get(managerB, first.id), /Vehicle was not found/);
@@ -68,11 +68,11 @@ test("vehicles service valida payloads e filtros", async () => {
   const manager = actor(randomUUID(), randomUUID(), ["manager"], ["vehicles:create", "vehicles:read"]);
 
   try {
-    await assert.rejects(() => service.create(manager, { plate: "ABC1D23", model: "" }), /model is required/);
-    await assert.rejects(() => service.create(manager, { model: "Sem Placa" }), /plate is required/);
-    await assert.rejects(() => service.create(manager, { plate: "A1", model: "X" }), /plate must be between/);
-    await assert.rejects(() => service.create(manager, { plate: "ABC@123", model: "X" }), /plate contains invalid characters/);
-    await assert.rejects(() => service.create(manager, { plate: "ABC1D23", model: "X", year: 1800 }), /year must be between 1900 and 2100/);
+    await assert.rejects(() => service.create(manager, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "" }), /model is required/);
+    await assert.rejects(() => service.create(manager, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", model: "Sem Placa" }), /plate is required/);
+    await assert.rejects(() => service.create(manager, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "A1", model: "X" }), /plate must be between/);
+    await assert.rejects(() => service.create(manager, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC@123", model: "X" }), /plate contains invalid characters/);
+    await assert.rejects(() => service.create(manager, { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "X", year: 1800 }), /year must be between 1900 and 2100/);
     await assert.rejects(() => service.list(manager, { limit: "0" }), /limit must be between 1 and 100/);
   } finally {
     resetVehicleRuntimeForTests();

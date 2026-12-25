@@ -43,7 +43,7 @@ export class VehicleController {
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const vehicle = await service.get(actor, readRouteParam(request.params.vehicleId));
+    const vehicle = await service.getVisible(actor, readRouteParam(request.params.vehicleId));
 
     return {
       data: toVehicleDto(vehicle),
