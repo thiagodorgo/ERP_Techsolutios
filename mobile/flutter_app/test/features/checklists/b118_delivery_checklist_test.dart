@@ -340,6 +340,9 @@ void main() {
       );
       await t.pumpWidget(_wrapDeliveryRun(store));
       await t.pumpAndSettle();
+      // F2 — a assinatura fica na parte seguinte.
+      await t.tap(find.byKey(const Key('vistoria-avancar')));
+      await t.pumpAndSettle();
 
       expect(find.text('Assinatura de quem recebeu'), findsWidgets);
     });

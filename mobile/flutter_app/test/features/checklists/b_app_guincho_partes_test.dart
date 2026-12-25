@@ -123,6 +123,29 @@ Widget _app({
   ThemeData? tema,
   double escala = 1,
 }) {
+  final store = InMemoryChecklistLocalStore(
+    templates: [_template],
+    schemas: [_schema(campos ?? _campos)],
+  );
+  // Sem sinal, a entrega só abre quando a vistoria já está no aparelho.
+  if (kind == MobileChecklistRunKind.delivery) {
+    store.saveRun(
+      MobileChecklistRun(
+        localId: 'clrun-e_partes',
+        serverId: 'srv-e-partes',
+        tenantId: _tenant,
+        checklistId: 'cl-partes',
+        workOrderId: 'wo-partes',
+        schemaVersion: 'v1',
+        status: MobileChecklistRunStatus.inProgress,
+        kind: kind,
+        executedByUserId: 'u-partes',
+        startedAt: DateTime.utc(2026, 12, 25),
+        syncStatus: SyncStatus.synced,
+        answers: const {},
+      ),
+    );
+  }
   final router = GoRouter(
     initialLocation: '/run',
     routes: [
@@ -139,12 +162,7 @@ Widget _app({
   return ProviderScope(
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => _session),
-      checklistLocalStoreProvider.overrideWithValue(
-        InMemoryChecklistLocalStore(
-          templates: [_template],
-          schemas: [_schema(campos ?? _campos)],
-        ),
-      ),
+      checklistLocalStoreProvider.overrideWithValue(store),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore([?os]),
@@ -174,6 +192,25 @@ Future<void> _carregarOs(WidgetTester tester) async {
     tester.element(find.byType(MaterialApp)),
   );
   await container.read(workOrderRepositoryProvider).load();
+}
+
+/// Só para a captura: o texto dos botões do tema não declara família e, no
+/// teste, sairia em quadradinhos (no aparelho é a Roboto do sistema).
+ThemeData _comRoboto(ThemeData t) {
+  ButtonStyle? fonte(ButtonStyle? s) => s?.copyWith(
+    textStyle: WidgetStateProperty.resolveWith(
+      (e) => s.textStyle?.resolve(e)?.copyWith(fontFamily: 'Roboto'),
+    ),
+  );
+  return t.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: fonte(t.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: fonte(t.outlinedButtonTheme.style),
+    ),
+    textButtonTheme: TextButtonThemeData(style: fonte(t.textButtonTheme.style)),
+  );
 }
 
 Future<void> _abrir(WidgetTester tester, Widget app, {bool os = false}) async {
@@ -338,6 +375,33 @@ void main() {
       expect(find.textContaining('Falta preencher'), findsNothing);
     });
 
+    testWidgets('modelo com uma parte só fica na lista, com o que falta', (
+      tester,
+    ) async {
+      await _abrir(
+        tester,
+        _app(
+          campos: [
+            _campo(
+              'f-km',
+              MobileChecklistFieldType.text,
+              'Quilometragem',
+              1,
+              obrigatorio: true,
+            ),
+          ],
+        ),
+      );
+
+      expect(find.textContaining(' de 1 · '), findsNothing);
+      expect(find.byKey(const Key('vistoria-avancar')), findsNothing);
+      expect(_concluir(tester).onPressed, isNull);
+      expect(
+        find.text('Falta preencher: Quilometragem (Veículo)'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('T2-4 vistoria de pátio continua em lista', (tester) async {
       await _abrir(tester, _app(kind: MobileChecklistRunKind.yardEntry));
 
@@ -438,7 +502,7 @@ void main() {
             tester,
             _app(
               kind: kind,
-              tema: temaDe(tema),
+              tema: _comRoboto(temaDe(tema)),
               os: _os(placa: 'ABC1D**', modelo: 'Nivus', cor: 'prata'),
             ),
             os: true,

@@ -325,7 +325,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         final grupos = vistoriaUsaPartes(widget.kind)
             ? agruparPartes(fields)
             : const <GrupoVistoria>[];
-        final emPartes = grupos.isNotEmpty;
+        // Modelo com uma parte só fica como a lista de sempre: um contador
+        // "1 de 1" e um botão preso embaixo só tirariam espaço do campo.
+        final emPartes = grupos.length > 1;
         final parte = emPartes ? _parte.clamp(0, grupos.length - 1) : 0;
         final ultima = !emPartes || parte == grupos.length - 1;
         final visiveis = emPartes ? grupos[parte].campos : fields;
@@ -355,37 +357,42 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               _attachSignature(repo, runId, fieldId, bytes),
         );
 
-        final veiculo = data.workOrder;
-        final itens = <Widget>[
-          if (emPartes) ...[
-            VistoriaParteIndicador(
-              atual: parte,
-              total: grupos.length,
-              rotulo: grupos[parte].parte.rotulo,
-            ),
-            if (grupos[parte].parte == ParteVistoria.veiculo &&
-                veiculo != null &&
-                VistoriaVeiculoCard.temDados(
-                  veiculo.attendedVehiclePlateMasked,
-                  veiculo.attendedVehicleModel,
-                  veiculo.attendedVehicleColor,
-                ))
-              VistoriaVeiculoCard(
-                placa: veiculo.attendedVehiclePlateMasked,
-                modelo: veiculo.attendedVehicleModel,
-                cor: veiculo.attendedVehicleColor,
-              ),
-          ],
-          for (final field in visiveis) cartaoDoCampo(field),
-          if (!emPartes)
-            Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
-        ];
-
         final faltando = [
           for (final grupo in grupos)
             for (final f in grupo.campos)
               if (f.required && !(_answers[f.id]?.hasValue ?? false))
                 '${f.label} (${grupo.parte.rotulo})',
+        ];
+        final falta = ultima && faltando.isNotEmpty
+            ? 'Falta preencher: ${faltando.join(', ')}'
+            : null;
+
+        final veiculo = data.workOrder;
+        final itens = <Widget>[
+          if (emPartes)
+            VistoriaParteIndicador(
+              atual: parte,
+              total: grupos.length,
+              rotulo: grupos[parte].parte.rotulo,
+            ),
+          if (grupos.isNotEmpty &&
+              grupos[parte].parte == ParteVistoria.veiculo &&
+              veiculo != null &&
+              VistoriaVeiculoCard.temDados(
+                veiculo.attendedVehiclePlateMasked,
+                veiculo.attendedVehicleModel,
+                veiculo.attendedVehicleColor,
+              ))
+            VistoriaVeiculoCard(
+              placa: veiculo.attendedVehiclePlateMasked,
+              modelo: veiculo.attendedVehicleModel,
+              cor: veiculo.attendedVehicleColor,
+            ),
+          for (final field in visiveis) cartaoDoCampo(field),
+          if (!emPartes) ...[
+            Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
+            if (falta != null) Text(falta),
+          ],
         ];
 
         final tela = ErpScaffold(
@@ -502,9 +509,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               ),
               if (emPartes)
                 VistoriaRodape(
-                  falta: ultima && faltando.isNotEmpty
-                      ? 'Falta preencher: ${faltando.join(', ')}'
-                      : null,
+                  falta: falta,
                   botao: ultima
                       ? concluir
                       : FilledButton.icon(
