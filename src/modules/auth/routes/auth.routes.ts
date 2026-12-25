@@ -19,6 +19,7 @@ import {
   type TokenBucketStore,
 } from "../../portal-shared/token-bucket.js";
 import { env } from "../../../config/env.js";
+import { webhookClientIp } from "../../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import {
   attachAuthenticatedActor,
   getAuthenticatedActor,
@@ -182,6 +183,15 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     capacity: 5,
     refillTokens: 5,
     refillIntervalMs: 60 * 60 * 1000,
+  });
+
+  // Balde próprio da conclusão da recuperação, por endereço real: atrás do balanceador, o endereço vem da entrada que ele
+  // acrescenta ao X-Forwarded-For (mesma leitura e mesmo número de saltos confiáveis do webhook de cobrança); o que o
+  // cliente escreve no cabeçalho não conta.
+  const recoveryCompleteBucket = new TokenBucket(new InMemoryTokenBucketStore(), {
+    capacity: 20,
+    refillTokens: 20,
+    refillIntervalMs: 15 * 60 * 1000,
   });
 
   const consumeSecondFactorIpBucket = (request: Request, response: Response): boolean => {
@@ -830,18 +840,21 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       recoveryBucket.consume(rateKey, nowMs);
       const requestFingerprint = `${request.ip ?? "unknown"}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`;
       const accountSecurity = await resolveAccountSecurityService();
-      if (tenantId) {
-        await accountSecurity.requestPasswordRecovery(tenantId, email, requestFingerprint);
-      } else if (resolveCoreSaasService) {
-        // Sem organização: a fonte é a entrada única da consulta por e-mail (a do login sem organização). Sem
-        // core-saas configurado não há fonte, e a resposta é a mesma, sem envio.
-        const coreSaasSource = resolveCoreSaasService;
-        await accountSecurity.requestPasswordRecoveryByEmail(
-          email,
-          async (value) => (await coreSaasSource()).listLoginCandidates(value),
-          requestFingerprint,
-        );
-      }
+      // A consulta, a gravação e o envio rodam DEPOIS da resposta: o tempo dela não depende de a conta existir.
+      const issue = async (): Promise<void> => {
+        if (tenantId) {
+          await accountSecurity.requestPasswordRecovery(tenantId, email, requestFingerprint);
+        } else if (resolveCoreSaasService) {
+          // Sem organização: a fonte é a entrada única da consulta por e-mail (a do login sem organização). Sem
+          // core-saas configurado não há fonte, e a resposta é a mesma, sem envio.
+          const coreSaasSource = resolveCoreSaasService;
+          await accountSecurity.requestPasswordRecoveryByEmail(
+            email,
+            async (value) => (await coreSaasSource()).listLoginCandidates(value),
+            requestFingerprint,
+          );
+        }
+      };
       // A resposta continua uniforme para conta existente e inexistente (anti-enumeração): o estado da entrega é
       // global, não por conta. A tela usa `delivery_enabled` para dizer a verdade quando o envio está desligado
       // (SES fora do ar), em vez de mandar esperar um e-mail que não vem.
@@ -858,10 +871,19 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           message: "If the account is eligible, recovery instructions will be sent.",
         },
       });
+      // A falha de envio já vira auditoria dentro do serviço; o que sobrar vira uma linha de log sem dado.
+      void issue().catch(() => request.log?.error("password_recovery_request_failed"));
     },
   );
 
   router.post("/password-recovery/complete", async (request, response) => {
+    const ipKey = loginIpBucketKey(env.JWT_SECRET, `recovery-complete:${webhookClientIp(request, env.BILLING_WEBHOOK_TRUSTED_PROXY_HOPS)}`);
+    const nowMs = loginIpClock();
+    if (!recoveryCompleteBucket.wouldAllow(ipKey, nowMs)) {
+      response.status(429).json({ error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." } });
+      return;
+    }
+    recoveryCompleteBucket.consume(ipKey, nowMs);
     const body = isRecord(request.body) ? request.body : {};
     try {
       const result = await (await resolveAccountSecurityService()).completePasswordRecovery(

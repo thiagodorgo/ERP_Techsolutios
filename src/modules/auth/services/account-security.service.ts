@@ -62,6 +62,9 @@ export type SecurityLoginPair = {
   readonly tenant: { readonly id: string; readonly name: string };
   readonly roles: readonly { readonly id: string; readonly key: string; readonly name: string }[];
   readonly mustChangePassword: boolean;
+  // Instante da última troca de senha do par (`null` sem credencial). Etapa de 2º fator e link de recuperação emitidos
+  // antes dele não valem mais.
+  readonly passwordUpdatedAt?: Date | null;
 };
 
 export interface AccountSecurityRepository {
@@ -153,12 +156,14 @@ export type AccountSecurityDeliveryInput = {
   readonly expiresAt: Date;
   readonly tenantId: string;
   readonly userId: string;
+  // Chave do limite POR PESSOA (a mesma nas contas irmãs da família de senha). Sem ela vale o `userId`.
+  readonly personId?: string;
 };
 
 export type AccountSecurityDelivery = {
   isAvailable(): boolean;
   // Opcional: os dublês antigos não limitam; a entrega por e-mail real limita por usuário e por organização.
-  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string }): boolean;
+  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean;
   deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void>;
   deliverPasswordRecovery(input: AccountSecurityDeliveryInput): Promise<void>;
 };
@@ -210,6 +215,7 @@ export class AccountSecurityService {
     private readonly rootSecret: string,
     private readonly clock: () => Date = () => new Date(),
     private readonly failureLogger?: AccountSecurityFailureLogger,
+    private readonly hasher: typeof hashPassword = hashPassword,
   ) {}
 
   isDeliveryAvailable(): boolean {
@@ -285,34 +291,50 @@ export class AccountSecurityService {
     const servedPairs = new Set<string>();
     for (const candidate of candidates.slice(0, MAX_LOGIN_CANDIDATES)) {
       if (servedPairs.has(recoveryPairKey(candidate))) continue;
-      const issued = await this.issuePasswordRecovery(candidate.tenantId, normalizedEmail, requestFingerprint);
-      // Só a família de quem recebeu o link sai da lista: um par inelegível ou acima do limite não tira o link
-      // de um par irmão elegível.
-      if (!issued) continue;
-      const family = this.repository.familyPairsOf
-        ? await this.repository.familyPairsOf(candidate.tenantId, candidate.userId)
-        : [candidate];
+      const family = await this.issuePasswordRecovery(candidate.tenantId, normalizedEmail, requestFingerprint);
+      // Sai da lista a família de quem recebeu o link OU foi barrado pelo limite (o limite é da pessoa, a conta irmã não
+      // o contorna). Um par inelegível não tira o link de um par irmão elegível.
+      if (!family) continue;
       servedPairs.add(recoveryPairKey(candidate));
       for (const pair of family) servedPairs.add(recoveryPairKey(pair));
     }
   }
 
-  // Devolve `true` quando gravou um desafio novo para o par (o envio pode ainda falhar, calado).
+  // Devolve a família de senha do par quando ele recebeu um desafio novo ou foi barrado pelo limite (o envio pode ainda
+  // falhar, calado); `null` quando o par não é elegível.
   private async issuePasswordRecovery(
     tenantId: string,
     email: string,
     requestFingerprint?: string,
-  ): Promise<boolean> {
+  ): Promise<readonly RecoveryPair[] | null> {
     const normalizedEmail = normalizeEmail(email);
-    if (!this.delivery.isAvailable()) return false;
+    if (!this.delivery.isAvailable()) return null;
     const user = await this.repository.findSecurityUserByEmail(tenantId, normalizedEmail);
     // Anti-enumeração: inexistente, usuário inativo e organização inativa produzem exatamente o
     // mesmo retorno público e não chamam a entrega.
-    if (!isEligible(user)) return false;
+    if (!isEligible(user)) return null;
+    const family = this.repository.familyPairsOf
+      ? await this.repository.familyPairsOf(tenantId, user.userId)
+      : [{ tenantId, userId: user.userId }];
+    const personId = [user.userId, ...family.map((pair) => pair.userId)].sort()[0]!;
     // B-EMAIL-SES — acima do limite: mesma resposta pública, sem desafio novo e sem envio.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId })) return false;
-    const token = sealActionToken(tenantId, user.email, this.rootSecret);
-    const expiresAt = new Date(this.clock().getTime() + PASSWORD_RECOVERY_TTL_MS);
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personId })) {
+      return family;
+    }
+    const issuedAt = this.clock().getTime();
+    const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
+    const expiresAt = new Date(issuedAt + PASSWORD_RECOVERY_TTL_MS);
+    // Pedido novo derruba os links pendentes das contas irmãs: cada uma recebe um desafio cujo segredo ninguém tem, o
+    // que revoga os anteriores pelo mesmo caminho do pedido comum.
+    for (const pair of family) {
+      if (pair.tenantId === tenantId && pair.userId === user.userId) continue;
+      await this.repository.replacePasswordRecovery({
+        tenantId: pair.tenantId,
+        userId: pair.userId,
+        tokenHash: hashOpaqueValue(createOpaqueToken()),
+        expiresAt,
+      });
+    }
     await this.repository.replacePasswordRecovery({
       tenantId,
       userId: user.userId,
@@ -321,13 +343,13 @@ export class AccountSecurityService {
       expiresAt,
     });
     try {
-      await this.delivery.deliverPasswordRecovery({ email: user.email, token, expiresAt, tenantId, userId: user.userId });
+      await this.delivery.deliverPasswordRecovery({ email: user.email, token, expiresAt, tenantId, userId: user.userId, personId });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
       // O endpoint público continua uniforme; a indisponibilidade deve ser observada internamente
       // pelo adaptador de entrega, nunca exposta como prova de que a conta existe.
     }
-    return true;
+    return family;
   }
 
   // B-EMAIL-SES — falha de envio do provedor vira auditoria `critical` (só a classe). O limite interno não é auditado.
@@ -484,6 +506,11 @@ export class AccountSecurityService {
     if (!challenge || challenge.purpose !== expectedPurpose || challenge.expiresAt <= this.clock()) {
       throw new AccountSecurityError("invalid_or_expired_challenge", 401);
     }
+    // A senha mudou depois que a etapa foi aberta (recuperação, troca ou redefinição): a etapa morre junto, na mesma
+    // gravação que trocou a senha. O instante de abertura é o vencimento menos a validade (o mesmo relógio da troca).
+    if (await this.passwordChangedSince(challenge.tenantId, challenge.userId, challenge.expiresAt.getTime() - MFA_LOGIN_CHALLENGE_TTL_MS)) {
+      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    }
     return challenge;
   }
 
@@ -572,6 +599,11 @@ export class AccountSecurityService {
     return pair;
   }
 
+  private async passwordChangedSince(tenantId: string, userId: string, sinceMs: number): Promise<boolean> {
+    const pair = await this.repository.readLoginPair?.(tenantId, userId);
+    return Boolean(pair?.passwordUpdatedAt && pair.passwordUpdatedAt.getTime() > sinceMs);
+  }
+
   private async consumePassword(
     token: string,
     password: string,
@@ -586,7 +618,17 @@ export class AccountSecurityService {
     ) {
       throw new AccountSecurityError("invalid_password", 400);
     }
-    const passwordHash = await hashPassword(password);
+    // Link de recuperação vencido ou já superado por uma troca de senha é recusado ANTES do cálculo pesado.
+    if (kind === "recovery" && routing.issuedAt !== undefined) {
+      if (this.clock().getTime() >= routing.issuedAt + PASSWORD_RECOVERY_TTL_MS) {
+        throw new AccountSecurityError("invalid_or_expired_token", 400);
+      }
+      const user = await this.repository.findSecurityUserByEmail(routing.tenantId, routing.email);
+      if (user && await this.passwordChangedSince(routing.tenantId, user.userId, routing.issuedAt)) {
+        throw new AccountSecurityError("invalid_or_expired_token", 400);
+      }
+    }
+    const passwordHash = await this.hasher(password);
     const input = {
       tenantId: routing.tenantId,
       tokenHash: hashOpaqueValue(token),

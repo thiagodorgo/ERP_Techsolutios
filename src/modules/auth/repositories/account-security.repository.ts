@@ -418,7 +418,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         include: {
           tenant: { select: { id: true, name: true } },
           role_assignments: { include: { role: { select: { id: true, key: true, name: true } } } },
-          local_auth_credentials: { select: { must_change_password: true }, take: 1 },
+          local_auth_credentials: { select: { must_change_password: true, password_updated_at: true }, take: 1 },
         },
       });
       if (!user) return null;
@@ -427,6 +427,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         tenant: user.tenant,
         roles: user.role_assignments.map((assignment) => assignment.role),
         mustChangePassword: user.local_auth_credentials[0]?.must_change_password ?? false,
+        passwordUpdatedAt: user.local_auth_credentials[0]?.password_updated_at ?? null,
       };
     });
   }
