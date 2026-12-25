@@ -13,9 +13,8 @@ import type {
   RecoveryPair,
   SecurityUser,
   StoredMfaEnrollment,
-  VerifyChallengeAttemptContext,
 } from "../services/account-security.service.js";
-import { readActorPasswordFamily } from "../services/password-family.js";
+import { lockPasswordFamily, readActorPasswordFamily } from "../services/password-family.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { LocalAuthCredentialRepository } from "./local-auth-credential.repository.js";
 import { revokeOpenLoginChallenges, revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
@@ -124,7 +123,9 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       `;
       const row = rows[0];
       if (!row) return null;
-      return setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+      const result = await setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+      await revokeOpenLoginChallenges(tx, input.tenantId, row.user_id, input.now);
+      return result;
     });
   }
 
@@ -224,39 +225,21 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     return withTenantRls(this.client, tenantId, async (tx) => readEnrollmentRow(tx, tenantId, userId));
   }
 
-  // B-SEG-2FA-PASSE (F3) — confere o código do desafio sob a TRAVA `mfa` do par, numa transação só: a leitura de
-  // `locked_until`, a conferência do código e o incremento do erro ficam atômicos (a corrida em que N pedidos
-  // paralelos leem a trava solta e todos conferem morre aqui). O `attempt` recebe um contexto com as operações
-  // presas ao `tx`; ele devolve o resultado e qualquer erro sobe com a transação desfeita.
-  async runVerifyLoginChallengeAttempt<R>(
+  // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator: sob as travas `mfa` e `mfa-login` do par (a mesma ordem
+  // da revogação), tudo o que `work` fizer pelo repositório recebido roda nesta ÚNICA transação — reconferir o
+  // passe, gastar código, consumir o passe, ativar e zerar falhas valem juntos ou não valem.
+  runSecondFactorUnit<R>(
     tenantId: string,
     userId: string,
-    attempt: (ctx: VerifyChallengeAttemptContext) => Promise<R>,
+    work: (repository: AccountSecurityRepository) => Promise<R>,
   ): Promise<R> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:mfa`);
-      const enrollment = await readEnrollmentRow(tx, tenantId, userId);
-      return attempt({
-        enrollment,
-        consumeTotpStep: (step) => tx.mfaEnrollment.updateMany({
-          where: {
-            tenant_id: tenantId,
-            user_id: userId,
-            status: "active",
-            OR: [{ last_totp_step: null }, { last_totp_step: { lt: step } }],
-          },
-          data: { last_totp_step: step },
-        }).then((result) => result.count === 1),
-        consumeRecoveryCode: (codeHash) => tx.mfaRecoveryCode.updateMany({
-          where: { tenant_id: tenantId, user_id: userId, code_hash: codeHash, used_at: null },
-          data: { used_at: new Date() },
-        }).then((result) => result.count === 1),
-        registerMfaFailure: (now) => registerMfaFailureInTx(tx, tenantId, userId, now),
-        clearMfaFailures: () => tx.mfaEnrollment.updateMany({
-          where: { tenant_id: tenantId, user_id: userId },
-          data: { failed_attempts: 0, locked_until: null },
-        }).then(() => undefined),
-      });
+      await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
+      await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
+      const joinedToTx = {
+        $transaction: <T>(inner: (client: Prisma.TransactionClient) => Promise<T>) => inner(tx),
+      } as unknown as PrismaClient;
+      return work(new PrismaAccountSecurityRepository(joinedToTx));
     });
   }
 
@@ -534,7 +517,8 @@ async function writeRecoveredPasswordToFamily(
       written.push(...pending);
     } while (pending.length > 0);
     // B-SEG-2FA-PASSE (F2) — a senha recuperada vale na FAMÍLIA inteira: fecha os desafios abertos de
-    // todos os pares que receberam a senha nova, para o passe antigo não completar `mfa/verify`.
+    // todos os pares que receberam a senha nova (o do token incluído), numa ORDEM ÚNICA de travas: nenhum par é
+    // travado antes da volta ordenada.
     await revokeOpenLoginChallengesForPairs(tx, written, now);
   } finally {
     await setTenantRlsContext(tx, own.tenantId);
@@ -548,6 +532,7 @@ async function setPasswordAndRevoke(
   email: string,
   action: string,
 ) {
+  await lockPasswordFamily(tx, input.tenantId, userId);
   await tx.localAuthCredential.upsert({
     where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: userId } },
     create: {
@@ -572,9 +557,6 @@ async function setPasswordAndRevoke(
     where: { tenant_id: input.tenantId, user_id: userId, revoked_at: null },
     data: { revoked_at: input.now },
   });
-  // B-SEG-2FA-PASSE (F2) — o passe de 5 min emitido ANTES da troca/redefinição de senha não pode
-  // completar `POST /auth/mfa/verify` depois: fecha os desafios abertos do par na MESMA transação.
-  await revokeOpenLoginChallenges(tx, input.tenantId, userId, input.now);
   await new AuditLogRepository(tx).create({
     tenant_id: input.tenantId,
     actor_user_id: userId,

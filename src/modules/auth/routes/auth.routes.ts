@@ -146,6 +146,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         const loginService = await resolveLoginService();
 
         defaultAnonymousLoginService = new AnonymousLoginService({
+          runLocked: loginService.runAnonymousLocked,
           listCandidates: (email) => coreSaasService.listLoginCandidates(email),
           verifyCandidate: (
             tenantId: string,

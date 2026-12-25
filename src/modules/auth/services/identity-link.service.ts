@@ -27,7 +27,7 @@ import {
 import { IdentityLinkEventRepository } from "../repositories/identity-link-event.repository.js";
 import { normalizePairIdentity } from "./identity-resolver.js";
 import { revokeIdentitySessionsForPairs } from "./identity-session-revocation.js";
-import { readActorPasswordFamily } from "./password-family.js";
+import { lockPasswordFamily, readActorPasswordFamily } from "./password-family.js";
 import { validateLocalPassword } from "./local-auth-credential.service.js";
 import { isTemporaryPasswordExpired } from "../temporary-password.rules.js";
 import {
@@ -560,6 +560,9 @@ export class IdentityLinkService {
         return { kind: "inactive" as const };
       }
 
+      // B-SEG-2FA-PASSE — trava da família ANTES de ler `locked_until`: a conferência e a contagem são um ato só.
+      await lockPasswordFamily(tx, tenantId, userId);
+
       const credentials = new LocalAuthCredentialRepository(tx);
       const credential = await credentials.findByUserForTenant(userId, tenantId);
 
@@ -815,6 +818,9 @@ export class IdentityLinkService {
           // de pátios menores recebem FOR SHARE, em ordem de id; depois o próprio par recebe FOR UPDATE. Duas
           // redefinições da mesma identidade seguem a mesma ordem e não formam o ciclo que causava impasse.
           // Se a religação mover a identidade no meio, a conferência logo abaixo classifica e nada muda.
+          // B-SEG-2FA-PASSE — a trava da família vem ANTES das travas de vínculo e de credencial (a troca pelo
+          // próprio usuário toma nesta ordem; invertida, as duas se esperariam).
+          await lockPasswordFamily(tx, actor.tenantId, target.id);
           const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
           if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, deadline);
           let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
@@ -1371,6 +1377,8 @@ export class IdentityLinkService {
       const identityId = await setIdentityRlsContext(tx, actor);
 
       if (applyPasswordUpdate) {
+        // B-SEG-2FA-PASSE — gravar a senha da família exige a trava dela, antes de qualquer linha travada.
+        await lockPasswordFamily(tx, actor.tenantId, actor.userId);
         await applyPasswordUpdate(tx);
       }
 
@@ -1531,6 +1539,8 @@ export class IdentityLinkService {
       if (!reauthUserId) {
         return { kind: "unavailable" as const };
       }
+
+      await lockPasswordFamily(tx, reauthTenantId, reauthUserId);
 
       const credentials = new LocalAuthCredentialRepository(tx);
       const credential = await credentials.findByUserForTenant(reauthUserId, reauthTenantId);
