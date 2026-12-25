@@ -27,15 +27,15 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   int _lifecycleGeneration = 0;
   String? _captureOwner;
   TelemetryCaptureService? _activeCapture;
-  TelemetryCaptureService? _backgroundCapture;
-  String? _backgroundTenant;
+  String? _captureTenant;
 
   @override
   void initState() {
     super.initState();
     // Ω4C PR-13 (D-Ω4C-TELE-FLUTTER-FOREGROUND) — observa o ciclo de vida para
-    // ligar/desligar a captura de telemetria SÓ em primeiro plano. SEM
-    // WorkManager, background service ou isolate.
+    // ligar a captura de telemetria (sempre com o app aberto) e registrar os
+    // acessos. Minimizado, a captura segue (D-DONO-2512-APP-TRES-RESPOSTAS);
+    // encerrado, para. SEM WorkManager ou isolate.
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _reconcileCapture();
@@ -56,18 +56,18 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       case AppLifecycleState.resumed:
         _onResumed();
       case AppLifecycleState.paused:
+        _onBackgrounded(emitDisconnect: true);
       case AppLifecycleState.detached:
         _onBackgrounded(emitDisconnect: true);
+        _stopCapture();
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
-        // Transições transitórias: apenas pausa o timer (sem evento de acesso).
+        // Transições transitórias: sem evento de acesso.
         _onBackgrounded(emitDisconnect: false);
     }
   }
 
   void _onResumed() {
-    _backgroundCapture = null;
-    _backgroundTenant = null;
     final generation = ++_lifecycleGeneration;
     unawaited(_resumeAfterGateCheck(generation));
   }
@@ -77,22 +77,35 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     if (!mounted || generation != _lifecycleGeneration) return;
     _foreground = true;
     _reconcileCapture();
+    _recordConnect();
+  }
+
+  /// APP_CONNECT (de-dup por estado no serviço).
+  void _recordConnect() {
+    final tenantId = _captureTenant;
+    if (tenantId == null) return;
+    unawaited(
+      _activeCapture
+          ?.recordAppConnect(tenantId: tenantId)
+          .catchError((_) => null),
+    );
   }
 
   void _stopCapture() {
     _activeCapture?.stop();
     _activeCapture = null;
     _captureOwner = null;
+    _captureTenant = null;
   }
 
   void _reconcileCapture() {
     if (!mounted) return;
     final auth = ref.read(authStateProvider).asData?.value;
     final session = auth?.session;
-    final bootstrap = ref.read(bootstrapSessionProvider).asData?.value;
+    // `value`: uma releitura do bootstrap não desliga a captura minimizada.
+    final bootstrap = ref.read(bootstrapSessionProvider).value;
     final gate = ref.read(locationGateProvider);
-    if (!_foreground ||
-        auth == null ||
+    if (auth == null ||
         !auth.isAuthenticated ||
         session == null ||
         bootstrap == null ||
@@ -102,47 +115,36 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       _stopCapture();
       return;
     }
-    final owner = sessionKeyOfState(auth);
-    final capture = ref.read(telemetryCaptureServiceProvider);
-    if (owner == null) {
+    final sessionKey = sessionKeyOfState(auth);
+    if (sessionKey == null) {
       _stopCapture();
       return;
     }
+    final owner =
+        '$sessionKey|${bootstrap.permissions.contains('field_location:send')}';
+    final capture = ref.read(telemetryCaptureServiceProvider);
     if (_captureOwner == owner && identical(_activeCapture, capture)) return;
     _stopCapture();
+    // A captura só NASCE com o app aberto; minimizado, a que existe segue.
+    if (!_foreground) return;
     _captureOwner = owner;
+    _captureTenant = session.user.tenantId;
     _activeCapture = capture;
     capture.start(_activeTenantId);
-    unawaited(
-      capture
-          .recordAppConnect(tenantId: session.user.tenantId)
-          .catchError((_) => null),
-    );
+    _recordConnect();
   }
 
   void _onBackgrounded({required bool emitDisconnect}) {
     _foreground = false;
     _lifecycleGeneration++;
-    if (_activeCapture != null) {
-      _backgroundCapture = _activeCapture;
-      _backgroundTenant = _activeTenantId();
+    final tenantId = _captureTenant;
+    if (emitDisconnect && tenantId != null) {
+      unawaited(
+        _activeCapture
+            ?.recordAppDisconnect(tenantId: tenantId)
+            .catchError((_) => null),
+      );
     }
-    final capture = _backgroundCapture;
-    if (emitDisconnect && capture != null) {
-      final tenantId = _backgroundTenant;
-      if (tenantId != null) {
-        unawaited(
-          capture
-              .recordAppDisconnect(tenantId: tenantId)
-              .catchError((_) => null),
-        );
-      }
-    }
-    if (emitDisconnect) {
-      _backgroundCapture = null;
-      _backgroundTenant = null;
-    }
-    _stopCapture();
   }
 
   String? _activeTenantId() {

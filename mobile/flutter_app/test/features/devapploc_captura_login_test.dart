@@ -118,4 +118,67 @@ void main() {
     expect(container.read(locationGateProvider).isOpen, isTrue);
     expect(world.telemetry.starts, 1);
   });
+  testWidgets('minimizado mantém uma única captura ao voltar', (tester) async {
+    final world = GateWorld(accepted: true)..signIn();
+    await pumpGateApp(tester, world);
+    expect(world.telemetry.isCapturing, isTrue);
+    expect(world.telemetry.starts, 1);
+    gateLifecycle(tester, AppLifecycleState.inactive);
+    gateLifecycle(tester, AppLifecycleState.hidden);
+    gateLifecycle(tester, AppLifecycleState.paused);
+    expect(world.telemetry.isCapturing, isTrue);
+    expect(world.telemetry.starts, 1);
+    gateLifecycle(tester, AppLifecycleState.resumed);
+    await settleGate(tester);
+    expect(world.telemetry.isCapturing, isTrue);
+    expect(world.telemetry.starts, 1);
+  });
+
+  testWidgets('Sair minimizado para a captura', (tester) async {
+    final world = GateWorld(accepted: true)..signIn();
+    final container = await pumpGateApp(tester, world);
+    gateLifecycle(tester, AppLifecycleState.inactive);
+    gateLifecycle(tester, AppLifecycleState.paused);
+    expect(world.telemetry.isCapturing, isTrue);
+    await container.read(authStateProvider.notifier).logout();
+    expect(world.telemetry.isCapturing, isFalse);
+  });
+
+  testWidgets('sessão expirada minimizado para a captura', (tester) async {
+    final world = GateWorld(accepted: true)..signIn();
+    final container = await pumpGateApp(tester, world);
+    gateLifecycle(tester, AppLifecycleState.inactive);
+    gateLifecycle(tester, AppLifecycleState.paused);
+    expect(world.telemetry.isCapturing, isTrue);
+    (container.read(authStateProvider.notifier) as GateFakeAuth).setAuthState(
+      gateAuthState(AuthStatus.expired),
+    );
+    expect(world.telemetry.isCapturing, isFalse);
+  });
+
+  testWidgets('a captura não nasce com o app minimizado', (tester) async {
+    final world = GateWorld(accepted: true);
+    final container = await pumpGateApp(tester, world);
+    expect(world.telemetry.starts, 0);
+    gateLifecycle(tester, AppLifecycleState.inactive);
+    gateLifecycle(tester, AppLifecycleState.paused);
+    world.signIn();
+    await settleGate(tester, frames: 30);
+    expect(world.telemetry.starts, 0);
+    gateLifecycle(tester, AppLifecycleState.resumed);
+    await settleGate(tester, frames: 30);
+    expect(container.read(locationGateProvider).isOpen, isTrue);
+    expect(world.telemetry.starts, 1);
+  });
+
+  testWidgets('voltar ao app registra a conexão de novo', (tester) async {
+    final world = GateWorld(accepted: true)..signIn();
+    await pumpGateApp(tester, world);
+    final connects = world.telemetry.connects;
+    gateLifecycle(tester, AppLifecycleState.inactive);
+    gateLifecycle(tester, AppLifecycleState.paused);
+    gateLifecycle(tester, AppLifecycleState.resumed);
+    await settleGate(tester);
+    expect(world.telemetry.connects, greaterThan(connects));
+  });
 }

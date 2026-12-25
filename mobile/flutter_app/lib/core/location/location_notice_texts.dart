@@ -13,3 +13,9 @@ const locationGateHighlight =
 
 const locationGateOfflineNotice =
     'Aceite guardado. Será registrado na sua organização quando houver conexão.';
+
+/// Aviso fixo do Android enquanto a localização segue ligada.
+const locationTrackingNotificationTitle = 'Localização ligada';
+const locationTrackingNotificationText =
+    'Localização ligada durante o trabalho';
+const locationTrackingChannelName = 'Localização no trabalho';
