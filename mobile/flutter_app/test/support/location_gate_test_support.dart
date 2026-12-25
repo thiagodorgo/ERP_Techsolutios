@@ -255,13 +255,15 @@ class CountingExpenseStore extends InMemoryExpenseLocalStore {
 
 class GateTelemetrySpy implements TelemetryCaptureService {
   int starts = 0;
+  int stops = 0;
   int connects = 0;
+  int disconnects = 0;
 
   @override
   void start(TenantIdResolver tenantIdResolver) => starts++;
 
   @override
-  void stop() {}
+  void stop() => stops++;
 
   @override
   Future<TelemetryEvent?> recordAppConnect({required String tenantId}) async {
@@ -272,7 +274,10 @@ class GateTelemetrySpy implements TelemetryCaptureService {
   @override
   Future<TelemetryEvent?> recordAppDisconnect({
     required String tenantId,
-  }) async => null;
+  }) async {
+    disconnects++;
+    return null;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -289,6 +294,8 @@ class GateFakeAuth extends AuthNotifier {
   GateFakeAuth(this.world);
 
   final GateWorld world;
+
+  void setAuthState(AuthState value) => state = AsyncValue.data(value);
 
   @override
   Future<AuthState> build() => world.auth.future;

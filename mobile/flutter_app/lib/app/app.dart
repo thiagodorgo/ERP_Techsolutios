@@ -23,6 +23,13 @@ class ErpMobileApp extends ConsumerStatefulWidget {
 
 class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     with WidgetsBindingObserver {
+  bool _foreground = true;
+  int _lifecycleGeneration = 0;
+  String? _captureOwner;
+  TelemetryCaptureService? _activeCapture;
+  TelemetryCaptureService? _backgroundCapture;
+  String? _backgroundTenant;
+
   @override
   void initState() {
     super.initState();
@@ -30,17 +37,15 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     // ligar/desligar a captura de telemetria SÓ em primeiro plano. SEM
     // WorkManager, background service ou isolate.
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reconcileCapture();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    // Garante que nenhum timer de captura sobrevive ao encerramento do app.
-    try {
-      ref.read(telemetryCaptureServiceProvider).stop();
-    } catch (_) {
-      // Provider ja descartado — no-op.
-    }
+    _stopCapture();
     super.dispose();
   }
 
@@ -61,39 +66,83 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   void _onResumed() {
-    unawaited(_resumeAfterGateCheck());
+    _backgroundCapture = null;
+    _backgroundTenant = null;
+    final generation = ++_lifecycleGeneration;
+    unawaited(_resumeAfterGateCheck(generation));
   }
 
-  Future<void> _resumeAfterGateCheck() async {
+  Future<void> _resumeAfterGateCheck(int generation) async {
     await ref.read(locationGateProvider.notifier).recheck();
-    final tenantId = _activeTenantId();
-    if (!_isAuthenticated() ||
-        tenantId == null ||
-        !ref.read(locationGateProvider).isOpen) {
+    if (!mounted || generation != _lifecycleGeneration) return;
+    _foreground = true;
+    _reconcileCapture();
+  }
+
+  void _stopCapture() {
+    _activeCapture?.stop();
+    _activeCapture = null;
+    _captureOwner = null;
+  }
+
+  void _reconcileCapture() {
+    if (!mounted) return;
+    final auth = ref.read(authStateProvider).asData?.value;
+    final session = auth?.session;
+    final bootstrap = ref.read(bootstrapSessionProvider).asData?.value;
+    final gate = ref.read(locationGateProvider);
+    if (!_foreground ||
+        auth == null ||
+        !auth.isAuthenticated ||
+        session == null ||
+        bootstrap == null ||
+        !gate.isOpen ||
+        bootstrap.user.userId != session.user.sub ||
+        bootstrap.activeTenant.tenantId != session.user.tenantId) {
+      _stopCapture();
       return;
     }
+    final owner = sessionKeyOfState(auth);
     final capture = ref.read(telemetryCaptureServiceProvider);
+    if (owner == null) {
+      _stopCapture();
+      return;
+    }
+    if (_captureOwner == owner && identical(_activeCapture, capture)) return;
+    _stopCapture();
+    _captureOwner = owner;
+    _activeCapture = capture;
     capture.start(_activeTenantId);
-    // APP_CONNECT (foreground) — de-dup por estado no serviço.
     unawaited(
-      capture.recordAppConnect(tenantId: tenantId).catchError((_) => null),
+      capture
+          .recordAppConnect(tenantId: session.user.tenantId)
+          .catchError((_) => null),
     );
   }
 
   void _onBackgrounded({required bool emitDisconnect}) {
-    final TelemetryCaptureService capture;
-    try {
-      capture = ref.read(telemetryCaptureServiceProvider);
-    } catch (_) {
-      return;
+    _foreground = false;
+    _lifecycleGeneration++;
+    if (_activeCapture != null) {
+      _backgroundCapture = _activeCapture;
+      _backgroundTenant = _activeTenantId();
     }
-    if (emitDisconnect) {
-      final tenantId = _activeTenantId();
+    final capture = _backgroundCapture;
+    if (emitDisconnect && capture != null) {
+      final tenantId = _backgroundTenant;
       if (tenantId != null) {
-        capture.recordAppDisconnect(tenantId: tenantId).catchError((_) => null);
+        unawaited(
+          capture
+              .recordAppDisconnect(tenantId: tenantId)
+              .catchError((_) => null),
+        );
       }
     }
-    capture.stop();
+    if (emitDisconnect) {
+      _backgroundCapture = null;
+      _backgroundTenant = null;
+    }
+    _stopCapture();
   }
 
   String? _activeTenantId() {
@@ -105,12 +154,12 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
         .tenantId;
   }
 
-  bool _isAuthenticated() {
-    return ref.read(authStateProvider).asData?.value.isAuthenticated ?? false;
-  }
-
   @override
   Widget build(BuildContext context) {
+    ref.listen(authStateProvider, (_, _) => _reconcileCapture());
+    ref.listen(bootstrapSessionProvider, (_, _) => _reconcileCapture());
+    ref.listen(locationGateProvider, (_, _) => _reconcileCapture());
+    ref.listen(telemetryCaptureServiceProvider, (_, _) => _reconcileCapture());
     ref.watch(connectivityBridgeProvider);
     // Arma o auto-sync no root: registra o listener offline->online globalmente
     // (antes so era montado ao abrir Sync/Perfil). `.notifier` evita rebuild do
