@@ -1971,6 +1971,9 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
   const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
   const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt) : undefined;
+  // B-LEI-RETIRADA-QUITADO — diária já devida e ainda não lançada também é dívida: `coversAll` só vê o que está no livro.
+  // Medido no REGISTRO, não na data informada: pagamento com data para trás não esconde os dias devidos até hoje.
+  const paidEverythingDue = selection.coversAll && computeReleaseChargeState(accrual, ledger, input.registeredAt).dailyShortfall === 0; // AUCTION_WITHDRAW_NO_UNPOSTED_DAILY
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
@@ -1992,7 +1995,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
     // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
     // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
-    if (selection.coversAll && moneyAlreadyPaid) {
+    if (paidEverythingDue && moneyAlreadyPaid) {
       await unit.withdrawFromAuctionAfterFullSettlement({ tenantId, processId, actorId: actorUserId, occurredAt: parsed.occurredAt });
     }
     return {
@@ -2088,7 +2091,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   });
   // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
   // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
-  if (selection.coversAll) {
+  if (paidEverythingDue) {
     await unit.withdrawFromAuctionAfterFullSettlement({ tenantId, processId, actorId: actorUserId, occurredAt: parsed.occurredAt });
   }
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer

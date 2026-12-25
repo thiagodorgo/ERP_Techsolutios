@@ -147,6 +147,22 @@ test("T-02 parcial e acerto sem dinheiro não retiram", async () => {
   assert.equal(await hasActiveLot(w2.tenantId, w2.processId), true, "acerto sem dinheiro não retira do lote");
 });
 
+test("T-13 diária devida e ainda não lançada segura o veículo no leilão; lançada e paga, ele sai", async () => {
+  const w = await openWorld("2026-12-20T09:00");
+  await addLot(w.tenantId, w.processId);
+  const pay = (amount: string) => w.service.settle(w.who, w.processId, {
+    client_action_id: randomUUID(), amount, account_id: w.accountId, payment_method: "pix", occurred_at: PAY.toISOString(),
+  }, PAY);
+  // O livro só tem a remoção: pagar tudo o que está lançado não quita os dias de pátio que faltam lançar.
+  await pay("200.00");
+  assert.equal(await hasActiveLot(w.tenantId, w.processId), true, "diária não lançada é dívida: o lote fica");
+  await w.service.accrueProcess(w.tenantId, w.processId, PAY);
+  const due = (await w.service.getSettleableDueCents(w.tenantId, w.processId, PAY))!.dueCents;
+  assert.ok(due > 0, "a varredura lançou as diárias devidas");
+  await pay((due / 100).toFixed(2));
+  assert.equal(await hasActiveLot(w.tenantId, w.processId), false, "quitou tudo: sai do lote");
+});
+
 test("T-07 a retirada à mão marca o lote e mantém as recusas", async () => {
   resetAll();
   const tenantId = randomUUID();
