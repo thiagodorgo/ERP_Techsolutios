@@ -1,4 +1,5 @@
 import { resolveFrontendRoles } from "../auth/auth.adapter";
+import { normalizeDigits } from "../../lib/mascaras-br";
 import { ORGANIZATION_VIEW_MODULE_KEY, ORGANIZATION_VIEW_READ_KEYS, type OrganizationViewModule } from "./organization-view.reach";
 import type {
   CreatedUserResult,
@@ -7,6 +8,7 @@ import type {
   User,
   UserField,
   UserFieldError,
+  UserOption,
   UsersData,
   UsersPagination,
   UsersStatusFilter,
@@ -246,18 +248,38 @@ export function adaptUsersResponse(response: unknown, source: UsersData["source"
     ? response
     : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? readArray(payload?.data) ?? [];
   const items = itemsSource.map((item) => adaptUser(item)).filter((item): item is User => Boolean(item));
+  const viewerRaw = readRecord(payload?.viewer) ?? readRecord(dataRecord?.viewer);
 
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
     source,
     fallbackReason,
+    ...(viewerRaw
+      ? { viewer: { wholeCompany: viewerRaw.wholeCompany === true, assignableRoles: adaptStringList(viewerRaw.assignableRoles) } }
+      : {}),
   };
 }
 
 export function adaptUserResponse(response: unknown): User | null {
   const payload = readRecord(response);
   return adaptUser(readRecord(payload?.data) ?? response);
+}
+
+// B-USUARIOS-POR-PATIO F2 — GET /users/options: só id, nome, situação e se tem equipe. Nada mais atravessa a borda.
+export function adaptUserOptionsResponse(response: unknown): UserOption[] {
+  const payload = readRecord(response);
+  const data = readArray(payload?.data) ?? [];
+  const items: UserOption[] = [];
+  for (const entry of data) {
+    const record = readRecord(entry);
+    if (!record) continue;
+    const id = readString(record, ["id"]);
+    const name = readString(record, ["name"]);
+    if (!id || !name) continue;
+    items.push({ id, name, active: record.active !== false, hasTeam: record.hasTeam === true });
+  }
+  return items;
 }
 
 function adaptUser(input: unknown): User | null {
@@ -278,6 +300,7 @@ function adaptUser(input: unknown): User | null {
     teams: adaptUserTeams(item.teams),
     status: coerceStatus(readString(item, ["status"])),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    ...(typeof item.manageable === "boolean" ? { manageable: item.manageable } : {}),
   };
 }
 
@@ -374,7 +397,9 @@ export function computeUserTotals(items: readonly User[]): UserTotals {
 }
 
 // ── Validação de formulário ───────────────────────────────────────────────────
-export function validateUser(input: { name?: string; email?: string; roles?: readonly string[] }, options: { isEdit?: boolean } = {}): UserFieldError[] {
+// B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — o CPF é OBRIGATÓRIO só na criação (na edição a
+// pessoa já tem CPF gravado e a tela não o mostra). O servidor valida os dígitos verificadores; aqui só o formato.
+export function validateUser(input: { name?: string; email?: string; cpf?: string; roles?: readonly string[] }, options: { isEdit?: boolean } = {}): UserFieldError[] {
   const errors: UserFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -386,6 +411,10 @@ export function validateUser(input: { name?: string; email?: string; roles?: rea
     const email = (input.email ?? "").trim();
     if (!email) errors.push({ field: "email", message: "E-mail é obrigatório." });
     else if (email.length > EMAIL_MAX || !isEmail(email)) errors.push({ field: "email", message: "E-mail inválido." });
+
+    const cpf = normalizeDigits(input.cpf);
+    if (!cpf) errors.push({ field: "cpf", message: "CPF é obrigatório." });
+    else if (cpf.length !== 11) errors.push({ field: "cpf", message: "CPF inválido. Use os 11 dígitos." });
   }
 
   if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um perfil de acesso." });
@@ -428,6 +457,12 @@ const GRANT_REASON_MESSAGE: Record<string, string> = {
   login_not_found_in_group: "Não há login com este e-mail no grupo.",
   login_ambiguous_in_group: "Há mais de um login com este e-mail no grupo. Fale com o gestor do grupo.",
   user_email_conflict: "Este e-mail já tem usuário neste pátio.",
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS).
+  cpf_required: "CPF é obrigatório.",
+  cpf_invalid: "CPF inválido. Confira os 11 dígitos.",
+  access_scope_required: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
+  scope_not_available: "O pátio ou a filial marcada não está disponível. Atualize e marque outra.",
+  scope_not_grantable: "Você só pode dar o pátio ou a filial que você mesmo alcança.",
 };
 
 export function interpretAccessGrantError(error: unknown): string {
@@ -536,6 +571,17 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     field: "name",
     message: "Nome é obrigatório.",
   },
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo.
+  cpf_required: {
+    reason: "cpf_required",
+    field: "cpf",
+    message: "CPF é obrigatório.",
+  },
+  cpf_invalid: {
+    reason: "cpf_invalid",
+    field: "cpf",
+    message: "CPF inválido. Confira os 11 dígitos.",
+  },
   invalid_user_status: {
     reason: "invalid_user_status",
     field: "status",
@@ -547,6 +593,22 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   },
   // B-APP-ORG-2S (S3) — o e-mail já tem login em outro pátio do grupo (plano 1.7.1 §2.1, 1.8.1 §3). A frase é fixa:
   // não diz qual pátio, nome, perfil nem situação (1.7.2 §2.4). A tela oferece dar acesso ao login que já existe.
+  // B-USUARIOS-POR-PATIO F2 — "onde a pessoa trabalha": o erro aparece ao lado do campo.
+  access_scope_required: {
+    reason: "access_scope_required",
+    field: "scope",
+    message: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
+  },
+  scope_not_available: {
+    reason: "scope_not_available",
+    field: "scope",
+    message: "O pátio ou a filial marcada não está disponível. Atualize e marque outra.",
+  },
+  scope_not_grantable: {
+    reason: "scope_not_grantable",
+    field: "scope",
+    message: "Você só pode dar o pátio ou a filial que você mesmo alcança.",
+  },
   email_in_group: {
     reason: "email_in_group",
     field: "email",

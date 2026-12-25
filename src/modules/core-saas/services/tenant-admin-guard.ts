@@ -1,4 +1,4 @@
-import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError } from "../permissions/catalog.js";
+import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError, TENANT_ASSIGNABLE_ROLES, type TenantAssignableRole } from "../permissions/catalog.js";
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
@@ -135,7 +135,19 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   if (refused !== undefined) throw new RoleAboveActorError(refused);
 }
 
-function targetNotBelowActorError(): CoreSaasError {
+// B-USUARIOS-POR-PATIO F2 — os perfis que o ator PODE dar, pela mesma régua da guarda acima, para a tela só oferecer
+// esses (viewer.assignableRoles). A "Visão da organização" sai da lista (é a rota estreita, nunca a lista de perfis).
+export function assignableRolesFor(actorRoles: readonly string[]): readonly TenantAssignableRole[] {
+  if (actorAssignsTenantAdmin(actorRoles)) {
+    return TENANT_ASSIGNABLE_ROLES.filter((role) => role !== ORGANIZATION_VIEW_ROLE);
+  }
+  const granting = actorRoles.filter((role) => ROLE_GRANTING_ROLES.has(role));
+  if (granting.length === 0) return [];
+  const actorRank = minActorRoleRank(granting);
+  return TENANT_ASSIGNABLE_ROLES.filter((role) => role !== ORGANIZATION_VIEW_ROLE && resetTargetRank([role], []) > actorRank);
+}
+
+export function targetNotManageableError(): CoreSaasError {
   return new CoreSaasError(
     403,
     "FORBIDDEN",
@@ -149,8 +161,9 @@ function targetNotBelowActorError(): CoreSaasError {
 // não sobe a posição. A do alvo é a régua da redefinição de senha: quem cuida de acessos vale como administrador.
 // EXCEÇÃO do gestor de unidade (D-DONO-2212-HIERARQUIA-PELO-CARGO): para quem cuida de acessos na unidade dele, vale o
 // cargo. `reachesAccessManager` diz as condições; sem todas elas, a pessoa segue protegida.
-// Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Trocar um perfil por
-// outro é tirar o antigo. Acrescentar perfil é assunto da guarda de cima. Chamada sem ator é fluxo interno.
+// Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Qualquer mudança no conjunto
+// de perfis conta, inclusive acrescentar (B-USUARIOS-POR-PATIO): ela encerra as sessões da pessoa. Mudar o alcance dela
+// (`changesReach`) segue a mesma régua. Chamada sem ator é fluxo interno.
 export function assertTargetBelowActor(input: {
   readonly actorRoles: readonly string[] | undefined;
   readonly isSelf: boolean;
@@ -159,6 +172,7 @@ export function assertTargetBelowActor(input: {
   readonly changesName: boolean;
   readonly changesStatus: boolean;
   readonly nextRoles: readonly string[] | undefined;
+  readonly changesReach?: boolean;
   // Só o caminho do banco preenche os dois, lidos sob a trava da organização. Ausentes, a exceção não existe.
   readonly actorHeldPermissionKeys?: readonly string[];
   readonly targetWithinActorReach?: boolean;
@@ -166,15 +180,31 @@ export function assertTargetBelowActor(input: {
   const { nextRoles } = input;
   if (input.actorRoles === undefined || input.isSelf) return;
   if (actorAssignsTenantAdmin(input.actorRoles)) return; // HIER-SUP:administrador
-  const removesRole = nextRoles !== undefined && input.currentRoles.some((role) => !nextRoles.includes(role)); // HIER-SUP:tira
-  if (!input.changesName && !input.changesStatus && !removesRole) return; // HIER-SUP:sem-mudanca
+  const changesRoles = nextRoles !== undefined && (input.currentRoles.some((role) => !nextRoles.includes(role)) || nextRoles.some((role) => !input.currentRoles.includes(role))); // HIER-SUP:tira
+  if (!input.changesName && !input.changesStatus && !changesRoles && input.changesReach !== true) return; // HIER-SUP:sem-mudanca
   const actorRank = minTenantRoleRank(input.actorRoles); // HIER-SUP:ator
   if (resetTargetRank(input.currentRoles, input.heldPermissionKeys) > actorRank) return; // HIER-SUP:compara
   if (reachesAccessManager(input, input.actorRoles, actorRank)) return;
-  throw targetNotBelowActorError();
+  throw targetNotManageableError();
 }
 
-export function isUnitManager(actorRoles: readonly string[] | undefined): boolean {
+// O que os PERFIS da pessoa dão, menos o que lhe foi negado. Concessão individual não entra: ela não amplia quem o
+// gestor de unidade pode mudar.
+export function permissionKeysByRole(
+  people: ReadonlyArray<{
+    readonly role_assignments: ReadonlyArray<{ readonly role: { readonly role_permissions: ReadonlyArray<{ readonly permission: { readonly key: string } }> } }>;
+    readonly permission_grants: ReadonlyArray<{ readonly permission: { readonly key: string } }>;
+  }>,
+): string[] {
+  return people.flatMap((person) => {
+    const denied = new Set(person.permission_grants.map(({ permission }) => permission.key));
+    return person.role_assignments
+      .flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key))
+      .filter((key) => !denied.has(key));
+  });
+}
+
+function isUnitManager(actorRoles: readonly string[] | undefined): boolean {
   return actorRoles?.some((role) => ROLE_GRANTING_ROLES.has(role)) ?? false;
 }
 

@@ -144,7 +144,7 @@ for (const quem of ["origem", "outro"] as const) {
     // A barreira é a identidade DESTA família (helpers/senha-corrida-barreiras.ts): a concessão para no vínculo do par
     // novo, depois de ler a origem com FOR SHARE. Nunca a linha de sistema de `roles`, que é de todas as suítes do banco.
     const barreira = await travarConcessaoAposOrigem(h, f.identityId);
-    const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
+    const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
     const w1 = await ate(h, 1, 5_000);
     assert.equal(w1, 1, "coreografia: a concessão está parada na trava da identidade");
     const reset = call(h, `/api/v1/auth/users/${resetter.userId}/reset-password`, { method: "POST", headers: adminR.headers, body: {} });
@@ -180,7 +180,7 @@ for (const pares of [1, 2] as const) {
     const nova = "SenhaNova!2026-G9b-Aa";
 
     const barreira = await travarConcessaoAposOrigem(h, f.identityId);
-    const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
+    const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
     assert.equal(await ate(h, 1, 5_000), 1, "coreografia: a concessão está parada na trava da identidade");
     const troca = trocarSenha(h, token, f.password, nova);
     const w2 = await ate(h, 2, 1_500);
@@ -230,7 +230,7 @@ for (const pares of [1, 2] as const) {
 
     try {
       const barreira = await travarConcessaoAposOrigem(h, f.identityId);
-      const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
+      const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
       // W1: a CONCESSÃO parada na trava da identidade da família (transactionid/tuple), bloqueada pelo pid da barreira.
       const w1 = await waitForRoleSessionBlockedBy(h.admin, {
         roleName: h.role.roleName,
@@ -293,7 +293,7 @@ test("GP-ATOM-TARDIA+ — positivo: a troca grava ANTES de a concessão ler a or
   // A concessão para na PRIMEIRA escrita (a linha 'em_curso' de user_creation_log), ANTES de ler a origem FOR SHARE: a
   // barreira é uma linha 'em_curso' do MESMO e-mail (índice único parcial), nunca a tabela inteira de todas as suítes.
   const barreira = await travarPrimeiraEscritaDoEmail(h, z, f.email);
-  const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
+  const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
   await waitForRoleSessionBlockedBy(h.admin, {
     roleName: h.role.roleName,
     blockedByPid: barreira.pid,

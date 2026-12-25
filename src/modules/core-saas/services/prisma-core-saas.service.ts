@@ -257,6 +257,8 @@ export class PrismaCoreSaasService {
         name,
         email,
         actorUserId: actor.userId,
+        ...(input.cpf !== undefined ? { cpf: input.cpf } : {}),
+        ...(input.scopes !== undefined ? { scopes: input.scopes } : {}),
       });
     } catch (error) {
       if (error instanceof LoginNotFoundInGroupError) throw loginNotFoundInGroup();
@@ -503,6 +505,7 @@ export class PrismaCoreSaasService {
     tenantId: string,
     actor: AuthenticatedActor,
     reason?: string,
+    userId?: string,
   ): Promise<void> {
     assertTenantId(tenantId);
     if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
@@ -512,6 +515,9 @@ export class PrismaCoreSaasService {
         where: { id: grantId, tenant_id: tenantId, revoked_at: null },
         include: { permission: true },
       });
+      // B-USUARIOS-POR-PATIO — a liberação tem de ser da pessoa do pedido; sem `userId` não há como conferir
+      // a titularidade, e de outra pessoa responde como a inexistente (fail-closed).
+      if (userId === undefined || before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
       const result = await new UserPermissionGrantRepository(tx).revoke(
         grantId,
         tenantId,

@@ -130,6 +130,10 @@ if (!connectionString) {
     };
 
     const adminUser = await makeUser("admin");
+    // Quem escreve só alcança o que está gravado: o autor desta suíte vale pela empresa inteira.
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: tenant.id, user_id: adminUser.id, scope_type: "ORGANIZATION", created_by: adminUser.id, updated_by: adminUser.id },
+    });
     const target = await makeUser("alvo");
     const control = await makeUser("controle");
 

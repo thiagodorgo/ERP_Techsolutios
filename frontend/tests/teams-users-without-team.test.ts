@@ -4,10 +4,12 @@ import test from "node:test";
 import { filterUsersWithoutTeam } from "../src/modules/registry/teams/teams.adapter";
 
 test("teams adapter filtra a população correta de usuários sem equipe", () => {
+  // B-USUARIOS-POR-PATIO F2 — a fonte virou GET /users/options: só id, nome, situação e "tem equipe" atravessam.
   const users = [
-    { id: "u1", name: "Com equipe", email: null, roles: [], status: "active", teams: [{ id: "t1", name: "Equipe", type: "operational" }] },
-    { id: "u2", name: "Sem equipe", email: null, roles: [], status: "active", teams: [] },
+    { id: "u1", name: "Com equipe", active: true, hasTeam: true },
+    { id: "u2", name: "Sem equipe", active: true, hasTeam: false },
+    { id: "u3", name: "Inativo sem equipe", active: false, hasTeam: false },
   ];
 
-  assert.deepEqual(filterUsersWithoutTeam(users).map((user) => user.id), ["u2"]);
+  assert.deepEqual(filterUsersWithoutTeam(users).map((user) => user.id), ["u2", "u3"]);
 });

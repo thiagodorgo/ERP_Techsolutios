@@ -1,0 +1,599 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type Sessao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+
+// B-USUARIOS-POR-PATIO, F1 — o gestor do pátio vê e cuida da gente do pátio dele, e só dela. Login de verdade, app inteiro
+// (com a trava por área) e PostgreSQL sob papel sem superusuário e sem bypass de RLS; perfil, permissão e alcance gravados.
+// Toda recusa compara a organização antes e depois. Quem está fora da vista responde como quem não existe, byte a byte.
+const connectionString = process.env.DATABASE_URL;
+const MENSAGEM =
+  "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.";
+
+type Json = Record<string, any>;
+type Resposta = { readonly status: number; readonly corpo: Json; readonly texto: string };
+type Escopo = { readonly tipo: "ORGANIZATION" | "BRANCH" | "YARD" | "TEAM" | "AUTHORITY"; readonly id?: string };
+type Conta = { readonly userId: string; readonly email: string; readonly password: string };
+type Pessoa = Conta & { readonly sessao: Sessao; readonly headers: Record<string, string> };
+
+if (!connectionString) {
+  test("B-USUARIOS-POR-PATIO db exige DATABASE_URL", { skip: "Defina DATABASE_URL e rode as migrations para executar esta suíte." });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+
+  let h: SessaoRealHarness | undefined;
+  let admin: any;
+  let org = "";
+  let permissoes: Readonly<Record<string, readonly string[]>>;
+  let catalogo: readonly string[];
+  let filial = "";
+  let patioA = "";
+  let patioB = "";
+  let equipe = "";
+  let outraEquipe = "";
+  const tag = randomUUID().slice(0, 8);
+  const contas = new Map<string, Conta>();
+  const autores = {} as Record<"gestorA" | "adminA" | "gestorAB" | "gestorFilial" | "amplo" | "gestorAmplo" | "segundo" | "soEquipe", Pessoa>;
+
+  const TODA: Escopo = { tipo: "ORGANIZATION" };
+  const emA = (): Escopo => ({ tipo: "YARD", id: patioA });
+  const emB = (): Escopo => ({ tipo: "YARD", id: patioB });
+  const naEquipe = (): Escopo => ({ tipo: "TEAM", id: equipe });
+  const corpoDe = (...escopos: readonly Escopo[]) => ({
+    scopes: escopos.map(({ tipo, id }) => ({ scope_type: tipo, ...(id ? { resource_id: id } : {}) })),
+  });
+
+  async function chamar(quem: Pick<Pessoa, "headers">, metodo: string, caminho: string, corpo?: Json): Promise<Resposta> {
+    const resposta = await fetch(`${h!.baseUrl}/api/v1${caminho}`, {
+      method: metodo,
+      headers: { ...quem.headers, "x-screen-path": "/users", ...(corpo ? { "content-type": "application/json" } : {}) },
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    });
+    const texto = await resposta.text();
+    return { status: resposta.status, corpo: texto ? JSON.parse(texto) : {}, texto };
+  }
+  const motivo = (resposta: Resposta): string | undefined => resposta.corpo.error?.reason;
+
+  async function gravarAlcance(cliente: any, userId: string, escopos: readonly Escopo[]): Promise<void> {
+    const coluna = { BRANCH: "branch_id", YARD: "yard_id", TEAM: "team_id", AUTHORITY: "jurisdiction_profile_id" } as const;
+    for (const { tipo, id } of escopos) {
+      await cliente.userAccessScope.create({
+        data: { tenant_id: org, user_id: userId, scope_type: tipo, created_by: userId, updated_by: userId, ...(tipo === "ORGANIZATION" ? {} : { [coluna[tipo]]: id }) },
+      });
+    }
+  }
+
+  async function papelDaOrg(key: string): Promise<string> {
+    const papel = (await admin.role.findFirst({ where: { tenant_id: org, key } })) ?? (await admin.role.create({ data: { tenant_id: org, key, name: `Papel ${key}`, scope: "tenant" } }));
+    if ((await admin.rolePermission.count({ where: { role_id: papel.id } })) === 0) {
+      for (const chave of key === "tenant_admin" ? catalogo : (permissoes[key] ?? [])) {
+        const permissao = await ensurePermission(admin, chave);
+        await admin.rolePermission.create({ data: { role_id: papel.id, permission_id: permissao.id } });
+      }
+    }
+    return papel.id;
+  }
+
+  /** Pessoa com os perfis e o alcance gravados. Quem só é alvo não entra: o app limita as entradas por minuto. */
+  async function conta(nome: string, perfis: readonly string[], ...escopos: readonly Escopo[]): Promise<Conta> {
+    const [primeiro, ...outros] = perfis;
+    await papelDaOrg(primeiro!);
+    const nova = await novoUsuario(h!, org, nome, primeiro);
+    for (const perfil of outros) await admin.userRoleAssignment.create({ data: { tenant_id: org, user_id: nova.userId, role_id: await papelDaOrg(perfil) } });
+    await gravarAlcance(admin, nova.userId, escopos);
+    contas.set(nome, nova);
+    return nova;
+  }
+  async function entrou(quem: Conta): Promise<Pessoa> {
+    const sessao = await entrar(h!, { tenantId: org, email: quem.email, password: quem.password });
+    return { ...quem, sessao, headers: portador(sessao.accessToken) };
+  }
+
+  /** Tudo o que uma recusa não pode mudar. O último uso da sessão fica fora: o próprio pedido o registra. */
+  async function retrato(): Promise<Json> {
+    const [linha] = (await admin.$queryRawUnsafe(
+      `SELECT (SELECT md5(string_agg(t::text, '|' ORDER BY t.id)) FROM users t WHERE tenant_id = $1::uuid) AS pessoas,
+              (SELECT md5(string_agg(t::text, '|' ORDER BY t.id)) FROM user_role_assignments t WHERE tenant_id = $1::uuid) AS perfis,
+              (SELECT md5(string_agg(t::text, '|' ORDER BY t.id)) FROM user_access_scopes t WHERE tenant_id = $1::uuid) AS alcance,
+              (SELECT md5(string_agg(t::text, '|' ORDER BY t.id)) FROM user_permission_grants t WHERE tenant_id = $1::uuid) AS liberacoes,
+              (SELECT md5(string_agg(t.id::text || coalesce(t.revoked_at::text, ''), '|' ORDER BY t.id)) FROM auth_sessions t WHERE tenant_id = $1::uuid) AS sessoes,
+              (SELECT count(*)::int FROM audit_logs WHERE tenant_id = $1::uuid) AS trilha`,
+      org,
+    )) as Json[];
+    return linha!;
+  }
+  async function semMudar<T>(rotulo: string, agir: () => Promise<T>): Promise<T> {
+    const antes = await retrato();
+    const saida = await agir();
+    assert.deepEqual(await retrato(), antes, `${rotulo}: nada muda no banco`);
+    return saida;
+  }
+  async function recusada(rotulo: string, pedir: () => Promise<Resposta>, status = 403, razao = "target_not_manageable"): Promise<Resposta> {
+    const resposta = await semMudar(rotulo, pedir);
+    assert.deepEqual([resposta.status, motivo(resposta)], [status, razao], `${rotulo}: ${resposta.texto}`);
+    return resposta;
+  }
+
+  const linhas = async (userId: string): Promise<string[]> =>
+    ((await admin.userAccessScope.findMany({ where: { tenant_id: org, user_id: userId } })) as Json[])
+      .map((linha) => `${linha.scope_type}:${linha.branch_id ?? linha.yard_id ?? linha.team_id ?? linha.jurisdiction_profile_id ?? ""}`)
+      .sort();
+  const perfisDe = async (userId: string): Promise<string[]> =>
+    ((await admin.userRoleAssignment.findMany({ where: { tenant_id: org, user_id: userId }, include: { role: true } })) as Json[]).map((linha) => linha.role.key as string).sort();
+  const gravada = (userId: string): Promise<{ name: string; status: string }> => admin.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, status: true } });
+  const sessoesVivas = (userId: string): Promise<number> => admin.authSession.count({ where: { tenant_id: org, user_id: userId, revoked_at: null } });
+  const chaves = (...escopos: readonly Escopo[]) => escopos.map(({ tipo, id }) => `${tipo}:${id ?? ""}`).sort();
+  const liberar = async (userId: string): Promise<string> => {
+    const permissao = await ensurePermission(admin, "customers:read");
+    return (await admin.userPermissionGrant.create({
+      data: {
+        tenant_id: org, user_id: userId, permission_id: permissao.id, effect: "allow", expires_at: new Date(Date.now() + 86_400_000),
+        reason: "liberação do teste", created_by: userId, updated_by: userId,
+      },
+    })).id;
+  };
+
+  /** Prende a linha da pessoa, deixa o pedido parar nela, muda o banco e solta. */
+  async function trocaNoMeio(userId: string, pedir: () => Promise<Resposta>, mudar: (tx: any) => Promise<unknown>): Promise<Resposta> {
+    let pedido: Promise<Resposta> | undefined;
+    await admin.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", userId);
+      pedido = pedir();
+      const prazo = Date.now() + 30_000;
+      for (let esperando = 0; esperando < 1; ) {
+        assert.ok(Date.now() < prazo, "o pedido tem de esperar a linha da pessoa");
+        [{ esperando }] = (await admin.$queryRawUnsafe(
+          "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM users%'",
+        )) as [{ esperando: number }];
+      }
+      await mudar(tx);
+    }, { timeout: 60_000 });
+    return pedido!;
+  }
+
+  before(async () => {
+    h = await montarSessaoReal(connectionString!);
+    admin = h.admin;
+    const [{ env }, catalog] = await Promise.all([import("../src/config/env.js"), import("../src/modules/core-saas/permissions/catalog.js")]);
+    assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
+    permissoes = catalog.ROLE_PERMISSIONS as Record<string, readonly string[]>;
+    catalogo = catalog.PERMISSION_CATALOG;
+    const [postura] = (await h.client.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Json[];
+    assert.deepEqual(postura, { rolsuper: false, rolbypassrls: false });
+
+    const base = await novaOrganizacao(h, "usuarios-patio", { roleKey: "viewer" });
+    org = base.tenantId;
+    contas.set("base", { userId: base.userId, email: base.email, password: "" });
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
+    // Perfil pedido pela rota é resolvido pela linha GLOBAL; num banco só migrado ela não existe.
+    for (const key of ["operator", "viewer", "support", "legacy_consultation", "legacy_unit_manager", "tenant_admin"]) {
+      const papel = await ensureSharedGlobalRole(admin, { key });
+      if (papel.created) h.createdGlobalRoleIds.push(papel.id);
+    }
+    filial = (await admin.branch.create({ data: { tenant_id: org, name: `Filial ${tag}`, code: `F${tag}`, kind: "FILIAL" } })).id;
+    patioA = (await admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio A ${tag}`, address: "Rua Um" } })).id;
+    patioB = (await admin.yard.create({ data: { tenant_id: org, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
+    equipe = (await admin.team.create({ data: { tenant_id: org, name: `Equipe ${tag}` } })).id;
+    outraEquipe = (await admin.team.create({ data: { tenant_id: org, name: `Outra equipe ${tag}` } })).id;
+
+    const GESTOR = ["legacy_unit_manager"];
+    autores.gestorA = await entrou(await conta("gestorA", GESTOR, emA()));
+    autores.adminA = await entrou(await conta("adminA", ["tenant_admin"], emA()));
+    autores.gestorAB = await entrou(await conta("gestorAB", GESTOR, emA(), emB()));
+    autores.gestorFilial = await entrou(await conta("gestorFilial", GESTOR, { tipo: "BRANCH", id: filial }));
+    autores.amplo = await entrou(await conta("amplo", ["tenant_admin"], TODA));
+    autores.gestorAmplo = await entrou(await conta("gestorAmplo", GESTOR, TODA));
+    autores.segundo = await entrou(await conta("segundo", ["tenant_admin"]));
+    autores.soEquipe = await entrou(await conta("soEquipe", GESTOR, naEquipe()));
+    await conta("operadorA", ["operator"], emA());
+    await conta("operadorAB", ["operator"], emA(), emB());
+    await conta("operadorB", ["operator"], emB());
+    await conta("tecnicoA", ["field_technician"], emA());
+    await conta("comEquipeA", ["operator", "viewer"], emA(), naEquipe());
+    await conta("inteiraComum", ["operator"], TODA);
+    await conta("semPatio", ["operator"]);
+    const antiga = await conta("filialAntiga", ["operator"]);
+    await admin.user.update({ where: { id: antiga.userId }, data: { branch_id: filial } });
+    for (const [nome, escopos] of [["inativoA", [emA()]], ["inativoB", [emB()]], ["inativoAB", [emA(), emB()]]] as const) {
+      const inativa = await conta(nome, ["operator", "viewer"], ...escopos);
+      await admin.user.update({ where: { id: inativa.userId }, data: { status: "inactive" } });
+    }
+  });
+
+  after(async () => {
+    if (h) await desmontarSessaoReal(h);
+  });
+
+  test("T-01 quem aparece na lista para quem", async (t) => {
+    // Oráculo escrito à mão a partir da tabela aprovada: "mexe" vê e pode mudar; "ve" só vê; quem não está na linha não aparece.
+    const doPatioA = ["adminA", "operadorA", "tecnicoA", "comEquipeA", "inativoA"];
+    const dosDois = ["operadorAB", "inativoAB"];
+    const daEmpresa = ["amplo", "gestorAmplo", "segundo", "inteiraComum"];
+    const doPatioB = ["operadorB", "inativoB"];
+    const todos = [...contas.keys()];
+    const esperado: Record<string, { readonly mexe: readonly string[]; readonly ve: readonly string[] }> = {
+      gestorA: { mexe: doPatioA, ve: ["gestorA", "gestorAB", "gestorFilial", "filialAntiga", ...dosDois, ...daEmpresa] },
+      adminA: { mexe: [...doPatioA.filter((nome) => nome !== "adminA"), "gestorA"], ve: ["adminA", "gestorAB", "gestorFilial", "filialAntiga", ...dosDois, ...daEmpresa] },
+      gestorAB: { mexe: [...doPatioA, "gestorA", ...dosDois, ...doPatioB], ve: ["gestorAB", "gestorFilial", "filialAntiga", ...daEmpresa] },
+      gestorFilial: { mexe: [...doPatioA, "gestorA", "filialAntiga"], ve: ["gestorFilial", "gestorAB", ...dosDois, ...daEmpresa] },
+      soEquipe: { mexe: [], ve: ["soEquipe"] },
+      amplo: { mexe: todos, ve: [] },
+      gestorAmplo: { mexe: todos, ve: [] },
+      segundo: { mexe: todos, ve: [] },
+    };
+    const nomeDe = new Map([...contas].map(([nome, { userId }]) => [userId, nome]));
+
+    for (const [autor, { mexe, ve }] of Object.entries(esperado)) {
+      await t.test(autor, async () => {
+        const resposta = await chamar(autores[autor as keyof typeof autores], "GET", "/users");
+        assert.equal(resposta.status, 200, resposta.texto);
+        const vistos = (resposta.corpo.data as Json[]).map((pessoa) => `${nomeDe.get(pessoa.id)}:${pessoa.manageable ? "mexe" : "ve"}`).sort();
+        assert.deepEqual(vistos, [...mexe.map((nome) => `${nome}:mexe`), ...ve.map((nome) => `${nome}:ve`)].sort());
+        // F2 (plano §2): o viewer também traz os perfis que o autor pode dar; a forma segue fechada.
+        assert.deepEqual(Object.keys(resposta.corpo.viewer as Json).sort(), ["assignableRoles", "wholeCompany"]);
+        assert.equal((resposta.corpo.viewer as Json).wholeCompany, mexe.length === todos.length);
+        // Quem sumiu não deixa rastro em nenhum outro campo da resposta.
+        for (const [nome, { userId, email }] of contas) {
+          if (mexe.includes(nome) || ve.includes(nome)) continue;
+          assert.ok(!resposta.texto.includes(userId) && !resposta.texto.includes(email), `${autor} não recebe nada de ${nome}`);
+        }
+      });
+    }
+
+    await t.test("conta do sistema antigo: o restrito só vê a de pessoa que ele vê", async () => {
+      const lote = await admin.legacyImportBatch.create({ data: { tenant_id: org, source_snapshot: "s", extractor_version: "1", transformer_version: "t", dictionary_version: "d", scope: "people" } });
+      const antigas: Record<string, string> = {};
+      for (const [nome, userId] of [["deA", contas.get("inativoA")!.userId], ["deB", contas.get("inativoB")!.userId], ["semPessoa", null]] as const) {
+        const registro = await admin.historicalRecord.create({
+          data: { tenant_id: org, source_system: "patio_legacy", source_table: "usuarios", source_key: nome, record_class: "historical", period_state: "closed", payload: { us_nome: `Antiga ${nome}` }, payload_schema_version: "usuarios@1" },
+        });
+        antigas[nome] = (await admin.legacyUserReconciliation.create({
+          data: {
+            tenant_id: org, source_system: "patio_legacy", source_table: "usuarios", source_key: nome, cutoff_at: new Date("2026-06-01T00:00:00.000Z"),
+            business_timezone: "America/Sao_Paulo", historical_record_id: registro.id, import_batch_id: lote.id, user_id: userId,
+            ...(userId
+              ? { status: "awaiting_invitation", reason: "eligible_recent_activity", next_action: "invite_in_m11_05" }
+              : { status: "blocked_historical", reason: "legacy_inactive", next_action: "request_reactivation_review" }),
+          },
+        })).id;
+      }
+      const vistasPor = async (quem: Pessoa) => ((await chamar(quem, "GET", "/users")).corpo.legacyAccounts as Json[]).map((item) => item.reference as string).sort();
+      assert.deepEqual(await vistasPor(autores.adminA), [antigas.deA]);
+      assert.deepEqual(await vistasPor(autores.amplo), Object.values(antigas).sort());
+    });
+  });
+
+  test("T-02 quem nao se ve responde como o inexistente", async (t) => {
+    const validade = new Date(Date.now() + 86_400_000).toISOString();
+    const deB = contas.get("operadorB")!;
+    const liberacaoDeB = await liberar(deB.userId);
+    const liberacaoDeA = await liberar(contas.get("operadorA")!.userId);
+    const pedidos: ReadonlyArray<readonly [string, string, string, Json | undefined]> = [
+      ["detalhe", "GET", "", undefined],
+      ["renomear", "PATCH", "", { name: "Outro nome" }],
+      ["bloquear", "PATCH", "", { status: "inactive" }],
+      ["perfil que não existe", "PATCH", "", { roles: ["perfil_inventado"] }],
+      ["perfil que o autor não dá", "PATCH", "", { roles: ["super_admin"] }],
+      ["lista de perfis vazia", "PATCH", "", { roles: [] }],
+      ["nome vazio", "PATCH", "", { name: " " }],
+      ["situação inventada", "PATCH", "", { status: "x" }],
+      ["corpo vazio", "PATCH", "", {}],
+      ["alcance", "GET", "/access-scope", undefined],
+      ["trocar o alcance", "PUT", "/access-scope", { scopes: [] }],
+      ["trocar o alcance com corpo inválido", "PUT", "/access-scope", { scopes: "x" }],
+    ];
+    const liberacoes: typeof pedidos = [
+      ["liberações", "GET", "/permission-grants", undefined],
+      ["liberar", "POST", "/permission-grants", { permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: validade }],
+      ["liberar com efeito inválido", "POST", "/permission-grants", { effect: "x" }],
+      ["liberar permissão que não existe", "POST", "/permission-grants", { permission: "x", effect: "deny", reason: "motivo" }],
+      ["tirar a liberação", "DELETE", `/permission-grants/${liberacaoDeB}`, { reason: "motivo" }],
+      ["tirar a liberação sem motivo", "DELETE", `/permission-grants/${liberacaoDeB}`, {}],
+    ];
+    const invisiveis = [
+      ["de outro pátio", deB.userId],
+      ["em maiúsculas", deB.userId.toUpperCase()],
+      ["sem pátio", contas.get("semPatio")!.userId],
+      ["só com equipe", contas.get("soEquipe")!.userId],
+    ] as const;
+
+    await t.test("liberação de outra pessoa na URL responde como a que não existe, para todo autor", async () => {
+      const dono = await entrou(deB);
+      const deA = contas.get("operadorA")!.userId;
+      const inventada = await chamar(autores.amplo, "DELETE", `/users/${deA}/permission-grants/${randomUUID()}`, { reason: "motivo" });
+      assert.deepEqual([inventada.status, motivo(inventada)], [404, "grant_not_found"]);
+      for (const autor of ["amplo", "segundo", "adminA"] as const) {
+        const resposta = await recusada(autor, () => chamar(autores[autor], "DELETE", `/users/${deA}/permission-grants/${liberacaoDeB}`, { reason: "motivo" }), 404, "grant_not_found");
+        assert.equal(resposta.texto, inventada.texto, autor);
+      }
+      assert.equal((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id: liberacaoDeB } })).revoked_at, null);
+      assert.equal((await chamar(dono, "GET", "/me")).status, 200, "a sessão da dona da liberação segue viva");
+    });
+
+    await t.test("o serviço confere a dona da liberação de novo, sem depender da rota", async () => {
+      const [{ PrismaCoreSaasService }, { PrismaCoreSaasStore }] = await Promise.all([
+        import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+        import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      ]);
+      const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
+      const ator = { tenantId: org, userId: autores.amplo.userId, roles: ["tenant_admin"], permissions: [] } as never;
+      await semMudar("serviço", () =>
+        assert.rejects(
+          servico.revokeUserPermissionGrant(liberacaoDeB, org, ator, "motivo", contas.get("operadorA")!.userId),
+          (erro: Json) => erro.statusCode === 404 && erro.reason === "grant_not_found",
+        ),
+      );
+    });
+
+    for (const [autor, lista] of [["gestorA", pedidos], ["adminA", [...pedidos, ...liberacoes]]] as const) {
+      await t.test(autor, async () => {
+        const quem = autores[autor];
+        await semMudar(autor, async () => {
+          const inventado = randomUUID();
+          for (const [rotulo, metodo, sufixo, corpo] of lista) {
+            const inexistente = await chamar(quem, metodo, `/users/${inventado}${sufixo}`, corpo);
+            assert.equal(inexistente.status, rotulo === "tirar a liberação sem motivo" ? 400 : 404, `${rotulo}: ${inexistente.texto}`);
+            for (const [qual, id] of invisiveis) {
+              const resposta = await chamar(quem, metodo, `/users/${id}${sufixo}`, corpo);
+              assert.deepEqual(
+                [resposta.status, resposta.texto.replaceAll(id, "ID")],
+                [inexistente.status, inexistente.texto.replaceAll(inventado, "ID")],
+                `${rotulo} · pessoa ${qual}`,
+              );
+            }
+          }
+        });
+        // Controle: a do pátio dele responde.
+        assert.equal((await chamar(quem, "GET", `/users/${contas.get("operadorA")!.userId}`)).status, 200);
+      });
+    }
+
+    await t.test("quem se vê e é maior que o autor: 403; a do pátio dele, passa; ninguém restrito libera para si", async () => {
+      const { adminA } = autores;
+      const deAB = contas.get("operadorAB")!.userId;
+      const liberacaoDeAB = await liberar(deAB);
+      assert.equal((await chamar(adminA, "GET", `/users/${deAB}/permission-grants`)).status, 200);
+      const nova = { permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: validade };
+      assert.equal((await recusada("liberar", () => chamar(adminA, "POST", `/users/${deAB}/permission-grants`, nova))).corpo.error.message, MENSAGEM);
+      await recusada("tirar", () => chamar(adminA, "DELETE", `/users/${deAB}/permission-grants/${liberacaoDeAB}`, { reason: "motivo" }));
+      await recusada("para si", () => chamar(adminA, "POST", `/users/${adminA.userId}/permission-grants`, nova));
+      const deA = contas.get("operadorA")!.userId;
+      assert.equal((await chamar(adminA, "GET", `/users/${deA}/permission-grants`)).corpo.data[0].id, liberacaoDeA);
+      assert.equal((await chamar(adminA, "DELETE", `/users/${deA}/permission-grants/${liberacaoDeA}`, { reason: "motivo" })).status, 204);
+      assert.equal((await chamar(adminA, "POST", `/users/${deA}/permission-grants`, nova)).status, 200);
+    });
+  });
+
+  test("T-03 o Joao demitido no sabado", async () => {
+    const { gestorA } = autores;
+    const joao = await conta("joao", ["legacy_yard_operator", "legacy_complement_manage_users"], emA());
+    const celular = await entrou(joao);
+    const balcao = await entrou(joao);
+    const colega = await entrou(contas.get("operadorA")!);
+    for (const quem of [celular, balcao, colega]) assert.equal((await chamar(quem, "GET", "/me")).status, 200);
+    const outras = async () =>
+      ((await admin.authSession.findMany({ where: { tenant_id: org, NOT: { user_id: joao.userId } }, orderBy: { id: "asc" } })) as Json[]).map((sessao) => `${sessao.id}:${sessao.revoked_at}`);
+    const antes = await outras();
+
+    const lista = await chamar(gestorA, "GET", "/users");
+    assert.equal(lista.status, 200, lista.texto);
+    const achado = (lista.corpo.data as Json[]).find((pessoa) => pessoa.email === joao.email);
+    assert.equal(achado?.manageable, true, "o gestor acha o João na lista");
+    const bloqueio = await chamar(gestorA, "PATCH", `/users/${achado!.id}`, { status: "inactive" });
+    assert.equal(bloqueio.status, 200, bloqueio.texto);
+    assert.equal((await gravada(joao.userId)).status, "inactive");
+
+    for (const quem of [celular, balcao]) {
+      assert.equal((await chamar(quem, "GET", "/me")).status, 401, "o pedido seguinte cai, nos dois aparelhos");
+      const renovou = await chamar({ headers: {} }, "POST", "/auth/refresh", { refreshToken: quem.sessao.refreshToken });
+      assert.ok([401, 403].includes(renovou.status), `não renova: ${renovou.status}`);
+    }
+    const denovo = await chamar({ headers: {} }, "POST", "/auth/login", { tenantId: org, email: joao.email, password: joao.password });
+    assert.ok([401, 403].includes(denovo.status), `não entra de novo: ${denovo.status}`);
+    assert.equal(await sessoesVivas(joao.userId), 0);
+    assert.equal((await chamar(colega, "GET", "/me")).status, 200, "o colega segue dentro");
+    assert.equal((await chamar(gestorA, "GET", "/me")).status, 200);
+    assert.deepEqual(await outras(), antes, "nenhuma outra sessão cai");
+  });
+
+  test("T-04 editar, bloquear, reativar e tirar perfil so dentro do que alcanca", async (t) => {
+    for (const autor of ["gestorA", "adminA"] as const) {
+      await t.test(autor, async () => {
+        const quem = autores[autor];
+        const deAtivo = [{ name: "Outro nome" }, { status: "inactive" }, { roles: ["support"] }, { name: "Outro nome", roles: ["operator"] }];
+        for (const [maior, atos] of [
+          ["operadorAB", deAtivo],
+          ["inteiraComum", deAtivo],
+          ["filialAntiga", deAtivo],
+          ["inativoAB", [{ status: "active" }, { roles: ["viewer"] }]],
+        ] as const) {
+          const id = contas.get(maior)!.userId;
+          assert.equal((await chamar(quem, "GET", `/users/${id}`)).status, 200, `${maior} é visível`);
+          for (const ato of atos) {
+            const resposta = await recusada(`${maior} ${JSON.stringify(ato)}`, () => chamar(quem, "PATCH", `/users/${id}`, ato));
+            assert.equal(resposta.corpo.error.message, MENSAGEM);
+          }
+        }
+        // Dentro do alcance, os quatro atos passam.
+        const alvo = await conta(`alvo-${autor}`, ["operator", "viewer"], emA());
+        const editar = async (ato: Json) => {
+          const resposta = await chamar(quem, "PATCH", `/users/${alvo.userId}`, ato);
+          assert.equal(resposta.status, 200, `${JSON.stringify(ato)}: ${resposta.texto}`);
+        };
+        await editar({ name: "Nome novo" });
+        await editar({ status: "inactive" });
+        await editar({ status: "active" });
+        await editar({ roles: ["viewer"] });
+        assert.deepEqual([await gravada(alvo.userId), await perfisDe(alvo.userId)], [{ name: "Nome novo", status: "active" }, ["viewer"]]);
+        // A própria pessoa troca o próprio nome e nunca o próprio alcance, com o id escrito de qualquer jeito.
+        assert.equal((await chamar(quem, "PATCH", `/users/${quem.userId}`, { name: `Eu ${autor}` })).status, 200);
+        await recusada("bloquear a si", () => chamar(quem, "PATCH", `/users/${quem.userId.toUpperCase()}`, { status: "inactive" }), 409, "cannot_deactivate_self");
+        for (const id of [quem.userId, quem.userId.toUpperCase()]) {
+          await recusada("o próprio alcance", () => chamar(quem, "PUT", `/users/${id}/access-scope`, { scopes: [] }), 403, "own_scope_forbidden");
+        }
+      });
+    }
+  });
+
+  test("T-05 reduzir o alcance de superior e mexer nele", async () => {
+    const { gestorAmplo } = autores;
+    const administrador = await conta("admin-superior", ["tenant_admin", "legacy_yard_operator"], emA(), emB());
+    const outroGestor = await conta("gestor-igual", ["legacy_unit_manager"], emA());
+    for (const superior of [administrador, outroGestor]) {
+      for (const escopos of [[], [emB()], [emA(), emB(), naEquipe()], [TODA]]) {
+        const resposta = await recusada("superior", () => chamar(gestorAmplo, "PUT", `/users/${superior.userId}/access-scope`, corpoDe(...escopos)));
+        assert.equal(resposta.corpo.error.message, MENSAGEM);
+      }
+    }
+    // Reenviar o mesmo conjunto, em outra ordem e repetido, não é mudar: 200 e nada muda.
+    const reenvio = await semMudar("reenvio", () => chamar(gestorAmplo, "PUT", `/users/${administrador.userId}/access-scope`, corpoDe(emB(), emA(), emB())));
+    assert.equal(reenvio.status, 200, reenvio.texto);
+    assert.equal(reenvio.corpo.data.scopes.length, 2);
+    assert.equal((await semMudar("sem linha", () => chamar(gestorAmplo, "PUT", `/users/${autores.segundo.userId}/access-scope`, corpoDe()))).status, 200);
+
+    // Abaixo dele, muda: o operador e o operador que cuida de acessos.
+    for (const perfis of [["legacy_yard_operator"], ["legacy_yard_operator", "legacy_complement_manage_users"]]) {
+      const alvo = await conta(`abaixo-${perfis.length}`, perfis, emA());
+      const troca = await chamar(gestorAmplo, "PUT", `/users/${alvo.userId}/access-scope`, corpoDe(emB()));
+      assert.equal(troca.status, 200, troca.texto);
+      assert.deepEqual(await linhas(alvo.userId), chaves(emB()));
+    }
+    // O administrador segue mudando qualquer um.
+    assert.equal((await chamar(autores.amplo, "PUT", `/users/${outroGestor.userId}/access-scope`, corpoDe(emB()))).status, 200);
+  });
+
+  test("T-06 somar perfil a superior nao derruba a sessao dele", async () => {
+    const { gestorAmplo, amplo } = autores;
+    const superior = await conta("superior-soma", ["legacy_unit_manager"], emA());
+    const sessao = await entrou(superior);
+    for (const roles of [["legacy_unit_manager", "legacy_consultation"], ["legacy_consultation"]]) {
+      await recusada(roles.join("+"), () => chamar(gestorAmplo, "PATCH", `/users/${superior.userId}`, { roles }));
+    }
+    const igual = await chamar(gestorAmplo, "PATCH", `/users/${superior.userId}`, { roles: ["legacy_unit_manager"] });
+    assert.equal(igual.status, 200, `reenviar igual não é mudança: ${igual.texto}`);
+    assert.equal((await chamar(sessao, "GET", "/me")).status, 200, "a sessão segue viva");
+    assert.equal((await chamar(amplo, "PATCH", `/users/${superior.userId}`, { roles: ["legacy_unit_manager", "legacy_consultation"] })).status, 200);
+    assert.equal(await sessoesVivas(superior.userId), 0, "controle: somar de verdade encerra a sessão");
+  });
+
+  test("T-07 equipe gravada nao protege nem se perde", async () => {
+    const { gestorA, gestorAB } = autores;
+    const { userId: id } = await conta("equipe-alvo", ["operator", "viewer"], emA(), naEquipe());
+    for (const ato of [{ name: "Com equipe", roles: ["operator", "viewer"], status: "active" }, { roles: ["operator"] }, { status: "inactive" }, { status: "active" }]) {
+      const resposta = await chamar(gestorA, "PATCH", `/users/${id}`, ato);
+      assert.equal(resposta.status, 200, `${JSON.stringify(ato)}: ${resposta.texto}`);
+    }
+    // Trocar o pátio mantendo a equipe que ele não tem; dar outra equipe, não.
+    const troca = await chamar(gestorAB, "PUT", `/users/${id}/access-scope`, corpoDe(emB(), naEquipe()));
+    assert.equal(troca.status, 200, troca.texto);
+    assert.deepEqual(await linhas(id), chaves(emB(), naEquipe()));
+    const comOutra = corpoDe(emB(), naEquipe(), { tipo: "TEAM", id: outraEquipe });
+    await recusada("dar outra equipe", () => chamar(gestorAB, "PUT", `/users/${id}/access-scope`, comOutra), 403, "scope_not_grantable");
+    await recusada("dar a equipe a quem não a tem", () => chamar(gestorAB, "PUT", `/users/${contas.get("operadorA")!.userId}/access-scope`, corpoDe(emA(), naEquipe())), 403, "scope_not_grantable");
+  });
+
+  test("T-08 segundo administrador sem alcance gravado", async () => {
+    const { segundo } = autores;
+    assert.deepEqual(await linhas(segundo.userId), []);
+    const alvo = await conta("alvo-segundo", ["operator"], emB());
+    assert.ok(((await chamar(segundo, "GET", "/users")).corpo.data as Json[]).some((pessoa) => pessoa.id === alvo.userId));
+    assert.equal((await chamar(segundo, "PATCH", `/users/${alvo.userId}`, { name: "Pelo segundo" })).status, 200);
+    const convite = await chamar(segundo, "POST", `/auth/users/${alvo.userId}/invite`, {});
+    assert.ok(![403, 404].includes(convite.status), convite.texto);
+    assert.equal((await chamar(segundo, "PUT", `/users/${alvo.userId}/access-scope`, corpoDe(emA()))).status, 200);
+    assert.deepEqual(await linhas(alvo.userId), chaves(emA()));
+  });
+
+  test("T-10 leitura em lote igual a individual", async () => {
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    const diaria = (await admin.serviceCatalog.create({ data: { tenant_id: org, name: `Diária ${tag}` } })).id;
+    const autoridade = (await admin.jurisdictionProfile.create({
+      data: { tenant_id: org, name: `Perfil ${tag}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: diaria, release_requirements: [] },
+    })).id;
+    await admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio C ${tag}`, address: "Rua Três" } });
+    const daAutoridade = await conta("autoridade", ["operator"], { tipo: "AUTHORITY", id: autoridade });
+    const adminAntigo = await conta("admin-filial-antiga", ["tenant_admin"]);
+    const adminAntigoComPatio = await conta("admin-filial-e-patio", ["tenant_admin"], emB());
+    for (const { userId } of [adminAntigo, adminAntigoComPatio]) await admin.user.update({ where: { id: userId }, data: { branch_id: filial } });
+
+    // Cada consulta que a leitura faz, contada na própria transação.
+    let consultas = 0;
+    const contando = (tx: any) =>
+      new Proxy(tx, {
+        get(dentro, nome) {
+          const valor = dentro[nome];
+          if (typeof valor === "function") return valor.bind(dentro);
+          if (typeof valor !== "object" || valor === null) return valor;
+          return new Proxy(valor, { get: (modelo, acao) => (...args: unknown[]) => { consultas += 1; return modelo[acao](...args); } });
+        },
+      });
+    const cliente = { $transaction: (trabalho: (tx: unknown) => unknown) => (h!.client as any).$transaction((tx: any) => trabalho(contando(tx))) };
+    const repositorio = new RlsUserAccessScopeRepository(cliente as never);
+    const nomes = [...contas.keys()];
+    const ids = nomes.map((nome) => contas.get(nome)!.userId);
+    const lote = await repositorio.readEffectiveReachForTenantUsers(ids, org);
+    const simples = (escopo: any) => ({ inteira: escopo.organizationWide, ...Object.fromEntries(["branchIds", "yardIds", "teamIds", "authorityIds"].map((campo) => [campo, [...escopo[campo]].sort()])) });
+    for (const [indice, userId] of ids.entries()) {
+      assert.deepEqual(simples(lote.get(userId)), simples(await repositorio.readEffectiveReachForTenant(userId, org)), nomes[indice]);
+    }
+    // Contra o verde vazio: as formas existem de fato.
+    assert.equal(lote.get(adminAntigo.userId)!.organizationWide, true);
+    assert.equal(lote.get(adminAntigoComPatio.userId)!.organizationWide, false);
+    assert.equal(lote.get(contas.get("filialAntiga")!.userId)!.yardIds.size, 2);
+    assert.deepEqual([...lote.get(daAutoridade.userId)!.authorityIds], [autoridade]);
+
+    const muitos = Array.from({ length: 50 }, () => randomUUID());
+    await admin.user.createMany({ data: muitos.map((id) => ({ id, tenant_id: org, name: "Pessoa do lote", email: `${id}@example.com`, status: "active" })) });
+    const contar = async (quais: readonly string[]) => {
+      consultas = 0;
+      assert.equal((await repositorio.readEffectiveReachForTenantUsers(quais, org)).size, quais.length);
+      return consultas;
+    };
+    assert.deepEqual([await contar(muitos.slice(0, 5)), await contar(muitos)], [4, 4], "o número de consultas não cresce com as pessoas");
+    // De outra organização não vem nada.
+    const alheia = await novaOrganizacao(h!, "usuarios-patio-outra");
+    assert.equal((await repositorio.readEffectiveReachForTenantUsers([alheia.userId], org)).size, 0);
+  });
+
+  test("T-11 alcance trocado no meio da edicao", async (t) => {
+    const { gestorA } = autores;
+    const trocas: ReadonlyArray<readonly [string, () => readonly Escopo[], Json, number]> = [
+      ["passou para B", () => [emB()], { name: "Não vale" }, 404],
+      ["ganhou B", () => [emA(), emB()], { status: "inactive" }, 403],
+      ["perdeu tudo", () => [], { name: "Não vale" }, 404],
+      ["ganhou a empresa inteira", () => [TODA], { roles: ["operator"] }, 403],
+      ["passou para B, tirando perfil", () => [emB()], { roles: ["operator"] }, 404],
+    ];
+    for (const [indice, [rotulo, novos, ato, status]] of trocas.entries()) {
+      await t.test(rotulo, async () => {
+        const { userId } = await conta(`corrida-${indice}`, ["operator", "viewer"], emA());
+        const antes = [await gravada(userId), await perfisDe(userId)];
+        const resposta = await trocaNoMeio(userId, () => chamar(gestorA, "PATCH", `/users/${userId}`, ato), async (tx) => {
+          await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: userId } });
+          await gravarAlcance(tx, userId, novos());
+        });
+        assert.equal(resposta.status, status, resposta.texto);
+        assert.deepEqual([await gravada(userId), await perfisDe(userId)], antes, "a edição não passa");
+      });
+    }
+
+    await t.test("a equipe retirada enquanto o gestor reenvia o conjunto antigo não volta", async () => {
+      const { userId } = await conta("corrida-equipe", ["operator"], emA(), naEquipe());
+      const resposta = await trocaNoMeio(
+        userId,
+        () => chamar(gestorA, "PUT", `/users/${userId}/access-scope`, corpoDe(emA(), naEquipe())),
+        (tx) => tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: userId, scope_type: "TEAM" } }),
+      );
+      assert.deepEqual([resposta.status, motivo(resposta)], [403, "scope_not_grantable"], resposta.texto);
+      assert.deepEqual(await linhas(userId), chaves(emA()));
+    });
+  });
+}

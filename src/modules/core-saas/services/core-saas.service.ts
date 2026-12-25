@@ -681,12 +681,14 @@ export class CoreSaasRegistry {
     return grant;
   }
 
-  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor): void {
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor, userId?: string): void {
     if (actor.tenantId !== tenantId) throw accessDeniedAcrossTenants();
     const entry = [...this.permissionGrants.entries()].find(
       ([key, grant]) => key.startsWith(`${tenantId}:`) && grant.id === grantId && grant.revokedAt === null,
     );
-    if (!entry) throw notFound("grant_not_found", "Grant not found.");
+    // A liberação tem de ser da pessoa nomeada: sem `userId` não há como conferir a titularidade, e a
+    // revogação responde como a liberação que não existe (fail-closed), nunca a de outra pessoa.
+    if (!entry || entry[1].userId !== userId) throw notFound("grant_not_found", "Grant not found.");
     const [key, grant] = entry;
     const revoked = { ...grant, revokedAt: new Date(), updatedAt: new Date() };
     this.permissionGrants.set(key, revoked);

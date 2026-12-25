@@ -204,6 +204,7 @@ if (!connectionString) {
           ]),
         },
         body: {
+          cpf: "10000000108",
           name: "Must Not Be Created",
           email: `must-not-create-${suffix}@example.com`,
           roles: ["viewer"],
@@ -245,8 +246,8 @@ if (!connectionString) {
         },
       });
 
-      assert.deepEqual(Object.keys(jwtResponse.body).sort(), ["data"]);
-      assert.deepEqual(Object.keys(legacyResponse.body).sort(), ["data", "legacyAccounts"]);
+      assert.deepEqual(Object.keys(jwtResponse.body).sort(), ["data", "viewer"]);
+      assert.deepEqual(Object.keys(legacyResponse.body).sort(), ["data", "legacyAccounts", "viewer"]);
       assert.deepEqual(
         Object.keys(jwtResponse.body.data[0]).sort(),
         Object.keys(legacyResponse.body.data[0]).sort(),

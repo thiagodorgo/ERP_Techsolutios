@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-usuarios-por-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Quem vê e quem muda cada pessoa depende do alcance gravado no banco, medido com sessão real no app inteiro, sob papel sem superusuário e sem bypass de RLS, e de travas de linha entre transações."
+}

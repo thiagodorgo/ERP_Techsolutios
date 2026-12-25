@@ -381,6 +381,7 @@
  "GET /api/v1/users/:userId": "NUCLEO",
  "GET /api/v1/users/:userId/access-scope": "NUCLEO",
  "GET /api/v1/users/:userId/permission-grants": "NUCLEO",
+ "GET /api/v1/users/options": "NUCLEO",
  "GET /api/v1/vehicle-identities": "{patios}",
  "GET /api/v1/vehicle-identities/:identityId": "{patios}",
  "GET /api/v1/vehicle-types": "NUCLEO",

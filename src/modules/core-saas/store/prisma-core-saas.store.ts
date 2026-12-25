@@ -18,9 +18,15 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
-import { assertWriterCoversTarget, assertWriterMayTouchTarget, readEffectiveReachInTx } from "../access-scope/effective-reach.js";
+import {
+  assertWriterCoversTarget,
+  assertWriterMayTouchTarget,
+  assertWriterSeesTarget,
+  readWriterAndTargetReach,
+} from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
-import { canManageUserTarget } from "../access-scope/user-access-scope.js";
+import { canManageUserTarget, type UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
+import { toPersistedScopeRow } from "../services/user-access-scope.service.js";
 import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
@@ -29,8 +35,8 @@ import {
   assertSelfChangeAllowed,
   assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
-  isUnitManager,
   lastTenantAdminError,
+  permissionKeysByRole,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
 import { toUserAuditSnapshot } from "../services/user-audit-snapshot.js";
@@ -82,6 +88,57 @@ export const USER_CREATION_BUDGET = {
   lockTimeoutMs: 2_000,
   statementTimeoutMs: 5_000,
 } as const;
+
+// -----------------------------------------------------------------------------------------------
+// B-USUARIOS-POR-PATIO F2 — o alcance gravado na criação e no "dar acesso". Só empresa inteira, filial e pátio (equipe
+// e autoridade ficam para a edição); recursos de outra organização ou inexistentes respondem 422 scope_not_available,
+// sem dizer qual dos dois. Todo acesso fica dentro do próprio callback de `withTenantRlsBudget` — nenhuma chave T13.
+// -----------------------------------------------------------------------------------------------
+const CREATION_SCOPE_TYPES = new Set<"ORGANIZATION" | "BRANCH" | "YARD">(["ORGANIZATION", "BRANCH", "YARD"]);
+
+function scopeTypeNotAllowed(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_type_not_allowed", "Na criação, o alcance aceita somente empresa inteira, filial ou pátio.");
+}
+
+function scopeNotAvailableError(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_not_available", "O pátio ou a filial indicada não está disponível nesta organização.");
+}
+
+function accessScopeRequiredError(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "access_scope_required", "A pessoa precisa ter onde trabalhar: empresa inteira, filial ou pátio.");
+}
+
+async function prepareInitialAccessScopeRows(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  scopes: readonly UserAccessScopeRequest[],
+): Promise<Prisma.UserAccessScopeCreateManyInput[]> {
+  const rows: Prisma.UserAccessScopeCreateManyInput[] = [];
+  const yardIds = new Set<string>();
+  const branchIds = new Set<string>();
+  for (const scope of scopes) {
+    if (!CREATION_SCOPE_TYPES.has(scope.scopeType as "ORGANIZATION" | "BRANCH" | "YARD")) throw scopeTypeNotAllowed();
+    rows.push({
+      tenant_id: tenantId,
+      user_id: userId,
+      ...toPersistedScopeRow(scope),
+      created_by: userId,
+      updated_by: userId,
+    });
+    if (scope.scopeType === "YARD" && scope.resourceId) yardIds.add(scope.resourceId);
+    if (scope.scopeType === "BRANCH" && scope.resourceId) branchIds.add(scope.resourceId);
+  }
+  if (yardIds.size > 0) {
+    const found = await tx.yard.count({ where: { tenant_id: tenantId, id: { in: [...yardIds] } } });
+    if (found < yardIds.size) throw scopeNotAvailableError();
+  }
+  if (branchIds.size > 0) {
+    const found = await tx.branch.count({ where: { tenant_id: tenantId, id: { in: [...branchIds] } } });
+    if (found < branchIds.size) throw scopeNotAvailableError();
+  }
+  return rows;
+}
 
 export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   constructor(
@@ -185,6 +242,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         name: input.name,
         email: input.email,
         status: input.status ?? "active",
+        ...(input.cpf !== undefined ? { document_key: input.cpf } : {}), // USR-PATIO:cpf-na-criacao
       });
       await confirmCreation(tx, input, creationSeq, user.id);
 
@@ -207,7 +265,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
       // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
       // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
-      // quem criou de fato, na plataforma, vai na auditoria abaixo.
+      // quem criou de fato, na plataforma, vai na auditoria abaixo. (O 2º administrador em diante continua nascendo SEM
+      // linha pelo console — a porta da plataforma fica para a fatia final da emenda D-DONO-2312; a leitura "sem linha
+      // vale empresa inteira" segue cobrindo-o, e a exigência `access_scope_required` isenta o console abaixo.)
       let grantedOrganizationScope = false;
       if (input.firstManagerScope) {
         const activeOrganizationManagers = await tx.userAccessScope.count({
@@ -228,9 +288,18 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         }
       }
 
+      // Step 2a-ter (B-USUARIOS-POR-PATIO F2): o alcance pedido na criação é conferido e gravado na MESMA transação.
+      // A exigência se confere pela LINHA GRAVADA (não pelo alcance calculado): sem empresa inteira, filial nem pátio,
+      // a pessoa não nasce — vale para todo autor, inclusive o administrador (emenda D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO).
+      const initialScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.scopes ?? []);
+      await txUsers.createInitialAccessScopes(initialScopeRows); // USR-PATIO:grava-alcance-inicial
+      const recordedScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } }); // USR-PATIO:nasce-com-alcance
+
       // Step 2a-bis (B-DEPLOY-ACESSOS-INICIAIS F6): administrador sem alcance vale empresa inteira, e filial dá os pátios
       // dela. Quem é restrito não cria pessoa que alcance mais que ele; a recusa desfaz a criação.
       await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
+      // Só depois da conferência de quem cria: o restrito recebe a recusa de permissão, não a de dado que faltou.
+      if (recordedScopeCount === 0 && !input.firstManagerScope) throw accessScopeRequiredError();
 
       // Step 2b (B-O6R-01 §3.4): identidade global + vínculo explícito + evento 'backfill' na
       // MESMA transação da criação do usuário. O create() do vínculo é seguro aqui porque o
@@ -311,6 +380,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         name: input.name,
         email: input.email,
         status: "active",
+        ...(input.cpf !== undefined ? { document_key: input.cpf } : {}), // USR-PATIO:cpf-no-dar-acesso
       });
       // A identidade do login que ja existe no grupo, nunca uma identidade nova para o par de Y (MS3).
       const identityId = peers.identityIds[0];
@@ -345,6 +415,13 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         role_id: role.id,
         branch_id: null,
       });
+
+      // B-USUARIOS-POR-PATIO F2 — "dar acesso" grava o alcance na mesma transação, com a mesma régua da criação.
+      const grantScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.scopes ?? []);
+      await txUsers.createInitialAccessScopes(grantScopeRows); // USR-PATIO:dar-acesso-grava-alcance
+      const grantScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } });
+      if (grantScopeCount === 0) throw accessScopeRequiredError();
+      await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
 
       const actorId = isUuid(input.actorUserId ?? "")
         ? (
@@ -511,7 +588,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         ...current.role_assignments.flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
         ...current.permission_grants.map(({ permission }) => permission.key),
       ];
-      const targetWithinActorReach = isUnitManager(input.actorRoles) && (await this.isWithinActorReach(tx, input));
+      // O alcance de quem age e o da pessoa, lidos uma vez sob a trava: decidem a exceção do cargo, logo abaixo, e se a
+      // pessoa cabe no alcance de quem age.
+      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
+      const reach = await readWriterAndTargetReach(tx, writerAndTarget);
+      const targetWithinActorReach = reach !== undefined && canManageUserTarget(reach.writer, reach.target, reach.sameUser);
       assertTargetBelowActor({ actorHeldPermissionKeys: permissionKeysByRole(current.tenant.users), targetWithinActorReach, actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
@@ -538,8 +619,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
 
       // B-DEPLOY-ACESSOS-INICIAIS (F6) — renomear, desativar, reativar ou trocar o perfil só de quem não alcança mais que o
       // autor. Vem depois das recusas por cargo e da recusa do último administrador, que têm motivo próprio.
-      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
-      await assertWriterMayTouchTarget(tx, writerAndTarget);
+      assertWriterMayTouchTarget(reach, input.userId); // USR-PATIO:cabe
 
       // Step 1: update scalar profile fields (name/status) when provided.
       if (input.name !== undefined || input.status !== undefined) {
@@ -585,8 +665,10 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       }
 
       // Step 2-bis (B-DEPLOY-ACESSOS-INICIAIS F6): dar perfil não deixa a pessoa alcançar mais que quem gravou. Nome e
-      // situação não mudam o alcance: para eles basta a conta feita antes.
-      if (input.roles !== undefined) await assertWriterCoversTarget(tx, writerAndTarget);
+      // situação não mudam o alcance: para eles basta a conta feita antes. Tirar perfil também não aumenta o de ninguém.
+      const addsRole = input.roles?.some((role) => !currentRoles.includes(role)) ?? false; // USR-PATIO:so-se-acrescenta
+      if (addsRole || (input.status === "active" && current.status !== "active")) await assertWriterCoversTarget(tx, writerAndTarget);
+      assertWriterSeesTarget(reach, input.userId); // USR-PATIO:ainda-ve
 
       // Step 3: audit inside the transaction — if audit fails, the update rolls back.
       const actorId = isUuid(input.actorUserId ?? "")
@@ -626,16 +708,6 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
 
       return updatedUser;
     });
-  }
-
-  // D-DONO-2212-HIERARQUIA-PELO-CARGO — o alvo cabe inteiro no alcance de quem age: o MESMO predicado e o MESMO leitor da
-  // tela de alcance, dentro da transação da edição. Quem age sem alcance gravado não alcança ninguém.
-  private async isWithinActorReach(tx: Prisma.TransactionClient, input: UpdateUserPersistenceInput): Promise<boolean> {
-    const actorUserId = input.actorUserId ?? "";
-    if (!isUuid(actorUserId) || actorUserId === input.userId) return false;
-    const actorScope = await readEffectiveReachInTx(tx, { userId: actorUserId, tenantId: input.tenantId });
-    const targetScope = await readEffectiveReachInTx(tx, { userId: input.userId, tenantId: input.tenantId });
-    return canManageUserTarget(actorScope, targetScope, false);
   }
 
   // B-USERS-CONCESSAO-PAINEL (§2.3) — a concessão ESTREITA: acrescenta ou retira UM vínculo, o do papel
@@ -922,22 +994,6 @@ export function mapUserTeamsFromPrisma(
     name: member.team.name,
     type: member.team.type,
   }));
-}
-
-// O que os PERFIS da pessoa dão, menos o que lhe foi negado. Concessão individual não entra: ela não amplia quem o
-// gestor de unidade pode mudar.
-function permissionKeysByRole(
-  people: ReadonlyArray<{
-    readonly role_assignments: ReadonlyArray<{ readonly role: { readonly role_permissions: ReadonlyArray<{ readonly permission: { readonly key: string } }> } }>;
-    readonly permission_grants: ReadonlyArray<{ readonly permission: { readonly key: string } }>;
-  }>,
-): string[] {
-  return people.flatMap((person) => {
-    const denied = new Set(person.permission_grants.map(({ permission }) => permission.key));
-    return person.role_assignments
-      .flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key))
-      .filter((key) => !denied.has(key));
-  });
 }
 
 export function mapRoleAssignmentsFromPrisma(

@@ -469,6 +469,10 @@ model User {
   branch_id                        String?                    @db.Uuid
   name                             String
   email                            String
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — o CPF do cadastro NOVO da pessoa. Nullable:
+  // cadastros antigos e o primeiro administrador do console (provisionamento) nascem sem CPF. Nunca é lido nas
+  // projeções (lista/opções/detalhe/auditoria): só o store grava.
+  document_key                     String?
   status                           String                     @default("active")
   created_at                       DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at                       DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)

@@ -79,7 +79,7 @@ test("S6 (memória) — e-mail já usado na MESMA organização → 409 user_ema
     const first = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Fulano", email: "fulano@example.com", roles: ["operator"] },
+      body: { cpf: "10000000108", name: "Fulano", email: "fulano@example.com", roles: ["operator"] },
     });
 
     assert.equal(first.status, 201);
@@ -91,7 +91,7 @@ test("S6 (memória) — e-mail já usado na MESMA organização → 409 user_ema
     const duplicate = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Fulano de novo", email: "  FULANO@Example.com ", roles: ["viewer"] },
+      body: { cpf: "10000000280", name: "Fulano de novo", email: "  FULANO@Example.com ", roles: ["viewer"] },
     });
 
     assert.equal(duplicate.status, 409, "o segundo cadastro com o mesmo e-mail é recusado");
@@ -103,7 +103,7 @@ test("S6 (memória) — e-mail já usado na MESMA organização → 409 user_ema
     const otherOrganization = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantB, seed.adminB),
-      body: { name: "Fulano em B", email: "fulano@example.com", roles: ["operator"] },
+      body: { cpf: "10000000361", name: "Fulano em B", email: "fulano@example.com", roles: ["operator"] },
     });
 
     assert.equal(otherOrganization.status, 201, "o e-mail não decide entre organizações");
@@ -212,7 +212,7 @@ test("S8·m (memória, rota) — user.updated grava antes e depois só com name,
     const created = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Beltrano", email: "beltrano@example.com", roles: ["viewer"] },
+      body: { cpf: "10000000442", name: "Beltrano", email: "beltrano@example.com", roles: ["viewer"] },
     });
 
     assert.equal(created.status, 201);

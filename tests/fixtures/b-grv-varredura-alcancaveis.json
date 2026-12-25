@@ -138,6 +138,7 @@
     "GET /api/v1/tow-drivers/:driverId",
     "GET /api/v1/users",
     "GET /api/v1/users/:userId",
+    "GET /api/v1/users/options",
     "GET /api/v1/vehicle-identities",
     "GET /api/v1/vehicle-identities/:identityId",
     "GET /api/v1/vehicles",
