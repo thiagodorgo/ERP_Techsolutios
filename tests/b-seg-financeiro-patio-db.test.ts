@@ -14,7 +14,7 @@ import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, createOrgWithUser, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { buildApplicationName, waitForOwnBlockedOrSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
@@ -656,6 +656,157 @@ if (!connectionString) {
         assert.equal(guard?.sourceId, theirs);
       }
     }
+  });
+
+  // ---- T-FP-24 a 27: retirada de concessão nas escritas que faltavam, e a conta de outro pátio na baixa. ----
+  const revokeAll = (userId: string) =>
+    revoga.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE /* retirada */`;
+        await tx.userAccessScope.deleteMany({ where: { user_id: userId } });
+      },
+      { timeout: 30_000 },
+    );
+  const lockUser = (userId: string) => (tx: any) => tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
+  const pay = (who: Actor, id: string, account_id: string, extra: Record<string, unknown> = {}) =>
+    call(who, "POST", `/financial-titles/${id}/pay`, { account_id, amount: 40, payment_method: "pix", ...extra });
+
+  test("T-FP-24 concessão retirada no meio da baixa", async () => {
+    const w = await world();
+    const me = w.only1;
+    // Retirada ANTES da releitura: a baixa passou da conferência de fora e espera na linha da pessoa.
+    const before = await w.title(w.y1);
+    await w.unchanged("baixa: retirada antes", async () => {
+      await holding(lockUser(me.userId), async (release, tx) => {
+        const waiting = pay(me, before, w.a1);
+        await blocked("fin-patio scope-lock", "baixa na linha da pessoa");
+        await tx.userAccessScope.deleteMany({ where: { user_id: me.userId } });
+        await release();
+        assert.deepEqual(reason(await waiting), [404, "title_not_found"]);
+      });
+    });
+    await grant(me, w.y1);
+
+    // Retirada DEPOIS: a baixa já leu o alcance e espera o título; a retirada espera a baixa, que vale.
+    const after = await w.title(w.y1);
+    await holding(
+      (tx) => tx.$queryRaw`SELECT id FROM financial_titles WHERE id = ${after}::uuid FOR UPDATE`,
+      async (release) => {
+        const writing = pay(me, after, w.a1);
+        await blocked("financial_titles", "baixa na linha do título");
+        const revoking = revokeAll(me.userId);
+        await blocked("/* retirada */", "a retirada espera a baixa", APP_REVOGA);
+        await release();
+        ok(await writing, 201);
+        await revoking;
+      },
+    );
+    assert.equal(await admin.financialEntry.count({ where: { title_id: after } }), 1);
+  });
+
+  test("T-FP-24 (impasse) baixa e compensação do cheque do mesmo título se serializam", async () => {
+    const w = await world();
+    const titleId = await w.title(w.y1);
+    let chequeId = "";
+    // FOR NO KEY UPDATE segura o FOR UPDATE da baixa e deixa o cheque nascer apontando para o título.
+    await holding(
+      (tx) => tx.$queryRaw`SELECT id FROM financial_titles WHERE id = ${titleId}::uuid FOR NO KEY UPDATE`,
+      async (release) => {
+        const paying = pay(w.only1, titleId, w.a1);
+        await blocked("financial_titles", "baixa na linha do título");
+        chequeId = await w.cheque(w.y1, w.a1, "deposited", { title_id: titleId });
+        const clearing = call(w.org, "POST", `/cheques/${chequeId}/clear`);
+        await waitForOwnBlockedOrSettled(admin, {
+          applicationName: APP, queryFragment: "financial_titles", minBlocked: 2, loser: clearing, label: "baixa e compensação na fila do título",
+        });
+        await release();
+        assert.deepEqual(reason(await paying), [422, "title_has_pending_cheque"]);
+        ok(await clearing);
+      },
+    );
+    assert.equal((await admin.cheque.findUniqueOrThrow({ where: { id: chequeId } })).status, "cleared");
+    assert.equal(await admin.financialEntry.count({ where: { title_id: titleId } }), 1, "um lançamento só, o da compensação");
+  });
+
+  test("T-FP-25 cheque antigo sem pátio: quem perdeu a organização no meio não move o dinheiro", async () => {
+    const w = await world();
+    const boss = await w.user("org");
+    const demote = async (tx: any) => {
+      await tx.userAccessScope.deleteMany({ where: { user_id: boss.userId } });
+      await tx.userAccessScope.create({
+        data: { tenant_id: boss.tenantId, user_id: boss.userId, scope_type: "YARD", yard_id: w.y1, created_by: boss.userId, updated_by: boss.userId },
+      });
+    };
+    for (const [status, action] of [["deposited", "clear"], ["cleared", "bounce"]] as const) {
+      for (const [account, body] of [[w.a1, {}], [w.both, { yard_id: w.y1 }]] as const) {
+        const id = await w.cheque(null, account, status);
+        await w.unchanged(`${action} do cheque sem pátio`, async () => {
+          await holding(lockUser(boss.userId), async (release, tx) => {
+            const waiting = call(boss, "POST", `/cheques/${id}/${action}`, { reason: "x", ...body });
+            await blocked("fin-patio scope-lock", `${action} na linha da pessoa`);
+            await demote(tx);
+            await release();
+            assert.deepEqual(reason(await waiting), [404, "cheque_not_found"], action);
+          });
+        });
+        await admin.userAccessScope.deleteMany({ where: { user_id: boss.userId } });
+        await grant(boss, null);
+      }
+    }
+  });
+
+  test("T-FP-26 quem perde a chave e o pátio durante a espera recebe conflito, sem dados", async () => {
+    const w = await world();
+    for (const [path, body, count] of [["/financial-titles", rawTitle(), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
+      const sample = randomUUID();
+      ok(await call(w.only1, "POST", path, { ...body, client_action_id: sample }), 201);
+      const known = await admin.financialTitleLaunch.findFirstOrThrow({ where: { tenant_id: w.tenantId, client_action_id: sample } });
+      const client_action_id = randomUUID();
+      await holding(
+        async (tx) => {
+          const launch = await tx.financialTitleLaunch.create({
+            data: {
+              tenant_id: w.tenantId, direction: "receivable", installments_count: count, total_amount: known.total_amount, client_action_id,
+              request_fingerprint: known.request_fingerprint, created_by: w.only1.userId,
+            },
+          });
+          for (let number = 1; number <= count; number += 1) {
+            await tx.financialTitle.create({
+              data: {
+                tenant_id: w.tenantId, yard_id: w.y1, direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 30, currency: "BRL",
+                issue_date: new Date(), due_date: new Date(), paid_amount: 0, status: "open", competencia: month,
+                launch_id: launch.id, installment_number: number, installment_total: count, created_by: w.only1.userId,
+              },
+            });
+          }
+        },
+        async (release) => {
+          const loser = call(w.only1, "POST", path, { ...body, client_action_id });
+          await blocked("financial_title_launches", "quem perde a chave");
+          await revokeAll(w.only1.userId);
+          await release();
+          const reply = await loser;
+          assert.deepEqual(reason(reply), [409, "client_action_conflict"], `${path} ${JSON.stringify(reply.body)}`);
+          assert.equal(reply.body.data, undefined);
+        },
+      );
+      await grant(w.only1, w.y1);
+    }
+  });
+
+  test("T-FP-27 conta de outro pátio na baixa responde como a inexistente; pátio em maiúsculas é o mesmo", async () => {
+    const w = await world();
+    const accounts = [w.a2, w.office, await w.account([w.y2], { is_active: false }), await w.account([w.y2], { currency: "USD" })];
+    const mine = await w.title(w.y1);
+    await w.unchanged("baixa com conta alheia", async () => {
+      const missing = await pay(w.only1, mine, randomUUID());
+      assert.deepEqual(reason(missing), [400, "invalid_account_reference"]);
+      for (const account of accounts) assert.deepEqual(await pay(w.only1, mine, account), missing);
+      for (const account of accounts) assert.deepEqual(await pay(w.only1, mine, account, { yard_id: w.y1 }), missing);
+      assert.deepEqual(reason(await pay(w.org, mine, accounts[2])), [422, "account_inactive"], "controle: a organização vê a situação");
+      assert.deepEqual(reason(await pay(w.only1, mine, w.a1, { yard_id: w.y2.toUpperCase() })), [404, "title_not_found"]);
+    });
+    assert.equal(ok(await pay(w.only1, mine, w.a1, { yard_id: w.y1.toUpperCase() }), 201).yardId, w.y1);
   });
 
   // ---- T-FP-19: uma sonda por rota PATIO. Quem é do pátio 1 usa o recurso do 2; a resposta tem de ser a do inexistente. ----

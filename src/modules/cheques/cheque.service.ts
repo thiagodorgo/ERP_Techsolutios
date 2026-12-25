@@ -438,7 +438,8 @@ export class ChequeService {
     // cheque inexistente); retirada depois espera esta escrita.
     const scope = await ctx.lockActorYardScope(actor.userId);
     const movingYardId = input.yardId;
-    if (!canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
+    // O cheque e o pátio do dinheiro: o cheque antigo sem pátio só é movido por quem ainda vê a organização inteira.
+    if (!canSeeFinancialRow(scope, cheque.yardId) || !canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
     // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
     // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.

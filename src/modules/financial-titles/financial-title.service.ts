@@ -480,7 +480,8 @@ export class FinancialTitleService {
         const winner = await ctx.launches.findByKey(actor.tenantId, actor.userId, clientActionId);
         if (!winner) throw clientActionConflictError();
         const titles = await replayLaunchTitles(ctx.titles, actor.tenantId, winner, prepared.requestFingerprint);
-        assertReplayVisible(scope, titles);
+        // A espera pelo vencedor pode ter durado uma retirada de concessão: o alcance é relido aqui (memória: o de antes).
+        assertReplayVisible((await ctx.lockActorYardScope(actor.userId)) ?? scope, titles);
         return { launch: winner, titles, replayed: true };
       }
       const party = await this.resolveLaunchParty(ctx, actor, prepared);
@@ -603,7 +604,8 @@ export class FinancialTitleService {
           if (!winner) throw clientActionConflictError();
           const [replayed] = await replayLaunchTitles(ctx.titles, actor.tenantId, winner, requestFingerprint);
           if (!replayed) throw clientActionConflictError();
-          assertReplayVisible(scope, [replayed]);
+          // Idem: alcance relido depois da espera pelo vencedor (memória: o de antes).
+          assertReplayVisible((await ctx.lockActorYardScope(actor.userId)) ?? scope, [replayed]);
           return { title: replayed, replayed: true };
         }
         const titleInput: CreateFinancialTitleInput = {
