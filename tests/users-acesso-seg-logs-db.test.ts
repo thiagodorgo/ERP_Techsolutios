@@ -160,7 +160,7 @@ if (!connectionString) {
       const newEmail = `s8log-novo-${stamp}@example.com`;
       const created = await call("criacao", "POST", "/api/v1/users", {
         headers: adminHeaders,
-        body: { name: "Usuário Novo S8", email: newEmail, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: "11144477735", name: "Usuário Novo S8", email: newEmail, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
 
       assert.equal(created.status, 201);

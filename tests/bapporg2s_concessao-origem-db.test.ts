@@ -43,7 +43,7 @@ async function patioNoGrupo(h: Arnes, groupId: string, id: string): Promise<stri
 
 async function conceder(h: Arnes, tenantId: string, email: string) {
   const admin = await administradorDe(h, tenantId);
-  return call(h, "/api/v1/users/access-grants", { method: "POST", headers: admin.headers, body: { email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
+  return call(h, "/api/v1/users/access-grants", { method: "POST", headers: admin.headers, body: { cpf: "11144477735", email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
 }
 
 async function origemGravada(h: Arnes, tenantId: string): Promise<string | null> {
@@ -211,7 +211,7 @@ test("GO2 — concessão a Y e a Z ao mesmo tempo (os dois de id menor que X), 1
     const z = await patioNoGrupo(h, f.groupId, idMenor());
     const adminY = await administradorDe(h, y);
     const adminZ = await administradorDe(h, z);
-    const grant = (admin: typeof adminY) => call(h, "/api/v1/users/access-grants", { method: "POST", headers: admin.headers, body: { email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
+    const grant = (admin: typeof adminY) => call(h, "/api/v1/users/access-grants", { method: "POST", headers: admin.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
     const [a, b] = await Promise.all([grant(adminY), grant(adminZ)]);
 
     assert.deepEqual([a.status, b.status], [201, 201], `GO2 rodada ${round}`);
@@ -239,7 +239,7 @@ test("GO3 — com Y (id menor) já concedido e a credencial de X travada por uma
   let espera: Espera;
   let g: Awaited<ReturnType<typeof call>> | undefined;
   try {
-    const grant = captureSettled(call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } }));
+    const grant = captureSettled(call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } }));
     espera = await dona.esperar(grant);
     const resposta = await grant;
     g = resposta.status === "fulfilled" ? resposta.value : undefined;
@@ -322,7 +322,7 @@ test("GK11-DET — criação do login em voo em X (a linha em_curso aberta) e co
   let espera: Espera;
   let g: Awaited<ReturnType<typeof call>> | undefined;
   try {
-    const grant = captureSettled(call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminY.headers, body: { email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } }));
+    const grant = captureSettled(call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminY.headers, body: { cpf: "11144477735", email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } }));
     espera = await dona.esperar(grant);
     const resposta = await grant;
     g = resposta.status === "fulfilled" ? resposta.value : undefined;

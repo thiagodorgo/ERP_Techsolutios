@@ -517,7 +517,7 @@ if (!connectionString) {
     const deB = await pessoa("pessoa-b", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
     const deA = await cadastrar("pessoa-a", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: a.patio });
     const acoes = (rotulo: string): ReadonlyArray<readonly [string, string, string, Json]> => [
-      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, cpf: "11144477735", roles: ["operator"], branchIds: [b.filial] }],
+      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, cpf: "11144477735", roles: ["operator"], branchIds: [b.filial], scopes: [{ scope_type: "BRANCH", resource_id: b.filial }] }],
       ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com`, cpf: "11144477735" }],
       ["editar", "PATCH", `/users/${deB.userId}`, { name: "Nome trocado" }],
       ["liberar uma tela", "POST", `/users/${deB.userId}/permission-grants`, { permission: "customers:read", effect: "allow", reason: "motivo do teste", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }],
@@ -533,7 +533,7 @@ if (!connectionString) {
     )) as Json[])[0]!;
 
     // Editar e liberar tela já separam por pátio (B-USUARIOS-POR-PATIO): a pessoa de B responde como a inexistente. As
-    // outras quatro seguem trancadas pela área. Liberar tela pede o perfil de administrador, que "sem pátio" não tem.
+    // duas redefinições seguem trancadas pela área (criar e dar acesso, ver abaixo). Liberar tela pede o perfil de administrador, que "sem pátio" não tem.
     await t.test("as seis ações são recusadas ao restrito, e pessoas, senhas, sessões e auditoria ficam iguais", async () => {
       const antesContas = await contas();
       const antes = await retrato();
@@ -544,6 +544,14 @@ if (!connectionString) {
             assert.deepEqual([resposta.status, motivo(resposta)], [404, "user_not_found"], `${nome} · ${acao}`);
           } else if (acao === "liberar uma tela") {
             assert.equal(resposta.status, 403, `${nome} · ${acao}`);
+          } else if (acao === "criar com a filial B") {
+            // Plano B-USUARIOS-POR-PATIO §4: criar já separa por pátio; a filial B é recusada a quem não a alcança.
+            assert.deepEqual([resposta.status, motivo(resposta)], [403, "scope_not_grantable"], `${nome} · ${acao}`);
+          } else if (acao === "dar acesso") {
+            // Dar acesso já separa por pátio: com e-mail novo, quem tem pátio chega ao serviço (e-mail sem login no grupo) e
+            // quem não tem pátio nem posição para dar perfil é recusado antes. Nada é gravado (contagens abaixo). O 422 de dar
+            // acesso sem pátio, com login existente, está em b-usuarios-criar-com-patio-db (T-16).
+            assert.deepEqual([resposta.status, motivo(resposta)], nome === "sem pátio" ? [403, "role_not_assignable"] : [404, "login_not_found_in_group"], `${nome} · ${acao}`);
           } else assert.deepEqual([resposta.status, resposta.corpo], [403, RECUSA], `${nome} · ${acao}`);
         }
       }
@@ -782,8 +790,12 @@ if (!connectionString) {
       await recusado(servico.createUser(nova("admin-filial-a", ["tenant_admin"], [a.filial]), comoAtor(autorA)), "criar administrador com filial só no cadastro");
       await recusado(servico.createUser(nova("filial-b", ["operator"], [b.filial]), comoAtor(autorA)), "criar na filial B");
       assert.equal(await pessoas(), antes);
-      await servico.createUser(nova("comum", ["operator"]), comoAtor(autorA));
-      assert.equal(await pessoas(), antes + 1, "criar quem não alcança nada continua passando");
+      // Plano B-USUARIOS-POR-PATIO §4: sem onde trabalhar, ninguém nasce (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO).
+      await assert.rejects(
+        servico.createUser(nova("comum", ["operator"]), comoAtor(autorA)),
+        (erro: Json) => erro.statusCode === 422 && erro.reason === "access_scope_required",
+      );
+      assert.equal(await pessoas(), antes, "criar quem não alcança nada não passa");
       const semAlcance = await cadastrar("admin-sem-alcance", "tenant_admin", []);
       assert.equal((await chamar(autorA, "POST", `/auth/users/${semAlcance.userId}/invite`, {})).status, 403, "e não o convida");
     });

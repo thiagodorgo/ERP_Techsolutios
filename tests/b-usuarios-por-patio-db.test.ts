@@ -237,7 +237,9 @@ if (!connectionString) {
         assert.equal(resposta.status, 200, resposta.texto);
         const vistos = (resposta.corpo.data as Json[]).map((pessoa) => `${nomeDe.get(pessoa.id)}:${pessoa.manageable ? "mexe" : "ve"}`).sort();
         assert.deepEqual(vistos, [...mexe.map((nome) => `${nome}:mexe`), ...ve.map((nome) => `${nome}:ve`)].sort());
-        assert.deepEqual(resposta.corpo.viewer, { wholeCompany: mexe.length === todos.length });
+        // F2 (plano §2): o viewer também traz os perfis que o autor pode dar; a forma segue fechada.
+        assert.deepEqual(Object.keys(resposta.corpo.viewer as Json).sort(), ["assignableRoles", "wholeCompany"]);
+        assert.equal((resposta.corpo.viewer as Json).wholeCompany, mexe.length === todos.length);
         // Quem sumiu não deixa rastro em nenhum outro campo da resposta.
         for (const [nome, { userId, email }] of contas) {
           if (mexe.includes(nome) || ve.includes(nome)) continue;
