@@ -534,7 +534,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
     if (exitProcessIds !== undefined) conditions.push({ id: { in: exitProcessIds } });
     if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
-    if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } });
+    if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED", withdrawn_at: null } } });
     if (input.restrictionType === "ANY") {
       conditions.push({ legal_restrictions: { some: {
         tenant_id: input.tenantId, valid_from: { lte: new Date() }, valid_to: null,
@@ -672,7 +672,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
     const where: Prisma.ImpoundProcessWhereInput = input.withoutActiveAuctionLot === true
-      ? { AND: [buildWhere(input), { auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } }] }
+      ? { AND: [buildWhere(input), { auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED", withdrawn_at: null } } }] }
       : buildWhere(input);
     const groups = await this.client.impoundProcess.groupBy({ by: ["vehicle_type_id"], where, _count: { _all: true } });
     const ids = groups.map((group) => group.vehicle_type_id).filter((id): id is string => id !== null);
@@ -685,7 +685,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const map = new Map<string, { id: string; name: string }>();
     if (processIds.length === 0) return map;
     const lots = await this.client.auctionLot.findMany({
-      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED" },
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED", withdrawn_at: null },
       select: { process_id: true, event: { select: { id: true, name: true } } },
     });
     for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name });

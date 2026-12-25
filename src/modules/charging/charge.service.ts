@@ -1990,6 +1990,11 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     // Acerto de valor zero só para a conta se já entrou dinheiro neste processo: dispensar tudo não é pagar.
     const moneyAlreadyPaid = ledger.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, ledger) > 0); // ZERO_ACT_NEEDS_MONEY
     if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
+    // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
+    // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
+    if (selection.coversAll && moneyAlreadyPaid) {
+      await unit.withdrawFromAuctionAfterFullSettlement({ tenantId, processId, actorId: actorUserId, occurredAt: parsed.occurredAt });
+    }
     return {
       kind: "reconciliation",
       processId,
@@ -2081,6 +2086,11 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     occurredAt: parsed.occurredAt,
     onlyChargeIds: selection.stampChargeIds,
   });
+  // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
+  // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
+  if (selection.coversAll) {
+    await unit.withdrawFromAuctionAfterFullSettlement({ tenantId, processId, actorId: actorUserId, occurredAt: parsed.occurredAt });
+  }
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
   // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
   // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
@@ -2386,12 +2396,16 @@ async function createDefaultRemovalUnitRunner(): Promise<RemovalUnitRunner> {
 // transação RLS (charge-prisma.repository.ts). Function declaration (hoisted) — o default do construtor refere-a.
 async function createDefaultSettlementUnitRunner(postDailies: DailyPoster): Promise<SettlementUnitRunner> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória ligado à unidade (import dinâmico: evita ciclo).
+    const { getMemoryAuctionRepositoryForTests } = await import("../auction/auction.service.js");
     return createMemorySettlementUnitRunner(
       memoryRepository,
       getMemoryImpoundRepositoryForTests(),
       postDailies,
       getMemoryManualSettlementStoreForTests(),
       getMemoryYardRepositoryForTests(),
+      getMemorySettlementReversalStoreForTests(),
+      getMemoryAuctionRepositoryForTests(),
     );
   }
   const { createPrismaSettlementUnitRunner } = await import("./charge-prisma.repository.js");

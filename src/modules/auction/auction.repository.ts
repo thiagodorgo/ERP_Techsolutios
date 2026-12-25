@@ -144,6 +144,8 @@ export interface AuctionEventRepository {
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
   // B-LEG-M06-02: active lot count for a given process and event (for single-mode check)
   findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined>;
+  // B-LEI-RETIRADA-QUITADO — marca os lotes ativos do processo (memória; optional p/ compat retroativa).
+  withdrawActiveLotsForProcess?(tenantId: string, processId: string, actorId: string | undefined, occurredAt: Date): string[];
 }
 
 export class InMemoryAuctionEventRepository implements AuctionEventRepository {
@@ -212,14 +214,14 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (index < 0) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     const before = this.events[index];
     if (before.version !== expectedVersion || before.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
-    for (const lot of this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId)) {
+    for (const lot of this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId && !row.withdrawnAt)) {
       if (await this.hasSale(tenantId, lot.processId)) throw new AuctionError(409, "AUCTION_CONFLICT", "effective_sale", "An effective sale prevents cancellation.");
     }
     const now = new Date();
     const event: AuctionEventRecord = { ...before, status: "CANCELLED", version: before.version + 1, cancelledAt: now,
       cancelledBy: actorId, cancelledReason: reason, updatedBy: actorId, updatedAt: now };
     this.events[index] = event;
-    for (const lot of this.lots) if (lot.tenantId === tenantId && lot.eventId === eventId) lot.status = "CANCELLED";
+    for (const lot of this.lots) if (lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED" && !lot.withdrawnAt) lot.status = "CANCELLED";
     this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: event.version, actorId, reason,
       before: publicEventFields(before), after: publicEventFields(event), createdAt: now });
     return event;
@@ -230,9 +232,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     if (!await this.processExists(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED");
+    const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (existing) return { lot: existing, created: false };
-    if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED")) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
+    if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt)) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
     const now = new Date();
     const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId, classification, legacyClassificationLabel: legacyLabel,
       status: "PLANNED", createdBy: actorId, updatedBy: actorId,
@@ -245,12 +247,27 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   async getEventForEligible(tenantId: string, eventId: string) { return this.get(tenantId, eventId); }
 
   async hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
-    return this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED");
+    return this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
   }
 
   async findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {
-    const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED");
+    const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     return lot ? { eventId: lot.eventId, lotId: lot.id } : undefined;
+  }
+
+  // B-LEI-RETIRADA-QUITADO — marca os lotes ativos do processo (PLANNED e não retirado) e devolve os ids.
+  withdrawActiveLotsForProcess(tenantId: string, processId: string, actorId: string | undefined, occurredAt: Date): string[] {
+    const marked: string[] = [];
+    for (const lot of this.lots) {
+      if (lot.tenantId === tenantId && lot.processId === processId && lot.status === "PLANNED" && !lot.withdrawnAt) {
+        lot.withdrawnAt = occurredAt;
+        lot.withdrawReason = "owner_settled_before_auction";
+        lot.withdrawnBy = actorId;
+        lot.updatedAt = occurredAt;
+        marked.push(lot.id);
+      }
+    }
+    return marked;
   }
 
   // B-LEG-M06-02: inclusão em massa — tudo-ou-nada (transacional em memória: validação antes do insert)
@@ -267,9 +284,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
     const toCreate: string[] = [];
     for (const pid of processIds) {
-      const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED");
+      const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (same) { items.push({ lot: same, created: false }); continue; }
-      const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED");
+      const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (other) throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} already has an active lot.`);
       toCreate.push(pid);
     }
@@ -412,18 +429,18 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   }
 
   activeAuctionEventFor(tenantId: string, processId: string): { id: string; name: string } | null {
-    const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED");
+    const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (!lot) return null;
     const event = this.events.find((row) => row.tenantId === tenantId && row.id === lot.eventId);
     return event ? { id: event.id, name: event.name } : null;
   }
 
   private plannedLotCount(tenantId: string, eventId: string): number {
-    return this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED").length;
+    return this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED" && !lot.withdrawnAt).length;
   }
 
   private plannedLotProcessIds(tenantId: string, eventId: string): readonly string[] {
-    return this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED").map((lot) => lot.processId);
+    return this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED" && !lot.withdrawnAt).map((lot) => lot.processId);
   }
 
   private async branchNameFor(tenantId: string, branchId: string | null): Promise<string | null> {
@@ -643,6 +660,8 @@ export interface AuctionRepository {
   reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot>;            // LOTTED→ACTIVE_CUSTODY
   relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot>;
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
+  // B-LEI-RETIRADA-QUITADO — porta da quitação: marca o lote ativo na MESMA tx (opcional p/ compat retroativa).
+  withdrawAfterFullSettlementAtomic?(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }>;
   // Recusa a reciclagem de veículo com Renajud ANTES de descongelar e de lançar diárias, que gravam em transações próprias.
   assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void>;
   // `onlyFrom`: só descongela se, sob a trava, o processo ainda estiver neste estado.
@@ -1515,7 +1534,44 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       setFrozenAt: false,
       event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "settled_before_auction" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    // B-LEI-RETIRADA-QUITADO — a retirada à mão também marca o lote.
+    this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+  }
+
+  // B-LEI-RETIRADA-QUITADO — porta da quitação (memória). Espelha a situação: em AUCTION_ELIGIBLE/AUCTION_PREP
+  // devolve à custódia; caso contrário só marca os lotes ativos. Nunca abre segunda transação (não há, em memória).
+  async withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) return { withdrawn: false, lotIds: [] };
+    const isAuctionSituation = process.status === "AUCTION_ELIGIBLE" || process.status === "AUCTION_PREP";
+    const lotIds = this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
+    if (isAuctionSituation) {
+      await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
+      await this.impound.applyTransition({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        expectedFrom: process.status as ImpoundStatus,
+        to: "ACTIVE_CUSTODY",
+        setEnteredAt: false,
+        setFrozenAt: false,
+        event: { type: "STATUS_CHANGE", payload: { from: process.status, to: "ACTIVE_CUSTODY", reason: "settled_before_auction" }, occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    }
+    return { withdrawn: lotIds.length > 0, lotIds };
+  }
+
+  // B-LEI-RETIRADA-QUITADO — marca (PLANNED e não retirado) nos dois stores de memória.
+  private markActiveLotsWithdrawn(tenantId: string, processId: string, actorId: string | undefined, occurredAt: Date): string[] {
+    const fromEvents = this.eventRepository?.withdrawActiveLotsForProcess?.(tenantId, processId, actorId, occurredAt) ?? [];
+    const fromOwn: string[] = [];
+    for (const [id, lot] of this.lotsById) {
+      if (lot.tenantId === tenantId && lot.processId === processId && lot.status === "PLANNED" && !lot.withdrawnAt) {
+        this.lotsById.set(id, { ...lot, withdrawnAt: occurredAt, withdrawReason: "owner_settled_before_auction", withdrawnBy: actorId, updatedAt: occurredAt });
+        fromOwn.push(id);
+      }
+    }
+    return [...new Set([...fromEvents, ...fromOwn])];
   }
 
   async assertRecyclingAllowed(tenantId: string, processId: string, _from: ImpoundStatus): Promise<void> {

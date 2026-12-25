@@ -1348,6 +1348,8 @@ export function createMemorySettlementUnitRunner(
   // B-GRV-PATIO-INTEGRACOES — dublê equivalente da leitura do pátio travado: a conta cadastrada do pátio do processo.
   yards?: Pick<YardRepository, "findYardById">,
   reversals: SettlementReversalStore = memorySettlementReversalStore,
+  // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória (opcional; sem ele, a porta devolve "nada a retirar").
+  auction?: { withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
 ): SettlementUnitRunner {
   return {
     async run(tenantId, work) {
@@ -1371,6 +1373,9 @@ export function createMemorySettlementUnitRunner(
           // B-LEG-M03-08a — em memória não faz nada: a liberação de memória não tem a linha do requisito nesta unidade.
           // A prova de que `DEBTS_SETTLED` volta a pendente é o T-02, no banco.
           resetDebtsSettledRequirement: async () => undefined,
+          // B-LEI-RETIRADA-QUITADO — sem repositório de leilão ligado, a porta devolve "nada a retirar".
+          withdrawFromAuctionAfterFullSettlement: async (input) =>
+            auction ? auction.withdrawAfterFullSettlementAtomic(input) : { withdrawn: false, lotIds: [] },
           // B-FECHA-BALCAO-QUITACAO-TELA (C1c) — o caixa só existe no banco; em memória a resposta é "não se sabe".
           hasOpenCashSession: async () => null,
           async findProcessForUpdate(tenant, processId): Promise<SettlementProcessRef | undefined> {
