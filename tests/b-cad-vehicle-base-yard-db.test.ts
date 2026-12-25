@@ -198,10 +198,17 @@ if (!connectionString) {
     assert.equal(paraFora.corpo.error.reason, "base_yard_not_found");
     assert.equal((await linha(viatura.a)).base_yard_id, patioA);
 
-    const antiga = await chamar(deA, "PATCH", `/vehicles/${viatura.semBase}`, { model: "Guincho antigo", base_yard_id: null });
-    assert.equal(antiga.status, 200, JSON.stringify(antiga.corpo));
-    assert.equal((await linha(viatura.semBase)).model, "Guincho antigo");
-    assert.equal((await linha(viatura.semBase)).base_yard_id, null);
+    const antiga = await semear(null);
+    for (const corpo of [{ model: "Sem base" }, { model: "Sem base", base_yard_id: null }, { is_active: false }]) {
+      const recusa = await chamar(deA, "PATCH", `/vehicles/${antiga}`, corpo);
+      assert.equal(recusa.status, 422, JSON.stringify(recusa.corpo));
+      assert.equal(recusa.corpo.error.reason, "base_yard_required");
+    }
+    assert.deepEqual([(await linha(antiga)).model, (await linha(antiga)).base_yard_id], ["Guincho", null]);
+    const completada = await chamar(deA, "PATCH", `/vehicles/${antiga}`, { model: "Com base", base_yard_id: patioA });
+    assert.equal(completada.status, 200, JSON.stringify(completada.corpo));
+    assert.deepEqual([(await linha(antiga)).model, (await linha(antiga)).base_yard_id], ["Com base", patioA]);
+    await h!.admin.vehicle.delete({ where: { tenant_id_id: { tenant_id: org, id: antiga } } });
 
     const movida = await chamar(amplo, "PATCH", `/vehicles/${viatura.a}`, { base_yard_id: patioB });
     assert.equal(movida.status, 200);

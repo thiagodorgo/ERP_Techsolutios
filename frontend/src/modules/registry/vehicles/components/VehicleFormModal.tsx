@@ -2,7 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
-import { Alert, Button, Checkbox, Chip, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { VEHICLE_STATUS_OPTIONS, describeVehicleError, validateVehicle } from "../vehicles.adapter";
@@ -53,7 +53,6 @@ export function VehicleFormModal({
   const [isActive, setIsActive] = useState(vehicle?.isActive ?? true);
   const [baseYardId, setBaseYardId] = useState(vehicle?.baseYardId ?? "");
   const yards = useYards(STABLE_YARD_FILTERS);
-  const missingBaseYard = isEdit && !vehicle?.baseYardId;
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<VehicleField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -87,7 +86,7 @@ export function VehicleFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateVehicle(payload, { requireBaseYard: !missingBaseYard });
+    const errors = validateVehicle(payload, { requireBaseYard: true });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<VehicleField, string>>);
       focusField(errors[0].field);
@@ -140,8 +139,8 @@ export function VehicleFormModal({
                   label="Pátio de base *"
                   value={baseYardId}
                   disabled={yards.loading}
-                  required={!missingBaseYard}
-                  aria-required={!missingBaseYard || undefined}
+                  required
+                  aria-required
                   aria-invalid={fieldErrors.baseYardId ? true : undefined}
                   aria-describedby={fieldErrors.baseYardId ? `${FIELD_ID.baseYardId}-error` : undefined}
                   onChange={(event) => setBaseYardId(event.target.value)}
@@ -164,7 +163,6 @@ export function VehicleFormModal({
                 {!yards.loading && yards.items.length === 0 ? (
                   <small className="form-error">Nenhum pátio disponível para você. Cadastre um pátio ou peça acesso a quem administra.</small>
                 ) : null}
-                {missingBaseYard ? <Chip tone="warning">Falta completar</Chip> : null}
               </>
             )}
           </div>

@@ -13,6 +13,7 @@ import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { VehicleFormModal } from "../components/VehicleFormModal";
 import {
+  describeVehicleError,
   filterVehicles,
   formatVehicleDate,
   formatVehicleYear,
@@ -51,13 +52,8 @@ export function ViaturasPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [onlyMissingYard, setOnlyMissingYard] = useState(false);
   const yards = useYards(STABLE_YARD_FILTERS);
   const yardNames = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
-  const missingYardCount = items.filter((vehicle) => !vehicle.baseYardId).length;
-  // Filtro e selo existem só para a viatura anterior à regra: sem nenhuma, nada disso aparece.
-  const filterMissingYard = onlyMissingYard && missingYardCount > 0;
-  const rows = useMemo(() => (filterMissingYard ? items.filter((vehicle) => !vehicle.baseYardId) : items), [items, filterMissingYard]);
 
   const canCreate = can("vehicles:create");
   const canUpdate = can("vehicles:update");
@@ -94,8 +90,8 @@ export function ViaturasPage() {
     try {
       await updateVehicle(context, vehicle.id, { isActive: !vehicle.isActive });
       await refresh();
-    } catch {
-      setActionError(`Não foi possível ${vehicle.isActive ? "desativar" : "reativar"} a viatura ${vehicle.plate}. Tente novamente.`);
+    } catch (error) {
+      setActionError(`Não foi possível ${vehicle.isActive ? "desativar" : "reativar"} a viatura ${vehicle.plate}. ${describeVehicleError(error)}`);
     } finally {
       setBusyId(null);
     }
@@ -109,8 +105,7 @@ export function ViaturasPage() {
       header: "Pátio de base",
       sortable: true,
       sortValue: (vehicle) => (vehicle.baseYardId ? yardNames.get(vehicle.baseYardId) : undefined),
-      render: (vehicle) =>
-        vehicle.baseYardId ? (yardNames.get(vehicle.baseYardId) ?? "—") : <Chip tone="warning">Falta completar</Chip>,
+      render: (vehicle) => (vehicle.baseYardId ? (yardNames.get(vehicle.baseYardId) ?? "—") : "—"),
     },
     { key: "type", header: "Tipo", sortable: true, sortValue: (vehicle) => vehicle.type, render: (vehicle) => vehicle.type ?? "—" },
     { key: "year", header: "Ano", sortable: true, align: "right", tabular: true, sortValue: (vehicle) => vehicle.year, render: (vehicle) => formatVehicleYear(vehicle.year) },
@@ -163,7 +158,7 @@ export function ViaturasPage() {
     },
   ];
 
-  const dense = useDenseList<Vehicle>({ items: rows, columns, filter: filterVehicles, defaultSort: { key: "plate", dir: "asc" } });
+  const dense = useDenseList<Vehicle>({ items, columns, filter: filterVehicles, defaultSort: { key: "plate", dir: "asc" } });
 
   return (
     <section className="page-stack work-orders-page">
@@ -208,17 +203,6 @@ export function ViaturasPage() {
             {tab.label}
           </Button>
         ))}
-        {missingYardCount > 0 ? (
-          <Button
-            type="button"
-            size="sm"
-            variant={filterMissingYard ? "primary" : "ghost"}
-            aria-pressed={filterMissingYard}
-            onClick={() => setOnlyMissingYard((current) => !current)}
-          >
-            Falta completar ({missingYardCount})
-          </Button>
-        ) : null}
         {error ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw size={14} aria-hidden /> Tentar novamente

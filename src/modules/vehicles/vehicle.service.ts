@@ -90,7 +90,7 @@ export class VehicleService {
 
   async update(actor: VehicleActorContext, vehicleId: string, body: RawRecord): Promise<Vehicle> {
     await this.getVisible(actor, vehicleId);
-    // Ausente não mexe; em branco só passa em viatura que ainda não tem base (conferido na gravação).
+    // Ausente não mexe na base gravada; a viatura que ainda não tem base só é editada com a base informada.
     const sentYard = body.base_yard_id !== undefined || body.baseYardId !== undefined;
     const requestedYard = body.base_yard_id ?? body.baseYardId;
     const clearsYard = sentYard && isBlank(requestedYard);
@@ -110,7 +110,7 @@ export class VehicleService {
     };
     const updated = await this.repository.update(input, async (current, canUseYard) => {
       if (current.baseYardId && !(await canUseYard(current.baseYardId))) throw vehicleNotFound();
-      if (current.baseYardId && clearsYard) throw baseYardRequired();
+      if (clearsYard || !(baseYardId ?? current.baseYardId)) throw baseYardRequired();
       if (baseYardId && !(await canUseYard(baseYardId))) throw baseYardNotFound();
     });
 

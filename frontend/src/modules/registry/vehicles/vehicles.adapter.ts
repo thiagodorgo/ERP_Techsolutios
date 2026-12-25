@@ -50,7 +50,7 @@ export function filterVehicles(items: readonly Vehicle[], filters: VehiclesFilte
   });
 }
 
-// `requireBaseYard`: ligado em toda viatura nova e na que já tem pátio de base; a anterior à regra salva sem ele.
+// `requireBaseYard`: o cadastro (criar e editar) sempre exige o pátio de base.
 export function validateVehicle(input: VehicleCreatePayload, options: { readonly requireBaseYard?: boolean } = {}): VehicleFieldError[] {
   const errors: VehicleFieldError[] = [];
 

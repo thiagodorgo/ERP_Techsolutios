@@ -4,7 +4,7 @@ import test from "node:test";
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "../../../../../tests/helpers/mini-dom";
 
 // B-CADASTROS-COMPLETOS (F6, T-10) — o campo "Pátio de base" na lista de Viaturas e no modal que a Nova OS também
-// abre: obrigatório em viatura nova, falha dos pátios com "Tentar de novo", viatura antiga marcada e editável.
+// abre: obrigatório ao salvar, falha dos pátios com "Tentar de novo"; a viatura sem base fica com a coluna vazia.
 // DOM instalado ANTES do react-dom.
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
@@ -17,7 +17,7 @@ const comBase = { ...antiga, id: "veh-2", plate: "BAS0002", model: "Guincho com 
 const lista = (items: unknown[]) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-type Cenario = { yardsFail?: boolean; semAntiga?: boolean };
+type Cenario = { yardsFail?: boolean };
 
 async function montar(qual: "pagina" | "modal", cenario: Cenario = {}) {
   const escritas: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
@@ -28,7 +28,7 @@ async function montar(qual: "pagina" | "modal", cenario: Cenario = {}) {
       escritas.push({ method, url, body: JSON.parse(String(init?.body ?? "{}")) });
       return json({ data: comBase }, method === "POST" ? 201 : 200);
     }
-    if (url.startsWith("/api/v1/vehicles")) return json(lista(cenario.semAntiga ? [comBase] : [antiga, comBase]));
+    if (url.startsWith("/api/v1/vehicles")) return json(lista([antiga, comBase]));
     if (url.startsWith("/api/v1/yards")) return cenario.yardsFail ? json({ error: { message: "falhou" } }, 500) : json(lista(yards));
     return json({ error: { message: "rota não prevista" } }, 404);
   }) as unknown as typeof fetch;
@@ -132,26 +132,22 @@ test("falha dos pátios mostra 'Tentar de novo' e não salva", async () => {
   await tela.fechar();
 });
 
-test("lista mostra o pátio, marca e filtra a viatura sem base; a antiga salva sem escolher e manda só o que mudou", async () => {
+test("lista mostra o pátio; editar exige a base e manda só o que mudou", async () => {
   const tela = await montar("pagina");
   assert.match(tela.html(), /Pátio de base/);
   assert.match(tela.html(), /Pátio Central/);
-  assert.match(tela.html(), /Falta completar \(1\)/);
-  await tela.clicar(tela.botao("Falta completar (1)")!);
-  assert.match(tela.html(), /ANT0001/);
-  assert.doesNotMatch(tela.html(), /BAS0002/);
 
+  // A primeira linha por placa é a viatura sem base.
   await tela.clicar(tela.botao("Editar")!);
-  assert.match(tela.html(), /Falta completar/);
   await tela.mudar(tela.campo("vehicle-field-model")!, "Guincho revisado");
   await tela.enviar();
-  assert.deepEqual(tela.escritas.map((escrita) => [escrita.method, escrita.body]), [["PATCH", { model: "Guincho revisado" }]]);
-  await tela.fechar();
-});
-
-test("sem viatura antiga, não há selo nem filtro 'Falta completar'", async () => {
-  const tela = await montar("pagina", { semAntiga: true });
-  assert.match(tela.html(), /BAS0002/);
-  assert.doesNotMatch(tela.html(), /Falta completar/);
+  assert.equal(tela.escritas.length, 0);
+  assert.match(tela.html(), /Escolha o pátio de base\./);
+  await tela.mudar(tela.campo("vehicle-field-base-yard")!, "yard-1");
+  await tela.enviar();
+  assert.deepEqual(
+    tela.escritas.map((escrita) => [escrita.method, escrita.body]),
+    [["PATCH", { model: "Guincho revisado", baseYardId: "yard-1" }]],
+  );
   await tela.fechar();
 });
