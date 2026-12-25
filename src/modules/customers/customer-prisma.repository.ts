@@ -9,7 +9,8 @@ import type {
   UpdateCustomerInput,
 } from "./customer.types.js";
 import { CustomerError } from "./customer.types.js";
-import type { CustomerRepository } from "./customer.repository.js";
+import { canonicalFirst, documentSearchDigits, type CustomerRepository } from "./customer.repository.js";
+import { documentForms } from "./customer.validators.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -78,11 +79,12 @@ export class PrismaCustomerRepository implements CustomerRepository {
   }
 
   async findByDocument(tenantId: string, document: string): Promise<Customer[]> {
+    const forms = documentForms(document);
     const records = await this.client.customer.findMany({
-      where: { tenant_id: tenantId, document },
+      where: { tenant_id: tenantId, document: { in: forms } },
       orderBy: [{ created_at: "desc" }],
     });
-    return records.map(mapCustomerRecord);
+    return canonicalFirst(records.map(mapCustomerRecord), forms);
   }
 
   async update(input: UpdateCustomerInput): Promise<Customer | undefined> {
@@ -104,6 +106,11 @@ export class PrismaCustomerRepository implements CustomerRepository {
         notes: nullable(input.notes),
         updated_by: nullable(input.updatedBy),
       }),
+    }).catch((error: unknown) => {
+      if (isUniqueViolation(error)) {
+        throw new CustomerError(409, "CUSTOMER_CONFLICT", "duplicate_document", "A customer with this document already exists.");
+      }
+      throw error;
     });
 
     return updated[0] ? mapCustomerRecord(updated[0]) : undefined;
@@ -149,6 +156,7 @@ function buildWhere(input: ListCustomersInput): Prisma.CustomerWhereInput {
           OR: [
             { name: { contains: input.search, mode: "insensitive" } },
             { document: { contains: input.search, mode: "insensitive" } },
+            ...documentSearchDigits(input.search).map((digits) => ({ document: { contains: digits } })),
             { phone: { contains: input.search, mode: "insensitive" } },
             { email: { contains: input.search, mode: "insensitive" } },
             { city: { contains: input.search, mode: "insensitive" } },

@@ -9,7 +9,7 @@
     { "chave": "financeiro", "nome": "Financeiro Exemplo", "email": "financeiro@exemplo.invalid", "papel": "finance" },
     { "chave": "auditor", "nome": "Auditoria Exemplo", "email": "auditor@exemplo.invalid", "papel": "auditor" }
   ],
-  "clientes": [{ "nome": "Cliente Exemplo Ltda", "telefone": "(11) 3000-0000", "cidade": "Cidade Exemplo", "uf": "SP" }],
+  "clientes": [{ "nome": "Cliente Exemplo Ltda", "documento": "12.345.678/0001-95", "telefone": "(11) 3000-0000", "cidade": "Cidade Exemplo", "uf": "SP" }],
   "viaturas": [{ "placa": "EXM1A01", "modelo": "Viatura Exemplo", "tipo": "tow_truck", "ano": 2024 }],
   "equipes": [{ "nome": "Equipe Exemplo", "membros": ["tecnica"] }],
   "servicos": [{ "nome": "Remoção Exemplo", "tipo": "reboque", "exige_destino": true, "preco_base": "350.00", "duracao_estimada_min": 60 }],
