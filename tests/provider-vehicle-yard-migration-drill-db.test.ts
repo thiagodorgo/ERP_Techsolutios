@@ -25,8 +25,9 @@ test("reboque-yard-plate-única drill G1: transacional, aditiva, sem apagar plac
   const executable = executableLines();
   assert.equal(executable[0], "BEGIN;");
   assert.equal(executable.at(-1), "COMMIT;");
-  assert.doesNotMatch(sql, /\b(?:DROP|TRUNCATE|DELETE\s+FROM)\b/i, "migração aditiva nunca apaga");
-  assert.doesNotMatch(sql, /\bRENAME\b/i);
+  // Sobre o que EXECUTA: a volta fica comentada no próprio arquivo e não roda.
+  assert.doesNotMatch(executable.join("\n"), /\b(?:DROP|TRUNCATE|DELETE\s+FROM)\b/i, "migração aditiva nunca apaga");
+  assert.doesNotMatch(executable.join("\n"), /\bRENAME\b/i);
 
   // Colunas novas + isenção do legado (placa repetida já gravada) e o índice único PARCIAL só para novas.
   assert.match(sql, /ADD COLUMN "yard_id" UUID/);
