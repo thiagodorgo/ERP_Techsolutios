@@ -26,7 +26,6 @@ import 'package:go_router/go_router.dart';
 const _tenant = 'tenant-bsan314';
 const _wo = 'wo-bsan314';
 const _cl = 'cl-bsan314';
-const _clOutro = 'cl-bsan314-entrega';
 
 const _session = BootstrapSession(
   activeTenant: TenantContext(tenantId: _tenant, displayName: 'Guincho'),
@@ -72,9 +71,9 @@ WorkOrder _towOrder({
 );
 
 class _FakeRemoteApi implements ChecklistRemoteApi {
-  _FakeRemoteApi({this.runs = const [], this.offline = false});
+  _FakeRemoteApi({this.offline = false});
 
-  final List<RemoteChecklistRun> runs;
+  final List<RemoteChecklistRun> runs = const [];
   final bool offline;
 
   @override
