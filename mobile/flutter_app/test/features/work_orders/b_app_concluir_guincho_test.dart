@@ -37,7 +37,6 @@ import '../../capturas/captura_helper.dart' show loadRoboto;
 const _tenant = 'tenant-bsan314';
 const _wo = 'wo-bsan314';
 const _cl = 'cl-bsan314';
-const _clOutro = 'cl-bsan314-entrega';
 
 BootstrapSession _sessao({bool comLiberacao = true}) => BootstrapSession(
   activeTenant: const TenantContext(tenantId: _tenant, displayName: 'Guincho'),
@@ -85,10 +84,10 @@ WorkOrder _towOrder({WorkOrderServiceType type = WorkOrderServiceType.tow}) =>
     );
 
 class _FakeRemoteApi implements ChecklistRemoteApi {
-  _FakeRemoteApi({this.runs = const [], this.offline = false});
+  _FakeRemoteApi();
 
-  final List<RemoteChecklistRun> runs;
-  final bool offline;
+  final List<RemoteChecklistRun> runs = const [];
+  final bool offline = false;
 
   @override
   Future<List<RemoteChecklistRun>> fetchRunsForWorkOrder(
@@ -159,18 +158,6 @@ class _FakeRemoteApi implements ChecklistRemoteApi {
     String? checksum,
   }) => Future.error(const ApiNetworkError());
 }
-
-RemoteChecklistRun _remote(
-  String id,
-  MobileChecklistRunKind kind, {
-  String status = 'in_progress',
-  String checklistId = _cl,
-}) => RemoteChecklistRun(
-  id: id,
-  checklistId: checklistId,
-  status: status,
-  kind: kind,
-);
 
 final _answer = MobileChecklistAnswer(
   fieldId: 'f-retrovisor',
