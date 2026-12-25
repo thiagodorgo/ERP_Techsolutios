@@ -91,7 +91,7 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     final coordinator = ref.read(autoSyncCoordinatorProvider.notifier);
     unawaited(
       _sendsPositions
-          ? coordinator.triggerManual()
+          ? coordinator.syncAutomatic()
           : coordinator.syncIfPending(positions: false),
     );
   }

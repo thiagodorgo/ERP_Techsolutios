@@ -144,14 +144,21 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   int _positionFailures = 0;
   DateTime? _positionRetryAt;
 
+  /// Época da sessão que falhou: entrar de novo ou trocar de organização não
+  /// herda a espera.
+  int? _positionRetryEpoch;
+
   /// Relógio da espera entre tentativas (trocado nos testes).
   DateTime Function() clock = DateTime.now;
 
-  /// Depois de falhar o envio das posições, as tentativas automáticas esperam
-  /// cada vez mais (2, 4, 8, 16 e no máximo 30 minutos): sem laço, e sem gastar
-  /// as tentativas guardadas com o sinal ruim.
+  /// Depois de falhar o envio das posições, as tentativas automáticas (a
+  /// captura, a passada de um minuto, a volta ao app e a rede voltando)
+  /// esperam cada vez mais (2, 4, 8, 16 e no máximo 30 minutos): sem laço.
+  /// Nada é apagado por falhar.
   bool get _waitingToRetry =>
-      _positionRetryAt != null && clock().isBefore(_positionRetryAt!);
+      _positionRetryAt != null &&
+      _positionRetryEpoch == _currentEpoch() &&
+      clock().isBefore(_positionRetryAt!);
 
   void _resetRetryWait() {
     _positionFailures = 0;
@@ -159,6 +166,9 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   }
 
   Future<void> _flushPositions(String tenantId) async {
+    if (_waitingToRetry) return;
+    final epoch = _currentEpoch();
+    if (_positionRetryEpoch != epoch) _resetRetryWait();
     final summary = await ref
         .read(telemetrySyncServiceProvider)
         .flushTenant(tenantId);
@@ -167,6 +177,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       return;
     }
     _positionFailures++;
+    _positionRetryEpoch = epoch;
     final minutes = 1 << _positionFailures.clamp(1, 5);
     _positionRetryAt = clock().add(
       Duration(minutes: minutes > 30 ? 30 : minutes),
@@ -241,7 +252,6 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   AutoSyncState build() {
     ref.listen<NetworkStatus>(networkStatusProvider, (prev, next) {
       if (prev == NetworkStatus.offline && next == NetworkStatus.online) {
-        _resetRetryWait();
         _triggerSync();
       }
     });
@@ -303,8 +313,15 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     await _triggerSync();
   }
 
-  /// Manually request a sync pass (e.g. from a button tap).
-  Future<void> triggerManual() => _triggerSync();
+  /// Manually request a sync pass (e.g. from a button tap): o toque tenta as
+  /// posições na hora.
+  Future<void> triggerManual() {
+    _positionRetryAt = null;
+    return _triggerSync();
+  }
+
+  /// A passada que o app pede sozinho (abrir e voltar): respeita a espera.
+  Future<void> syncAutomatic() => _triggerSync();
 
   /// T-c: o bootstrap da passada ainda é da sessão viva.
   bool _passSessionStillLive(BootstrapSession? passSession) =>

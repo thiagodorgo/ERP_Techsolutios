@@ -26,28 +26,27 @@ class TelemetryFlushSummary {
 /// `AutoSyncCoordinator` num try/catch ISOLADO. Puxa ≤50 pendentes → POST →
 /// mapeia por `clientActionId`:
 ///  - accepted / already_applied → purga (terminal-sucesso; idempotente);
-///  - rejected → descarta SEM retry (validação/consent — retry não ajuda);
-///  - ausente no `results` / erro de rede → `failed` + retry com backoff (cap
-///    `maxRetry`, depois descarta p/ não inchar o buffer).
+///  - rejected → descarta SEM retry (recusa definitiva DAQUELE item);
+///  - qualquer outra coisa (erro do lote: rede, prazo, 408, 429, 5xx, sessão
+///    vencida ou trocada; item sem resposta ou com outro status) → o item fica
+///    guardado como `failed` e tenta de novo, sem teto: falha passageira nunca
+///    apaga. A espera crescente é do `AutoSyncCoordinator`.
 class TelemetrySyncService {
   TelemetrySyncService({
     required TelemetryLocalStore store,
     required TelemetryApi api,
     this.maxBatchSize = 50,
-    this.maxRetry = 5,
   }) : _store = store,
        _api = api;
 
   final TelemetryLocalStore _store;
   final TelemetryApi _api;
   final int maxBatchSize;
-  final int maxRetry;
 
   Future<TelemetryFlushSummary> flushTenant(String tenantId) async {
     final pending = await _store.pendingForTenant(
       tenantId,
       limit: maxBatchSize,
-      maxRetry: maxRetry,
     );
     if (pending.isEmpty) return const TelemetryFlushSummary();
 
@@ -115,21 +114,16 @@ class TelemetrySyncService {
     );
   }
 
+  /// `retryCount` é só diagnóstico: não tira nada da fila.
   Future<void> _markFailed(
     TelemetryEvent event,
     String code,
     String safeMessage,
   ) async {
-    final nextRetry = event.retryCount + 1;
-    if (nextRetry >= maxRetry) {
-      // Cap de retry esgotado → descarta p/ não inchar o buffer dedicado.
-      await _store.remove(event.localId);
-      return;
-    }
     await _store.save(
       event.copyWith(
         syncStatus: SyncStatus.failed,
-        retryCount: nextRetry,
+        retryCount: event.retryCount + 1,
         lastErrorCode: code,
         lastSafeError: safeMessage,
       ),

@@ -17,19 +17,18 @@ abstract class TelemetryLocalStore {
   /// Upsert (usado para `markFailed`/retry).
   Future<void> save(TelemetryEvent event);
 
-  /// Eventos pendentes/failed do tenant, `capturedAt` ASC, com teto de lote e de
-  /// retry (não devolve o que já estourou o cap).
+  /// Eventos pendentes/failed do tenant, `capturedAt` ASC, com teto de lote.
+  /// Nenhum número de falhas tira um evento daqui.
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
     int limit = 50,
-    int maxRetry = 5,
   });
 
   /// Todos os eventos do tenant (diagnóstico/teste).
   Future<List<TelemetryEvent>> eventsForTenant(String tenantId);
 
-  /// Remove uma linha (purga de estado terminal: accepted/already_applied/rejected
-  /// ou retry esgotado).
+  /// Remove uma linha (purga de estado terminal:
+  /// accepted/already_applied/rejected).
   Future<void> remove(String localId);
 
   /// Housekeeping — remove linhas já marcadas `synced` do tenant.
@@ -62,7 +61,6 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
     int limit = 50,
-    int maxRetry = 5,
   }) async {
     final pending =
         _events.values
@@ -72,7 +70,6 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
                   event.syncStatus == SyncStatus.pending ||
                   event.syncStatus == SyncStatus.failed,
             )
-            .where((event) => event.retryCount < maxRetry)
             .toList()
           ..sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
     return pending.take(limit).toList(growable: false);
@@ -154,19 +151,14 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
     int limit = 50,
-    int maxRetry = 5,
   }) async {
     final rows = await _db
         .customSelect(
           'SELECT * FROM telemetry_events '
           'WHERE tenant_id = ? '
           "AND sync_status IN ('pending', 'failed') "
-          'AND retry_count < ? ORDER BY captured_at ASC LIMIT ?',
-          variables: [
-            Variable<String>(tenantId),
-            Variable<int>(maxRetry),
-            Variable<int>(limit),
-          ],
+          'ORDER BY captured_at ASC LIMIT ?',
+          variables: [Variable<String>(tenantId), Variable<int>(limit)],
         )
         .get();
     return rows.map(_eventFromRow).toList();
