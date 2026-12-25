@@ -1092,6 +1092,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         resolveSupplierId: (sourceKey) => resolveMap("auto_socorro", sourceKey, "Supplier"),
         resolveYardId: (sourceKey) => resolveMap("patios", sourceKey, "Yard"),
+        resolveYardActive: async (yardId) => {
+          const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { active: true } });
+          return yard?.active ?? false;
+        },
         resolveBranchId: async (code) => {
           const branchId = organizationMap[code];
           if (!branchId) return null;

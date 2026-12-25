@@ -75,6 +75,8 @@ export type M09ProjectionTarget = {
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   resolveSupplierId(sourceKey: string): Promise<string | null>;
   resolveYardId(sourceKey: string): Promise<string | null>;
+  /** Se o pátio (já resolvido por id no tenant) está ATIVO; falso para inexistente ou inativo. */
+  resolveYardActive(yardId: string): Promise<boolean>;
   resolveBranchId(code: string): Promise<string | null>;
   resolveCityName(sourceKey: string): Promise<string | null>;
   resolveAuthorityUnit(sourceTable: string, sourceKey: string): Promise<{ readonly id: string; readonly name: string } | null>;
@@ -266,13 +268,25 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
           continue;
         }
       }
+      // B-ORGAO-NASCE-COM-PATIO — unidade só nasce com pátio ATIVO da organização. Sem pátio no
+      // sistema antigo (setor/delegacia) ou pátio não resolvido/inativo: vai para a conferência e
+      // NÃO nasce. Reimport de unidade JÁ existente não apaga o pátio posto por pessoa (segue com
+      // defaultYardId nulo e o ensureAuthorityUnit preserva o default_yard_id atual).
       let defaultYardId: string | null = null;
       if (unit.yardSourceKey) {
-        defaultYardId = await input.target.resolveYardId(unit.yardSourceKey);
-        if (!defaultYardId) {
+        const yardId = await input.target.resolveYardId(unit.yardSourceKey);
+        if (!yardId) {
           await hold(unit.sourceTable, unit.sourceKey, "Pátio padrão não resolvido por id.", "ORPHAN_PARENT");
           continue;
         }
+        if (!(await input.target.resolveYardActive(yardId))) {
+          await hold(unit.sourceTable, unit.sourceKey, "Pátio padrão inativo.", "ORPHAN_PARENT");
+          continue;
+        }
+        defaultYardId = yardId;
+      } else if (!(await input.target.resolveMap(unit.sourceTable, unit.sourceKey, "AuthorityUnit"))) {
+        await hold(unit.sourceTable, unit.sourceKey, "Unidade sem pátio no sistema antigo.", "ORPHAN_PARENT");
+        continue;
       }
       const created = await input.target.ensureAuthorityUnit({
         sourceTable: unit.sourceTable,
@@ -405,6 +419,12 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     }
     if (!unit) {
       await hold("autoridades", credential.sourceKey, "Unidade da autoridade não resolvida por id (órgão/delegacia/UOP/setor).", "ORPHAN_PARENT");
+      continue;
+    }
+    // B-ORGAO-NASCE-COM-PATIO — credencial só nasce de unidade com pátio ATIVO (mesma regra da unidade).
+    const unitYard = await input.target.resolveUnitYard(unit.id);
+    if (!unitYard || !unitYard.active) {
+      await hold("autoridades", credential.sourceKey, "Unidade da autoridade sem pátio ativo.", "ORPHAN_PARENT");
       continue;
     }
     const branchId = await branchIdFor("autoridades", credential.sourceKey, credential.branchCode);

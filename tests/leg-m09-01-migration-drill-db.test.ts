@@ -252,6 +252,12 @@ if (!connectionString) {
     await seedMap("cidades", "1", "GeographicCode", city.id);
     await seedMap("usuarios", "41", "User", user.id);
     await seedMap("veiculos", "1", "WorkOrder", veiculoWorkOrder.id);
+    // B-ORGAO-NASCE-COM-PATIO: setor e delegacia não têm pátio no legado. Na carga real, eles já
+    // existem no ERP com pátio (posto por pessoa) e o mapa legado os aponta; o reimport preserva esse pátio.
+    const setorUnit = await db.authorityUnit.create({ data: { tenant_id: t, kind: "SETOR", name: "Setor Sintetico", default_yard_id: yard.id } });
+    const delegaciaUnit = await db.authorityUnit.create({ data: { tenant_id: t, kind: "DELEGACIA", name: "Delegacia Sintetica", parent_unit_id: setorUnit.id, default_yard_id: yard.id } });
+    await seedMap("setores", "6", "AuthorityUnit", setorUnit.id);
+    await seedMap("delegacias", "7", "AuthorityUnit", delegaciaUnit.id);
 
     const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
       .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
