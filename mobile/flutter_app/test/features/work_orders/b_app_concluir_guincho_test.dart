@@ -21,9 +21,14 @@ import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_conclusion_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../capturas/captura_helper.dart' show loadRoboto;
 
 // B-APP-GUINCHO-ENXUTO F5 — "Conferir" e concluir: com a liberação da
 // pré-entrada o guincheiro vai à conclusão; sem ela, conclui como hoje (pergunta
@@ -249,6 +254,7 @@ Widget _app(
   SyncQueueRepository queue, {
   required String inicio,
   required bool semRede,
+  ThemeData? tema,
 }) {
   final prest = PrestadorRepository(
     session: session,
@@ -267,6 +273,8 @@ Widget _app(
       if (semRede) networkStatusProvider.overrideWith(_SemRede.new),
     ],
     child: MaterialApp.router(
+      theme: tema,
+      themeAnimationDuration: Duration.zero,
       routerConfig: GoRouter(
         initialLocation: inicio,
         routes: [
@@ -316,7 +324,14 @@ FilledButton _botaoConcluir(WidgetTester t) => t.widget<FilledButton>(
   ),
 );
 
+/// Razão de contraste (WCAG) entre duas cores opacas.
+double _contraste(Color a, Color b) {
+  final x = a.computeLuminance(), y = b.computeLuminance();
+  return (x > y ? x + 0.05 : y + 0.05) / (x > y ? y + 0.05 : x + 0.05);
+}
+
 void main() {
+  setUpAll(loadRoboto);
   late InMemorySyncQueueRepository queue;
   late InMemoryTowIntakeDraftStore drafts;
 
@@ -333,8 +348,10 @@ void main() {
     List<MobileChecklistRun>? runs,
     String inicio = _execucao,
     bool semRede = false,
+    Size tela = const Size(800, 4000),
+    ThemeData? tema,
   }) async {
-    t.view.physicalSize = const Size(800, 4000);
+    t.view.physicalSize = tela;
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
@@ -345,7 +362,15 @@ void main() {
       _FakeRemoteApi(),
     );
     await t.pumpWidget(
-      _app(session, repo, cl, queue, inicio: inicio, semRede: semRede),
+      _app(
+        session,
+        repo,
+        cl,
+        queue,
+        inicio: inicio,
+        semRede: semRede,
+        tema: tema,
+      ),
     );
     await t.pumpAndSettle();
     return repo;
@@ -445,5 +470,73 @@ void main() {
     expect(_formulario, findsNothing);
     await abrir(t);
     expect(find.text('Pré-entrada enviada'), findsOneWidget);
+  });
+
+  for (final escala in const [1.0, 1.3, 2.0]) {
+    testWidgets('selo abaixo do texto nos cartões, letra a $escala', (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = escala;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await abrir(
+        t,
+        semRede: true,
+        tela: const Size(390, 4000),
+        tema: ErpMobileTheme.light(),
+      );
+
+      final titulo = find.textContaining('${_towOrder().code} · ');
+      final cartoes = <Finder>[
+        find.ancestor(of: titulo, matching: find.byType(Card)).first,
+        find.byKey(const ValueKey('bsan314-fase-coleta')),
+        find.byKey(const ValueKey('bsan314-fase-entrega')),
+      ];
+      for (final cartao in cartoes) {
+        final bloco = find.descendant(
+          of: cartao,
+          matching: find.byType(ListTile),
+        );
+        final selo = t.getRect(
+          find.descendant(
+            of: cartao,
+            matching: find.byType(OperationalStatusChip),
+          ),
+        );
+        final textos = find.descendant(of: bloco, matching: find.byType(Text));
+        final primeiro = t.getRect(textos.first);
+        expect(
+          selo.top,
+          greaterThanOrEqualTo(primeiro.bottom),
+          reason: 'o selo fica abaixo do texto',
+        );
+        // Sem o selo ao lado, o texto tem a largura do cartão.
+        expect(
+          t.renderObject<RenderParagraph>(textos.first).constraints.maxWidth,
+          greaterThan(220),
+        );
+      }
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets('os botões de mudança de status têm contraste de 4,5 nos três '
+      'temas', (t) async {
+    for (final tema in [
+      ErpMobileTheme.light(),
+      ErpMobileTheme.dark(),
+      ErpMobileTheme.highContrast(),
+    ]) {
+      await abrir(t, tema: tema);
+      final rotulo = find.text(WorkOrderStatus.paused.label);
+      final botao = find
+          .ancestor(of: rotulo, matching: find.byType(Material))
+          .first;
+      final fundo = t.widget<Material>(botao).color!;
+      final letra = DefaultTextStyle.of(t.element(rotulo)).style.color!;
+      expect(
+        _contraste(letra, fundo),
+        greaterThanOrEqualTo(4.5),
+        reason: '$letra sobre $fundo',
+      );
+      await t.pumpWidget(const SizedBox.shrink());
+    }
   });
 }

@@ -677,10 +677,18 @@ class _WorkOrderExecuteScreenState
                       child: ListTile(
                         leading: const Icon(Icons.build_outlined),
                         title: Text('${wo.code} · ${wo.title}'),
-                        subtitle: Text(wo.customerName),
-                        trailing: OperationalStatusChip(
-                          label: wo.status.label,
-                          status: wo.status.statusTone,
+                        // O selo vai abaixo do texto: ao lado, ele espreme
+                        // o título numa coluna de poucas letras.
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(wo.customerName),
+                            const SizedBox(height: 6),
+                            OperationalStatusChip(
+                              label: wo.status.label,
+                              status: wo.status.statusTone,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -1295,27 +1303,32 @@ class _PhaseCard extends StatelessWidget {
             leading: Icon(icon),
             // P-APP-TEMA-SUCESSO-TERTIARY: o título no tom da opção A.
             title: Text(title, style: TextStyle(color: context.psCores.texto)),
-            subtitle: subtitle == null && queue == null
-                ? null
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (subtitle != null)
-                        Text(
-                          subtitle!,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            height: 19 / 13.5,
-                            color: context.psCores.textoMudo,
-                          ),
-                        ),
-                      if (queue != null) ...[
-                        const SizedBox(height: 4),
-                        MobilePill(label: queue.$1, tone: queue.$2),
-                      ],
-                    ],
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 19 / 13.5,
+                      color: context.psCores.textoMudo,
+                    ),
                   ),
-            trailing: OperationalStatusChip(label: label, status: tone),
+                const SizedBox(height: 4),
+                // O selo abaixo do texto, junto do selo da fila.
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OperationalStatusChip(label: label, status: tone),
+                    if (queue != null)
+                      MobilePill(label: queue.$1, tone: queue.$2),
+                  ],
+                ),
+              ],
+            ),
           ),
           if (note != null)
             Padding(
@@ -1397,9 +1410,12 @@ class _ChecklistStatusCard extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.checklist_outlined),
             title: Text('Checklist: ${data.wo.checklistId}'),
-            trailing: OperationalStatusChip(
-              label: statusLabel,
-              status: statusTone,
+            subtitle: Align(
+              alignment: Alignment.centerLeft,
+              child: OperationalStatusChip(
+                label: statusLabel,
+                status: statusTone,
+              ),
             ),
           ),
           Padding(
@@ -1455,6 +1471,7 @@ class _TransitionButton extends StatelessWidget {
       label: Text(targetStatus.label),
       style: FilledButton.styleFrom(
         backgroundColor: _colorFor(targetStatus, context),
+        foregroundColor: context.psCores.superficie,
       ),
     );
   }
