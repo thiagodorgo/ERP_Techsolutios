@@ -151,7 +151,7 @@ const FIXED_TARGETS: Readonly<Record<string, TargetDef>> = {
   atrasadas: { label: "Atrasadas", match: (o, now) => delayed(o, now) },
   concluidas: { label: "Concluídas", match: (o) => o.status === "completed" },
   "sla-vencido": { label: "SLA vencido", match: (o, now) => slaInfo(o, now).risk === "vencido" },
-  "sem-patio": { label: "Sem pátio", match: (o) => Boolean(o.yardPending) },
+  "sem-patio": { label: "OS antigas sem pátio", match: (o) => Boolean(o.yardPending) },
   "sem-tecnico": { label: "Sem técnico", match: (o) => !isFinalStatus(o.status) && !o.assignedOperatorId },
   "sem-cliente": { label: "Sem cliente vinculado", match: (o) => !isFinalStatus(o.status) && !o.customerName },
   fila: { label: "Na fila (não finalizadas)", match: (o) => !isFinalStatus(o.status) },
@@ -928,7 +928,7 @@ export function LifecycleSteps({ order }: { readonly order: WorkOrderListItem })
   );
 }
 
-/** O bloco clicável das OS sem pátio (só quem vê a empresa inteira o recebe). Falha da contagem mostra "—", nunca zero. */
+/** O bloco clicável das OS antigas sem pátio (só quem vê a empresa inteira o recebe; com zero ele não aparece). Falha da contagem mostra "—", nunca zero. */
 export function YardPendingBlock({ total, pressed, onToggle }: { readonly total: number | null; readonly pressed: boolean; readonly onToggle: () => void }) {
   return (
     <div className="pat-kpi-row pat-kpi-row--4">
@@ -937,11 +937,11 @@ export function YardPendingBlock({ total, pressed, onToggle }: { readonly total:
         iconColor="#B45309"
         iconBg="#FEF3C7"
         value={total ?? "—"}
-        label="Sem pátio"
-        hint={total === null ? "não foi possível contar" : "OS que precisam de um pátio responsável"}
+        label="OS antigas sem pátio"
+        hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}
         onClick={onToggle}
         pressed={pressed}
-        ariaLabel={`Sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
+        ariaLabel={`OS antigas sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
       />
     </div>
   );

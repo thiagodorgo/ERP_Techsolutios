@@ -806,13 +806,13 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   `expected_yard_id` é o pátio que a pessoa via (`null` = sem pátio) e a falta dele é 400. Quem só tem papel de campo → 403
   `work_order_yard_office_only`. OS com pátio: a pessoa precisa alcançar o atual (senão o 404 da inexistente) e o novo (senão
   422 `yard_not_available`). OS sem pátio: só quem vê a empresa inteira; os demais, 404. Atual diferente do esperado → 409
-  `yard_changed`, com `error.currentYard` (`{ id, name }` ou `null`). Completar dispensa motivo e vale em qualquer situação;
+  `yard_changed`, com `error.currentYard` (`{ id, name }` ou `null`). Completar existe só para as OS antigas, gravadas antes de o pátio ser obrigatório (toda OS nova nasce com pátio), e dispensa motivo;
   trocar exige `reason` (422 `yard_change_reason_required`, até 500 caracteres) e é recusado em OS concluída ou cancelada
   (409 `yard_change_closed_work_order`). Mesmo pátio → 200 sem evento. Grava na mesma transação a OS, o evento
   `work_order_yard_changed` (de, para, motivo, autor) e a auditoria `work_order.yard_changed` (só os ids, sem o texto do
   motivo). 503 `work_order_yard_busy`: nada foi gravado. A troca não move o veículo, e o chamado do órgão mantém o pátio da
   abertura.
-- **Lista sem pátio:** `GET /work-orders?yard=none` devolve só as OS sem pátio gravado, com `total`; só quem vê a empresa
+- **Lista das OS antigas sem pátio:** `GET /work-orders?yard=none` devolve só as OS antigas sem pátio gravado, com `total`; só quem vê a empresa
   inteira (403 `yard_filter_requires_whole_company`). Outro valor → 400. Nas OS sem pátio gravado, a lista e o detalhe trazem
   `yardPending: true` e, se a unidade do órgão tem pátio padrão, `suggestedYard` (`{ id, name }`), que só informa.
 - **Unidade que troca o pátio padrão:** na mesma transação, as OS dela sem pátio gravado recebem o padrão anterior, com evento.

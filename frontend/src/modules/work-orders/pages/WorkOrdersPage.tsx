@@ -40,7 +40,7 @@ export function WorkOrdersPage() {
   const [listFilters, setListFilters] = useState<WorkOrdersListFilterState>(EMPTY_LIST_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { priority: filterPriority, from: filterFrom, to: filterTo } = listFilters;
-  // "Sem pátio" filtra no servidor: a lista carregada não bastaria para achar as OS de antes.
+  // Só existe para OS antigas, anteriores ao pátio obrigatório; o filtro é do servidor porque a lista carregada não bastaria.
   const yardPendingOnly = searchParams.get("alvo") === "sem-patio";
   const apiFilters = useMemo(
     () => ({ ...toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), ...(yardPendingOnly ? { yard: "none" as const } : {}) }),
@@ -180,7 +180,7 @@ export function WorkOrdersPage() {
     ) : null;
 
   const yardPendingBlock =
-    yardPending.status === "ready" || yardPending.status === "error" ? (
+    (yardPending.status === "ready" && yardPending.total > 0) || yardPending.status === "error" ? (
       <YardPendingBlock
         total={yardPending.status === "ready" ? yardPending.total : null}
         pressed={yardPendingOnly}
