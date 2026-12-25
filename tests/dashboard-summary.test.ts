@@ -381,12 +381,16 @@ async function cancelWorkOrder(baseUrl: string, headers: Record<string, string>,
   assert.equal(response.status, 200, `cancelWorkOrder failed: ${JSON.stringify(response.body)}`);
 }
 
+const CUSTOMER_DOCUMENTS = ["40000000124", "40000000205", "40000000396", "40000000477", "40000000558", "40000000639", "40000000710", "40000000809"];
+let customerSequence = 0;
+
 async function createCustomer(
   baseUrl: string,
   headers: Record<string, string>,
   name: string,
 ): Promise<{ readonly id: string }> {
-  const response = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers, body: { name } });
+  const document = CUSTOMER_DOCUMENTS[customerSequence++ % CUSTOMER_DOCUMENTS.length];
+  const response = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers, body: { name, document, phone: "11999990000" } });
   assert.equal(response.status, 201, `createCustomer failed: ${JSON.stringify(response.body)}`);
 
   return { id: response.body.data.id };

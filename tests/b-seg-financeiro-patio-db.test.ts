@@ -527,7 +527,7 @@ if (!connectionString) {
     const two = await w.user([w.y1, w.y2]);
     // Quem tem um pátio usa o dele; quem tem dois escolhe; a organização decide se é despesa geral.
     assert.equal(ok(await postTitle(w.only1), 201).yardId, w.y1);
-    assert.equal(ok(await postTitle(w.only1, { party_name: undefined, party: { name: "Cliente novo" } }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { party_name: undefined, party: { name: "Cliente novo", document: "52998224725", phone: "11999990000" } }), 201).yardId, w.y1);
     assert.equal(ok(await postTitle(w.only1, { account_id: w.both }), 201).yardId, w.y1);
     assert.equal(ok(await postTitle(w.only1, { client_action_id: randomUUID() }), 201).yardId, w.y1);
     assert.deepEqual(ok(await postParts(w.only1), 201).titles.map((row: any) => row.yardId), [w.y1, w.y1, w.y1]);

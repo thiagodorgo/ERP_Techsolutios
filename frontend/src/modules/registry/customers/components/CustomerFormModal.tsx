@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
+import { normalizeDigits } from "../../../../lib/mascaras-br";
 import { validateCustomer } from "../customers.adapter";
 import { createCustomer, updateCustomer } from "../customers.service";
 import type { Customer, CustomerCreatePayload, CustomerField, CustomersApiContext } from "../customers.types";
@@ -85,7 +86,9 @@ export function CustomerFormModal({
     setSaving(true);
     try {
       if (isEdit && customer) {
-        const updated = await updateCustomer(context, customer.id, { ...payload, isActive });
+        // Documento que não mudou não vai no pedido: o servidor confere todo documento que recebe.
+        const unchanged = normalizeDigits(payload.document) === normalizeDigits(customer.document);
+        const updated = await updateCustomer(context, customer.id, { ...payload, document: unchanged ? undefined : payload.document, isActive });
         onSaved(updated ?? undefined);
       } else {
         const created = await createCustomer(context, payload);
@@ -111,8 +114,8 @@ export function CustomerFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" />
           </div>
-          <Field id={FIELD_ID.document} label="Documento (CPF/CNPJ)" value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" />
-          <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" />
+          <Field id={FIELD_ID.document} label="Documento (CPF/CNPJ)" required value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" />
+          <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" helper="Informe telefone ou e-mail." />
           <div style={fullWidth}>
             <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" />
           </div>
@@ -172,6 +175,7 @@ function Field({
   maxLength,
   inputMode,
   autoComplete,
+  helper,
 }: {
   readonly id: string;
   readonly label: string;
@@ -183,6 +187,7 @@ function Field({
   readonly maxLength?: number;
   readonly inputMode?: "numeric" | "tel";
   readonly autoComplete?: string;
+  readonly helper?: string;
 }) {
   return (
     <div>
@@ -194,6 +199,7 @@ function Field({
         maxLength={maxLength}
         inputMode={inputMode}
         autoComplete={autoComplete}
+        helper={helper}
         required={required}
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}

@@ -1,3 +1,4 @@
+import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
 import type {
   Customer,
   CustomerCreatePayload,
@@ -47,7 +48,7 @@ export function filterCustomers(items: readonly Customer[], filters: CustomersFi
 
     return [item.name, item.document, item.phone, item.email, item.city, item.state]
       .filter(Boolean)
-      .some((value) => normalize(String(value)).includes(search));
+      .some((value) => normalize(String(value)).includes(search)) || (/^[0-9./-]+$/.test(search) && normalizeDigits(item.document).includes(normalizeDigits(search)));
   });
 }
 
@@ -59,7 +60,9 @@ export function validateCustomer(input: CustomerCreatePayload): CustomerFieldErr
   else if (name.length > NAME_MAX) errors.push({ field: "name", message: `Nome deve ter no máximo ${NAME_MAX} caracteres.` });
 
   const document = (input.document ?? "").trim();
-  if (document && (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX)) {
+  if (!document) {
+    errors.push({ field: "document", message: "Informe o CPF ou o CNPJ." });
+  } else if (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX) {
     errors.push({ field: "document", message: `Documento deve ter entre ${DOCUMENT_MIN} e ${DOCUMENT_MAX} caracteres.` });
   }
 
@@ -70,6 +73,7 @@ export function validateCustomer(input: CustomerCreatePayload): CustomerFieldErr
 
   const email = (input.email ?? "").trim();
   if (email && !EMAIL_PATTERN.test(email)) errors.push({ field: "email", message: "E-mail inválido." });
+  if (!phone && !email) errors.push({ field: "phone", message: "Informe um contato (telefone ou e-mail)." });
 
   const state = (input.state ?? "").trim();
   if (state && state.length !== STATE_LEN) errors.push({ field: "state", message: "UF deve ter 2 letras." });
@@ -120,7 +124,7 @@ function adaptCustomer(input: unknown): Customer | null {
   return {
     id,
     name,
-    document: readNullableString(item, ["document"]),
+    document: formatDocumentBr(readString(item, ["document"])) || null,
     phone: readNullableString(item, ["phone"]),
     email: readNullableString(item, ["email"]),
     address: readNullableString(item, ["address"]),

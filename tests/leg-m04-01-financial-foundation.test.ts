@@ -206,7 +206,7 @@ test("T-13 · cadastro rápido de CLIENTE cria a pessoa e vincula o título na m
   resetAll();
   const titles = createMemoryFinancialTitleService();
   const ctx = titleActor(randomUUID());
-  const { title, party } = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Novo", document: "12345678901", phone: "11999998888" } }));
+  const { title, party } = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Novo", document: "52998224725", phone: "11999998888" } }));
   assert.equal(party.type, "customer");
   assert.equal(party.created, true);
   assert.equal(party.name, "Cliente Novo");
@@ -215,7 +215,7 @@ test("T-13 · cadastro rápido de CLIENTE cria a pessoa e vincula o título na m
   assert.equal(title.partyType, "customer");
   // a pessoa existe no cadastro do tenant
   const customer = await getMemoryCustomerRepositoryForTests().findById(ctx.tenantId, party.id);
-  assert.equal(customer?.document, "12345678901");
+  assert.equal(customer?.document, "52998224725");
 });
 
 test("T-13 · cadastro rápido de FORNECEDOR cria e vincula (party_type supplier)", async () => {
@@ -241,8 +241,8 @@ test("ponte · reuso DETERMINÍSTICO por documento EXATO (cliente) não duplica 
   resetAll();
   const titles = createMemoryFinancialTitleService();
   const ctx = titleActor(randomUUID());
-  const first = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Reuso", document: "11122233344" } }));
-  const second = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Reuso", document: "11122233344" } }));
+  const first = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Reuso", document: "11122233396", phone: "11999990000" } }));
+  const second = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Reuso", document: "11122233396", phone: "11999990000" } }));
   assert.equal(first.party.created, true);
   assert.equal(second.party.created, false);
   assert.equal(second.party.id, first.party.id);
@@ -351,7 +351,7 @@ test("ponte · falha do título DEPOIS da pessoa criada reverte a pessoa (unidad
   );
   const ctx = titleActor(tenantId);
   await assert.rejects(
-    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Órfão", document: "99900011122" } })),
+    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Órfão", document: "99900011112", phone: "11999990000" } })),
     (e: unknown) => e instanceof Error && e.message === "forced_title_failure",
   );
   const customers = await getMemoryCustomerRepositoryForTests().list({ tenantId, limit: 10, offset: 0 });

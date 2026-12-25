@@ -35,7 +35,7 @@ test("POST /financial-titles com party (cliente) → 201 título + party vincula
     const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
-      body: { direction: "receivable", party_type: "customer", amount: 1500.5, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Cliente Novo", document: "12345678901" } },
+      body: { direction: "receivable", party_type: "customer", amount: 1500.5, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Cliente Novo", document: "52998224725", phone: "11999990000" } },
     });
     assert.equal(res.status, 201);
     assert.equal(res.body.data.partyType, "customer");
@@ -77,7 +77,7 @@ test("A02-PATCH-vincula-pessoa-sem-criar-outro-titulo: cliente e fornecedor fica
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
     for (const scenario of [
-      { direction: "receivable", partyType: "customer", name: "Cliente do PATCH", document: "11122233344" },
+      { direction: "receivable", partyType: "customer", name: "Cliente do PATCH", document: "11122233396" },
       { direction: "payable", partyType: "supplier", name: "Fornecedor do PATCH", document: "44555666777" },
     ] as const) {
       const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
@@ -101,7 +101,7 @@ test("A02-PATCH-vincula-pessoa-sem-criar-outro-titulo: cliente e fornecedor fica
         body: {
           party: scenario.partyType === "supplier"
             ? await completeSupplierParty(seed.tenantA.id, { name: scenario.name, document: scenario.document })
-            : { name: scenario.name, document: scenario.document },
+            : { name: scenario.name, document: scenario.document, phone: "11999990000" },
         },
       });
 
@@ -182,7 +182,7 @@ test("A02-PATCH-rollback-pessoa-e-titulo: amount_below_paid não deixa cliente �
     const rejected = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
       method: "PATCH",
       headers,
-      body: { amount: 50, party: { name: "Cliente Transitório", document: "99888777666" } },
+      body: { amount: 50, party: { name: "Cliente Transitório", document: "99888777653", phone: "11999990000" } },
     });
     assert.equal(rejected.status, 422);
     assert.equal(rejected.body.error.reason, "amount_below_paid");
@@ -195,7 +195,7 @@ test("A02-PATCH-rollback-pessoa-e-titulo: amount_below_paid não deixa cliente �
     const accepted = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
       method: "PATCH",
       headers,
-      body: { party: { name: "Cliente Transitório", document: "99888777666" } },
+      body: { party: { name: "Cliente Transitório", document: "99888777653", phone: "11999990000" } },
     });
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.party.created, true);
@@ -206,8 +206,8 @@ test("A02-PATCH referência explícita é tenant-scoped e usa o snapshot da pess
   await withApi(async ({ baseUrl, seed }) => {
     const headersA = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
     const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
-    const local = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers: headersA, body: { name: "Cliente Local" } });
-    const foreign = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers: headersB, body: { name: "Cliente de Outra Organização" } });
+    const local = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers: headersA, body: { name: "Cliente Local", document: "30000000388", phone: "11999990000" } });
+    const foreign = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers: headersB, body: { name: "Cliente de Outra Organização", document: "30000000469", phone: "11999990000" } });
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersA,
