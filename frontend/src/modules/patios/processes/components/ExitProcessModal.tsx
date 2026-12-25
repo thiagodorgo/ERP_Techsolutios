@@ -5,9 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import type { Appearance } from "../../../appearance";
-import { useEntityAttachments } from "../../../attachments";
 import { uploadAttachment } from "../../../attachments/attachments.service";
-import type { AttachmentsApiContext, AttachmentView } from "../../../attachments/attachments.types";
+import type { AttachmentsApiContext } from "../../../attachments/attachments.types";
 import { formatMoney } from "../../charges/charges.adapter";
 import { getStatement } from "../../charges/charges.service";
 import { formatDateTime } from "../processes.adapter";
@@ -63,6 +62,12 @@ const FUTURE_SKEW_MS = 5 * 60 * 1000;
 export function nowLocalInput(now: Date = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/** "Ofício · guardado em … · por …": o que a pessoa usa para saber qual arquivo é. */
+export function documentDetails(item: Pick<CustodyDocumentOption, "documentType" | "uploadedAt" | "uploadedByName">): string {
+  const type = item.documentType === "mandado" ? "Mandado" : "Ofício";
+  return `${type} · Guardado em ${formatDateTime(item.uploadedAt)}${item.uploadedByName ? ` · por ${item.uploadedByName}` : ""}`;
 }
 
 /** Valida a data da saída: obrigatória, nunca no futuro, nunca antes da entrada. Devolve a mensagem ou null. */
@@ -163,7 +168,7 @@ export function ExitProcessModal({
   const [reason, setReason] = useState("");
   const [documents, setDocuments] = useState<readonly CustodyDocumentOption[]>([]);
   const [documentsError, setDocumentsError] = useState<null | "forbidden" | "error">(null);
-  const [loadingOtherDocuments, setLoadingOtherDocuments] = useState(true);
+  const [loadingDocuments, setLoadingDocuments] = useState(true);
   const [attachType, setAttachType] = useState<"oficio" | "mandado">("oficio");
   const [uploading, setUploading] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -177,7 +182,9 @@ export function ExitProcessModal({
 
   const visibleBalance = refusedDebt === null ? debtBalance : typeof refusedDebt === "object" ? refusedDebt.balance : null;
   const visibleCurrency = refusedDebt !== null && typeof refusedDebt === "object" ? refusedDebt.currency : currency;
-  const lock = kind === "judicial" ? judicialLock(process, visibleBalance) : null;
+  // Depois de uma recusa, saldo sem leitura não é "débito não calculado": o envio relê antes de gravar.
+  const rereadPending = canReadDebt && refusedDebt !== null && typeof refusedDebt !== "object";
+  const lock = kind !== "judicial" ? null : rereadPending && process.status !== "JUDICIAL_HOLD" ? null : judicialLock(process, visibleBalance);
   const debtText = visibleBalance === null ? null : formatMoney(visibleBalance, visibleCurrency);
   const isTheft = destination === "THEFT_REPORT";
   const effectiveKind: ExitDocumentKind = isTheft ? "POLICE_REPORT" : documentKind;
@@ -185,23 +192,29 @@ export function ExitProcessModal({
   const offeredDocuments = documents.filter((item) => item.documentType !== null && (acceptedTypes as readonly string[]).includes(item.documentType));
   const chosenDocument = offeredDocuments.find((item) => item.id === documentId) ?? null;
 
+  function showDocuments(items: readonly CustodyDocumentOption[] | null) {
+    setDocuments(items ?? []);
+    setDocumentsError(items === null ? "forbidden" : null);
+  }
+
+  function showDocumentsFailure(error: unknown) {
+    setDocuments([]);
+    setDocumentsError(error instanceof ApiError && error.status === 403 ? "forbidden" : "error");
+  }
+
   useEffect(() => {
-    if (kind !== "other") return;
     let cancelled = false;
-    setLoadingOtherDocuments(true);
+    setLoadingDocuments(true);
     setDocumentsError(null);
     listCustodyDocuments(context, process.id).then((items) => {
-      if (!cancelled) setDocuments(items);
+      if (!cancelled) showDocuments(items);
     }).catch((error: unknown) => {
-      if (!cancelled) {
-        setDocuments([]);
-        setDocumentsError(error instanceof ApiError && error.status === 403 ? "forbidden" : "error");
-      }
-    }).finally(() => { if (!cancelled) setLoadingOtherDocuments(false); });
+      if (!cancelled) showDocumentsFailure(error);
+    }).finally(() => { if (!cancelled) setLoadingDocuments(false); });
     return () => {
       cancelled = true;
     };
-  }, [context, process.id, kind]);
+  }, [context, process.id]);
 
   useEffect(() => {
     // O boletim só entra como ofício; trocou para furto, o anexo novo não é mais um mandado.
@@ -223,8 +236,17 @@ export function ExitProcessModal({
     () => ({ token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role }),
     [context.token, context.tenantId, context.branchId, context.role],
   );
-  const { items: attachments, loading: loadingDocuments, forbidden: documentsForbidden, source: documentsSource, refresh: refreshDocuments } = useEntityAttachments(attachmentsContext, "custody_document", process.id);
-  const mandados = useMemo(() => attachments.filter((item) => item.status === "stored" && item.documentType === "mandado"), [attachments]);
+  const mandados = useMemo(() => documents.filter((item) => item.documentType === "mandado"), [documents]);
+
+  /** Relê a ficha depois de anexar; o arquivo recém-guardado fica escolhido. Falha de releitura não é falha do envio. */
+  async function reloadDocuments(savedId: string | undefined, choose: (id: string) => void): Promise<void> {
+    try {
+      showDocuments(await listCustodyDocuments(context, process.id));
+      if (savedId) choose(savedId);
+    } catch (error) {
+      showDocumentsFailure(error);
+    }
+  }
 
   async function attachMandado(file: File | undefined): Promise<void> {
     if (!canAttach || !file || uploading) return;
@@ -232,8 +254,7 @@ export function ExitProcessModal({
     setUploadError(null);
     try {
       const saved = await uploadAttachment(attachmentsContext, "custody_document", process.id, file, undefined, undefined, "mandado");
-      await refreshDocuments();
-      if (saved) setOrderDocumentId(saved.id);
+      await reloadDocuments(saved?.id, setOrderDocumentId);
     } catch {
       setUploadError("Não foi possível guardar o mandado. Tente de novo.");
     } finally {
@@ -266,11 +287,43 @@ export function ExitProcessModal({
     return errors;
   }
 
+  /** Relê o saldo no servidor e mostra o que veio; nunca reaproveita o anterior. */
+  async function rereadDebt(): Promise<void> {
+    setRefusedDebt("loading");
+    if (!canReadDebt) {
+      setRefusedDebt("unavailable");
+      return;
+    }
+    try {
+      const latest = await getStatement(context, process.id);
+      setRefusedDebt(latest?.balance == null ? "unavailable" : { balance: latest.balance, currency: latest.currency });
+    } catch {
+      setRefusedDebt("unavailable");
+    }
+    try { await onRefreshStatement?.(); } catch { /* O saldo relido acima segue independente da guia. */ }
+  }
+
+  /** O servidor não gravou a saída por causa do débito (há valor a pagar, ou o valor conferido mudou). */
+  async function handleDebtRefusal(error: unknown): Promise<void> {
+    if (!(error instanceof ProcessExitError) || (error.reason !== "exit_debts_unsettled" && error.reason !== "exit_debt_changed")) return;
+    setIsDebtRefusal(true);
+    await rereadDebt();
+  }
+
   async function register() {
     if (kind === "other") {
       const errors = validate();
       setFieldErrors(errors);
       if (Object.values(errors).some(Boolean)) return;
+      // Sem valor na tela não há o que confirmar: lê primeiro e pede a confirmação.
+      if (canReadDebt && visibleBalance === null) {
+        setSaving(true);
+        await rereadDebt();
+        setSaving(false);
+        setStep(1);
+        return;
+      }
+      const confirmedDebtAmount = visibleBalance ?? undefined;
       setSaving(true);
       setFailure(null);
       setIsDebtRefusal(false);
@@ -287,6 +340,7 @@ export function ExitProcessModal({
           ...(effectiveKind === "WRITTEN_ORDER" ? { issuerName: issuerName.trim(), issuerBody: issuerBody.trim() } : {}),
           ...(effectiveKind === "POLICE_REPORT" ? { issuerBody: issuerBody.trim() } : {}),
           ...(samePersonReason.trim() ? { samePersonReason: samePersonReason.trim() } : {}),
+          ...(confirmedDebtAmount === undefined ? {} : { confirmedDebtAmount }),
         });
         onDone(act);
       } catch (error) {
@@ -296,22 +350,7 @@ export function ExitProcessModal({
         }
         setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
         setStep(1);
-        if (error instanceof ProcessExitError && error.reason === "exit_debts_unsettled") {
-          setIsDebtRefusal(true);
-          // A recusa pode lançar a diferença. Nunca reapresentar o saldo anterior como atual.
-          setRefusedDebt("loading");
-          if (!canReadDebt) {
-            setRefusedDebt("unavailable");
-          } else {
-            try {
-              const latest = await getStatement(context, process.id);
-              setRefusedDebt(latest?.balance == null ? "unavailable" : { balance: latest.balance, currency: latest.currency });
-            } catch {
-              setRefusedDebt("unavailable");
-            }
-            try { await onRefreshStatement?.(); } catch { /* O saldo relido acima segue independente da guia. */ }
-          }
-        }
+        await handleDebtRefusal(error);
       } finally {
         setSaving(false);
       }
@@ -320,17 +359,26 @@ export function ExitProcessModal({
     const errors = validate();
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0 || lock) return;
+    if (rereadPending) {
+      setSaving(true);
+      await rereadDebt();
+      setSaving(false);
+      setStep(1);
+      return;
+    }
     setSaving(true);
     setFailure(null);
     setIsDebtRefusal(false);
+    const confirmedDebtAmount = visibleBalance ?? undefined;
     setRefusedDebt((current) => current === null ? null : "unavailable");
     const exitIso = new Date(exitAt).toISOString();
     try {
-      const act = await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: orderDocumentId!, exitAt: exitIso });
+      const act = await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: orderDocumentId!, exitAt: exitIso, ...(confirmedDebtAmount === undefined ? {} : { confirmedDebtAmount }) });
       onDone(act);
     } catch (error) {
       setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
       setStep(1);
+      await handleDebtRefusal(error);
     } finally {
       setSaving(false);
     }
@@ -353,15 +401,7 @@ export function ExitProcessModal({
     setAttachError(null);
     try {
       const saved = await uploadAttachment(context, "custody_document", process.id, file, undefined, undefined, attachType);
-      // A falha de releitura não significa que o upload falhou.
-      try {
-        const items = await listCustodyDocuments(context, process.id);
-        setDocuments(items);
-        setDocumentsError(null);
-        if (saved) setDocumentId(saved.id);
-      } catch (error) {
-        setDocumentsError(error instanceof ApiError && error.status === 403 ? "forbidden" : "error");
-      }
+      await reloadDocuments(saved?.id, setDocumentId);
     } catch (error) {
       setAttachError(attachErrorMessage(error));
     } finally {
@@ -404,33 +444,36 @@ export function ExitProcessModal({
     </>
   );
 
+  function documentRow(item: CustodyDocumentOption, name: string, checked: boolean, choose: (id: string) => void) {
+    return (
+      <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer", fontSize: 14 }} data-documento-linha={item.id}>
+        <input type="radio" name={name} data-documento-id={item.id} checked={checked} onChange={() => choose(item.id)} disabled={uploading} />
+        <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
+          <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{item.fileName ?? "Arquivo sem nome"}</span>
+          <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{documentDetails(item)}</span>
+        </span>
+      </label>
+    );
+  }
+
+  const documentsProblem = loadingDocuments ? (
+    <p style={{ margin: 0 }}>Procurando os documentos guardados…</p>
+  ) : documentsError === "forbidden" ? (
+    <p role="alert" style={{ margin: 0 }}>Você não tem acesso aos documentos deste veículo.</p>
+  ) : documentsError ? (
+    <p role="alert" style={{ margin: 0 }}>Não foi possível carregar os documentos. Tente novamente.</p>
+  ) : null;
+
   const documentPicker = (
     <fieldset className="pat-ab-detail-note" style={{ border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 12, margin: 0 }} data-documento-picker="">
       <legend style={{ fontWeight: 700, padding: "0 4px" }}>Documento guardado do veículo *</legend>
-      {loadingOtherDocuments ? (
-        <p style={{ margin: 0 }}>Procurando os documentos guardados…</p>
-      ) : documentsError === "forbidden" ? (
-        <p role="alert" style={{ margin: 0 }}>Você não tem acesso aos documentos deste veículo.</p>
-      ) : documentsError ? (
-        <p role="alert" style={{ margin: 0 }}>Não foi possível carregar os documentos. Tente novamente.</p>
-      ) : offeredDocuments.length === 0 ? (
+      {documentsProblem ?? (offeredDocuments.length === 0 ? (
         <p style={{ margin: 0 }}>Nenhum documento guardado para este veículo. Anexe o arquivo que autoriza a saída.</p>
       ) : (
         <div className="exit-process-documents" data-lista-documentos="">
-          {offeredDocuments.map((item) => (
-            <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer", fontSize: 14 }} data-documento-linha={item.id}>
-              <input type="radio" name="exit-document" data-documento-id={item.id} checked={item.id === chosenDocument?.id} onChange={() => setDocumentId(item.id)} />
-              <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
-                <span style={{ fontWeight: 600 }}>{item.documentType === "mandado" ? "Mandado" : "Ofício"}</span>
-                <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Guardado em {formatDateTime(item.uploadedAt)}
-                  {item.uploadedByName ? ` · por ${item.uploadedByName}` : ""}
-                </span>
-              </span>
-            </label>
-          ))}
+          {offeredDocuments.map((item) => documentRow(item, "exit-document", item.id === chosenDocument?.id, setDocumentId))}
         </div>
-      )}
+      ))}
       {attachError ? <Alert title="O documento não foi guardado" tone="danger">{attachError}</Alert> : null}
       {canAttach ? (
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginTop: 8, flexWrap: "wrap" }}>
@@ -517,24 +560,13 @@ export function ExitProcessModal({
   const judicialMandadoPicker = (
     <fieldset className="pat-ab-detail-note" style={{ border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 12, margin: 0 }} data-campo="orderDocumentId">
       <legend style={{ fontWeight: 700, padding: "0 4px" }}>Mandado judicial *</legend>
-      {loadingDocuments ? (
-        <p style={{ margin: 0 }}>Procurando os documentos guardados…</p>
-      ) : documentsForbidden ? (
-        <p role="alert" style={{ margin: 0 }}>Você não tem acesso aos documentos deste veículo.</p>
-      ) : documentsSource === "fallback" ? (
-        <p role="alert" style={{ margin: 0 }}>Não foi possível carregar os documentos. Tente novamente.</p>
-      ) : mandados.length === 0 ? (
+      {documentsProblem ?? (mandados.length === 0 ? (
         <p style={{ margin: 0 }}>Nenhum mandado guardado para este veículo. {canAttach ? "Anexe o arquivo do mandado da ordem." : "Peça a quem pode anexar o mandado."}</p>
       ) : (
         <div className="exit-process-documents" data-lista-mandados="">
-          {mandados.map((item: AttachmentView) => (
-            <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer", fontSize: 14 }}>
-              <input type="radio" name="mandado" checked={item.id === orderDocumentId} onChange={() => setOrderDocumentId(item.id)} disabled={uploading} />
-              <span>Mandado anexado em {item.uploadedAt || "—"}</span>
-            </label>
-          ))}
+          {mandados.map((item) => documentRow(item, "mandado", item.id === orderDocumentId, setOrderDocumentId))}
         </div>
-      )}
+      ))}
       {uploadError ? (
         <Alert title="O mandado não foi guardado" tone="danger">{uploadError}</Alert>
       ) : null}
@@ -585,6 +617,11 @@ export function ExitProcessModal({
         <span>
           <b>O débito ainda não foi calculado.</b> A ordem judicial dispensa o pagamento, mas não o cálculo: calcule as diárias na ficha e volte para registrar a saída.
         </span>
+      </div>
+    ) : debtText === null ? (
+      <div role="alert" className="pat-banner pat-banner--warning" data-trava="releitura">
+        <AlertTriangle size={15} aria-hidden="true" />
+        <span><b>O valor do débito ainda não foi relido.</b> Registre de novo para ler o valor atual antes de confirmar.</span>
       </div>
     ) : (
       <div className="pat-banner" data-debito-saida="">
@@ -637,7 +674,7 @@ export function ExitProcessModal({
       <dt>Documento</dt>
       <dd>{orderReference}</dd>
       <dt>Mandado</dt>
-      <dd>{orderDocumentId ? "Anexado" : "—"}</dd>
+      <dd>{mandados.find((item) => item.id === orderDocumentId)?.fileName ?? (orderDocumentId ? "Anexado" : "—")}</dd>
       <dt>Débito</dt>
       <dd>{debtText ?? "—"} · fica em aberto</dd>
       <dt>Saída</dt>
@@ -668,6 +705,12 @@ export function ExitProcessModal({
       ) : null}
       <dt>Motivo</dt>
       <dd>{reason}</dd>
+      {debtText ? (
+        <>
+          <dt>Débito</dt>
+          <dd>{debtText}</dd>
+        </>
+      ) : null}
       <dt>Saída</dt>
       <dd>{exitAt.replace("T", " ")}</dd>
     </dl>

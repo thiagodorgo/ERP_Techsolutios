@@ -7,11 +7,11 @@
 // o consume padrão de release. A transação única (ato+status+evento+vaga+freeze+termo) é do repositório.
 import { centsToMoney } from "../charging/charge.validators.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
+import { judicialDebtSnapshot } from "./impound-exit-authorization.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
   ImpoundError,
   assertJudicialExitOrigin,
-  type CanonicalValue,
   type ImpoundActorContext,
   type ImpoundProcess,
   type ImpoundProcessExitResult,
@@ -88,21 +88,8 @@ export class ImpoundExitService {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "debt_not_calculated", "Débito apurado igual a zero: a saída judicial exige débito calculado e não zero.");
     }
 
-    // Snapshot reduzido do ReleaseChargeState (EM-3b): SEM overAccruedDailyIds (IDs internos). Nenhum valor de
-    // linha individual entra. asOf já refletido em state (computado em occurredAt).
-    const debtSnapshot: CanonicalValue = {
-      debtsSettled: state.debtsSettled,
-      reconciliationConsistent: state.reconciliationConsistent,
-      settledTotal: state.settledTotal,
-      persistedDailyCount: state.persistedDailyCount,
-      nDueNow: state.nDueNow,
-      nAccrueAtFreeze: state.nAccrueAtFreeze,
-      dailyShortfall: state.dailyShortfall,
-      exigibleCount: state.exigibleCount,
-      enteredAt: state.enteredAt ? state.enteredAt.toISOString() : null,
-      frozenAt: state.frozenAt ? state.frozenAt.toISOString() : null,
-    };
-
+    // A apuração acima só recusa cedo. O valor e o retrato que ficam no ato são relidos pelo repositório, depois da
+    // trava do processo e na mesma transação (um lançamento confirmado no meio do caminho entra na conta).
     const input: JudicialExitInput = {
       tenantId: actor.tenantId,
       processId: process.id,
@@ -114,7 +101,8 @@ export class ImpoundExitService {
       orderDocumentId: draft.documentId,
       exitAt: draft.exitAt,
       debtOpenAmount: centsToMoney(totalDueCents),
-      debtSnapshot,
+      debtSnapshot: judicialDebtSnapshot(state),
+      confirmedDebtAmount: draft.confirmedDebtAmount,
       actorId: actor.userId,
       recordedAt: now,
     };

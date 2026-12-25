@@ -104,12 +104,17 @@ export function ProcessoDossiePage() {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
+  const [exitDismissed, setExitDismissed] = useState<string | null>(null);
   const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
   const [reception, setReception] = useState<ReceptionWindow | null>(null);
   const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
   const inspection = inspectionReading.view;
+
+  // O ato gravado (lido do servidor) vale mais que a resposta da sessão: traz o documento e sobrevive a reabrir a ficha.
+  const persistedExit = process && exitDismissed !== process.id ? process.exitAct ?? null : null;
+  const shownExit = persistedExit ?? exitAct;
 
   useEffect(() => {
     if (!process?.vehicleTypeId) {
@@ -459,7 +464,7 @@ export function ProcessoDossiePage() {
         <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
       ) : null}
 
-      {exitAct ? <ProcessExitDetail act={exitAct} currency={statement?.currency ?? "BRL"} onClose={() => setExitAct(null)} /> : null}
+      {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} /> : null}
 
       {view}
 

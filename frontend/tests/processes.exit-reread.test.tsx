@@ -91,6 +91,8 @@ function detail(status: "ACTIVE_CUSTODY" | "TRANSFERRED_OUT", statusLabel: strin
 let exited = false;
 /** true = o teste faz a saída por ORDEM JUDICIAL (lista de mandado + POST /judicial-exit); false = outro destino. */
 let judicialExit = false;
+/** O ato que a leitura da ficha devolve depois da saída; null = ficha sem o campo. */
+let persistedExit: Record<string, unknown> | null = null;
 const baseCalls: string[] = [];
 const posts: string[] = [];
 let detailStatus: "ACTIVE_CUSTODY" | "TRANSFERRED_OUT" = "ACTIVE_CUSTODY";
@@ -107,7 +109,10 @@ function installFetch() {
     if (path === base) {
       if (method === "GET") {
         baseCalls.push(url);
-        return json(200, detail(exited ? "TRANSFERRED_OUT" : "ACTIVE_CUSTODY", exited ? "Transferido" : "Custódia ativa"));
+        const body = detail(exited ? "TRANSFERRED_OUT" : "ACTIVE_CUSTODY", exited ? "Transferido" : "Custódia ativa");
+        const document = { id: "doc-1", documentType: judicialExit ? "mandado" : "oficio", fileName: "guardado.pdf", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: "Pessoa de teste" };
+        const exitView = exited ? (persistedExit ? { exitAct: { ...persistedExit, document } } : {}) : { exitDocuments: [document] };
+        return json(200, { data: { ...body.data, ...exitView } });
       }
       return notFound();
     }
@@ -162,9 +167,6 @@ function installFetch() {
           authorizationDocumentKind: null,
         },
       });
-    }
-    if (path === "/attachments") {
-      return json(200, { items: [{ id: "doc-1", entityType: "custody_document", entityId: PROCESS_ID, documentType: judicialExit ? "mandado" : "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }] });
     }
     if (path === `${base}/events` || path === `${base}/received-documents` || path === `${base}/custody-history` || path === `${base}/checklist-runs` || path === `${base}/charge-comments` || path === `${base}/notifications`) {
       return json(200, { items: [] });
@@ -321,5 +323,41 @@ test("depois da saída por ordem judicial, a ficha mostra 'Saída por ordem judi
     assert.equal(byText(container, "Alocar vaga").length, 0, "Alocar vaga some para um veículo que já saiu");
   } finally {
     await unmount();
+  }
+});
+test("reabrir a ficha mostra o ato gravado no servidor: documento, data e débito (sem depender da resposta da sessão)", async () => {
+  exited = true;
+  judicialExit = true;
+  persistedExit = {
+    kind: "JUDICIAL",
+    destinationType: "AUTHORITY",
+    destinationLabel: "Órgão público",
+    exitAt: "2026-12-18T12:00:00.000Z",
+    courtCaseNumber: "0001234-56.2026.8.26.0100",
+    courtName: "1ª Vara Cível",
+    officerName: "Oficial de teste",
+    orderReference: "Mandado 77",
+    orderDocumentId: "doc-1",
+    debtOpenAmount: "150.00",
+  };
+  try {
+    for (let visit = 0; visit < 2; visit++) {
+      const { container, unmount } = await mount();
+      try {
+        const content = text(container);
+        assert.match(content, /Saída por ordem judicial/, `visita ${visit}`);
+        assert.match(content, /guardado\.pdf/);
+        assert.match(content, /Pessoa de teste/);
+        assert.match(content, /18\/12\/2026/);
+        assert.match(content.replace(/\u00a0/g, " "), /R\$ 150,00 · em aberto/);
+        assert.equal(posts.length, 0);
+      } finally {
+        await unmount();
+      }
+    }
+  } finally {
+    exited = false;
+    judicialExit = false;
+    persistedExit = null;
   }
 });

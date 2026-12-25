@@ -644,6 +644,7 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   release_second_person_required: "Quem conferiu o sistema antigo precisa de outra pessoa para autorizar, ou de um motivo escrito.",
   exit_debts_unsettled: "Há valor a pagar. Confira o extrato do veículo; receba no caixa e repita a saída.",
   exit_no_charges_posted: "O veículo ainda não tem nenhuma cobrança lançada. Lance a cobrança e repita a saída.",
+  exit_debt_changed: "O valor do débito mudou depois da sua conferência. Confira o valor novo e confirme outra vez.",
 };
 
 export function processExitErrorMessage(reason: string | null, status: number): string {
@@ -706,6 +707,7 @@ export async function registerOtherDestinationExit(
   if (input.issuerName?.trim()) body.issuer_name = input.issuerName.trim();
   if (input.issuerBody?.trim()) body.issuer_body = input.issuerBody.trim();
   if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
+  if (input.confirmedDebtAmount) body.confirmed_debt_amount = input.confirmedDebtAmount;
   try {
     const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
     const act = adaptProcessExitActResponse(response);
@@ -716,17 +718,14 @@ export async function registerOtherDestinationExit(
   }
 }
 
-/** Documento guardado do veículo oferecido para escolher na saída: o tipo (ofício/mandado) vem do metadado do anexo. */
-export async function listCustodyDocuments(context: ProcessesApiContext, processId: string): Promise<CustodyDocumentOption[]> {
+/**
+ * Documentos desta passagem para escolher na saída: vêm da leitura da própria ficha (mesma permissão e mesmo recorte de
+ * pátio). `null` = quem está na tela não tem acesso — nunca é o mesmo que "nenhum documento".
+ */
+export async function listCustodyDocuments(context: ProcessesApiContext, processId: string): Promise<readonly CustodyDocumentOption[] | null> {
   if (isMockMode() || !processId) return [];
-  const query = `?entityType=${encodeURIComponent("custody_document")}&entityId=${encodeURIComponent(processId)}`;
-  const response = await apiRequest<unknown>(`/attachments${query}`, context);
-  const rows = readAttachmentsList(response);
-  return rows.flatMap((row): CustodyDocumentOption[] => {
-    const id = typeof row.id === "string" && row.id ? row.id : "";
-    if (!id || row.status !== "stored") return [];
-    return [{ id, documentType: readCustodyDocumentType(row), uploadedAt: String(row.uploadedAt ?? ""), uploadedByName: typeof row.uploadedByName === "string" && row.uploadedByName ? row.uploadedByName : null }];
-  });
+  const detail = await getProcess(context, processId);
+  return detail?.exitDocuments ?? null;
 }
 
 function readAttachmentsList(response: unknown): ReadonlyArray<Record<string, unknown>> {
@@ -759,6 +758,7 @@ export async function registerJudicialExit(context: ProcessesApiContext, process
     order_reference: input.orderReference.trim(),
     document_id: input.documentId.trim(),
     exit_at: input.exitAt,
+    ...(input.confirmedDebtAmount ? { confirmed_debt_amount: input.confirmedDebtAmount } : {}),
   };
   try {
     const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/judicial-exit`, { ...context, method: "POST", body });

@@ -168,6 +168,48 @@ test("B-SAIDA-JUDICIAL-MANDADO · sem mandado guardado, vivo, desta passagem, do
     await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: usado.id, status: "AUTHORIZED", authority_document_id: usadoDoc } });
     await refused("mandado já usado por liberação não revogada", usado.id, usadoDoc);
 
+    // ── O que a pessoa confirma é o que fica gravado: valor conferido diferente do apurado não grava nada.
+    const conferido = await seed("VAL");
+    const conferidoDoc = (await mandado(conferido.id)).id;
+    const confirm = (value: string) => fetch(`${baseUrl}/api/v1/impound-processes/${conferido.id}/judicial-exit`, {
+      method: "POST", headers, body: JSON.stringify({ ...body(conferidoDoc), confirmed_debt_amount: value }),
+    });
+    const changed = await confirm("1.00");
+    assert.equal(changed.status, 409, await changed.clone().text());
+    assert.equal(((await changed.json()) as { error: { reason: string } }).error.reason, "exit_debt_changed");
+    assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: conferido.id } }), 0);
+    assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: conferido.id } })).status, "ACTIVE_CUSTODY");
+    assert.equal((await confirm("150.00")).status, 201);
+
+    // ── Cobrança confirmada entre a leitura e a saída: o ato e o termo saem com o saldo relido sob a trava.
+    const corrida = await seed("MEI");
+    await mandado(corrida.id);
+    const [{ ImpoundExitService }, { RlsPrismaImpoundRepository }, { createDefaultChargeService }] = await Promise.all([
+      import("../src/modules/impound/impound.exit.service.js"),
+      import("../src/modules/impound/impound-prisma.repository.js"),
+      import("../src/modules/charging/charge.service.js"),
+    ]);
+    const repository = new RlsPrismaImpoundRepository(role.client as never);
+    const charges = await createDefaultChargeService();
+    const exitService = new ImpoundExitService(
+      repository,
+      (t, p, now) => charges.getReleaseChargeState(t, p, now),
+      async (t, p) => {
+        const read = await charges.getPublicSummary(t, p);
+        await admin.processCharge.create({ data: { tenant_id: t, process_id: p, kind: "ADDITIONAL", quantity: "1.00", unit_amount: "50.00", total_amount: "50.00" } });
+        return read;
+      },
+      (t, p, now, actorId) => charges.accrueProcess(t, p, now, actorId),
+    );
+    const registered = await exitService.exitByCourtOrder(
+      { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: ["impound:transition", "release:process"] },
+      (await repository.findProcessById(tenant.id, corrida.id))!,
+      body((await mandado(corrida.id)).id),
+    );
+    assert.equal(registered.exit.debtOpenAmount, "200.00", "o ato leva a cobrança confirmada no meio do caminho");
+    const term = await admin.impoundProcessDocument.findFirstOrThrow({ where: { tenant_id: tenant.id, process_id: corrida.id, document_type: "JUDICIAL_RELEASE_TERM" } });
+    assert.equal((term.payload as { debtOpenAmount: string }).debtOpenAmount, "200.00", "o termo diz o mesmo valor");
+
     // Nenhum dos veículos recusados saiu do pátio.
     for (const id of [sem.id, inexistente.id, apagado.id, pendente.id, outroProcesso.id, outroTipo.id, entidadeErrada.id, outraOrg.id, usado.id]) {
       assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id } })).status, "ACTIVE_CUSTODY", id);

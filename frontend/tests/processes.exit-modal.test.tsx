@@ -66,12 +66,13 @@ const PROCESS = {
 const STATEMENT_BALANCE = "1234.50";
 const SERVER_DEBT_ON_EXIT = "987.65";
 
-/** O mandado guardado que `GET /attachments` devolve para a saída judicial (B-SAIDA-JUDICIAL-MANDADO). */
+/** O mandado guardado que a leitura da ficha devolve para a saída judicial (B-SAIDA-JUDICIAL-MANDADO). */
 const MANDADO = { id: "mand-1", entityType: "custody_document", entityId: PROCESS.id, fileName: "mandado.pdf", contentType: "application/pdf", sizeBytes: 100, status: "stored", documentType: "mandado", uploadedAt: "2026-12-18T11:00:00.000Z" };
 
 type Call = { readonly method: string; readonly url: string; readonly body: Record<string, unknown> | null };
 const calls: Call[] = [];
 let attachmentsReadStatus = 200;
+let fichaWithoutDocuments = false;
 let response: { status: number; body: unknown } = { status: 201, body: {} };
 let statementResponse: { status: number; body: unknown } = { status: 200, body: { data: { processId: PROCESS.id, currency: "BRL", lines: [], total: "410.00", paidTotal: "0.00", balance: "410.00" } } };
 let custodyDocuments: ReadonlyArray<{ id: string; documentType?: string; uploadedAt?: string; uploadedByName?: string | null; status?: string }> = [];
@@ -101,12 +102,14 @@ function actBody(kind: "OTHER_DESTINATION" | "JUDICIAL") {
   };
 }
 
-/** O mesmo `GET /attachments?…` alimenta as DUAS listas da janela: `useEntityAttachments` (ordem judicial, que espera o
-    mandado guardado) e `listCustodyDocuments` (outro destino, que espera `custodyDocuments`). O MANDADO judicial entra
-    SEMPRE (o filtro por tipo o esconde das listas do outro destino quando o tipo não é aceito); `custodyDocuments` é o
-    extra que cada teste do outro destino define. */
-function attachmentsItems(): readonly unknown[] {
-  return [MANDADO, ...custodyDocuments];
+/** A leitura da ficha alimenta as duas listas (outro destino e ordem judicial). O MANDADO entra SEMPRE (o filtro por
+    tipo o esconde quando o tipo não é aceito); `custodyDocuments` é o extra que cada teste define. */
+function fichaBody() {
+  const documents = [MANDADO, ...custodyDocuments].map((item) => {
+    const row = item as { id: string; documentType?: string; fileName?: string; uploadedAt?: string; uploadedByName?: string | null };
+    return { id: row.id, documentType: row.documentType, fileName: row.fileName ?? null, uploadedAt: row.uploadedAt, uploadedByName: row.uploadedByName ?? null };
+  });
+  return { data: { id: PROCESS.id, vehiclePlate: PROCESS.vehiclePlate, status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", ...(fichaWithoutDocuments ? {} : { exitDocuments: documents }) } };
 }
 
 function installFetch() {
@@ -121,8 +124,11 @@ function installFetch() {
     });
     if (url.startsWith("/attachments")) {
       if ((init?.method ?? "GET") === "POST") return json(200, { data: { id: "doc-novo", entityType: "custody_document", entityId: PROCESS.id, status: "stored" } });
+      return json(404, { error: { code: "ERR", reason: "not_found", message: "a saída não lista o acervo de anexos" } });
+    }
+    if (url === `/impound-processes/${PROCESS.id}` && (init?.method ?? "GET") === "GET") {
       if (attachmentsReadStatus !== 200) return json(attachmentsReadStatus, { error: { code: "ERR", reason: "forbidden", message: "x" } });
-      return json(200, { items: attachmentsItems() });
+      return json(200, fichaBody());
     }
     if (url === `/impound-processes/${PROCESS.id}/charges/statement`) return json(statementResponse.status, statementResponse.body);
     if (url.startsWith("/yards")) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
@@ -276,7 +282,8 @@ test("outro destino envia o contrato do servidor (caminho inteiro na tela)", asy
       assert.equal(sent.length, 1, `${appearance}: um envio`);
       assert.equal(sent[0]!.url, `/impound-processes/${PROCESS.id}/exits`);
       const body = sent[0]!.body as Record<string, unknown>;
-      assert.deepEqual(Object.keys(body).sort(), ["authority_reference", "destination_type", "document_id", "document_kind", "exit_at", "reason"], "o corpo exato do contrato");
+      assert.deepEqual(Object.keys(body).sort(), ["authority_reference", "confirmed_debt_amount", "destination_type", "document_id", "document_kind", "exit_at", "reason"], "o corpo exato do contrato");
+      assert.equal(body.confirmed_debt_amount, STATEMENT_BALANCE, "o valor que estava na tela, para o servidor conferir");
       assert.equal(body.destination_type, "AUTHORITY");
       assert.equal(body.document_id, "doc-1");
       assert.equal(body.document_kind, "RELEASE_DOCUMENT");
@@ -500,10 +507,11 @@ test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito
     const sent = posts();
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.url, `/impound-processes/${PROCESS.id}/judicial-exit`);
-    assert.deepEqual(Object.keys(sent[0]!.body!).sort(), ["court_case_number", "court_name", "document_id", "exit_at", "officer_functional_id", "officer_name", "order_reference"]);
+    assert.deepEqual(Object.keys(sent[0]!.body!).sort(), ["confirmed_debt_amount", "court_case_number", "court_name", "document_id", "exit_at", "officer_functional_id", "officer_name", "order_reference"]);
+    assert.equal(sent[0]!.body!.confirmed_debt_amount, STATEMENT_BALANCE, "o valor que estava na tela, para o servidor conferir");
     assert.equal(sent[0]!.body!.officer_functional_id, "MAT-123");
     assert.equal(sent[0]!.body!.exit_at, new Date("2026-12-01T09:30").toISOString());
-    assert.equal(/1234[.,]5|987[.,]65/.test(JSON.stringify(sent[0]!.body)), false, "a tela não envia valor de dinheiro");
+    assert.equal(/987[.,]65/.test(JSON.stringify(sent[0]!.body)), false, "a tela não manda o valor a gravar: só o conferido");
 
     // Depois: o ato traz o débito que o SERVIDOR gravou, sem conta nenhuma do cliente.
     assert.equal(m.done.length, 1);
@@ -778,6 +786,100 @@ test("documentos: recusa e falha de leitura nunca são apresentadas como lista v
       } finally {
         await m.unmount();
       }
+    }
+  }
+});
+
+test("o valor confirmado vai no pedido; se o servidor apurou outro, mostra o novo e pede confirmação outra vez", async () => {
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  statementResponse = { status: 200, body: { data: { processId: PROCESS.id, currency: "BRL", lines: [], total: "410.00", paidTotal: "0.00", balance: "410.00" } } };
+  for (const kind of ["other", "judicial"] as const) {
+    response = { status: 409, body: { error: { code: "ERR", reason: "exit_debt_changed", message: "x" } } };
+    const m = await mount({ canOther: true, canJudicial: true, canAttach: true, canReadDebt: true, debtBalance: "350.00", initialKind: kind });
+    try {
+      if (kind === "other") {
+        await chooseDocument(m.container, "doc-1");
+        await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+        await type(field(m.container, "reason"), "Requisição");
+      } else {
+        for (const name of ["courtCaseNumber", "courtName", "officerName", "officerFunctionalId", "orderReference"]) await type(field(m.container, name), "X-1");
+        const radio = elements(m.container, (node) => node.localName === "input" && propsOf(node).name === "mandado")[0]!;
+        await act(async () => (propsOf(radio).onChange as () => void)());
+        await settle();
+      }
+      const posts = () => calls.filter((call) => call.method === "POST" && /exit/.test(call.url));
+      await submit(m.container);
+      assert.equal(posts()[0]!.body!.confirmed_debt_amount, "350.00", `${kind}: envia o valor que estava na tela`);
+      assert.equal(m.done.length, 0);
+      assert.match(text(m.container), /valor do débito mudou/i);
+      assert.match(text(m.container), /410,00/, `${kind}: mostra o valor novo`);
+      response = { status: 201, body: actBody(kind === "judicial" ? "JUDICIAL" : "OTHER_DESTINATION") };
+      await submit(m.container);
+      assert.equal(posts()[1]!.body!.confirmed_debt_amount, "410.00", `${kind}: a nova confirmação leva o valor novo`);
+      assert.equal(m.done.length, 1);
+    } finally {
+      await m.unmount();
+    }
+  }
+});
+
+test("sem valor relido não há o que confirmar: nada é enviado antes de a pessoa ver o valor", async () => {
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  statementResponse = { status: 503, body: {} };
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  const m = await mount({ canJudicial: false, canReadDebt: true, debtBalance: null });
+  try {
+    await chooseDocument(m.container, "doc-1");
+    await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+    await type(field(m.container, "reason"), "Requisição");
+    await submit(m.container);
+    assert.equal(calls.filter((call) => call.method === "POST" && /exit/.test(call.url)).length, 0, "sem leitura, sem saída");
+    statementResponse = { status: 200, body: { data: { processId: PROCESS.id, currency: "BRL", lines: [], total: "410.00", paidTotal: "0.00", balance: "410.00" } } };
+    await submit(m.container);
+    assert.match(text(m.container), /410,00/);
+    assert.equal(calls.filter((call) => call.method === "POST" && /exit/.test(call.url)).length, 0, "mostrar o valor ainda não é confirmar");
+    await submit(m.container);
+    assert.equal(calls.find((call) => call.method === "POST" && /exit/.test(call.url))!.body!.confirmed_debt_amount, "410.00");
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("ficha sem o campo de documentos é falta de acesso, nunca lista vazia; a tela não lista o acervo de anexos", async () => {
+  fichaWithoutDocuments = true;
+  try {
+    for (const kind of ["other", "judicial"] as const) {
+      const m = await mount({ canOther: true, canJudicial: true, canAttach: false, debtBalance: STATEMENT_BALANCE, initialKind: kind });
+      try {
+        assert.match(text(m.container), /não tem acesso aos documentos/i, kind);
+        assert.doesNotMatch(text(m.container), /nenhum documento guardado|nenhum mandado guardado/i, kind);
+        assert.deepEqual(calls.filter((call) => call.method === "GET" && call.url.startsWith("/attachments")), []);
+      } finally {
+        await m.unmount();
+      }
+    }
+  } finally {
+    fichaWithoutDocuments = false;
+  }
+});
+
+test("o arquivo recém-anexado aparece com o nome e fica escolhido na hora", async () => {
+  for (const kind of ["other", "judicial"] as const) {
+    custodyDocuments = [];
+    const m = await mount({ canOther: kind === "other", canJudicial: kind === "judicial", canAttach: true, debtBalance: STATEMENT_BALANCE, initialKind: kind });
+    try {
+      custodyDocuments = [{ id: "doc-novo", documentType: kind === "judicial" ? "mandado" : "oficio", fileName: "guardado-agora.pdf", uploadedAt: "2026-12-20T09:00:00.000Z", uploadedByName: "Gestor de teste" } as never];
+      const input = elements(m.container, (el) => el.localName === "input" && propsOf(el).type === "file")[0]!;
+      await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { files: [new File(["x"], "guardado-agora.pdf", { type: "application/pdf" })] } }));
+      await settle();
+      const radio = elements(m.container, (el) => el.localName === "input" && propsOf(el)["data-documento-id"] === "doc-novo")[0];
+      assert.ok(radio, `${kind}: o anexo entrou na lista`);
+      assert.equal(propsOf(radio).checked, true, `${kind}: fica escolhido`);
+      assert.match(text(m.container), /guardado-agora\.pdf/);
+      assert.match(text(m.container), /Gestor de teste/);
+    } finally {
+      await m.unmount();
+      custodyDocuments = [];
     }
   }
 });

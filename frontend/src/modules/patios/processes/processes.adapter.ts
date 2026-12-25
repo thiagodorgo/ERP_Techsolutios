@@ -11,6 +11,7 @@ import type {
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   ApprovalUndoEntry,
+  CustodyDocumentOption,
   CustodyEventItem,
   CustodyHistoryItem,
   CustodyEventType,
@@ -881,12 +882,38 @@ export function adaptProcessExitActResponse(response: unknown): ProcessExitAct |
   };
 }
 
+function adaptExitDocument(input: unknown): CustodyDocumentOption | null {
+  const item = readRecord(input);
+  const id = readString(item, ["id"]);
+  if (!item || !id) return null;
+  const documentType = readString(item, ["documentType"]);
+  return {
+    id,
+    documentType: documentType === "oficio" || documentType === "mandado" ? documentType : null,
+    fileName: readString(item, ["fileName"]) ?? null,
+    uploadedAt: readString(item, ["uploadedAt"]) ?? "",
+    uploadedByName: readString(item, ["uploadedByName"]) ?? null,
+  };
+}
+
+/** Os campos de saída da ficha só existem para quem pode: ausência fica ausente, nunca lista vazia nem zero. */
+function adaptExitView(item: Record<string, unknown>, processId: string): Pick<ProcessDetail, "exitDocuments" | "exitAct"> {
+  const documents = readArray(item.exitDocuments);
+  const exit = readRecord(item.exitAct);
+  const act = exit ? adaptProcessExitActResponse({ data: { ...exit, id: processId, processId } }) : null;
+  return {
+    ...(documents ? { exitDocuments: documents.map(adaptExitDocument).filter((entry): entry is CustodyDocumentOption => Boolean(entry)) } : {}),
+    ...(act && exit ? { exitAct: { ...act, document: adaptExitDocument(exit.document), debtHidden: !("debtOpenAmount" in exit) } } : {}),
+  };
+}
+
 function adaptDetail(input: unknown): ProcessDetail | null {
   const base = adaptListItem(input);
   const item = readRecord(input);
   if (!base || !item) return null;
   return {
     ...base,
+    ...adaptExitView(item, base.id),
     vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
     vehicleRenavam: readString(item, ["vehicleRenavam", "vehicle_renavam"]) ?? null,
     vehicleBrand: readString(item, ["vehicleBrand", "vehicle_brand"]) ?? null,

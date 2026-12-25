@@ -140,6 +140,10 @@ export type ExitQueue = "other_destinations" | "judicial";
 
 /** O ato de saída devolvido pelo POST (toProcessExitDto). Os campos judiciais só vêm no ato judicial. */
 export type ProcessExitAct = {
+  /** Documento que sustentou a saída, quando a ficha o devolve. */
+  readonly document?: CustodyDocumentOption | null;
+  /** A leitura não trouxe o débito (quem lê não vê cobrança): a linha some, nunca vira zero. */
+  readonly debtHidden?: boolean;
   readonly id: string;
   readonly processId: string;
   readonly kind: ProcessExitKind;
@@ -170,6 +174,7 @@ export type ExitDocumentKind = "RELEASE_DOCUMENT" | "WRITTEN_ORDER" | "POLICE_RE
 export type CustodyDocumentOption = {
   readonly id: string;
   readonly documentType: "oficio" | "mandado" | null;
+  readonly fileName: string | null;
   readonly uploadedAt: string;
   readonly uploadedByName: string | null;
 };
@@ -189,6 +194,8 @@ export type OtherDestinationExitInput = {
   readonly issuerName?: string;
   readonly issuerBody?: string;
   readonly samePersonReason?: string;
+  /** Débito que a tela mostrou antes de confirmar; o servidor recusa se o apurado for outro. */
+  readonly confirmedDebtAmount?: string;
 };
 
 export type JudicialExitInput = {
@@ -201,10 +208,16 @@ export type JudicialExitInput = {
   readonly documentId: string;
   /** ISO 8601. */
   readonly exitAt: string;
+  /** Débito que a tela mostrou antes de confirmar; o servidor recusa se o apurado for outro. */
+  readonly confirmedDebtAmount?: string;
 };
 
 // Detalhe completo (GET /impound-processes/:id — impound.dto.ts toImpoundProcessDto).
 export type ProcessDetail = ProcessListItem & {
+  /** Documentos desta passagem para quem registra a saída; ausente = sem acesso (nunca "nenhum documento"). */
+  readonly exitDocuments?: readonly CustodyDocumentOption[];
+  /** Ato de saída gravado, só para quem já o vê. */
+  readonly exitAct?: ProcessExitAct;
   readonly vehicleChassis: string | null;
   readonly vehicleRenavam: string | null;
   readonly vehicleBrand: string | null;

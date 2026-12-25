@@ -10,18 +10,21 @@ import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType, type ChargeRepository } from "../charging/charge.repository.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
+import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import {
   acceptedExitDocumentTypes,
+  assertConfirmedDebt,
   exitChargesMissing,
   exitDebtSnapshot,
   exitDebtsUnsettled,
   exitNoChargesPosted,
   exitNotFound,
   exitRetryError,
+  judicialDebtSnapshot,
   judicialOrderDocumentRequired,
   leavesOwing,
   policeReportIsSeizure,
@@ -698,6 +701,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return map;
   }
 
+  async findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined> {
+    return (await this.exitSummariesByProcess(tenantId, [processId])).get(processId);
+  }
+
   // B-LEG-M01-01b — resumo do ato de saída por processo da página (tenant-first). 1 ato final por processo
   // (unique tenant_id,process_id). O DTO aplica a máscara de furto/judicial (A-10/A-11); aqui só o dado do ato.
   private async exitSummariesByProcess(tenantId: string, processIds: readonly string[]): Promise<Map<string, ImpoundProcessExitSummary>> {
@@ -711,9 +718,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       exit_at: Date;
       reason: string | null;
       court_case_number: string | null;
+      court_name: string | null;
+      officer_name: string | null;
+      order_reference: string | null;
+      order_document_id: string | null;
+      authorization_document_id: string | null;
+      debt_open_amount: Prisma.Decimal | null;
       term_issued: boolean;
     }>>(Prisma.sql`
       SELECT e.process_id, e.kind, e.destination_type, e.destination_label, e.exit_at, e.reason, e.court_case_number,
+             e.court_name, e.officer_name, e.order_reference, e.order_document_id, e.authorization_document_id, e.debt_open_amount,
              EXISTS (
                SELECT 1 FROM impound_process_documents d
                WHERE d.tenant_id = ${tenantId}::uuid
@@ -733,6 +747,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         exitAt: row.exit_at,
         reason: row.reason ?? undefined,
         courtCaseNumber: row.court_case_number ?? undefined,
+        courtName: row.court_name ?? undefined,
+        officerName: row.officer_name ?? undefined,
+        orderReference: row.order_reference ?? undefined,
+        orderDocumentId: row.order_document_id ?? undefined,
+        authorizationDocumentId: row.authorization_document_id ?? undefined,
+        debtOpenAmount: row.debt_open_amount?.toFixed(2),
         termIssued: row.term_issued,
       });
     }
@@ -2574,6 +2594,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (debt.nothingPosted && !mayOwe) throw exitNoChargesPosted();
     const settled = debt.isSettled && !towDue; // EXIT_DEBT_UNDER_LOCK
     if (!settled && !mayOwe) throw exitDebtsUnsettled(); // DEBT_NEEDS_ORDER
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
     return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
   }
 
@@ -2600,6 +2621,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return summarizeExitDebt(lines, publicDueCents(lines), isLegacyPaidInFull(legacy, dailyCount));
   }
 
+  // Saldo e retrato da saída judicial, lidos DEPOIS da trava do processo (quem lança cobrança trava o mesmo processo).
+  private async readJudicialDebtTx(input: JudicialExitInput): Promise<{ readonly amount: string; readonly snapshot: JudicialExitInput["debtSnapshot"] }> {
+    const { createLockedChargeReader } = await import("../charging/charge-locked-reader.js");
+    const reader = createLockedChargeReader(this.client);
+    const summary = await reader.getPublicSummary(input.tenantId, input.processId);
+    const state = await reader.getReleaseChargeState(input.tenantId, input.processId, input.recordedAt);
+    return {
+      amount: centsToMoney(summary.totalDueCents), // JUDICIAL_DEBT_AFTER_LOCK
+      snapshot: state ? judicialDebtSnapshot(state) : input.debtSnapshot,
+    };
+  }
+
   // A dívida da saída recusada vira cobrança a pagar. Só com o processo ainda na situação de onde se sai: se outra saída já
   // concluiu, não lança nada. Repetir não duplica: a conta é sempre o que falta, sob a mesma trava.
   async postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void> {
@@ -2623,6 +2656,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     assertJudicialExitOrigin(locked.status as ImpoundStatus);
     await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_JUDICIAL
     await this.confirmJudicialOrderDocument(input); // JUDICIAL_NEEDS_MANDADO
+    const debt = await this.readJudicialDebtTx(input);
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.amount);
 
     const exitRow = await this.client.processExit.create({
       data: {
@@ -2639,8 +2674,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         officer_name: input.officerName,
         order_reference: input.orderReference,
         order_document_id: input.orderDocumentId,
-        debt_open_amount: input.debtOpenAmount,
-        debt_snapshot: input.debtSnapshot as Prisma.InputJsonValue,
+        debt_open_amount: debt.amount,
+        debt_snapshot: debt.snapshot as Prisma.InputJsonValue,
         created_by: input.actorId ?? null,
       },
     });
@@ -2687,7 +2722,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       officerName: input.officerName,
       officerFunctionalId: input.officerFunctionalId,
       orderReference: input.orderReference,
-      debtOpenAmount: input.debtOpenAmount,
+      debtOpenAmount: debt.amount,
     }));
     const termRow = await this.client.impoundProcessDocument.create({
       data: {
@@ -2870,6 +2905,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).countAuctionEligibleWithoutLotByVehicleType(input));
+  }
+
+  findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findExitSummary(tenantId, processId));
   }
 
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {

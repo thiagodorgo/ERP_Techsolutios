@@ -445,6 +445,8 @@ export type OtherDestinationExitInput = {
   readonly exitAt: Date;
   readonly reason: string;
   readonly authorization: ExitAuthorization;
+  // Valor que a pessoa viu e confirmou; se o apurado for outro, nada sai.
+  readonly confirmedDebtAmount?: string;
   readonly actorId: string;
   readonly recordedAt: Date;
 };
@@ -464,6 +466,7 @@ export type JudicialExitInput = {
   readonly exitAt: Date;
   readonly debtOpenAmount: string;
   readonly debtSnapshot: CanonicalValue;
+  readonly confirmedDebtAmount?: string;
   readonly actorId: string;
   readonly recordedAt: Date;
 };
@@ -487,6 +490,22 @@ export type ImpoundProcessExitSummary = {
   readonly reason?: string;
   readonly courtCaseNumber?: string;
   readonly termIssued: boolean;
+  // Só a leitura da ficha (quem já vê a saída) usa os campos abaixo; lista e fila não os expõem.
+  readonly courtName?: string;
+  readonly officerName?: string;
+  readonly orderReference?: string;
+  readonly orderDocumentId?: string;
+  readonly authorizationDocumentId?: string;
+  readonly debtOpenAmount?: string;
+};
+
+/** Documento guardado desta passagem que a saída aceita: nome, tipo, data e quem enviou. Nunca o conteúdo. */
+export type ExitDocumentEntry = {
+  readonly id: string;
+  readonly documentType: "oficio" | "mandado";
+  readonly fileName?: string;
+  readonly uploadedAt: Date;
+  readonly uploadedBy?: string;
 };
 // B-GRV-PROCESSO-ENTRADA-REENVIO — a chave do envio da abertura (única por organização) e a impressão do pedido.
 export type ImpoundOpenAction = { readonly openActionId: string; readonly openRequestHash: string };
@@ -741,6 +760,10 @@ export type ImpoundProcessDetail = {
   readonly process: ImpoundProcess;
   readonly legalRestrictions: readonly ProcessLegalRestriction[];
   readonly operationalProfile?: ProcessOperationalProfile;
+  /** Ausente = quem lê não registra saída (ou o veículo não está no pátio). */
+  readonly exitDocuments?: readonly ExitDocumentEntry[];
+  /** Ato de saída, só para quem já o vê. */
+  readonly exitAct?: ImpoundProcessExitSummary & { readonly document?: ExitDocumentEntry };
 };
 
 // Cabeçalho textual usado em impressos do processo. branchId permanece interno para vincular o

@@ -526,6 +526,25 @@ if (!connectionString) {
     assert.deepEqual(reason(await exit(people.supervisor, past, await release(past, { exit_at: daysAgo(3) }))), debts, "saída digitada três dias atrás não apaga diária");
     assert.equal(await dueCents(past), 30_000);
 
+    // Ordem judicial com data de três dias atrás: o ato leva as diárias apuradas até o registro, e o congelamento é a hora dele.
+    const court = await vehicle({ days: 3 });
+    const mandate = await document(court, "mandado");
+    const offered = await ok("a ficha oferece o documento desta passagem", call(people.gestor, "GET", `/impound-processes/${court}`), 200);
+    assert.deepEqual(offered.data.exitDocuments.map((item: any) => [item.id, item.documentType]), [[mandate, "mandado"]]);
+    await ok("ordem judicial retroativa", call(people.gestor, "POST", `/impound-processes/${court}/judicial-exit`, {
+      court_case_number: "0001", court_name: "1ª Vara", officer_name: "Oficial de teste", officer_functional_id: "M1",
+      order_reference: "Mandado 1", document_id: mandate, exit_at: daysAgo(3),
+    }), 201);
+    const [judged] = await query(
+      `SELECT p.frozen_at, e.recorded_at, e.exit_at, e.debt_open_amount FROM impound_processes p JOIN process_exits e ON e.process_id = p.id WHERE p.id = $1::uuid`, court);
+    assert.equal(Number(judged.debt_open_amount), 300, "a data digitada não apaga diária");
+    assert.equal(judged.frozen_at.getTime(), judged.recorded_at.getTime());
+    assert.ok(judged.exit_at < judged.recorded_at);
+    const reread = await ok("a ficha reaberta traz o ato", call(people.gestor, "GET", `/impound-processes/${court}`), 200);
+    assert.deepEqual([reread.data.exitAct.document.id, reread.data.exitAct.debtOpenAmount, reread.data.exitAct.kind], [mandate, "300.00", "JUDICIAL"]);
+    assert.ok(reread.data.exitAct.document.uploadedByName, "quem enviou o documento");
+    assert.equal("exitDocuments" in reread.data, false);
+
     const partial = await vehicle({ paid: false });
     await run(
       `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, settled_at)
@@ -582,6 +601,10 @@ if (!connectionString) {
     assert.equal(Math.round(Number((await act(reduced)).debt_open_amount) * 100), shown);
   });
 
+  async function refusedDebtChanged(processId: string, body: Record<string, unknown>) {
+    assert.deepEqual(reason(await exit(people.supervisor, processId, body)), [409, "exit_debt_changed"]);
+  }
+
   test("para fora so quitado ou com ordem escrita (guincho)", async () => {
     const risen = { charged: 200, now: 260 };
     const processId = await vehicle({ tow: risen });
@@ -601,6 +624,13 @@ if (!connectionString) {
       const row = await act(owing);
       assert.deepEqual([Number(row.debt_open_amount), row.debt_snapshot.towIncreasePosted, await dueCents(owing)], [60, "60.00", 6_000]);
     }
+    // Valor conferido na tela diferente do apurado na hora: não sai, e a diferença fica no extrato para conferir de novo.
+    const changed = await vehicle({ tow: risen });
+    const confirmed = await order(changed);
+    await refusedDebtChanged(changed, { ...confirmed, confirmed_debt_amount: "0.00" });
+    assert.equal(await dueCents(changed), 6_000, "o extrato mostra o valor novo");
+    await ok("confirmado o valor novo, sai", exit(people.supervisor, changed, { ...confirmed, confirmed_debt_amount: "60.00" }), 201);
+
     const fallen = await vehicle({ tow: { charged: 200, now: 150 } });
     await ok("tarifa caiu", exit(people.supervisor, fallen, await release(fallen)), 201);
     assert.deepEqual([Number((await act(fallen)).debt_open_amount), await dueCents(fallen)], [0, 0]);

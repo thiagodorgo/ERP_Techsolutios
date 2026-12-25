@@ -5,7 +5,7 @@ import { ChargeService } from "./charge.service.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-type LockedChargeReader = Pick<ChargeService, "getReleaseChargeState" | "getCascadeExpenseClaim">;
+type LockedChargeReader = Pick<ChargeService, "getReleaseChargeState" | "getCascadeExpenseClaim" | "getPublicSummary">;
 
 const NO_TARIFF = async () => undefined;
 

@@ -16,7 +16,7 @@ import {
   type ImpoundExitKind,
   IMPOUND_EXIT_KINDS,
 } from "./impound.types.js";
-import { judicialOrderDocumentRequired } from "./impound-exit-authorization.js";
+import { judicialOrderDocumentRequired, parseConfirmedDebtAmount } from "./impound-exit-authorization.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 
@@ -384,6 +384,7 @@ export type OtherDestinationExitDraft = {
   readonly destinationSpotId?: string;
   readonly exitAt: Date;
   readonly reason: string;
+  readonly confirmedDebtAmount?: string;
 };
 
 export function parseExitDestinationType(value: unknown): ImpoundExitDestinationType {
@@ -413,7 +414,8 @@ export function parseOtherDestinationExitBody(body: Record<string, unknown>): Ot
   const destinationSpotId = parseOptionalUuid(body.destination_spot_id ?? body.destinationSpotId, "destination_spot_id");
   const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
   const reason = assertNonEmptyString(body.reason, "reason", 500);
-  return { destinationType, destinationRef, destinationYardId, destinationSpotId, exitAt, reason };
+  const confirmedDebtAmount = parseConfirmedDebtAmount(body.confirmed_debt_amount ?? body.confirmedDebtAmount);
+  return { destinationType, destinationRef, destinationYardId, destinationSpotId, exitAt, reason, confirmedDebtAmount };
 }
 
 // B-LEG-M01-01b — payload da saída judicial. A ordem judicial É a autoridade: número do processo/mandado, vara,
@@ -428,6 +430,7 @@ export type JudicialExitDraft = {
   readonly orderReference: string;
   readonly documentId: string;
   readonly exitAt: Date;
+  readonly confirmedDebtAmount?: string;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -442,7 +445,8 @@ export function parseJudicialExitBody(body: Record<string, unknown>): JudicialEx
   const documentId = body.document_id ?? body.documentId;
   if (typeof documentId !== "string" || !UUID.test(documentId.trim())) throw judicialOrderDocumentRequired();
   const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
-  return { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: documentId.trim(), exitAt };
+  const confirmedDebtAmount = parseConfirmedDebtAmount(body.confirmed_debt_amount ?? body.confirmedDebtAmount);
+  return { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: documentId.trim(), exitAt, confirmedDebtAmount };
 }
 
 // B-LEG-M02-10b — motivo da correção da vistoria concluída: obrigatório, 5 a 500 caracteres depois do trim
