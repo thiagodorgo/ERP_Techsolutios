@@ -238,9 +238,9 @@ if (!connectionString) {
   }
 
   const presentationsOf = async (releaseId: string) => query(`SELECT * FROM impound_presentations WHERE release_id = $1::uuid`, releaseId);
-  const noticesOf = async (type: string, tenantId = a.tenantId) => query(
-    `SELECT recipient_user_id, idempotency_key, message FROM notifications WHERE tenant_id = $1::uuid AND type = $2 ORDER BY created_at`,
-    tenantId, type);
+  const noticesOf = async (type: string, tenantId = a.tenantId, processId?: string) => query(
+    `SELECT recipient_user_id, idempotency_key, message FROM notifications WHERE tenant_id = $1::uuid AND type = $2 AND ($3::uuid IS NULL OR metadata->>'processId' = $3::text) ORDER BY created_at`,
+    tenantId, type, processId ?? null);
 
   // Varredura de atraso com RELÓGIO por parâmetro: o mesmo serviço que a varredura usa.
   async function sweep(tenantId: string, now: Date): Promise<number> {
@@ -282,7 +282,7 @@ if (!connectionString) {
 
     // Varredura muito depois do prazo: a obrigação fechada não é candidata, nenhum aviso.
     await sweep(a.tenantId, new Date(Date.now() + 30 * MS_PER_DAY));
-    const notices = await noticesOf("impound.repair_overdue");
+    const notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
     assert.equal(notices.length, 0, "veículo que voltou não gera aviso");
   });
 
@@ -296,22 +296,22 @@ if (!connectionString) {
     const before = new Date(due.getTime() - 3_600_000);
 
     await sweep(a.tenantId, before);
-    assert.equal((await noticesOf("impound.repair_overdue")).length, 0, "antes do vencimento, nenhum aviso");
+    assert.equal((await noticesOf("impound.repair_overdue", a.tenantId, processId)).length, 0, "antes do vencimento, nenhum aviso");
 
     const after = new Date(due.getTime() + MS_PER_DAY + 3_600_000); // n=1 dia atrasado, k=0
     await sweep(a.tenantId, after);
-    let notices = await noticesOf("impound.repair_overdue");
+    let notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
     assert.equal(notices.length, 1, "avisa depois do vencimento");
     assert.equal(notices[0].idempotency_key, `repair_overdue:${presentation.id}:${due.toISOString()}:0`);
 
     // Mesma semana (k=0) de novo: idempotente.
     await sweep(a.tenantId, new Date(due.getTime() + 2 * MS_PER_DAY));
-    notices = await noticesOf("impound.repair_overdue");
+    notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
     assert.equal(notices.length, 1, "duas varreduras na mesma semana, um aviso");
 
     // Semana seguinte (k=1): novo aviso.
     await sweep(a.tenantId, new Date(due.getTime() + 8 * MS_PER_DAY));
-    notices = await noticesOf("impound.repair_overdue");
+    notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
     assert.equal(notices.length, 2, "a cada 7 dias, outro aviso");
     assert.ok(notices[1].idempotency_key.endsWith(":1"));
   });
@@ -320,10 +320,10 @@ if (!connectionString) {
     const who = people.supervisor;
     const processId = await vehicle();
     await releaseForRepair(who, processId, 1);
-    const { deadline } = (await query(`SELECT repair_deadline FROM impound_releases WHERE process_id = $1::uuid LIMIT 1`, processId))[0];
+    const { repair_deadline: deadline } = (await query(`SELECT repair_deadline FROM impound_releases WHERE process_id = $1::uuid LIMIT 1`, processId))[0];
 
     await sweep(a.tenantId, new Date(new Date(deadline).getTime() + 3 * MS_PER_DAY));
-    const recipients = (await noticesOf("impound.repair_overdue")).map((row) => row.recipient_user_id);
+    const recipients = (await noticesOf("impound.repair_overdue", a.tenantId, processId)).map((row) => row.recipient_user_id);
     // Quem autoriza no pátio X (e o alcance org-wide).
     for (const key of ["supervisor", "supervisor2", "gestorUnidade", "gestor", "admin"]) {
       assert.ok(recipients.includes(people[key].userId), `${key} recebe`);
@@ -341,10 +341,10 @@ if (!connectionString) {
     await releaseForRepair(who, processId, 1);
     await ok("volta", repairReturn(who, processId), 200);
     const { releaseId: secondRelease } = await releaseForRepair(who, processId, 1);
-    const { deadline } = (await query(`SELECT repair_deadline FROM impound_releases WHERE id = $1::uuid`, secondRelease))[0];
+    const { repair_deadline: deadline } = (await query(`SELECT repair_deadline FROM impound_releases WHERE id = $1::uuid`, secondRelease))[0];
 
     await sweep(a.tenantId, new Date(new Date(deadline).getTime() + 3 * MS_PER_DAY));
-    const notices = await noticesOf("impound.repair_overdue");
+    const notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
     // A marca de processo é única, mas o aviso sai por obrigação: a segunda obrigação também avisa.
     assert.equal(notices.length, 1, "o segundo reparo avisa de novo");
     const secondId = (await presentationsOf(secondRelease))[0].id;
