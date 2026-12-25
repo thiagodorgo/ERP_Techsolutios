@@ -895,7 +895,7 @@ test("confirmed_debt_amount_invalid aparece no modal sem frase genérica", async
     await submit(m.container);
     assert.equal(posts().length, 1);
     assert.equal(m.done.length, 0);
-    assert.match(text(m.container), /O valor do débito conferido não é válido\. Confira o valor e informe até duas casas decimais\./);
+    assert.match(text(m.container), /O valor do débito conferido não é válido\. Recarregue a tela e confirme de novo\./);
     assert.doesNotMatch(text(m.container), /Confira os dados da saída: algum campo não foi aceito|confirmed_debt_amount_invalid|não mostrar/);
   } finally {
     await m.unmount();

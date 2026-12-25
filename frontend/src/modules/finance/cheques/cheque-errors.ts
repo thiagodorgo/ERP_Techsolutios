@@ -55,7 +55,7 @@ export function chequeErrorMessage(error: unknown, now: Date = new Date()): stri
     case "title_direction_mismatch":
       return "Cheque recebido só se vincula a título a receber, e emitido a título a pagar.";
     case "title_yard_pending":
-      return "O título deste cheque está sem pátio. Peça a quem vê a empresa inteira para definir o pátio do título.";
+      return "O título deste cheque está sem pátio. Peça a quem vê a empresa inteira para compensar ou devolver este cheque.";
     case "invalid_title_reference":
     case "title_not_found":
       return "O título informado não foi encontrado nesta organização.";

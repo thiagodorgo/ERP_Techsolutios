@@ -1095,8 +1095,8 @@ Fontes: `fuel-logs/`, `maintenance-orders/`, `fines/`, `insurance-policies/`, `d
 | `POST /users` e `POST /users/access-grants` | `422 scope_type_not_allowed` | Alcance na criação diferente de empresa inteira, filial ou pátio. |
 | `POST /users` e `POST /users/access-grants` | `422 scope_not_available` | Pátio ou filial indicada não disponível na organização. |
 | `POST /users` e `POST /users/access-grants` | `422 cpf_required` / `422 cpf_invalid` | CPF ausente ou inválido. |
-| `POST /suppliers` | `422 supplier_incomplete` | Falta documento ou contato (telefone ou e-mail). |
-| `PATCH /suppliers/:supplierId` | `422 access_scope_requires_yard_or_branch` | A alteração retiraria o último vínculo de pátio ou filial. |
+| `POST /suppliers` e cadastro rápido de fornecedor pelo título | `422 supplier_incomplete` | Falta documento ou contato (telefone ou e-mail). |
+| `POST /suppliers`, `PATCH /suppliers/:supplierId` e cadastro rápido de fornecedor pelo título | `422 access_scope_requires_yard_or_branch` | Na criação, os vínculos informados não incluem pátio ou filial; na alteração, seria retirado o último vínculo. |
 | `POST /impound-processes/:processId/judicial-exit` | `422 judicial_order_document_required` | Não há mandado guardado válido para esta passagem. |
 
 ### 3.9-bis Reboques — validade da autorização, renovação e retirada (B-FECHA-TRANSPORTE · F3a)
@@ -1120,7 +1120,7 @@ Fonte: `src/modules/provider-vehicles/`. Sem rota nova: as 4 rotas de hoje (`GET
 - **Auditoria:** a renovação grava `provider_vehicle.authorization_renewed`, com metadados só `{ plate, kind }`. Os demais `PATCH` seguem `provider_vehicle.updated` / `provider_vehicle.deactivated`.
 - **Subida:** esta fatia só vai para produção junto com o formulário novo da tela de Reboques (F5a), porque o formulário de hoje manda sempre todos os campos e, com a retirada pelo `null`, regravaria a data.
 
-**Recusas de cadastro e alteração de reboque.** `422 provider_vehicle_incomplete`: cadastro sem fornecedor, pátio ou validade, ou tentativa de retirar fornecedor ou pátio já informados. `422 branch_yard_mismatch`: filial não corresponde ao pátio. `409 inactive_plate_duplicate`: já há reboque inativo com essa placa para o fornecedor; reative-o.
+**Recusas de cadastro e alteração de reboque.** `422 provider_vehicle_incomplete`: cadastro sem fornecedor, pátio ou validade, ou tentativa de retirar fornecedor ou pátio já informados. `422 branch_yard_mismatch`: filial não corresponde ao pátio. `409 inactive_plate_duplicate`: já há reboque inativo com essa placa na organização, inclusive na troca de placa; reative-o. A placa é única na organização inteira, independentemente do fornecedor.
 
 ### 3.10 Estoque
 
@@ -1403,7 +1403,7 @@ o acervo e para portas internas fora das duas telas.
   - `POST /cheques/:id/clear` e `/bounce` aceitam `yard_id` só para o cheque antigo sem pátio: vale o pedido ou o único pátio da
     conta; conta de vários pátios sem escolha → `400 yard_id_required`. O pátio fica gravado no cheque e no lançamento.
   - Cheque visível ligado a título que o usuário não vê: compensar e devolver o já compensado → `422 title_yard_pending`, e nada
-    muda. A mensagem diz o que fazer: pedir a quem vê a empresa inteira para definir o pátio do título.
+    muda. A mensagem diz o que fazer: pedir a quem vê a empresa inteira para compensar ou devolver o cheque.
   - `GET /:origem/:id/payable` com título fora do alcance → `{ data: null }`; `DELETE` → `404 title_not_found`; `POST` segue `409
     source_already_launched`, porque a origem é visível.
 - **`POST /financial-title-settlement-batches`** — `{ yard_id, client_action_id, occurred_at, direction: "in"|"out", titles: [{

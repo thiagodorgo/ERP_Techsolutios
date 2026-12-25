@@ -288,7 +288,7 @@ test("recusa title_yard_pending aparece no cheque sem mensagem genérica", async
   try {
     await openClearConfirm(container, "chq-dep-in");
     await press(button(container, "Confirmar compensação"));
-    assert.match(text(container), /O título deste cheque está sem pátio\. Peça a quem vê a empresa inteira para definir o pátio do título\./);
+    assert.match(text(container), /O título deste cheque está sem pátio\. Peça a quem vê a empresa inteira para compensar ou devolver este cheque\./);
     assert.doesNotMatch(text(container), /Não foi possível concluir\. Nada foi alterado|texto não exibido|title_yard_pending/);
   } finally {
     await unmount();
