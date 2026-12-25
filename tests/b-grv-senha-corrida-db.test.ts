@@ -212,21 +212,24 @@ if (!connectionString) {
       await Promise.race([atGate, step.then((r) => assert.fail(`arnês: a etapa respondeu ${r.status} antes da barreira`))]);
 
       let changed = false;
+      let waiting = false;
       const changing: Promise<unknown> = (
         change === "recuperada" ? service.completePasswordRecovery(sent.at(-1)!, NEW_PASSWORD)
           : change === "convite" ? service.acceptInvitation(sent.at(-1)!, NEW_PASSWORD)
             : change === "trocada" ? trocarSenha(h, access, f.password, NEW_PASSWORD).then((r) => assert.equal(r.status, 200, JSON.stringify(r.body)))
               : redefinir(h, a.tenantId, a.userId).then((r) => assert.equal(r.status, 200, JSON.stringify(r.body)))
-      ).then(() => { changed = true; });
+      ).finally(() => { changed = true; });
       changing.catch(() => undefined);
-      // Solta a etapa quando a troca terminou ou está parada numa trava do banco.
-      for (let i = 0; i < 150 && !changed; i += 1) {
+      // Solta a etapa SÓ quando a troca terminou ou está parada numa trava do banco. Soltar por relógio, com a máquina
+      // lenta, deixaria a sessão nascer antes da troca e o teste passaria sem medir a corrida.
+      for (const deadline = Date.now() + 20_000; !changed && !waiting;) {
+        assert.ok(Date.now() < deadline, "arnês: a troca não terminou nem parou na trava em 20 s");
         const [row] = await h.admin.$queryRaw<Array<{ total: number }>>`
           SELECT count(*)::int AS total FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
         `;
-        if (row!.total > 0) break;
-        await pause(10);
+        waiting = row!.total > 0;
+        if (!waiting) await pause(10);
       }
       open();
       const [response] = await Promise.all([step, changing]);
