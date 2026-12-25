@@ -550,7 +550,7 @@ async function et3(ctx) {
     const { item } = await garantir(
       contagem,
       async () => (await buscar("/teams", x.nome)).find((i) => i.name === x.nome),
-      criador(ctx, admin, "/teams", { name: x.nome, leader_user_id: ctx.ids.usuarios[x.lider], branch_id: ctx.ids.filiais[x.filial] }, "ET3"),
+      criador(ctx, admin, "/teams", { name: x.nome, leader_user_id: ctx.ids.usuarios[x.membros?.[0]], branch_id: ctx.ids.filiais[x.filial] }, "ET3"),
     );
     ctx.ids.equipes[x.nome] = item.id;
     for (const membro of x.membros ?? []) {

@@ -11,7 +11,7 @@
   ],
   "clientes": [{ "nome": "Cliente Exemplo Ltda", "telefone": "(11) 3000-0000", "cidade": "Cidade Exemplo", "uf": "SP" }],
   "viaturas": [{ "placa": "EXM1A01", "modelo": "Viatura Exemplo", "tipo": "tow_truck", "ano": 2024 }],
-  "equipes": [{ "nome": "Equipe Exemplo", "lider": "tecnica", "filial": "Filial Exemplo", "membros": ["tecnica"] }],
+  "equipes": [{ "nome": "Equipe Exemplo", "filial": "Filial Exemplo", "membros": ["tecnica"] }],
   "servicos": [{ "nome": "Remoção Exemplo", "tipo": "reboque", "exige_destino": true, "preco_base": "350.00", "duracao_estimada_min": 60 }],
   "tabelas": [
     {

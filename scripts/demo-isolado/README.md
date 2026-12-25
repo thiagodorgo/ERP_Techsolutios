@@ -62,8 +62,8 @@ do sync, que vive na memória do processo da API e some quando ela reinicia. A 2
 
 ## Fixture
 
-Os cadastros nascem completos: usuário com `cpf`; filial com `cnpj`, `cep`, `rua`, `cidade` e `uf`; equipe com `lider`
-(chave de um usuário) e `filial` (nome de uma filial).
+Os cadastros nascem completos: usuário com `cpf`; filial com `cnpj`, `cep`, `rua`, `cidade` e `uf`; equipe com `filial`
+(nome de uma filial) e ao menos um membro (o primeiro é o líder).
 
 Chaves de topo: `organizacao`, `admin`, `plataforma` e `usuarios` (obrigatórias); `clientes`, `viaturas`, `equipes`,
 `servicos`, `tabelas`, `perfis_normativos`, `patios`, `processos`, `localizacoes`, `ordens_de_servico`, `contas` e
