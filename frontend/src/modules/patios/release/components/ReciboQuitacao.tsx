@@ -111,6 +111,22 @@ function nextDay(day: string | null): string | null {
   return date.toISOString().slice(0, 10);
 }
 
+function toCents(value: string | null): bigint | null {
+  const match = value === null ? null : /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+  return match ? BigInt(match[1] + (match[2] ?? "").padEnd(2, "0")) : null;
+}
+
+// Desconto (ou acréscimo) lançado no dia: o líquido gravado não é quantidade × unitário. Esse dia fica em linha própria.
+function isFullPrice(line: SettlementReceiptLine): boolean {
+  const quantity = toCents(line.quantity);
+  const unit = toCents(line.unitAmount);
+  const amount = toCents(line.amount);
+  return quantity !== null && unit !== null && amount !== null && quantity * unit === amount * 100n;
+}
+
+/** O nome impresso na coluna Item. */
+const lineName = (line: SettlementReceiptLine) => line.description ?? line.kindLabel;
+
 function displayLines(receipt: SettlementReceipt): readonly DisplayLine[] {
   if (receipt.dailyGroupingVersion !== 1) return receipt.lines;
   // Ordenar por data só as diárias independe da ordem dos IDs selecionados.
@@ -123,7 +139,8 @@ function displayLines(receipt: SettlementReceipt): readonly DisplayLine[] {
     const prevLine = previous?.line;
     const quantity = prevLine?.quantity && line.quantity ? sumDecimal(prevLine.quantity, line.quantity) : null;
     const total = prevLine ? sumDecimal(prevLine.amount, line.amount) : null;
-    if (previous && prevLine && prevLine.unitAmount === line.unitAmount && line.unitAmount !== null &&
+    if (previous && prevLine && lineName(prevLine) === lineName(line) && prevLine.unitAmount === line.unitAmount &&
+        isFullPrice(prevLine) && isFullPrice(line) &&
         nextDay(prevLine.endDate ?? prevLine.refDate) === line.refDate && quantity && total) {
       previous.line = { ...prevLine, quantity, amount: total, endDate: line.refDate ?? undefined };
       previous.index = Math.min(previous.index, index);
@@ -220,7 +237,7 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
         <tbody>
           {lines.map((line) => (
             <tr key={line.key}>
-              <td>{line.description ?? line.kindLabel}</td>
+              <td>{lineName(line)}</td>
               <td>{line.kindLabel}</td>
               <td className="recibo-num">{formatQuantity(line.quantity)}</td>
               {showCap ? <td className="recibo-num">{formatQuantity(line.quantityCap)}</td> : null}
