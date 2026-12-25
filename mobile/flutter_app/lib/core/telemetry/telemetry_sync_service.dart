@@ -176,7 +176,7 @@ class TelemetrySyncService {
     String code,
     String safeMessage,
   ) async {
-    await _store.save(
+    await _store.markFailedIfPresent(
       event.copyWith(
         syncStatus: SyncStatus.failed,
         retryCount: event.retryCount + 1,

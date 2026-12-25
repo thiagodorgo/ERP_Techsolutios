@@ -64,6 +64,7 @@ class TelemetryCaptureService {
     this.heartbeatInterval = const Duration(seconds: 60),
     this.distanceFilterMeters = 25,
     this.onHeartbeatQueued,
+    this.claimBuffer,
   }) : _store = store,
        _deviceLocationProvider = deviceLocationProvider,
        _consentStore = consentStore,
@@ -85,6 +86,9 @@ class TelemetryCaptureService {
 
   /// Chamado depois de guardar uma posição, para ela sair logo.
   final void Function()? onHeartbeatQueued;
+
+  /// Identifica a fila e descarta pontos legados antes de capturar novos.
+  final Future<bool> Function(String tenantId)? claimBuffer;
 
   Timer? _timer;
   bool _active = false;
@@ -168,6 +172,13 @@ class TelemetryCaptureService {
     if (!await _consentStore.hasAcceptedManualCapture()) {
       return TelemetryCaptureResult.skipped(
         TelemetryCaptureOutcome.skippedNoConsent,
+      );
+    }
+
+    final claim = claimBuffer;
+    if (claim != null && !await claim(tenantId)) {
+      return TelemetryCaptureResult.skipped(
+        TelemetryCaptureOutcome.skippedUnavailable,
       );
     }
 

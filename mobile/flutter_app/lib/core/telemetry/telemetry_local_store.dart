@@ -17,6 +17,10 @@ abstract class TelemetryLocalStore {
   /// Upsert (usado para `markFailed`/retry).
   Future<void> save(TelemetryEvent event);
 
+  /// Atualiza apenas o diagnóstico de um evento ainda presente. Não recria
+  /// posição apagada durante um envio em voo.
+  Future<void> markFailedIfPresent(TelemetryEvent event);
+
   /// Eventos pendentes/failed do tenant, com teto de lote: menos tentativas
   /// primeiro e, no empate, `capturedAt` ASC, para itens retidos não ocuparem
   /// o lote inteiro na frente de uma posição nova.
@@ -57,6 +61,18 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
   @override
   Future<void> save(TelemetryEvent event) async {
     _events[event.localId] = event;
+  }
+
+  @override
+  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+    final current = _events[event.localId];
+    if (current == null || current.tenantId != event.tenantId) return;
+    _events[event.localId] = current.copyWith(
+      syncStatus: event.syncStatus,
+      retryCount: event.retryCount,
+      lastErrorCode: event.lastErrorCode,
+      lastSafeError: event.lastSafeError,
+    );
   }
 
   @override
@@ -150,6 +166,23 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
         Variable<String>(event.lastSafeError),
         Variable<int>(event.createdAt.millisecondsSinceEpoch),
         Variable<int>(event.syncedAt?.millisecondsSinceEpoch),
+      ],
+    );
+  }
+
+  @override
+  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+    await _db.customStatement(
+      'UPDATE telemetry_events SET sync_status = ?, retry_count = ?, '
+      'last_error_code = ?, last_safe_error = ? '
+      'WHERE local_id = ? AND tenant_id = ?',
+      [
+        event.syncStatus.name,
+        event.retryCount,
+        event.lastErrorCode,
+        event.lastSafeError,
+        event.localId,
+        event.tenantId,
       ],
     );
   }

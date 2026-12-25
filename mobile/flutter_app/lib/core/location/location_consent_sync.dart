@@ -79,7 +79,7 @@ class LocationConsentSync {
       try {
         final previous = await marks.readBufferOwner(tenantId);
         if (previous == owner.userId) return true;
-        if (previous != null) await _discardUnsentWithLocation(tenantId);
+        await _discardUnsentWithLocation(tenantId);
         await marks.writeBufferOwner(tenantId, owner.userId);
         return true;
       } catch (_) {

@@ -56,6 +56,12 @@ class DioTelemetryApi implements TelemetryApi {
     final data = error.response?.data;
     final body = data is Map ? data['error'] : null;
     final reason = body is Map ? body['reason'] : null;
+    // Um proxy pode devolver 400/422 em HTML ou sem corpo. Sem o motivo
+    // estruturado do contrato, não há evidência para descartar o evento.
+    if ((status == 400 || status == 422) &&
+        (reason is! String || !_reasonShape.hasMatch(reason))) {
+      return const ApiServerError(statusCode: 0);
+    }
     if (status == 400 && reason == 'invalid_request') {
       return const TelemetryUnidentifiedRefusal();
     }
@@ -66,3 +72,5 @@ class DioTelemetryApi implements TelemetryApi {
     return mapDioError(error);
   }
 }
+
+final _reasonShape = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
