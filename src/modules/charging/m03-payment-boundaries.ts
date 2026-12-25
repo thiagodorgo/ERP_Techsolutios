@@ -174,34 +174,6 @@ function maskGroup(chars: string[], positions: number[]): void {
 export function maskRawPanInFreeText(input: string | undefined, commentIdentifiers?: readonly string[]): string | undefined {
   if (typeof input !== "string" || input.length === 0) return input;
   if (commentIdentifiers) {
-    // Identificadores exatos são separados ANTES da varredura para que um número vizinho
-    // não seja incorporado ao identificador ou faça uma janela atravessar a exceção.
-    const protectedRanges: Array<{ from: number; to: number }> = [];
-    for (const identifier of commentIdentifiers) {
-      if (!/^[0-9]+(?:[ .-]+[0-9]+)*$/.test(identifier)) continue;
-      const digits = identifier.replace(/[ .-]/g, "");
-      if (digits.length < 13 || digits.length > 19 || !luhnOk(digits)) continue;
-      let from = input.indexOf(identifier);
-      while (from !== -1) {
-        const to = from + identifier.length;
-        if (!/[\p{L}\p{N}]/u.test(input[from - 1] ?? "") && !/[\p{L}\p{N}]/u.test(input[to] ?? "")) {
-          protectedRanges.push({ from, to });
-        }
-        from = input.indexOf(identifier, from + 1);
-      }
-    }
-    if (protectedRanges.length) {
-      protectedRanges.sort((a, b) => a.from - b.from || b.to - a.to);
-      let cursor = 0;
-      let output = "";
-      for (const range of protectedRanges) {
-        if (range.from < cursor) continue;
-        output += maskRawPanInFreeText(input.slice(cursor, range.from), []) ?? "";
-        output += input.slice(range.from, range.to);
-        cursor = range.to;
-      }
-      return output + (maskRawPanInFreeText(input.slice(cursor), []) ?? "");
-    }
     // O comentário usa apenas sequências inteiras e os separadores explicitamente permitidos.
     // A exceção compara o texto literal ao identificador obtido do processo no servidor.
     return input.replace(/[0-9]+(?:[ .-]+[0-9]+)*/g, (sequence: string, offset: number) => {
@@ -225,7 +197,7 @@ export function maskRawPanInFreeText(input: string | undefined, commentIdentifie
           if (!luhnOk(digits)) continue;
           const before = input[offset + from - 1] ?? "";
           const after = input[offset + to] ?? "";
-          const exactIdentifier = commentIdentifiers.includes(value) && !/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after);
+          const exactIdentifier = value === sequence && commentIdentifiers.includes(value) && !/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after);
           result += sequence.slice(cursor, from) + (exactIdentifier ? value : `•••• ${digits.slice(-4)}`);
           cursor = to;
           start += length;

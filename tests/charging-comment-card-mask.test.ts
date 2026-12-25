@@ -134,7 +134,7 @@ test("T-CARTAO protege somente identificador literal completo, não número dent
   assert.equal((await service.create(actor, processId, { body: "X4111111111111111X" })).body, "X•••• 1111X");
 });
 
-test("T-CARTAO exceção literal do processo não se perde quando há outro número vizinho", async () => {
+test("T-CARTAO identificador como parte de número maior não cria exceção", async () => {
   const repository = {
     async processExists() { return true; }, async chargeBelongsToProcess() { return true; }, async list() { return []; },
     async create(input: Omit<ChargeComment, "id" | "authorName" | "createdAt">) {
@@ -143,7 +143,6 @@ test("T-CARTAO exceção literal do processo não se perde quando há outro núm
   };
   const value = "4111111111111111";
   const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: value }));
-  for (const digit of "0123456789") {
-    assert.equal((await service.create(actor, processId, { body: `Lote ${digit} ${value}` })).body, `Lote ${digit} ${value}`);
-  }
+  assert.equal((await service.create(actor, processId, { body: "4111111111111111.003" })).body, "•••• 1003");
+  assert.equal((await service.create(actor, processId, { body: `Lote 0 ${value}` })).body, "Lote •••• 1111");
 });
