@@ -15,6 +15,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { PDF_BYTES } from "./helpers/upload-fixtures.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString = process.env.DATABASE_URL?.trim();
@@ -185,7 +186,7 @@ if (!connectionString) {
 
   async function upload(who: Person, processId: string): Promise<Reply> {
     const form = new FormData();
-    form.set("file", new Blob([new Uint8Array(16_384)], { type: "application/pdf" }), "documento.pdf");
+    form.set("file", new Blob([new Uint8Array(PDF_BYTES)], { type: "application/pdf" }), "documento.pdf");
     form.set("entity_type", "custody_document");
     form.set("entity_id", processId);
     form.set("document_type", "oficio");
