@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
@@ -358,8 +357,9 @@ class _LastUpdatedBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Text(
         'Atualizado em $label',
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: Theme.of(context).colorScheme.outline),
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Theme.of(context).colorScheme.outline,
+        ),
       ),
     );
   }
@@ -383,8 +383,9 @@ class _CacheBanner extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             'Mostrando modelos salvos neste aparelho.',
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: Theme.of(context).colorScheme.outline),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: Theme.of(context).colorScheme.outline,
+            ),
           ),
         ],
       ),

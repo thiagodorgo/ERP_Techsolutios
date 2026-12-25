@@ -200,8 +200,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _completing = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erro ao concluir: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Erro ao concluir: $e')));
       }
     }
   }
@@ -432,9 +433,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                           child: Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .errorContainer,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.errorContainer,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Row(
@@ -443,18 +444,18 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                                 Icon(
                                   Icons.error_outline,
                                   size: 20,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onErrorContainer,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onErrorContainer,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     data.blockedNotice!,
                                     style: TextStyle(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onErrorContainer,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onErrorContainer,
                                     ),
                                   ),
                                 ),
@@ -470,9 +471,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                               Icon(
                                 Icons.cloud_off,
                                 size: 16,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
                               ),
                               const SizedBox(width: 6),
                               Expanded(
@@ -950,8 +951,9 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
         const SizedBox(height: 12),
         Text(
           'Vista do veículo',
-          style: Theme.of(context).textTheme.labelMedium
-              ?.copyWith(fontWeight: FontWeight.w600),
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1348,8 +1350,9 @@ class _SignatureField extends StatelessWidget {
         if (deliveryMode) ...[
           Text(
             'Assinatura de quem recebeu',
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(fontWeight: FontWeight.w600),
+            style: Theme.of(
+              context,
+            ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
         ],

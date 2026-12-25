@@ -158,8 +158,9 @@ Widget _app({
         themeAnimationDuration: Duration.zero,
         routerConfig: router,
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(escala)),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(escala)),
           child: child!,
         ),
       ),
