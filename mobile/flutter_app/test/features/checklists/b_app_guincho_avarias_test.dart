@@ -475,6 +475,29 @@ void main() {
       });
     }
 
+    testWidgets('coleta com marca e não concluída: nunca diz "nenhuma"', (
+      tester,
+    ) async {
+      await _abrir(
+        tester,
+        _app(
+          _store(
+            runs: [
+              _run(coleta, situacao: _aberta),
+              _run(entrega),
+            ],
+            marcas: [_marca(coleta, 'Amassado', 'lado esquerdo')],
+          ),
+          kind: entrega,
+          os: _os(),
+        ),
+        os: true,
+      );
+      await _avancar(tester);
+      expect(find.text(_confira), findsOneWidget);
+      expect(find.textContaining('avaria nova'), findsNothing);
+    });
+
     testWidgets('modelo da coleta sem mapa: não compara as avarias', (
       tester,
     ) async {
@@ -484,7 +507,7 @@ void main() {
           _run(entrega),
         ],
       );
-      store.saveSchema(
+      await store.saveSchema(
         MobileChecklistSchema(
           id: 'schema-col',
           checklistId: 'cl-col',
@@ -502,7 +525,7 @@ void main() {
 
     testWidgets('o modelo da coleta é buscado uma vez só', (tester) async {
       final store = _StoreContado();
-      store.saveSchema(
+      await store.saveSchema(
         MobileChecklistSchema(
           id: 'schema-av',
           checklistId: 'cl-av',
@@ -511,7 +534,7 @@ void main() {
           fields: _campos,
         ),
       );
-      store.saveSchema(
+      await store.saveSchema(
         MobileChecklistSchema(
           id: 'schema-col',
           checklistId: 'cl-col',
@@ -520,8 +543,10 @@ void main() {
           fields: _campos,
         ),
       );
-      store.saveRun(_run(coleta, respostas: {'f-km': '100'}, modelo: 'cl-col'));
-      store.saveRun(_run(entrega));
+      await store.saveRun(
+        _run(coleta, respostas: {'f-km': '100'}, modelo: 'cl-col'),
+      );
+      await store.saveRun(_run(entrega));
       await _abrir(tester, _app(store, kind: entrega, os: _os()), os: true);
       // Cada redesenho: partes, resposta digitada e volta.
       await tester.enterText(find.byType(TextField).first, '1');
@@ -728,6 +753,8 @@ void main() {
       }
 
       testWidgets('marcar-${tema.name}', skip: skip, (tester) async {
+        // No teste a sombra sai como um anel preto; no aparelho é sombra.
+        debugDisableShadows = false;
         await _abrir(
           tester,
           _app(
@@ -738,10 +765,18 @@ void main() {
             tema: _comRoboto(temaDe(tema)),
           ),
         );
+        // Sem isto o desenho do carro pode sair em branco na foto.
+        await tester.runAsync(() async {
+          for (final e in find.byType(Image).evaluate()) {
+            await precacheImage((e.widget as Image).image, e);
+          }
+        });
+        await tester.pumpAndSettle();
         await capturar(tester, 'mapa-${tema.name}-390');
         await tester.tap(find.byType(FloatingActionButton));
         await tester.pumpAndSettle();
         await capturar(tester, 'que-avaria-${tema.name}-390');
+        debugDisableShadows = true;
       });
     }
   });
