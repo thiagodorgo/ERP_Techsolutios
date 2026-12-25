@@ -164,7 +164,7 @@ test("T-47 falha e dita como falha, e tentar de novo rele e abre", async () => {
 test("T-47 quem espera a conferencia de outra pessoa verifica de novo sem recarregar a pagina", async () => {
   const server = serve("pending");
   const view = await mount("ACTIVE_CUSTODY");
-  assert.ok(text(view.host).includes("Peça a conferência ao gestor ou ao administrador."));
+  assert.ok(text(view.host).includes("Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor."));
   server.answer = "confirmed";
   await click(button(view.host, "Verificar de novo"));
   assert.ok(button(view.host, "Iniciar liberação"));

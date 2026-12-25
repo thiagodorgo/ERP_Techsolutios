@@ -297,7 +297,9 @@ Limpeza por tenant via `clearAll()` em cada store.
 | Flag | Valor padrão | Efeito |
 |------|-------------|--------|
 | `--dart-define=ERP_ENV=dev` | `production` | `kIsDevMode=true` — DiagnosticsScreen, botão dev login |
-| `--dart-define=ERP_AUTH_MODE=remote` | `local` | `kIsRemoteAuth=true` — DioAuthRepository ativo |
+| `--dart-define=ERP_AUTH_MODE=remote` | `remote` | DioAuthRepository ativo; `local` só funciona com `ERP_ENV=dev` |
+| `--dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1` | vazio, exceto `http://10.0.2.2:3000` em dev | Produção exige HTTPS; dev aceita HTTP |
+| `--dart-define=PORTAL_BASE_URL=https://portal.exemplo.com.br` | vazio em produção; `http://10.0.2.2:3100` em dev | Produção exige HTTPS fora do emulador; inválido bloqueia só a autoridade |
 
 ---
 

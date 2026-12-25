@@ -518,9 +518,24 @@ class _InlineNotice extends StatelessWidget {
     ),
     child: Row(
       children: [
-        Icon(icon, size: 18),
+        Icon(
+          icon,
+          size: 18,
+          color: context.psCores.textoSobreEstado(
+            error ? context.psCores.erro : context.psCores.informacao,
+          ),
+        ),
         const SizedBox(width: 8),
-        Expanded(child: Text(text)),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: context.psCores.textoSobreEstado(
+                error ? context.psCores.erro : context.psCores.informacao,
+              ),
+            ),
+          ),
+        ),
       ],
     ),
   );

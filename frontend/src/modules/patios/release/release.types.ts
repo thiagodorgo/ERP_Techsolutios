@@ -346,6 +346,7 @@ export type SettlementReceiptLetterhead = {
 
 export type SettlementReceiptLine = {
   readonly key: string;
+  readonly kind?: string;
   readonly kindLabel: string;
   readonly description: string | null;
   readonly refDate: string | null;
@@ -359,6 +360,7 @@ export type SettlementReceiptLine = {
 // entrada nem veículo: esses campos vêm nulos e saem em branco, nunca buscados em outra leitura.
 export type SettlementReceipt = {
   readonly id: string;
+  readonly dailyGroupingVersion?: 1;
   /** O que entrou NESTE ato. */
   readonly paidAmount: string;
   /** O que o veículo inteiro já tinha pago depois do ato. Nunca é o valor do recibo. */

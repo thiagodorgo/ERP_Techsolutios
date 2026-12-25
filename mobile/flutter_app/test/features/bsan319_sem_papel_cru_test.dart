@@ -78,7 +78,10 @@ void main() {
       await tester.pumpWidget(_home());
       await tester.pumpAndSettle();
 
-      expect(find.text('Técnico de Campo · Guinchos Brasil'), findsNWidgets(2));
+      // O cabeçalho diz "função · tenant"; o cartão diz função e e-mail.
+      expect(find.text('Técnico de Campo · Guinchos Brasil'), findsOneWidget);
+      expect(find.text('Técnico de Campo'), findsOneWidget);
+      expect(find.text('tecnico@tenant.demo'), findsOneWidget);
       expect(find.textContaining('field_technician'), findsNothing);
     });
 

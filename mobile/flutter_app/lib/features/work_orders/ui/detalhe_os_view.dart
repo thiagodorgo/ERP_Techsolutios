@@ -1,12 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../domain/work_order_models.dart';
+import '../domain/work_order_steps.dart';
 import 'abrir_no_gps_button.dart';
 
 /// B-GUI-FID1 — o que a vista do detalhe da OS recebe pronto da tela
@@ -143,7 +147,7 @@ class DetalheOsViewProps {
 /// como no desenho aprovado).
 String detalheOsSituacao(WorkOrderStatus s) => switch (s) {
   WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => 'A iniciar',
-  WorkOrderStatus.enRoute => 'Em rota',
+  WorkOrderStatus.enRoute => 'A caminho',
   WorkOrderStatus.arrived => 'No local',
   WorkOrderStatus.inService => 'Em atendimento',
   WorkOrderStatus.paused => 'Pausada',
@@ -156,7 +160,9 @@ String detalheOsSituacao(WorkOrderStatus s) => switch (s) {
 };
 
 PillTone detalheOsSituacaoTom(WorkOrderStatus s) => switch (s) {
-  WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => PillTone.neutral,
+  WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => PillTone.scheduled,
+  WorkOrderStatus.enRoute => PillTone.purple,
+  WorkOrderStatus.arrived || WorkOrderStatus.inService => PillTone.local,
   WorkOrderStatus.completed || WorkOrderStatus.approved => PillTone.done,
   WorkOrderStatus.rejected ||
   WorkOrderStatus.exception ||
@@ -375,6 +381,110 @@ class DetalheOsHeader extends StatelessWidget {
         label: detalheOsSituacao(wo.status).toUpperCase(),
         tone: detalheOsSituacaoTom(wo.status),
       ),
+    );
+  }
+}
+
+/// O caminho da OS no topo (tDetalhe `.eta`): um passo por etapa do serviço
+/// (guincho 6 / prestador 4), com o passo já passado cheio, o atual em
+/// destaque e os demais apagados. Etapa = `buildWorkOrderSteps` (a regra que o
+/// app já usa hoje).
+class DetalheOsEtapas extends StatelessWidget {
+  const DetalheOsEtapas({required this.props, super.key});
+
+  final DetalheOsViewProps props;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    final steps = buildWorkOrderSteps(props.wo.serviceType, props.wo.status);
+    return Container(
+      key: const Key('detalhe-os-etapas'),
+      color: c.superficie,
+      padding: const EdgeInsets.fromLTRB(8, 14, 8, 12),
+      child: LayoutBuilder(
+        builder: (context, limites) {
+          // Cada coluna recebe a largura da sua maior palavra, para nenhuma
+          // sair partida; se a soma não couber, todas encolhem por igual.
+          final escala = MediaQuery.textScalerOf(context);
+          final estilo = DefaultTextStyle.of(context).style;
+          double maiorPalavra(WorkOrderStepInfo step) {
+            var maior = 0.0;
+            for (final palavra in step.label.split(' ')) {
+              final medida = TextPainter(
+                text: TextSpan(
+                  text: palavra,
+                  style: estilo.merge(_estiloDaEtapa(c, step)),
+                ),
+                textDirection: Directionality.of(context),
+                textScaler: escala,
+              )..layout();
+              maior = math.max(maior, medida.width);
+              medida.dispose();
+            }
+            return maior.ceilToDouble();
+          }
+
+          final larguras = [for (final step in steps) maiorPalavra(step)];
+          final livre = limites.maxWidth - 3.0 * (steps.length - 1);
+          final soma = larguras.fold(0.0, (a, b) => a + b);
+          final fator = math.min(1.0, livre / soma);
+          final sobra = math.max(0.0, livre - soma) / steps.length;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < steps.length; i++) ...[
+                if (i > 0) const SizedBox(width: 3),
+                SizedBox(
+                  width: larguras[i] * fator + sobra,
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: escala.scale(1) * fator,
+                    child: _DetalheOsEtapa(step: steps[i]),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+TextStyle _estiloDaEtapa(PsCores c, WorkOrderStepInfo step) => TextStyle(
+  fontSize: PsMedidas.letra13,
+  fontWeight: step.isActive ? FontWeight.w700 : c.peso(FontWeight.w500),
+  color: step.isActive ? c.texto : c.textoMudo,
+);
+
+class _DetalheOsEtapa extends StatelessWidget {
+  const _DetalheOsEtapa({required this.step});
+
+  final WorkOrderStepInfo step;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    final cheio = step.isDone || step.isActive;
+    return Column(
+      children: [
+        Container(
+          height: 6,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: cheio ? c.texto : c.superficie2,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(
+          step.label,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: _estiloDaEtapa(c, step),
+        ),
+      ],
     );
   }
 }
@@ -847,14 +957,14 @@ class DetalheOsPrazoCard extends StatelessWidget {
       PillTone.done => (
         MobilePill.colorsFor(PillTone.done, c).$1,
         c.sucesso,
-        c.sucesso,
+        c.textoSobreEstado(c.sucesso),
       ),
       PillTone.danger => (
         MobilePill.colorsFor(PillTone.danger, c).$1,
         c.erro,
-        c.erro,
+        c.textoSobreEstado(c.erro),
       ),
-      _ => (c.atencaoFundo, c.atencao, c.atencao),
+      _ => (c.atencaoFundo, c.atencao, c.textoSobreEstado(c.atencao)),
     };
 
 /// O cartão "Contato": o cliente e o telefone. Sem botão de ligar: o app ainda
@@ -875,15 +985,12 @@ class DetalheOsContatoCard extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 21,
-            backgroundColor: MobilePill.colorsFor(
-              PillTone.info,
-              context.psCores,
-            ).$1,
+            backgroundColor: context.psCores.superficie2,
             child: Text(
               detalheOsIniciais(wo.customerName),
               style: TextStyle(
                 fontWeight: FontWeight.w800,
-                color: context.psCores.link,
+                color: context.psCores.texto,
               ),
             ),
           ),
@@ -1259,22 +1366,24 @@ class _DetalheOsViewState extends State<DetalheOsView> {
               padding: EdgeInsets.zero,
               children: [
                 DetalheOsHero(props: p),
+                DetalheOsEtapas(props: p),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       DetalheOsAvisos(props: p),
-                      if (vehicle != null) ...[
-                        const DetalheOsSecao('Veículo'),
-                        DetalheOsVeiculoCard(vehicle: vehicle),
-                      ],
-                      const DetalheOsSecao('Local e agendamento'),
+                      // "Onde e quando": endereço, prazo e contato.
+                      const DetalheOsSecao('Onde e quando'),
                       DetalheOsLocalCard(props: p),
                       if (prazo != null) DetalheOsPrazoCard(prazo: prazo),
                       if (p.phone != null) ...[
                         const DetalheOsSecao('Contato'),
                         DetalheOsContatoCard(props: p),
+                      ],
+                      if (vehicle != null) ...[
+                        const DetalheOsSecao('Veículo'),
+                        DetalheOsVeiculoCard(vehicle: vehicle),
                       ],
                       const DetalheOsSecao('Mais desta OS'),
                       DetalheOsMais(

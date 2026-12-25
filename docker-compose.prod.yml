@@ -99,6 +99,8 @@ services:
       CHECKLIST_STORAGE_S3_BUCKET: local-prod-validation-bucket-not-a-secret
       CHECKLIST_STORAGE_S3_REGION: us-east-1
       CHECKLIST_STORAGE_S3_ENDPOINT: https://s3.us-east-1.amazonaws.com
+      # B-APP-SO-CAMPO — o administrador entra no app de campo só se o hospedeiro ligar (padrão: desligado, porque aqui NODE_ENV=production). Chave sem valor = repassa a do hospedeiro, se houver.
+      MOBILE_APP_ADMIN_ENTRY:
     ports:
       - "${API_PORT:-3000}:3000"
     depends_on:

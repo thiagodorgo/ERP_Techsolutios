@@ -49,62 +49,53 @@ essa troca.
 
 ### 3.1 Paleta por tema (tokens)
 
-Os nomes seguem o prefixo da marca no web (`ps`). No Flutter eles ficam numa classe só, por exemplo `PsCores`, com uma
-instância por tema. Nenhuma tela escreve cor solta: toda cor vem do token.
+A opção B de `app-evolucao/cores/gera.py` é a fonte aprovada. As cores ficam em `PsCores`.
+O cabeçalho é branco no claro, escuro no escuro e preto no alto contraste, conforme a fonte.
 
-| Token | Uso | Claro (dia) | Escuro (noite) | Alto contraste |
+| Token | Uso | Claro | Escuro | Alto contraste |
 |---|---|---|---|---|
-| `fundo` | fundo da página | `#F7F7F5` | `#1F2222` | `#000000` |
-| `superficie` | cartão, folha, campo | `#FFFFFF` | `#2B2E2E` | `#000000` |
-| `superficie-2` | linha alternada, chip neutro | `#F1F1EE` | `#34383A` | `#1A1A1A` |
-| `borda` | borda de cartão e campo | `#E4E4E0` | `#4C5050` | `#FFFFFF`, com 2 dp |
-| `texto` | texto principal | `#232626` | `#ECECE8` | `#FFFFFF` |
-| `texto-mudo` | rótulo, texto de apoio | `#585C5C` | `#B4B8B6` | `#FFFFFF` |
-| `cabecalho` | barra do topo e barra de baixo | `#3A3E3E` (grafite) | `#2B2E2E` | `#000000`, com borda branca embaixo |
-| `sobre-cabecalho` | texto e ícone no cabeçalho | `#FFFFFF` | `#ECECE8` | `#FFFFFF` |
-| `acao` | botão principal, item ativo, foco | `#FDC300` (amarelo da marca) | `#FDC300` | `#FFD500` |
-| `sobre-acao` | texto sobre o amarelo | `#1A1A1A` | `#1A1A1A` | `#000000` |
-| `link` | link de texto | `#7A5C00` | `#FDC300` | `#FFD500`, sublinhado |
-| `filete` | assinatura da marca, só decorativa | degradê `#FBB343` → `#B8401E` | igual | não usa |
+| `fundo` | página | `#F6F4EE` | `#171512` | `#000000` |
+| `superficie` | cartão, folha, campo | `#FFFFFF` | `#24211C` | `#000000` |
+| `superficie2` | neutros e esqueleto | `#ECE8DE` | `#312D26` | `#1A1A1A` |
+| `borda` | divisória decorativa | `#D9D3C5` | `#4A443A` | `#FFFFFF` |
+| `texto` | texto principal | `#24211B` | `#E9E3D6` | `#FFFFFF` |
+| `textoMudo` | texto de apoio e borda de controle | `#5D574B` | `#B5AC9B` | `#FFFFFF` |
+| `cabecalho` | topo e navegação | `#FFFFFF` | `#171512` | `#000000` |
+| `sobreCabecalho` | texto no topo | `#24211B` | `#E9E3D6` | `#FFFFFF` |
+| `cabecalhoBorda` | divisória do topo | `#D9D3C5` | `#4A443A` | `#FFFFFF` |
+| `acao` | botão da vez, um por tela | `#FDC300` | `#FDC300` | `#FFD500` |
+| `sobreAcao` | texto do botão | `#1A1A1A` | `#1A1A1A` | `#000000` |
+| `link` | texto de ação secundária | `#24211B` | `#E9E3D6` | `#FFFFFF` |
+| `filete` | assinatura decorativa | `#FBB343` → `#B8401E` | igual | não usa |
+
+A borda decorativa não é borda suficiente para identificar um controle: a borda de controle usa
+`textoMudo` ou `texto`, com contraste mínimo de 3:1. Menu, filtro e foto são neutros.
 
 ### 3.2 Cores de estado
 
-O texto do estado sempre acompanha o ícone da §4.3. No claro, o estado é texto escuro sobre um fundo claro da mesma cor;
-no escuro e no alto contraste, é texto claro sobre a superfície.
+A situação é escrita. No alto contraste, a cor enche o bloco e o texto é preto.
 
-| Estado | Claro: texto / fundo | Escuro: texto sobre `#2B2E2E` | Alto contraste: texto sobre preto |
+| Situação | Claro: texto / fundo | Escuro: texto / fundo | Alto contraste: texto / fundo |
 |---|---|---|---|
-| Sucesso, concluído | `#166534` / `#F0FDF4` | `#5BD66B` | `#5CFF6E` |
-| Atenção | `#6B4E00` / `#FFF7E0` | `#F5B83D` | `#FFB000` |
-| Erro, bloqueado | `#B42318` / `#FDECEA` | `#FF8A7A` | `#FF6B5B` |
-| Informação | `#1D4ED8` / `#FFFFFF` | `#7FB2FF` | `#7FC4FF` |
-| Pendente, aguardando | `#6D28D9` / `#FFFFFF` | `#C4A8FF` | `#D9B8FF` |
-| Contador (pílula com número) | número `#FFFFFF` sobre `#BF0000` | igual | igual |
+| Agendada (azul) | `#0B4F8A` / `#DCECFA` | `#A3CFFF` / `#16384F` | `#000000` / `#7FC4FF` |
+| A caminho (roxo) | `#5B2A9D` / `#ECE2FB` | `#D0BAFF` / `#3A2A60` | `#000000` / `#D9B8FF` |
+| No local (verde-água) | `#075E5A` / `#D3F1EC` | `#84E2D6` / `#11423F` | `#000000` / `#5FF0E0` |
+| Concluído ou enviado (verde) | `#14602F` / `#D9F2E0` | `#8FE5A8` / `#1A442D` | `#000000` / `#5CFF6E` |
+| Falta fazer (laranja) | `#8A3B00` / `#FFE6D0` | `#FFC08A` / `#4F2C12` | `#000000` / `#FFB000` |
+| Problema (vermelho) | `#A3180F` / `#FBDDDA` | `#FFB3A9` / `#57231E` | `#000000` / `#FF8A7C` |
+| Contador | `#FFFFFF` / `#BF0000` | igual | igual |
 
 ### 3.3 Contraste medido
 
-Calculado pela fórmula do WCAG 2.1 sobre os valores acima (o aceite do bloco mede de novo na tela renderizada):
-
-| Par | Razão |
-|---|---|
-| Claro: texto sobre fundo / sobre cartão | 14,22 / 15,25 |
-| Claro: texto mudo sobre fundo / sobre cartão | 6,31 / 6,77 |
-| Botão: `#1A1A1A` sobre o amarelo `#FDC300` | 10,76 |
-| Cabeçalho grafite: branco / amarelo | 10,83 / 6,70 |
-| Claro, estados: sucesso / atenção / erro / informação / pendente | 6,81 / 7,23 / 5,75 / 6,70 / 7,10 |
-| Escuro: texto sobre fundo / sobre superfície | 13,53 / 11,57 |
-| Escuro: texto mudo sobre superfície / amarelo sobre superfície | 6,83 / 8,47 |
-| Escuro, estados: sucesso / atenção / erro / informação / pendente | 7,36 / 7,70 / 5,98 / 6,34 / 6,78 |
-| Alto contraste: texto / amarelo / botão preto sobre amarelo | 21,00 / 14,77 / 14,77 |
-| Alto contraste, estados: sucesso / atenção / erro / informação / pendente | 15,98 / 11,46 / 7,51 / 11,24 / 12,25 |
-| Contador: branco sobre `#BF0000` | 6,53 |
-
-Todos passam de 4,5:1, e o alto contraste passa de 7:1 em todos os pares.
+WCAG: texto normal ≥ 4,5:1; ícone ou borda que identifica controle ≥ 3:1.
+Os pares de situação acima medem, na ordem da tabela: claro 6,97 / 7,44 / 6,37 / 6,46 / 6,46 / 6,11;
+escuro 7,55 / 7,23 / 7,38 / 7,30 / 7,73 / 7,37; alto contraste 11,24 / 12,25 / 15,03 / 15,98 / 11,46 / 9,18.
+A borda decorativa sobre cartão mede 1,49 no claro e 1,66 no escuro: não deve ser usada como único limite de controle.
 
 ### 3.4 O que muda no alto contraste além da cor
 
 - Toda borda tem 2 dp, em branco.
-- O foco é um anel amarelo de 3 dp, com 2 dp de folga.
+- O foco é um anel neutro de 3 dp, com 2 dp de folga.
 - Sem sombra, sem degradê e sem transparência. Nada de vidro.
 - Texto com peso mínimo 500. O tamanho segue o do sistema, sem limite para o aumento de fonte do aparelho.
 

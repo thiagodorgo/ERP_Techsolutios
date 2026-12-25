@@ -17,3 +17,8 @@ test("[CA-08] pedidos e ações não aparecem sem a mesma permissão da rota", (
 test("[CA-08] c1 não mostra ação Receber para nenhum papel", () => {
   for (const permissions of [[], Object.values(PURCHASE_ORDER_PERMISSIONS)]) assert.doesNotMatch(renderToString(<PurchaseOrdersContent items={[order]} permissions={permissions} />), /Receber/);
 });
+test("P-VOTOS-2512-2: quem não vê o custo recebe valor nulo e a tela mostra o traço, como no estoque", () => {
+  const html = renderToString(<PurchaseOrdersContent items={[{ ...order, items: [{ ...order.items[0]!, unitValue: null }] }]} permissions={[]} />);
+  assert.doesNotMatch(html, /R\$|null/);
+  assert.match(html, /—/);
+});

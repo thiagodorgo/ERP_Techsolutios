@@ -60,14 +60,20 @@ const PAPEIS_QUE_RECEBEM = ["super_admin", "platform_admin", "tenant_admin", "fi
 // `reason: "tow_driver_not_linked"` e `tow: null` (o resolvedor de `access.tow` roda em todo bootstrap).
 const ACESSO_LIBERADO = {
   version: VERSAO_ACCESS,
-  channel: { tow_app: { allowed: true, reason: "tow_driver_not_linked" } },
+  channel: {
+    tow_app: { allowed: true, reason: "tow_driver_not_linked" },
+    mobile_app: { allowed: true, reason: null },
+  },
   home: "mobile.workOrders",
   screens: ["mobile.workOrders", "mobile.towExecution", "mobile.towInspection"],
   tow: null,
 };
 const ACESSO_NEGADO = {
   version: VERSAO_ACCESS,
-  channel: { tow_app: { allowed: false, reason: "profile_without_tow_app" } },
+  channel: {
+    tow_app: { allowed: false, reason: "profile_without_tow_app" },
+    mobile_app: { allowed: false, reason: "web_only" },
+  },
   home: null,
   screens: [],
   tow: null,
@@ -170,7 +176,8 @@ test("T-A1e — §2.8: allowlist de chaves do bloco access (version, channel, ho
 
   assert.notEqual(access, undefined, "o bloco access existe");
   assert.deepEqual(Object.keys(access).sort(), ["channel", "home", "screens", "tow", "version"]);
-  assert.deepEqual(Object.keys(access.channel), ["tow_app"]);
+  assert.deepEqual(Object.keys(access.channel), ["tow_app", "mobile_app"]);
+  assert.deepEqual(Object.keys(access.channel.mobile_app).sort(), ["allowed", "reason"]);
   assert.deepEqual(Object.keys(access.channel.tow_app).sort(), ["allowed", "reason"]);
   assert.equal(access.version, VERSAO_ACCESS);
   const serializado = JSON.stringify(access).toLowerCase();

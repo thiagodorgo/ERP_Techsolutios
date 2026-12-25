@@ -482,7 +482,9 @@ class YardAvisos extends StatelessWidget {
                 Icon(
                   Icons.wifi_off_outlined,
                   size: 16,
-                  color: context.psCores.informacao,
+                  color: context.psCores.textoSobreEstado(
+                    context.psCores.informacao,
+                  ),
                 ),
                 SizedBox(width: 8),
                 Expanded(
@@ -491,7 +493,9 @@ class YardAvisos extends StatelessWidget {
                     'no aparelho e é enviado quando o sinal voltar.',
                     style: TextStyle(
                       fontSize: 13,
-                      color: context.psCores.texto,
+                      color: context.psCores.textoSobreEstado(
+                        context.psCores.informacao,
+                      ),
                     ),
                   ),
                 ),
@@ -527,13 +531,18 @@ class YardAvisos extends StatelessWidget {
                 Icon(
                   Icons.error_outline,
                   size: 16,
-                  color: context.psCores.erro,
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     props.prepareError!,
-                    style: TextStyle(fontSize: 13, color: context.psCores.erro),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: context.psCores.textoSobreEstado(
+                        context.psCores.erro,
+                      ),
+                    ),
                   ),
                 ),
               ],

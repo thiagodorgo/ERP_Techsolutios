@@ -27,7 +27,19 @@ class NavigationDestination {
     rotulo: NavigationDestination.rotuloColeta,
   );
 
+  /// A ENTREGA da OS (o pátio) vira o destino; lê só
+  /// [WorkOrder.destinationLatitude], [WorkOrder.destinationLongitude] e
+  /// [WorkOrder.destinationAddress].
+  factory NavigationDestination.entregaDe(WorkOrder wo) =>
+      NavigationDestination(
+        latitude: wo.destinationLatitude,
+        longitude: wo.destinationLongitude,
+        endereco: wo.destinationAddress,
+        rotulo: NavigationDestination.rotuloEntrega,
+      );
+
   static const rotuloColeta = 'Local da coleta';
+  static const rotuloEntrega = 'Local da entrega';
 
   final double? latitude;
   final double? longitude;

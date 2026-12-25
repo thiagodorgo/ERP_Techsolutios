@@ -104,6 +104,7 @@ function review(through: string | null, current: Json | null = null, extra: Json
       lastCapDay: "2026-12-06",
       legacy: { paidOn: "2026-06-15", items: null },
       otherCharges: [],
+      canPostNewItems: true,
       effect: {
         legacyBilledThrough: through,
         requiresPrepaid: through !== null && through > "2026-06-20",
@@ -164,7 +165,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 // ================================================ Arnês ================================================
 
-const BOTH = ["impound:read", "charging:settle", "legacy_archive:read_financial", "charging:create"];
+const BOTH = ["impound:read", "charging:settle", "release:process", "charging:create"];
 
 async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia", roles: string[] = []) {
   dom.storage.clear();
@@ -243,7 +244,7 @@ const primary = (root: MiniDomNode) => all(dialog(root), (el) => el.localName ==
 // ================================================ Testes ================================================
 
 test("aba e botao so com as duas chaves", async () => {
-  for (const missing of ["charging:settle", "legacy_archive:read_financial"]) {
+  for (const missing of ["charging:settle", "release:process"]) {
     resetNetwork();
     const page = await mountPage(BOTH.filter((key) => key !== missing));
     assert.doesNotMatch(text(page.container), /sistema antigo/i, `sem ${missing}, a aba não aparece`);
@@ -251,7 +252,7 @@ test("aba e botao so com as duas chaves", async () => {
     await page.unmount();
 
     const notice = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH.filter((key) => key !== missing));
-    assert.match(text(notice.container), /Saída bloqueada: falta conferir.*Peça a conferência ao gestor ou ao administrador\./s);
+    assert.match(text(notice.container), /Saída bloqueada: falta conferir.*Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor\./s);
     assert.equal(button(notice.container, "Conferir período"), undefined, `sem ${missing}, sem botão no dossiê`);
     await notice.unmount();
   }
@@ -594,7 +595,7 @@ test("administrador de plataforma nao ve a acao que o servidor sempre recusa", a
   await page.unmount();
   const notice = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH, undefined, ["Super Admin"]);
   assert.equal(button(notice.container, "Conferir período"), undefined);
-  assert.match(text(notice.container), /Peça a conferência ao gestor ou ao administrador/);
+  assert.match(text(notice.container), /Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor/);
   await notice.unmount();
 });
 
@@ -658,6 +659,7 @@ test("outras cobrancas: resposta obrigatoria, nova linha, ja lancada e perfil se
   await page.unmount();
 
   resetNetwork();
+  onReview = (call) => json(200, review(throughOf(call), null, { canPostNewItems: false }));
   page = await mountPage(BOTH.filter((key) => key !== "charging:create"));
   await openModal(page.container);
   await change(input(page.container, "outras", "posted"), "posted", "Sim, há cobranças em aberto");

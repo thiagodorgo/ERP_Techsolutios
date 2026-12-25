@@ -64,13 +64,21 @@ function parseCreationScopes(body: Record<string, unknown>): ReturnType<typeof p
 
 // Antes de gravar: o ator só concede o que ele mesmo alcança (a conta efetiva já inclui a filial antiga e os pátios
 // derivados dela). No servidor em memória o alcance vale empresa inteira e tudo passa, como na trava.
+// B-DEVADMUNICO-2412 (P-VOTOS-2512-32) — os `branchIds` (a filial legada do cadastro) passam pela MESMA conferência de
+// concessão: cada filial pedida vira um pedido de BRANCH, e quem não alcança a filial recebe o mesmo 403 da filial/pátio
+// fora do alcance; nada é gravado.
 async function assertMayGrantCreationScopes(
   actor: AuthenticatedActor & { readonly tenantId: string },
   scopes: readonly UserAccessScopeRequest[],
+  branchIds: readonly string[],
 ): Promise<void> {
-  if (scopes.length === 0) return;
+  const entries: readonly UserAccessScopeRequest[] = [
+    ...scopes,
+    ...branchIds.map((branchId) => ({ scopeType: "BRANCH" as const, resourceId: branchId })),
+  ];
+  if (entries.length === 0) return;
   const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [] });
-  if (!canGrantUserAccessScopes(reach.actorScope, scopes)) {
+  if (!canGrantUserAccessScopes(reach.actorScope, entries)) {
     throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope."); // USR-PATIO:criar-concede
   }
 }
@@ -165,8 +173,10 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       const actor = requireTenantContext(request);
       const body = request.body as Record<string, unknown>;
       // B-USUARIOS-POR-PATIO F2 — o alcance na criação (empresa inteira, filial ou pátio). O gestor só concede o que alcança.
+      // B-DEVADMUNICO-2412 (P-VOTOS-2512-32) — branchIds entra na mesma conferência, antes de gravar qualquer coisa.
       const scopes = parseCreationScopes(body);
-      if (scopes) await assertMayGrantCreationScopes(actor, scopes);
+      const branchIds = readStringArray(body.branchIds);
+      await assertMayGrantCreationScopes(actor, scopes ?? [], branchIds);
       const cpf = readCpf(body);
       const user = await service.createUser(
         {
@@ -175,7 +185,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
           email: readString(body.email),
           cpf,
           roles: readStringArray(body.roles),
-          branchIds: readStringArray(body.branchIds),
+          branchIds,
           status: body.status === "inactive" ? "inactive" : undefined,
           ...(scopes !== undefined ? { scopes } : {}),
         },
@@ -206,7 +216,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       const actor = requireTenantContext(request);
       const body = request.body as Record<string, unknown>;
       const scopes = parseCreationScopes(body);
-      if (scopes) await assertMayGrantCreationScopes(actor, scopes);
+      await assertMayGrantCreationScopes(actor, scopes ?? [], []);
       const cpf = readCpf(body);
       const result = await service.grantUserAccess(
         {
