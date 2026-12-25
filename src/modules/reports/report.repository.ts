@@ -287,8 +287,10 @@ function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhere
 
 export function buildFinancialScopePredicate(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput | undefined {
   const explicit: Prisma.FinancialTitleWhereInput[] = [];
-  if (input.branchId) explicit.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } } }] });
-  if (input.yardId) explicit.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, id: input.yardId } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, yard_id: input.yardId } } } }] });
+  // B-SEG-FINANCEIRO-PATIO (§4.4-3 / EB-2) — os filtros de pátio e de filial passam ao pátio do TÍTULO
+  // (nunca mais a conta nem o processo; o braço pela conta sai).
+  if (input.branchId) explicit.push({ yard: { tenant_id: input.tenantId, branch_id: input.branchId } });
+  if (input.yardId) explicit.push({ yard_id: input.yardId });
   if (input.teamId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: input.teamId } } } });
   if (input.authorityId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, profile_id: input.authorityId } } } });
   const allowed = allowedFinancialScopePredicate(input);
@@ -298,9 +300,13 @@ export function buildFinancialScopePredicate(input: FinancialReportQuery): Prism
 
 function allowedFinancialScopePredicate(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput | undefined {
   if (!input.allowedBranchIds && !input.allowedYardIds && !input.allowedTeamIds && !input.allowedAuthorityIds) return undefined;
+  // B-SEG-FINANCEIRO-PATIO (§4.4-3 / EB-2) — quem tem pátio (direto ou pela filial, somada em pátios pelo leitor
+  // canônico) é recortado SÓ pelo pátio do título: equipe e autoridade não ampliam dinheiro. Quem só tem equipe ou
+  // autoridade cai nas cláusulas abaixo e segue como hoje.
+  if (input.allowedYardIds?.length) return { yard_id: { in: [...input.allowedYardIds] } }; // so o patio decide
   const scopeOr: Prisma.FinancialTitleWhereInput[] = [];
-  if (input.allowedBranchIds?.length) scopeOr.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } }] });
-  if (input.allowedYardIds?.length) scopeOr.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, id: { in: [...input.allowedYardIds] } } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, yard_id: { in: [...input.allowedYardIds] } } } } }] });
+  if (input.allowedBranchIds?.length) scopeOr.push({ yard: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } }); // filial pelo patio do titulo
+  if (input.allowedYardIds?.length) scopeOr.push({ yard_id: { in: [...input.allowedYardIds] } }); // relatorio pelo patio do titulo
   if (input.allowedTeamIds?.length) scopeOr.push({ OR: [{ work_order: { team_id: { in: [...input.allowedTeamIds] } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: { in: [...input.allowedTeamIds] } } } } }] });
   if (input.allowedAuthorityIds?.length) {
     const processScope = { tenant_id: input.tenantId, profile_id: { in: [...input.allowedAuthorityIds] } };
@@ -367,8 +373,10 @@ function memoryRowInScope(row: FinancialReportRow, input: FinancialReportQuery):
   if (input.teamId && row.teamId !== input.teamId) return false;
   if (input.authorityId && row.authorityId !== input.authorityId) return false;
   if (!input.allowedBranchIds && !input.allowedYardIds && !input.allowedTeamIds && !input.allowedAuthorityIds) return true;
+  // B-SEG-FINANCEIRO-PATIO (§4.4-3 / EB-2) — quem tem pátio é recortado só pelo pátio do título; sem pátio,
+  // equipe/auxiliaridade seguem como hoje (espelho do predicado Prisma).
+  if (input.allowedYardIds?.length) return row.yardId !== null && row.yardId !== undefined && input.allowedYardIds.includes(row.yardId); // so o patio decide
   return (row.branchId !== null && row.branchId !== undefined && (input.allowedBranchIds ?? []).includes(row.branchId))
-    || (row.yardId !== null && row.yardId !== undefined && (input.allowedYardIds ?? []).includes(row.yardId))
     || (row.teamId !== null && row.teamId !== undefined && (input.allowedTeamIds ?? []).includes(row.teamId))
     || (row.authorityId !== null && row.authorityId !== undefined && (input.allowedAuthorityIds ?? []).includes(row.authorityId));
 }

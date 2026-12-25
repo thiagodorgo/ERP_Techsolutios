@@ -38,6 +38,7 @@ import {
   type FinancialStatementReader,
   yardNotFoundError,
   type FinancialYardAccess,
+  type AccountReach,
 } from "./financial-entry.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -91,6 +92,30 @@ export async function linkedYardIdsTx(client: PrismaExecutor, tenantId: string, 
     ORDER BY 1
   `;
   return rows.map((row) => row.yard_id);
+}
+
+// B-SEG-FINANCEIRO-PATIO (§4.1 / C-10) — o alcance de TODAS as contas numa consulta só: os vínculos N:N e a conta de
+// recebimento do pátio, invertidos por conta. Uma conta serve ao restrito se algum pátio dela está no alcance
+// (`reachable`); é vista INTEIRA se todos os pátios dela estão (`consolidated`, saldo de abertura visível).
+async function accountReachTx(client: PrismaExecutor, tenantId: string, yardIds: ReadonlySet<string>): Promise<AccountReach> {
+  const rows = await client.$queryRaw<Array<{ account_id: string; yard_id: string }>>`
+    SELECT account_id, yard_id FROM financial_account_yards WHERE tenant_id = ${tenantId}::uuid
+    UNION
+    SELECT financial_account_id AS account_id, id AS yard_id FROM yards WHERE tenant_id = ${tenantId}::uuid AND financial_account_id IS NOT NULL
+  `;
+  const byAccount = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = byAccount.get(row.account_id) ?? [];
+    list.push(row.yard_id.toLowerCase());
+    byAccount.set(row.account_id, list);
+  }
+  const reachable = new Set<string>();
+  const consolidated = new Set<string>();
+  for (const [accountId, yards] of byAccount) {
+    if (yards.some((yardId) => yardIds.has(yardId))) reachable.add(accountId);
+    if (yards.every((yardId) => yardIds.has(yardId))) consolidated.add(accountId);
+  }
+  return { organizationWide: false, reachable, consolidated };
 }
 
 export class PrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
@@ -625,6 +650,17 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
         where: { tenant_id: tenantId, account_id: accountId, deleted_at: null },
       });
       return [...new Set([...linked, ...stamped.map((row) => row.yard_id ?? LEGACY_WITHOUT_YARD)])];
+    });
+  }
+  accountReach(actor: { readonly tenantId: string; readonly userId: string }): Promise<AccountReach> {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const scope = await this.resolveScope(actor);
+      if (scope.organizationWide) {
+        const ids = await tx.financialAccount.findMany({ where: { tenant_id: actor.tenantId }, select: { id: true } });
+        // Organização inteira: todas as contas são alcançáveis e vistas por inteiro (saldo de abertura sempre sai).
+        return { organizationWide: true, reachable: new Set(ids.map((a) => a.id)), consolidated: new Set(ids.map((a) => a.id)) };
+      }
+      return accountReachTx(tx, actor.tenantId, scope.yardIds);
     });
   }
 }

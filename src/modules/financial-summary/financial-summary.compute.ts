@@ -201,7 +201,9 @@ export function computeFinancialSummary(input: {
     receivable,
     payable,
     settledThisMonth: { competencia, inflow: roundMoney(monthInflow), outflow: roundMoney(monthOutflow) },
-    cash: { totalBalance: roundMoney(totalBalance), accountCount: input.accounts.length, currency: input.currency },
+    // `consolidated` é default aqui e sobrescrito pelos repositórios, que sabem se o caixa somou todas as contas
+    // (B-SEG-FINANCEIRO-PATIO, §4.4-2): esta função só enxerga as contas JÁ filtradas.
+    cash: { totalBalance: roundMoney(totalBalance), accountCount: input.accounts.length, currency: input.currency, consolidated: true },
     cheques: {
       pendingReceivedCount: chequePending.pendingReceivedCount,
       pendingReceivedAmount: roundMoney(chequePending.pendingReceivedAmount),
