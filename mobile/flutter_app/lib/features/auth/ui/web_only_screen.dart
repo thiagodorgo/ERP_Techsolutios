@@ -12,27 +12,65 @@ import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../core/sync/sync_user_scope.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../checklists/data/checklist_repository.dart';
+import '../../work_orders/data/work_order_repository.dart';
 
-/// O que esta pessoa ainda tem no aparelho para enviar, na organização atual.
-final webOnlyPendingProvider = FutureProvider.autoDispose<List<SyncAction>>((
-  ref,
-) async {
-  final userId = ref.watch(currentSyncUserIdProvider);
-  final session = (await ref.watch(bootstrapSessionProvider.future));
-  final queue = ref.watch(syncQueueRepositoryProvider);
-  if (queue case final ObservableSyncQueue observable) {
-    final changes = observable.changes.listen((_) => ref.invalidateSelf());
-    ref.onDispose(changes.cancel);
-  }
-  // Uma passada terminou: relê a fila.
-  ref.watch(autoSyncCoordinatorProvider);
-  final all = await queue.actionsForTenant(session.activeTenant.tenantId);
-  return partitionByUser(all, userId).mine
-      .where(
-        (a) => a.status != SyncStatus.synced && a.status != SyncStatus.local,
-      )
-      .toList(growable: false);
-}, retry: (_, _) => null);
+/// O que esta pessoa ainda tem no aparelho para enviar, na organização atual:
+/// as ações da fila e as fotos cujo arquivo ainda não subiu (essas não têm ação
+/// própria depois que os dados foram enviados).
+final webOnlyPendingProvider =
+    FutureProvider.autoDispose<({List<SyncAction> actions, int photos})>((
+      ref,
+    ) async {
+      final userId = ref.watch(currentSyncUserIdProvider);
+      final session = (await ref.watch(bootstrapSessionProvider.future));
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      if (queue case final ObservableSyncQueue observable) {
+        final changes = observable.changes.listen((_) => ref.invalidateSelf());
+        ref.onDispose(changes.cancel);
+      }
+      // Uma passada terminou: relê a fila.
+      ref.watch(autoSyncCoordinatorProvider);
+      final tenantId = session.activeTenant.tenantId;
+      final all = await queue.actionsForTenant(tenantId);
+      final actions = partitionByUser(all, userId).mine
+          .where(
+            (a) =>
+                a.status != SyncStatus.synced && a.status != SyncStatus.local,
+          )
+          .toList(growable: false);
+
+      // Foto da OS com a ação de dados ainda na fila já está contada na ação.
+      final queued = {
+        for (final a in all)
+          if (a.status != SyncStatus.synced) a.clientActionId,
+      };
+      var photos = 0;
+      final evidence = await ref
+          .read(workOrderLocalStoreProvider)
+          .loadAllEvidence();
+      for (final item in evidence) {
+        if (item.tenantId == tenantId &&
+            item.localBlobRef != null &&
+            item.uploadStatus != SyncStatus.synced &&
+            !queued.contains(item.localId)) {
+          photos++;
+        }
+      }
+      // Foto da vistoria: mesma conta, pela ação que a anexou.
+      final queuedAttachments = {
+        for (final a in all)
+          if (a.status != SyncStatus.synced)
+            if (a.payload['local_att_id'] case final String id) id,
+      };
+      final checklists = ref.read(checklistLocalStoreProvider);
+      for (final att in await checklists.loadAttachmentsPendingUpload()) {
+        if (queuedAttachments.contains(att.localId)) continue;
+        final run = await checklists.loadRun(att.runId);
+        if (run?.tenantId == tenantId) photos++;
+      }
+      return (actions: actions, photos: photos);
+    }, retry: (_, _) => null);
 
 /// B-APP-SO-CAMPO: a única tela de quem usa o sistema pela web. Envia sozinha o
 /// que ficou no aparelho, mostra o que falta e deixa sair. Nada é apagado.
@@ -70,7 +108,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
     final sending = ref.watch(autoSyncCoordinatorProvider).isRunning;
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
     final reasons = <String>{
-      for (final a in pending ?? const <SyncAction>[])
+      for (final a in pending?.actions ?? const <SyncAction>[])
         if (a.lastSafeError case final String reason) reason,
     };
     final cores = context.psCores;
@@ -102,7 +140,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
             const SizedBox(height: 24),
             if (pending != null)
               Text(
-                switch (pending.length) {
+                switch (pending.actions.length + pending.photos) {
                   0 => 'Nada a enviar',
                   1 => '1 item ainda a enviar',
                   final n => '$n itens ainda a enviar',
