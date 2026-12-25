@@ -730,10 +730,26 @@ if (!connectionString) {
     assert.deepEqual(reason(await call(w.only1, "GET", `/reports/financial-titles?view=receivable_open&yard_id=${w.y2}`)), [403, "scope_forbidden"]);
     // Exportação: o CSV traz só o documento do pátio 1.
     const file = await fetch(`${base}/reports/financial-titles/export?view=receivable_open&format=csv`, { headers: { "x-test-actor": JSON.stringify(w.only1) } });
-    assert.equal(file.status, 200, await file.text());
     const text = await file.text();
+    assert.equal(file.status, 200, text.slice(0, 300));
     assert.ok(text.includes("DOC-Y1"), "o arquivo tem o título do pátio 1");
     assert.ok(!text.includes("DOC-Y2"), "o arquivo não vaza o título do pátio 2 na conta dividida");
+
+    // EB-2: equipe não amplia dinheiro. O título do pátio 2 nasce de uma OS da equipe E; quem só tem a equipe o vê (o
+    // vínculo existe), e quem tem o pátio 1 MAIS a mesma equipe continua vendo só o pátio 1.
+    const team = (await admin.team.create({ data: { tenant_id: w.tenantId, name: `Equipe ${randomUUID()}` } })).id;
+    const order = (await admin.workOrder.create({ data: { tenant_id: w.tenantId, code: `OS-${randomUUID()}`, title: "EB-2", team_id: team } })).id;
+    const teamTitle = await w.title(w.y2, 40.04, { work_order_id: order });
+    const withTeam = async (yards: string[]) => {
+      const who = await w.user(yards);
+      await admin.userAccessScope.create({
+        data: { tenant_id: w.tenantId, user_id: who.userId, scope_type: "TEAM", team_id: team, created_by: who.userId, updated_by: who.userId },
+      });
+      return who;
+    };
+    const ids = async (who: Actor) => (await list(who)).items.map((row: any) => row.id).sort();
+    assert.deepEqual(await ids(await withTeam([])), [teamTitle], "controle: só a equipe alcança o título da OS dela");
+    assert.deepEqual(await ids(await withTeam([w.y1])), [y1Title], "com pátio, a equipe não traz o título do pátio 2");
   });
 
   test("T-FP-14 uso e sugestão de classificação só do pátio", async () => {
@@ -772,6 +788,18 @@ if (!connectionString) {
     });
     ok(await call(w.only1, "PATCH", `/financial-accounts/${w.a1}`, { name: "Renomeada" }));
     assert.equal(ok(await call(w.org, "GET", "/financial-accounts")).pagination.total, 4, "a organização vê as quatro contas");
+
+    // A guarda do saldo de abertura, dos dois lados: a organização recebe o 422 da conta com lançamento e altera as demais,
+    // com pátio, dividida ou sem pátio; o restrito recebe o 404 na conta que não alcança, sem saber se ela tem lançamento.
+    for (const [yard_id, account_id] of [[w.y1, w.a1], [w.y2, w.a2]]) {
+      ok(await call(w.org, "POST", "/financial-entries", { yard_id, account_id, direction: "in", amount: 10, payment_method: "pix" }), 201);
+    }
+    const abertura = { opening_balance: 5 };
+    assert.deepEqual(reason(await call(w.org, "PATCH", `/financial-accounts/${w.a2}`, abertura)), [422, "account_has_movements"]);
+    assert.deepEqual(reason(await call(w.only1, "PATCH", `/financial-accounts/${w.a1}`, abertura)), [422, "account_has_movements"]);
+    assert.deepEqual(reason(await call(w.only1, "PATCH", `/financial-accounts/${w.a2}`, abertura)), [404, "account_not_found"]);
+    for (const id of [w.both, w.office]) assert.equal(ok(await call(w.org, "PATCH", `/financial-accounts/${id}`, abertura)).openingBalance, 5);
+    ok(await call(w.org, "DELETE", `/financial-accounts/${w.office}`));
   });
 
   test("T-FP-16 mês: situação para todos, valores e fechamento só da organização", async () => {
@@ -1009,6 +1037,12 @@ if (!connectionString) {
     await seed(w);
     return [await call(w.only1, "GET", path), missing];
   };
+  // O uso lista o cadastro inteiro da organização, inclusive o zerado: o registro nasce antes da leitura de base, e o que se
+  // prova é que o TÍTULO do pátio 2 não muda nada para quem é do pátio 1.
+  const usageProbe = (path: string, register: (w: World) => Promise<Record<string, unknown>>): Probe => async (w) => {
+    const link = await register(w);
+    return listProbe(path, (world) => world.title(world.y2, 100, link))(w);
+  };
   const birthProbe = (path: string, body: (account: string) => unknown): Probe => async (w) => [
     await call(w.only1, "POST", path, body(w.a2)),
     await call(w.only1, "POST", path, body(randomUUID())),
@@ -1050,16 +1084,12 @@ if (!connectionString) {
     "GET /api/v1/reports/financial-titles": listProbe("/reports/financial-titles?view=receivable_open", (w) => w.title(w.y2, 100)),
     "GET /api/v1/reports/financial-titles/export": listProbe("/reports/financial-titles/export?view=receivable_open&format=csv", (w) => w.title(w.y2, 100)),
     "GET /api/v1/reports/exports/:exportJobId": byId("GET", (id) => `/reports/exports/${id}`, (w) => w.title(w.y2)),
-    "GET /api/v1/cost-centers/usage": listProbe("/cost-centers/usage?direction=receivable", async (w) => {
-      const cc = (await admin.costCenter.create({ data: { tenant_id: w.tenantId, name: `Sonda ${randomUUID()}` } })).id;
-      await w.title(w.y2, 100, { cost_center_id: cc });
-      return cc;
-    }),
-    "GET /api/v1/financial-categories/origin-usage": listProbe("/financial-categories/origin-usage?direction=receivable", async (w) => {
-      const origin = (await admin.financialCategory.create({ data: { tenant_id: w.tenantId, kind: "ORIGEM", name: `Origem ${randomUUID()}` } })).id;
-      await w.title(w.y2, 100, { origin_category_id: origin });
-      return origin;
-    }),
+    "GET /api/v1/cost-centers/usage": usageProbe("/cost-centers/usage?direction=receivable", async (w) => ({
+      cost_center_id: (await admin.costCenter.create({ data: { tenant_id: w.tenantId, name: `Sonda ${randomUUID()}` } })).id,
+    })),
+    "GET /api/v1/financial-categories/origin-usage": usageProbe("/financial-categories/origin-usage?direction=receivable", async (w) => ({
+      origin_category_id: (await admin.financialCategory.create({ data: { tenant_id: w.tenantId, kind: "ORIGEM", name: `Origem ${randomUUID()}` } })).id,
+    })),
     "GET /api/v1/financial-categories/suggestion": async (w) => {
       const empty = await call(w.only1, "GET", `/financial-categories/suggestion?party_type=customer&party_id=${randomUUID()}`);
       const party = randomUUID();

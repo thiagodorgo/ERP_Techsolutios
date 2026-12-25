@@ -306,7 +306,6 @@ function allowedFinancialScopePredicate(input: FinancialReportQuery): Prisma.Fin
   if (input.allowedYardIds?.length) return { yard_id: { in: [...input.allowedYardIds] } }; // so o patio decide
   const scopeOr: Prisma.FinancialTitleWhereInput[] = [];
   if (input.allowedBranchIds?.length) scopeOr.push({ yard: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } }); // filial pelo patio do titulo
-  if (input.allowedYardIds?.length) scopeOr.push({ yard_id: { in: [...input.allowedYardIds] } }); // relatorio pelo patio do titulo
   if (input.allowedTeamIds?.length) scopeOr.push({ OR: [{ work_order: { team_id: { in: [...input.allowedTeamIds] } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: { in: [...input.allowedTeamIds] } } } } }] });
   if (input.allowedAuthorityIds?.length) {
     const processScope = { tenant_id: input.tenantId, profile_id: { in: [...input.allowedAuthorityIds] } };
