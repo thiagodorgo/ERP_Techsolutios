@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:erp_techsolutions_mobile/app/app.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_codec.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
@@ -13,7 +15,12 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/ui/web_only_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
@@ -41,16 +48,20 @@ BootstrapSession _boot({bool? allowed}) {
 }
 
 class _Repo implements MobileBootstrapRepository {
-  _Repo({this.cached, this.server, this.fail = false});
+  _Repo({this.cached, this.server, this.fail = false, this.hold});
 
   BootstrapSession? cached;
   final BootstrapSession? server;
   final bool fail;
+
+  /// Servidor que ainda não respondeu: a pergunta espera aqui.
+  final Completer<void>? hold;
   int fetches = 0;
 
   @override
   Future<BootstrapSession> fetch(AuthSession? session) async {
     fetches++;
+    await hold?.future;
     if (fail) throw Exception('sem resposta');
     cached = server!.withOwnerKey(sessionKeyOf(session!));
     return cached!;
@@ -128,6 +139,9 @@ SyncAction _action(String id) => SyncAction(
   createdAt: DateTime.utc(2026, 12, 25, 8),
 );
 
+/// Posição do store de OS na lista do mundo (substituído aqui).
+const _worldWorkOrderStore = 13;
+
 class _Run {
   _Run(this.world, this.repo, this.api, this.container);
 
@@ -148,6 +162,8 @@ Future<_Run> _open(
   Set<String> refuse = const {},
   int queued = 2,
   bool offline = false,
+  List<WorkOrderEvidence> evidence = const [],
+  List<MobileChecklistAttachmentMetadata> attachments = const [],
 }) async {
   final world = GateWorld(accepted: true);
   world.signIn();
@@ -155,14 +171,32 @@ Future<_Run> _open(
     await world.queue.enqueue(_action('so-campo-$i'));
   }
   final api = _WorkOrderApi(refuse: refuse);
+  final workOrders = InMemoryWorkOrderLocalStore();
+  for (final item in evidence) {
+    await workOrders.saveEvidence(item);
+  }
+  final checklists = InMemoryChecklistLocalStore();
+  if (attachments.isNotEmpty) {
+    await checklists.saveRun(_checklistRun());
+    for (final item in attachments) {
+      await checklists.saveAttachment(item);
+    }
+  }
   final overrides = <Override>[
     // A posição 1 do mundo é o bootstrap fixo: aqui ele vem do guardado, como
     // no app, ou do servidor.
-    ...world.overrides
-      ..[1] = bootstrapSessionProvider.overrideWith(
-        (ref) async => repo.cached ?? await repo.fetch(gateAuthState().session),
-      ),
+    ...(world.overrides..removeAt(_worldWorkOrderStore))
+      ..[1] = bootstrapSessionProvider.overrideWith((ref) async {
+        // Como o real: guardado de outra pessoa não serve.
+        final session = gateAuthState().session!;
+        final cached = repo.cached;
+        return cached != null && bootstrapBelongsTo(cached, session)
+            ? cached
+            : await repo.fetch(session);
+      }),
     mobileBootstrapRepositoryProvider.overrideWithValue(repo),
+    workOrderLocalStoreProvider.overrideWithValue(workOrders),
+    checklistLocalStoreProvider.overrideWithValue(checklists),
     syncReplayServiceProvider.overrideWithValue(_NoExpense(world)),
     workOrderSyncReplayServiceProvider.overrideWithValue(
       WorkOrderSyncReplayService(queue: world.queue, api: api),
@@ -199,6 +233,44 @@ Future<_Run> _open(
   await settleGate(tester, frames: 30);
   return _Run(world, repo, api, container);
 }
+
+WorkOrderEvidence _evidence(String id) => WorkOrderEvidence(
+  localId: id,
+  serverId: 'srv-$id',
+  workOrderLocalId: '11111111-2222-4333-8444-555555555555',
+  tenantId: gateTenant,
+  fileName: '$id.jpg',
+  mimeType: 'image/jpeg',
+  sizeBytes: 3,
+  captureSource: 'camera',
+  syncStatus: SyncStatus.synced,
+  localBlobRef: 'blob-$id',
+  createdAt: DateTime.utc(2026, 12, 25, 8),
+);
+
+MobileChecklistRun _checklistRun() => MobileChecklistRun(
+  localId: 'run-1',
+  tenantId: gateTenant,
+  checklistId: 'template-1',
+  workOrderId: '11111111-2222-4333-8444-555555555555',
+  schemaVersion: '1',
+  status: MobileChecklistRunStatus.values.first,
+  executedByUserId: gateUser,
+  startedAt: DateTime.utc(2026, 12, 25, 8),
+  syncStatus: SyncStatus.synced,
+  answers: const {},
+);
+
+const _attachment = MobileChecklistAttachmentMetadata(
+  localId: 'clatt-1',
+  runId: 'run-1',
+  fieldId: 'foto',
+  fileName: 'foto.jpg',
+  mimeType: 'image/jpeg',
+  sizeBytes: 3,
+  syncStatus: SyncStatus.synced,
+  localBlobRef: 'blob-clatt-1',
+);
 
 String _owner() => sessionKeyOf(gateAuthState().session!);
 
@@ -284,6 +356,88 @@ void main() {
     final run = await _open(tester, repo: repo);
 
     expect(gateRoute(run.container), '/');
+  });
+
+  testWidgets('N1 recusa guardada vale enquanto o servidor não responde, e a '
+      'fila continua saindo', (tester) async {
+    final hold = Completer<void>();
+    final repo = _Repo(
+      cached: _boot(allowed: false).withOwnerKey(_owner()),
+      server: _boot(allowed: true),
+      hold: hold,
+    );
+    final run = await _open(tester, repo: repo);
+
+    expect(repo.fetches, 1);
+    expect(gateRoute(run.container), '/web-only');
+    await gateResume(tester);
+    expect(run.world.telemetry.starts, 0);
+    expect(await run.left(), isEmpty);
+
+    // Só o "pode" do servidor libera.
+    hold.complete();
+    await settleGate(tester, frames: 30);
+    expect(gateRoute(run.container), '/');
+  });
+
+  testWidgets('N1 recusa guardada continua quando a pergunta falha ou volta '
+      'sem o campo', (tester) async {
+    for (final fail in [true, false]) {
+      final repo = _Repo(
+        cached: _boot(allowed: false).withOwnerKey(_owner()),
+        server: _boot(),
+        fail: fail,
+      );
+      final run = await _open(tester, repo: repo);
+
+      expect(gateRoute(run.container), '/web-only', reason: 'fail=$fail');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('N1 recusa de outra pessoa não vale para quem entrou', (
+    tester,
+  ) async {
+    final repo = _Repo(
+      cached: _boot(allowed: false).withOwnerKey('outra-pessoa'),
+      server: _boot(allowed: true),
+      hold: Completer<void>(),
+    );
+    final run = await _open(tester, repo: repo);
+
+    // Sem resposta ainda, segue o caminho de sempre (aqui, o portão do GPS).
+    expect(gateRoute(run.container), isNot('/web-only'));
+  });
+
+  testWidgets('N2 a contagem inclui foto da OS e foto da vistoria ainda não '
+      'enviadas', (tester) async {
+    final repo = _Repo(server: _boot(allowed: false));
+    final run = await _open(
+      tester,
+      repo: repo,
+      queued: 0,
+      evidence: [_evidence('woevid-1')],
+      attachments: [_attachment],
+    );
+
+    expect(gateRoute(run.container), '/web-only');
+    expect(find.text('2 itens ainda a enviar'), findsOneWidget);
+    expect(find.text('Nada a enviar'), findsNothing);
+  });
+
+  testWidgets('N2 a foto com envio de dados ainda na fila conta uma vez só', (
+    tester,
+  ) async {
+    final repo = _Repo(cached: _boot(allowed: false).withOwnerKey(_owner()));
+    await _open(
+      tester,
+      repo: repo,
+      queued: 1,
+      offline: true,
+      evidence: [_evidence('so-campo-1')],
+    );
+
+    expect(find.text('1 item ainda a enviar'), findsOneWidget);
   });
 
   testWidgets(

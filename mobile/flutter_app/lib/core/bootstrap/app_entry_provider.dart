@@ -10,33 +10,46 @@ import 'bootstrap_session.dart';
 /// mesmo com bootstrap guardado (o cache sozinho não basta); sem rede, ou se a
 /// pergunta falhar, vale o que está guardado. Campo ausente não recusa.
 ///
+/// Recusa guardada desta pessoa e organização já vale enquanto se pergunta: só
+/// um "pode" do servidor libera.
+///
 /// Não limpa o cache do bootstrap nem toca fila, evidência ou rascunho: o envio
 /// do que está no aparelho depende da sessão da organização.
-final appEntryProvider = FutureProvider<({String key, bool? allowed})?>((
+final appEntryProvider = StreamProvider<({String key, bool? allowed})?>((
   ref,
-) async {
+) async* {
   final key = ref.watch(sessionKeyProvider);
   final offline = ref.watch(
     networkStatusProvider.select((s) => s == NetworkStatus.offline),
   );
-  if (key == null) return null;
   final session = ref.read(authStateProvider).asData?.value.session;
-  if (session == null) return null;
+  if (key == null || session == null) {
+    yield null;
+    return;
+  }
   final repo = ref.watch(mobileBootstrapRepositoryProvider);
 
   BootstrapSession? saved;
   try {
     final cached = await repo.restoreCached();
     if (cached != null && bootstrapBelongsTo(cached, session)) saved = cached;
-    if (offline) return (key: key, allowed: saved?.mobileAppAllowed);
+    if (offline) {
+      yield (key: key, allowed: saved?.mobileAppAllowed);
+      return;
+    }
+    if (saved?.mobileAppAllowed == false) yield (key: key, allowed: false);
     // Sem bootstrap guardado, o da sessão acabou de vir do servidor: a pergunta
     // é ele, sem um segundo pedido.
     final asked = saved == null
         ? await ref.read(bootstrapSessionProvider.future)
         : await repo.fetch(session);
-    return (key: key, allowed: asked.mobileAppAllowed);
+    // Resposta sem o campo não desfaz a recusa guardada.
+    yield (
+      key: key,
+      allowed: asked.mobileAppAllowed ?? saved?.mobileAppAllowed,
+    );
   } catch (_) {
-    return (key: key, allowed: saved?.mobileAppAllowed);
+    yield (key: key, allowed: saved?.mobileAppAllowed);
   }
 }, retry: (_, _) => null);
 

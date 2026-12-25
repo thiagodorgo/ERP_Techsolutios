@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -106,4 +107,24 @@ test("T1-7 — MOBILE_APP_ADMIN_ENTRY: valor declarado vence; sem valor, só for
   assert.equal(envSchema.parse({ MOBILE_APP_ADMIN_ENTRY: "false" }).MOBILE_APP_ADMIN_ENTRY, "false");
   assert.equal(envSchema.parse({ MOBILE_APP_ADMIN_ENTRY: "" }).MOBILE_APP_ADMIN_ENTRY, undefined);
   assert.throws(() => envSchema.parse({ MOBILE_APP_ADMIN_ENTRY: "talvez" }), "valor estranho recusa o boot");
+});
+
+test("T1-8 — o bootstrap usa a configuração do servidor: desligada, o administrador não entra", async () => {
+  const { env } = await import("../src/config/env.js");
+  const antes = env.MOBILE_APP_ADMIN_ENTRY;
+  try {
+    env.MOBILE_APP_ADMIN_ENTRY = false;
+    assert.deepEqual(await canalDoApp(["tenant_admin"]), FORA);
+    assert.deepEqual(await canalDoApp(["field_technician"]), DENTRO, "o campo não depende dela");
+    env.MOBILE_APP_ADMIN_ENTRY = true;
+    assert.deepEqual(await canalDoApp(["tenant_admin"]), DENTRO);
+  } finally {
+    env.MOBILE_APP_ADMIN_ENTRY = antes;
+  }
+});
+
+test("T1-9 — o compose de publicação repassa a configuração à api, desligada por padrão", () => {
+  const compose = readFileSync(new URL("../docker-compose.prod.yml", import.meta.url), "utf8");
+  const api = compose.slice(compose.indexOf("\n  api:"));
+  assert.match(api.slice(0, api.indexOf("ports:")), /^ {6}MOBILE_APP_ADMIN_ENTRY:\r?$/m);
 });
