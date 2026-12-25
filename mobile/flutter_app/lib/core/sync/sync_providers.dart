@@ -7,6 +7,7 @@ import '../../features/auth/auth_models.dart';
 import '../evidence/evidence_blob_store.dart';
 import '../evidence/evidence_sync.dart';
 import '../evidence/evidence_upload.dart';
+import '../evidence/evidence_upload_gate.dart';
 import '../local_db/database_provider.dart';
 import '../local_db/drift_work_order_local_store.dart';
 import '../local_db/drift_sync_action_store.dart';
@@ -495,15 +496,13 @@ final evidenceBinaryUploadServiceProvider =
           if (!sameSession(item)) return false;
           final actions = await queue.actionsForTenant(item.tenantId);
           if (!sameSession(item)) return false;
-          return actions.any(
-            (action) =>
-                action.type == EvidenceSyncActionTypes.workOrderPhoto &&
-                action.clientActionId == item.localId &&
-                action.status == SyncStatus.synced &&
-                action.lastErrorCode == null &&
-                action.payload['evidence_id'] == item.serverId &&
-                isOwnedBy(action, owner),
-          );
+          return photoUploadBlockReason(item, actions, owner) == null;
+        },
+        skipReason: (item) async {
+          if (!sameSession(item)) return null;
+          final actions = await queue.actionsForTenant(item.tenantId);
+          if (!sameSession(item)) return null;
+          return photoUploadBlockReason(item, actions, owner);
         },
       );
     });

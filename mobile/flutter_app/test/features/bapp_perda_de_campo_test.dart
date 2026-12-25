@@ -118,6 +118,38 @@ void main() {
       },
     );
 
+    test('criação descartada de OUTRO dono não é ressuscitada', () async {
+      final queue = InMemorySyncQueueRepository();
+      final store = InMemoryWorkOrderLocalStore();
+      final other =
+          _createAction(
+            userId: 'outra-pessoa',
+            status: SyncStatus.synced,
+            lastErrorCode: syncDiscardedErrorCode,
+          ).copyWith(
+            payload: const {
+              'local_id': 'wo-local-1',
+              'code': 'OS-local-9',
+              'title': 'serviço',
+              'customer_name': 'cliente',
+              'service_address': 'endereço',
+              'priority': 'normal',
+              'created_at': '2026-06-11T00:00:00.000Z',
+            },
+          );
+      await queue.enqueue(other);
+      final repo = WorkOrderRepository(
+        session: s,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(currentUserId: () => 'u'),
+        localStore: store,
+        allowSeedOrders: false,
+      );
+      await repo.load();
+      expect(await store.loadWorkOrders(), isEmpty);
+      expect((await queue.actionsForTenant('org')).single, other);
+    });
+
     test(
       'descarte sem dono volta à fila legada sem atribuir ou enviar',
       () async {

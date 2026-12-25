@@ -10,6 +10,7 @@ import '../network/http_client.dart';
 import '../sync/sync_models.dart';
 import 'evidence_blob_store.dart';
 import 'evidence_sync.dart';
+import 'evidence_upload_gate.dart';
 
 class EvidenceUploadRequest {
   const EvidenceUploadRequest({
@@ -136,15 +137,31 @@ class EvidenceBinaryUploadService {
     required EvidenceBlobStore blobStore,
     required EvidenceUploadApi api,
     required Future<bool> Function(WorkOrderEvidence item) canUpload,
+    Future<String?> Function(WorkOrderEvidence item)? skipReason,
   }) : _store = store,
        _blobStore = blobStore,
        _api = api,
-       _canUpload = canUpload;
+       _canUpload = canUpload,
+       _skipReason = skipReason;
 
   final WorkOrderLocalStore _store;
   final EvidenceBlobStore _blobStore;
   final EvidenceUploadApi _api;
   final Future<bool> Function(WorkOrderEvidence item) _canUpload;
+
+  final Future<String?> Function(WorkOrderEvidence item)? _skipReason;
+
+  /// Envio pulado nunca é calado: o motivo fica gravado na foto, sem mudar o
+  /// estado (a passada seguinte tenta de novo).
+  Future<void> _recordSkip(WorkOrderEvidence item, String? known) async {
+    try {
+      final reason = known ?? await _skipReason?.call(item);
+      if (reason == null || reason == item.uploadErrorCode) return;
+      await _store.saveEvidence(item.copyWith(uploadErrorCode: reason));
+    } catch (_) {
+      // Sem como gravar agora: a passada seguinte grava.
+    }
+  }
 
   Future<bool> _authorized(WorkOrderEvidence item) async {
     try {
@@ -168,11 +185,17 @@ class EvidenceBinaryUploadService {
     );
 
     for (final item in evidence) {
-      if (!await _authorized(item)) continue;
+      if (!await _authorized(item)) {
+        await _recordSkip(item, null);
+        continue;
+      }
       final blobRef = item.localBlobRef;
       final serverId = item.serverId;
       final checksum = item.checksum;
-      if (blobRef == null || serverId == null || checksum == null) continue;
+      if (blobRef == null || serverId == null || checksum == null) {
+        await _recordSkip(item, photoUnreadable);
+        continue;
+      }
 
       final bytes = await _blobStore.load(blobRef);
       if (!await _authorized(item)) break;

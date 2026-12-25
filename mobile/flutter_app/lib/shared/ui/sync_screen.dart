@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bootstrap/bootstrap_repository.dart';
+import '../../core/evidence/evidence_upload_gate.dart';
 import '../../core/network/api_contracts.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../core/sync/auto_sync_coordinator.dart';
@@ -135,6 +136,27 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
         canAssumeLegacyAction(fresh, userId, allTenantActions: all)) {
       await queue.update(
         assignActionToUser(fresh, userId, allTenantActions: all),
+      );
+    }
+    if (mounted) setState(() => _reloadKey++);
+  }
+
+  /// Reenvia o registro da foto (mesma chave: o servidor não duplica). O aceite
+  /// limpa o código antigo e o arquivo sobe; a recusa aparece na fila.
+  Future<void> _retryPhoto(SyncAction action) async {
+    final queue = ref.read(syncQueueRepositoryProvider);
+    final userId = ref.read(currentSyncUserIdProvider);
+    for (final fresh in await queue.actionsForTenant(action.tenantId)) {
+      if (fresh.clientActionId != action.clientActionId) continue;
+      if (fresh.status != SyncStatus.synced || !isOwnedBy(fresh, userId)) break;
+      await queue.update(
+        fresh.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          clearProcessedAt: true,
+        ),
       );
     }
     if (mounted) setState(() => _reloadKey++);
@@ -463,6 +485,15 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                         const SizedBox(height: 12),
                       ],
 
+                      // ── Fotos guardadas cujo arquivo não foi enviado ──────────
+                      _UnsentPhotos(
+                        tenantId: session.activeTenant.tenantId,
+                        actions: actions,
+                        userId: userId,
+                        onAssume: (a) => _assumeLegacy(a, userId!),
+                        onRetry: _retryPhoto,
+                      ),
+
                       // ── Lançamentos legados sem usuário ─────────────────────────
                       if (legacyAwaiting.isNotEmpty) ...[
                         Container(
@@ -651,6 +682,91 @@ String _creationConflictBody(SyncAction action, String reason) {
       if (action.payload[key] case final String text when text.isNotEmpty) text,
   ].join(' · ');
   return os.isEmpty ? reason : '$os. $reason';
+}
+
+String? _unsentPhotoText(String? code) => switch (code) {
+  photoWaitingRecord => 'Aguardando o envio dos dados desta foto.',
+  photoUnclaimed =>
+    'Foto gravada sem usuário. Se foi você quem tirou, toque Assumir para enviar.',
+  photoOtherUser => 'Foto de outro usuário: será enviada quando ele entrar.',
+  photoDiscarded => 'Envio descartado. A foto continua neste aparelho.',
+  photoCheckRecord =>
+    'O envio desta foto precisa ser confirmado. Toque Tentar de novo.',
+  photoRecordMissing || photoUnreadable || 'LOCAL_STATUS_INVALID' =>
+    'Não foi possível enviar esta foto. Ela continua neste aparelho; avise o suporte.',
+  _ => null,
+};
+
+/// Uma linha por foto com envio pulado: o motivo e, quando há, a saída.
+class _UnsentPhotos extends ConsumerWidget {
+  const _UnsentPhotos({
+    required this.tenantId,
+    required this.actions,
+    required this.userId,
+    required this.onAssume,
+    required this.onRetry,
+  });
+
+  final String tenantId;
+  final List<SyncAction> actions;
+  final String? userId;
+  final void Function(SyncAction) onAssume;
+  final void Function(SyncAction) onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.watch(workOrderLocalStoreProvider);
+    return FutureBuilder(
+      future: store.loadAllEvidence(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Text('Não foi possível conferir as fotos guardadas.');
+        }
+        final rows = <Widget>[];
+        for (final item in snapshot.data ?? const []) {
+          if (item.tenantId != tenantId ||
+              item.uploadStatus == SyncStatus.synced) {
+            continue;
+          }
+          final text = _unsentPhotoText(item.uploadErrorCode);
+          if (text == null) continue;
+          final action = photoActionFor(item, actions);
+          VoidCallback? onTap;
+          var label = '';
+          if (action != null && action.status == SyncStatus.synced) {
+            if (item.uploadErrorCode == photoUnclaimed &&
+                canAssumeLegacyAction(action, userId)) {
+              label = 'Assumir';
+              onTap = () => onAssume(action);
+            } else if (item.uploadErrorCode == photoCheckRecord &&
+                isOwnedBy(action, userId)) {
+              label = 'Tentar de novo';
+              onTap = () => onRetry(action);
+            }
+          }
+          rows.add(
+            Card(
+              key: Key('unsent-photo-${item.localId}'),
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.photo_outlined, size: 18),
+                title: const Text(
+                  'Foto da OS não enviada',
+                  style: TextStyle(fontSize: 13),
+                ),
+                subtitle: Text(text, style: const TextStyle(fontSize: 11)),
+                trailing: onTap == null
+                    ? null
+                    : TextButton(onPressed: onTap, child: Text(label)),
+              ),
+            ),
+          );
+        }
+        return Column(children: rows);
+      },
+    );
+  }
 }
 
 // ── Conflict card (resolucao manual) ─────────────────────────────────────────
