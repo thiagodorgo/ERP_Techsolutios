@@ -4,6 +4,7 @@ import { extractAuditRequestContext, recordRequestAuditBestEffort } from "../cor
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import type { ApprovalAuditContext } from "../work-orders/approval.types.js";
+import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import { toPurchaseQuoteDto, toPurchaseQuoteListDto } from "./purchase-quote.dto.js";
 import type { PurchaseQuoteService } from "./purchase-quote.service.js";
 import type { PurchaseQuote } from "./purchase-quote.types.js";
@@ -16,46 +17,47 @@ export class PurchaseQuoteController {
   constructor(private readonly resolveService: PurchaseQuoteServiceResolver) {}
 
   async list(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
-    return { body: toPurchaseQuoteListDto(await service.list(actor, request.query as RawRecord)) };
+    const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
+    return { body: toPurchaseQuoteListDto(await service.list(actor, request.query as RawRecord), costsVisible) };
   }
 
   async create(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
     const quote = await service.create(actor, (request.body ?? {}) as RawRecord);
     await audit(request, "purchase_quote.created", quote);
-    return { status: 201, data: toPurchaseQuoteDto(quote) };
+    return { status: 201, data: toPurchaseQuoteDto(quote, costsVisible) };
   }
 
   async get(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
-    return { data: toPurchaseQuoteDto(await service.get(actor, readRouteParam(request.params.quoteId))) };
+    const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
+    return { data: toPurchaseQuoteDto(await service.get(actor, readRouteParam(request.params.quoteId)), costsVisible) };
   }
 
   async update(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
     const quote = await service.update(actor, readRouteParam(request.params.quoteId), (request.body ?? {}) as RawRecord);
     await audit(request, quote.status === "draft" ? "purchase_quote.updated" : `purchase_quote.${quote.status}`, quote);
-    return { data: toPurchaseQuoteDto(quote) };
+    return { data: toPurchaseQuoteDto(quote, costsVisible) };
   }
 
   // A decisão grava a trilha da esteira de aprovações (approval.*); aqui só a do módulo, sem valor nem tenant.
   async approve(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
     const quote = await service.approve(actor, readRouteParam(request.params.quoteId), (request.body ?? {}) as RawRecord, auditContextOf(request));
     await audit(request, "purchase_quote.approved", quote);
-    return { data: toPurchaseQuoteDto(quote) };
+    return { data: toPurchaseQuoteDto(quote, costsVisible) };
   }
 
   async reject(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
     const quote = await service.reject(actor, readRouteParam(request.params.quoteId), (request.body ?? {}) as RawRecord, auditContextOf(request));
     await audit(request, "purchase_quote.rejected", quote);
-    return { data: toPurchaseQuoteDto(quote) };
+    return { data: toPurchaseQuoteDto(quote, costsVisible) };
   }
 
   private async resolveServiceWithActor(request: Request) {
-    return [await this.resolveService(), requireTenantContext(request)] as const;
+    const actor = requireTenantContext(request);
+    return [await this.resolveService(), actor, await resolveCostsVisibleForActor(actor)] as const;
   }
 }
 

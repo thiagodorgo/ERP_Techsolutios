@@ -2,8 +2,12 @@ import type { ListPurchaseQuotesResult, PurchaseQuote } from "./purchase-quote.t
 import { computeQuoteTotal } from "./purchase-quote.validators.js";
 
 // Dinheiro e quantidade saem SEMPRE como string decimal canônica (nunca `number`). Sem `tenant_id` na resposta (§2.8).
-export function toPurchaseQuoteDto(quote: PurchaseQuote) {
+// Valor de compra é custo do estoque: só para quem vê a empresa inteira (mesma regra de `resolveCostsVisibleForActor`).
+// Quem não vê recebe `null` (nunca zero) e `costsVisible: false`.
+export function toPurchaseQuoteDto(quote: PurchaseQuote, costsVisible: boolean) {
+  const money = <T>(value: T): T | null => (costsVisible ? value : null);
   return {
+    costsVisible,
     id: quote.id,
     supplierId: quote.supplier_id,
     supplierName: quote.supplier_name,
@@ -13,8 +17,8 @@ export function toPurchaseQuoteDto(quote: PurchaseQuote) {
     notes: quote.notes,
     status: quote.status,
     approvalId: quote.approval_id,
-    total: computeQuoteTotal(quote.items),
-    frozenTotal: quote.frozen_total,
+    total: money(computeQuoteTotal(quote.items)),
+    frozenTotal: money(quote.frozen_total),
     frozenAt: quote.frozen_at ? quote.frozen_at.toISOString() : null,
     requestedBy: quote.requested_by,
     submittedAt: quote.submitted_at ? quote.submitted_at.toISOString() : null,
@@ -28,15 +32,16 @@ export function toPurchaseQuoteDto(quote: PurchaseQuote) {
       description: item.description,
       partNumber: item.part_number,
       quantity: item.quantity,
-      unitValue: item.unit_value,
-      frozenUnitPrice: item.frozen_unit_price,
+      unitValue: money(item.unit_value),
+      frozenUnitPrice: money(item.frozen_unit_price),
     })),
   };
 }
 
-export function toPurchaseQuoteListDto(result: ListPurchaseQuotesResult) {
+export function toPurchaseQuoteListDto(result: ListPurchaseQuotesResult, costsVisible: boolean) {
   return {
-    items: result.items.map(toPurchaseQuoteDto),
+    costsVisible,
+    items: result.items.map((quote) => toPurchaseQuoteDto(quote, costsVisible)),
     pagination: { limit: result.limit, offset: result.offset, total: result.total },
   };
 }
