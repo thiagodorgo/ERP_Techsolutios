@@ -6,6 +6,7 @@ import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/detalhe_os_view.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,4 +85,46 @@ void main() {
       expect(_contraste(borda, c.superficie2), greaterThanOrEqualTo(3));
     }
   });
+
+  for (final (nome, tema) in [
+    ('claro', ErpMobileTheme.light()),
+    ('escuro', ErpMobileTheme.dark()),
+    ('alto contraste', ErpMobileTheme.highContrast()),
+  ]) {
+    testWidgets('chip de situação trata local e roxo no tema $nome', (
+      tester,
+    ) async {
+      final c = tema.extension<PsCores>()!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tema,
+          home: const Material(
+            child: Column(
+              children: [
+                OperationalStatusChip(label: 'No local', status: 'local'),
+                OperationalStatusChip(label: 'A caminho', status: 'purple'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      for (final (rotulo, cor) in [
+        ('No local', c.noLocal),
+        ('A caminho', c.pendente),
+      ]) {
+        final chip = tester.widget<Chip>(
+          find.ancestor(of: find.text(rotulo), matching: find.byType(Chip)),
+        );
+        expect(chip.side!.color, cor, reason: rotulo);
+        expect(chip.backgroundColor, c.fundoDe(cor), reason: rotulo);
+        expect(chip.labelStyle!.color, c.textoSobreFundoDe(cor));
+        expect(
+          _contraste(chip.labelStyle!.color!, chip.backgroundColor!),
+          greaterThanOrEqualTo(4.5),
+          reason: rotulo,
+        );
+      }
+    });
+  }
 }

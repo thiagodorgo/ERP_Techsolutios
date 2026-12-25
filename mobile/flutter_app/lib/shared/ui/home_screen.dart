@@ -13,6 +13,7 @@ import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../core/permissions/permission_resolver.dart';
 import '../../core/sync/sync_models.dart';
+import '../../core/sync/unsent_provider.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
@@ -161,6 +162,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       session.permissions,
       'expense_report:create',
     );
+    final podeAtender = resolver.has(session.permissions, 'work_orders:status');
     final modoDev = widget.modoDev;
 
     final now = widget.clock();
@@ -185,9 +187,19 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         .where((o) => o.scheduledAt != null && _sameDay(o.scheduledAt!, now))
         .toList();
     final andamento = abertas.where((o) => _emCampo(o.status)).toList();
-    final aEnviar = allTenantOrders
+    final osPendentes = allTenantOrders
         .where((o) => o.syncStatus != SyncStatus.synced)
         .toList();
+    // Sem a leitura do aparelho não se afirma "Tudo enviado".
+    final unsent = ref
+        .watch(unsentProvider(session.activeTenant.tenantId))
+        .value;
+    final aEnviar = unsent == null
+        ? osPendentes.length
+        : unsent.count +
+              osPendentes.where((o) => !unsent.refs.contains(o.localId)).length;
+    // A lista de OS só mostra OS; o resto pendente está na tela de envio.
+    final soOs = aEnviar == osPendentes.length;
 
     final proxima = abertas.isEmpty
         ? null
@@ -236,7 +248,8 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         email: session.user.email,
                         funcao: roleLabel(session.user.tenantRole),
                         online: online,
-                        pendentesEnvio: aEnviar.length,
+                        pendentesEnvio: aEnviar,
+                        conferido: unsent != null,
                         lastPulledAt: woRepository.lastPulledAt,
                       ),
                       const SizedBox(height: 12),
@@ -262,8 +275,12 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                       if (proxima != null && !woRepository.isPulling)
                         _NextOsCard(
                           order: proxima,
+                          // A tela de atendimento exige `work_orders:status`.
+                          podeAtender: podeAtender,
                           onAcao: () => context.go(
-                            '/work-orders/${proxima.localId}/execute',
+                            podeAtender
+                                ? '/work-orders/${proxima.localId}/execute'
+                                : '/work-orders/${proxima.localId}',
                           ),
                           onGps: () => _abrirGps(proxima),
                         ),
@@ -314,11 +331,12 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: MobileStatTile(
-                              value: '${aEnviar.length}',
+                              value: '$aEnviar',
                               label: 'A enviar',
                               color: context.psCores.atencao,
-                              onTap: () =>
-                                  context.go('/work-orders?grupo=a-enviar'),
+                              onTap: () => context.go(
+                                soOs ? '/work-orders?grupo=a-enviar' : '/sync',
+                              ),
                             ),
                           ),
                         ],
@@ -463,6 +481,7 @@ class _UserCard extends StatelessWidget {
     required this.funcao,
     required this.online,
     required this.pendentesEnvio,
+    required this.conferido,
     required this.lastPulledAt,
   });
 
@@ -471,10 +490,11 @@ class _UserCard extends StatelessWidget {
   final String funcao;
   final bool online;
   final int pendentesEnvio;
+  final bool conferido;
   final DateTime? lastPulledAt;
 
   String get _linhaSync => pendentesEnvio == 0
-      ? 'Tudo enviado'
+      ? (conferido ? 'Tudo enviado' : 'Conferindo envios')
       : pendentesEnvio == 1
       ? '1 a enviar'
       : '$pendentesEnvio a enviar';
@@ -606,23 +626,27 @@ class _UserCard extends StatelessWidget {
 class _NextOsCard extends StatelessWidget {
   const _NextOsCard({
     required this.order,
+    required this.podeAtender,
     required this.onAcao,
     required this.onGps,
   });
 
   final WorkOrder order;
+  final bool podeAtender;
   final VoidCallback onAcao;
   final VoidCallback onGps;
 
-  ({String rotulo, IconData icone}) get _acao => switch (order.status) {
-    WorkOrderStatus.scheduled ||
-    WorkOrderStatus.dispatched ||
-    WorkOrderStatus.arrived => (
-      rotulo: 'Iniciar',
-      icone: Icons.navigation_outlined,
-    ),
-    _ => (rotulo: 'Continuar', icone: Icons.play_arrow_outlined),
-  };
+  ({String rotulo, IconData icone}) get _acao => !podeAtender
+      ? (rotulo: 'Abrir OS', icone: Icons.article_outlined)
+      : switch (order.status) {
+          WorkOrderStatus.scheduled ||
+          WorkOrderStatus.dispatched ||
+          WorkOrderStatus.arrived => (
+            rotulo: 'Iniciar',
+            icone: Icons.navigation_outlined,
+          ),
+          _ => (rotulo: 'Continuar', icone: Icons.play_arrow_outlined),
+        };
 
   @override
   Widget build(BuildContext context) {
