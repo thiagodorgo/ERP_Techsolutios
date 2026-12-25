@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
 // B-CADASTROS-COMPLETOS (F9) — drill da migração que provisiona a chave da tela Cadastro de Guincheiros.
 // A parte de banco roda num banco já migrado e precisa de DATABASE_URL.
 const MIGRATION_NAME = "20261225130000_grant_tow_driver_screen";
@@ -46,6 +48,9 @@ if (!process.env.DATABASE_URL) {
 } else {
   test("guincheiros: ida, repetição, falha no meio (nada fica), volta e nova ida", async () => {
     const { Client } = await import("pg");
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(process.env.DATABASE_URL!);
+    const createdRoles: string[] = [];
     const client = new Client({ connectionString: process.env.DATABASE_URL });
     await client.connect();
     const sql = await readSql();
@@ -59,14 +64,12 @@ if (!process.env.DATABASE_URL) {
     // Tudo roda numa transação desfeita no fim: os outros arquivos de teste nunca veem a chave sumir.
     const body = (text: string): string => text.split("\n").filter((line) => !/^(BEGIN|COMMIT);$/.test(line.trim())).join("\n");
     try {
-      await client.query("BEGIN");
+      // Papel de sistema nasce só pelo helper (sob a trava do provisionamento), antes da transação do drill.
       for (const role of ROLES) {
-        await client.query(
-          `INSERT INTO roles (key, name, scope) SELECT $1::text, $1::text, 'system'
-            WHERE NOT EXISTS (SELECT 1 FROM roles WHERE tenant_id IS NULL AND key = $1::text)`,
-          [role],
-        );
+        const ensured = await ensureSharedGlobalRole(admin, { key: role, name: role });
+        if (ensured.created) createdRoles.push(ensured.id);
       }
+      await client.query("BEGIN");
       await client.query(body(downSql(sql)));
       assert.equal(await keys(), 0, "a volta tira a chave e as concessões");
 
@@ -84,6 +87,9 @@ if (!process.env.DATABASE_URL) {
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
       await client.end();
+      // Só sai o descartável (`platform_admin`) que este teste criou; papel provisionado fica.
+      await dropDisposableGlobalRoles(admin, createdRoles);
+      await admin.$disconnect();
     }
   });
 }
