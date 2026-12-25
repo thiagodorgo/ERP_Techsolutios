@@ -33,10 +33,10 @@ class ErpMobileTheme {
     final hc = c.altoContraste;
     final scheme = ColorScheme(
       brightness: brightness,
-      primary: c.acao,
-      onPrimary: c.sobreAcao,
-      primaryContainer: c.acao,
-      onPrimaryContainer: c.sobreAcao,
+      primary: c.texto,
+      onPrimary: c.superficie,
+      primaryContainer: c.superficie2,
+      onPrimaryContainer: c.texto,
       secondary: c.link,
       onSecondary: c.superficie,
       secondaryContainer: c.superficie2,
@@ -56,11 +56,11 @@ class ErpMobileTheme {
       surfaceContainer: c.superficie,
       surfaceContainerHigh: c.superficie2,
       surfaceContainerHighest: c.superficie2,
-      outline: c.borda,
-      outlineVariant: c.borda,
+      outline: c.textoMudo,
+      outlineVariant: c.textoMudo,
       inverseSurface: c.cabecalho,
       onInverseSurface: c.sobreCabecalho,
-      inversePrimary: c.acao,
+      inversePrimary: c.link,
     );
 
     final radius10 = BorderRadius.circular(10);

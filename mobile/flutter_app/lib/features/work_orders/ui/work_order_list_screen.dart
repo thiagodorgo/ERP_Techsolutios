@@ -580,11 +580,15 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                       fillColor: context.psCores.superficie,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: context.psCores.borda),
+                        borderSide: BorderSide(
+                          color: context.psCores.textoMudo,
+                        ),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: context.psCores.borda),
+                        borderSide: BorderSide(
+                          color: context.psCores.textoMudo,
+                        ),
                       ),
                       contentPadding: const EdgeInsets.symmetric(vertical: 10),
                       isDense: true,
@@ -1030,7 +1034,7 @@ class _FilterChip extends StatelessWidget {
           color: active ? context.psCores.link : context.psCores.superficie,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? context.psCores.link : context.psCores.borda,
+            color: active ? context.psCores.link : context.psCores.textoMudo,
           ),
         ),
         child: Text(

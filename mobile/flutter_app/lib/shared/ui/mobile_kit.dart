@@ -2181,10 +2181,10 @@ class MobileShortSteps extends StatelessWidget {
                       color: i < current
                           ? context.psCores.sucesso
                           : i == current
-                          ? context.psCores.acao
+                          ? context.psCores.texto
                           : context.psCores.superficie,
                       border: i > current
-                          ? Border.all(color: context.psCores.borda)
+                          ? Border.all(color: context.psCores.textoMudo)
                           : null,
                     ),
                     child: i < current
@@ -2199,7 +2199,7 @@ class MobileShortSteps extends StatelessWidget {
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
                               color: i == current
-                                  ? context.psCores.sobreAcao
+                                  ? context.psCores.superficie
                                   : context.psCores.textoMudo,
                             ),
                           ),
