@@ -70,8 +70,11 @@ test("T-P1 — guincheiro com 1 vínculo ativo recebe access.tow na forma do 01p
   const pato = await getMemoryYardRepositoryForTests().createYard({
     tenantId: org.id, branchId: randomUUID(), name: "Pátio T-P1", address: "sint",
   });
+  // O repositório recorta por alcance do autor: o arranjo semeia como administrador da organização.
+  const autor = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(org.id, autor, { type: "ORGANIZATION", resourceId: null });
   const viatura = await getMemoryProviderVehicleRepositoryForTests().create({
-    tenantId: org.id, supplierId: prestador.id, plate: "ABC1D23", kind: "PLATAFORMA_HIDRAULICA",
+    actorUserId: autor, tenantId: org.id, supplierId: prestador.id, plate: "ABC1D23", kind: "PLATAFORMA_HIDRAULICA",
     yardId: pato.id, authorizedUntil: new Date("2099-12-31"),
   });
   const motorista = await getMemoryTowDriverRepositoryForTests().create({

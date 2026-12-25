@@ -17,6 +17,7 @@ import {
   assertAuthorizationUntilInRange,
   authorizationOutOfRangeError,
   hasAuthorizedUntilField,
+  optionalString,
   parseAuthorizationFilter,
   parseAuthorizedUntilChange,
   parseKind,
@@ -96,6 +97,7 @@ export class ProviderVehicleService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
+      actorUserId: actor.userId,
     });
   }
 
@@ -113,6 +115,19 @@ export class ProviderVehicleService {
       throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with authorizedUntil.");
     }
     const existing = await this.get(actor, parseRequiredUuid(vehicleId, "vehicleId"));
+    // Fornecedor e pátio já informados não podem ser retirados (nulo/vazio era ignorado com 200). O antigo que nunca
+    // teve segue editável.
+    const missing: string[] = [];
+    if (existing.supplierId && isCleared(body, "supplier_id", "supplierId")) missing.push("fornecedor");
+    if (existing.yardId && isCleared(body, "yard_id", "yardId")) missing.push("pátio");
+    if (missing.length > 0) {
+      throw new ProviderVehicleError(
+        422,
+        "PROVIDER_VEHICLE_UNPROCESSABLE",
+        "provider_vehicle_incomplete",
+        `Não é possível retirar do reboque: ${missing.join(", ")}. Escolha outro.`,
+      );
+    }
 
     // Renovar: lê a validade atual e só grava se ela ainda for essa (comparação no próprio UPDATE).
     let authorizedUntil: Date | null | undefined;
@@ -158,6 +173,7 @@ export class ProviderVehicleService {
       expectedAuthorizedUntil,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
+      actorUserId: actor.userId,
     };
 
     const updated = await this.repository.update(input);
@@ -171,6 +187,11 @@ export class ProviderVehicleService {
   }
 }
 
+
+function isCleared(body: RawRecord, snake: string, camel: string): boolean {
+  if (body[snake] === undefined && body[camel] === undefined) return false;
+  return !optionalString(body[snake] ?? body[camel]);
+}
 
 export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {
   return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now);

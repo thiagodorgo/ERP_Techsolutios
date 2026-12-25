@@ -105,6 +105,7 @@ test("T-05 · CA-05: situação e filtro da validade no fuso de negócio", async
   // 28/12 como já está no banco, vindo da tela antiga ou da carga do velho: meia-noite UTC.
   const legacyMidnight = await repository.create({
     tenantId: ctx.tenantId,
+    actorUserId: ctx.userId,
     plate: plate(),
     kind: "RAMPA",
     supplierId: ctx.supplierId,
@@ -114,6 +115,7 @@ test("T-05 · CA-05: situação e filtro da validade no fuso de negócio", async
   // 28/12 já no fim do dia
   const endOfDay = await repository.create({
     tenantId: ctx.tenantId,
+    actorUserId: ctx.userId,
     plate: plate(),
     kind: "RAMPA",
     supplierId: ctx.supplierId,
@@ -162,10 +164,10 @@ test("T-05 · CA-05: função e filtro concordam em toda combinação de data e 
   const ctx = await actor();
   const days = ["2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30", "2027-01-05"];
   for (const day of days) {
-    await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date(`${day}T00:00:00.000Z`) });
-    await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date(`${day}T23:59:59.999${TZ}`) });
+    await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date(`${day}T00:00:00.000Z`) });
+    await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date(`${day}T23:59:59.999${TZ}`) });
   }
-  await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
+  await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
 
   const instants = [
     `2026-12-27T00:00:00${TZ}`,
@@ -208,7 +210,7 @@ test("T-05 · CA-05: a lista e o detalhe trazem authorizedUntil e authorizationS
   const { repository, service } = world();
   const ctx = await actor();
   const created = await service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2026-12-28" });
-  const none = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
+  const none = await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
   const list = toProviderVehicleListDto(await service.list(ctx, { limit: "100" }), clock);
   const byId = new Map(list.items.map((item) => [item.id, item]));
   assert.equal(byId.get(created.id)?.authorizedUntil, "2026-12-28T23:59:59.999-03:00");
@@ -279,7 +281,7 @@ test("T-07 · CA-07: recusas 422, 400, 403 e 404 de outra organização", async 
   await assert.rejects(() => service.update(ctx, inactive.id, { renewAuthorization: true }), isErr(422, "renewal_vehicle_inactive"));
 
   // Sem validade → 422
-  const none = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
+  const none = await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
   await assert.rejects(() => service.update(ctx, none.id, { renewAuthorization: true }), isErr(422, "renewal_without_authorization"));
   assert.equal((await service.get(ctx, none.id)).authorizedUntil, undefined);
 
@@ -292,6 +294,7 @@ test("T-07 · CA-07: recusas 422, 400, 403 e 404 de outra organização", async 
   // (04/01 00:00Z < 04/01 02:59Z), e a renovação a encurtaria. Por dia: 04/01 > 03/01 → recusa.
   const midnightPlus8 = await repository.create({
     tenantId: ctx.tenantId,
+    actorUserId: ctx.userId,
     plate: plate(),
     kind: "RAMPA",
     supplierId: ctx.supplierId,
@@ -381,7 +384,7 @@ test("T-13 · CA-12: reboque sem data responde NONE e o filtro none traz só ele
   const ctx = await actor();
   const valid = await service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2027-03-01" });
   const expired = await service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2026-12-01" });
-  const none = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
+  const none = await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId });
 
   assert.equal(authorizationStatusOf(none.authorizedUntil, clock), "NONE");
   const dto = toProviderVehicleDto(none, clock);
@@ -529,6 +532,7 @@ test("ER-CRITREB-2212 · F3a: em memória, a renovação que leu a validade ante
         interfered = true;
         await repository.update({
           tenantId: ctx.tenantId,
+          actorUserId: ctx.userId,
           vehicleId: id,
           authorizedUntil: scenario === "retirada" ? null : new Date("2027-06-02T02:59:59.999Z"),
         });
@@ -586,8 +590,8 @@ test("faixa · listar: uma linha com data fora da faixa não derruba a lista nem
   const { repository, service } = world();
   const ctx = await actor();
   const good = await service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2027-03-01" });
-  const tooFar = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date("9999-12-31T23:59:59.999-03:00") });
-  const broken = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date(Number.NaN) });
+  const tooFar = await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date("9999-12-31T23:59:59.999-03:00") });
+  const broken = await repository.create({ tenantId: ctx.tenantId, actorUserId: ctx.userId, plate: plate(), kind: "RAMPA", supplierId: ctx.supplierId, yardId: ctx.yardId, authorizedUntil: new Date(Number.NaN) });
 
   const dto = toProviderVehicleListDto(await service.list(ctx, { limit: "100" }), clock);
   const byId = new Map(dto.items.map((item) => [item.id, item]));

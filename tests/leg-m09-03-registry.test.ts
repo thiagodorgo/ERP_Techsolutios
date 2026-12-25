@@ -436,9 +436,9 @@ test("T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria de viatur
   const yardA = await ensureYard(tenantA);
   const yardB = await ensureYard(tenantB);
   const until = new Date("2099-12-31");
-  const vA1 = await repo.create({ tenantId: tenantA, plate: "TMA0001", kind: "RAMPA", supplierId: sA, yardId: yardA, authorizedUntil: until, createdBy: uA, updatedBy: uA });
-  const vA2 = await repo.create({ tenantId: tenantA, plate: "TMA0002", kind: "MUNK", supplierId: sA, yardId: yardA, authorizedUntil: until, createdBy: uA, updatedBy: uA });
-  const vB1 = await repo.create({ tenantId: tenantB, plate: "TMB0001", kind: "RAMPA", supplierId: sB, yardId: yardB, authorizedUntil: until, createdBy: uB, updatedBy: uB });
+  const vA1 = await repo.create({ tenantId: tenantA, actorUserId: uA, plate: "TMA0001", kind: "RAMPA", supplierId: sA, yardId: yardA, authorizedUntil: until, createdBy: uA, updatedBy: uA });
+  const vA2 = await repo.create({ tenantId: tenantA, actorUserId: uA, plate: "TMA0002", kind: "MUNK", supplierId: sA, yardId: yardA, authorizedUntil: until, createdBy: uA, updatedBy: uA });
+  const vB1 = await repo.create({ tenantId: tenantB, actorUserId: uB, plate: "TMB0001", kind: "RAMPA", supplierId: sB, yardId: yardB, authorizedUntil: until, createdBy: uB, updatedBy: uB });
 
   const listA = await repo.list({ tenantId: tenantA, actorUserId: uA, limit: 50, offset: 0 });
   const idsA = listA.items.map((v) => v.id);

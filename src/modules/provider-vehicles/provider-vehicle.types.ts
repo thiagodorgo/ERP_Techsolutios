@@ -111,6 +111,8 @@ export type CreateProviderVehicleInput = {
   readonly isActive?: boolean;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  // Quem grava: o alcance por pátio é conferido na mesma transação da gravação.
+  readonly actorUserId: string;
 };
 
 export type UpdateProviderVehicleInput = Partial<
@@ -127,12 +129,27 @@ export type UpdateProviderVehicleInput = Partial<
 > & {
   readonly tenantId: string;
   readonly vehicleId: string;
+  // Quem grava: o pátio atual e o de destino precisam estar no alcance dele, com a linha travada.
+  readonly actorUserId: string;
   // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.
   readonly authorizedUntil?: Date | null;
   // Renovação sem atropelar (ER-CRITREB-2212): só grava se a validade no banco ainda for esta (comparação no próprio
   // UPDATE). Ausente: sem comparação.
   readonly expectedAuthorizedUntil?: Date;
 };
+
+// Fora do alcance é respondido como inexistente (não revela que o registro existe).
+export function providerVehicleNotFoundError(): ProviderVehicleError {
+  return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
+}
+
+export function yardNotFoundError(): ProviderVehicleError {
+  return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "yard_not_found", "Pátio não encontrado nesta organização.");
+}
+
+export function supplierNotVisibleError(): ProviderVehicleError {
+  return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "supplier_not_found", "Fornecedor não encontrado nesta organização.");
+}
 
 export class ProviderVehicleError extends Error {
   constructor(
