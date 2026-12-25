@@ -230,7 +230,7 @@ if (!connectionString) {
       statusMap: new Map(), yardMap: new Map(), testYardKeys: new Set<string>(), branchMap: new Map([["2", branchId]]),
       profileByYardMap: new Map(), originAuthorityMap: new Map(), excludedSignals: new Map(),
     });
-    await runner.run({ ...runnerInput(org.id, { "2": org.a }, "2"), m01Projection: m01(org.a) });
+    await runner.run(runnerInput(org.id, { "2": org.a }, "2"));
     const snapshot = async () => ({
       batches: await admin.legacyImportBatch.count({ where: { tenant_id: org.id } }),
       processes: await admin.impoundProcess.count({ where: { tenant_id: org.id } }),
@@ -407,7 +407,9 @@ if (!connectionString) {
             const createdYard = await seed.yard.create({ data: { tenant_id: orgs.process.id, branch_id: branchId, name: `Pátio ${key}`, address: "x" } });
             const process = await seed.impoundProcess.create({ data: {
               tenant_id: orgs.process.id, yard_id: createdYard.id, profile_id: profile.id, branch_id: branchId,
-              regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_release_requirements: [],
+              regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days, regime_release_requirements: [],
+              regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
+              regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
               vehicle_unidentified: true, unidentified_reason: "teste", status: "CLOSED",
             } as never });
             await seed.legacyRecordMap.create({ data: {
