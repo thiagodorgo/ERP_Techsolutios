@@ -155,6 +155,38 @@ Future<SyncAction> _acao(InMemorySyncQueueRepository raw, String id) async =>
 
 void main() {
   group('B-FOTO-PRESA — a passada seguinte religa a foto presa', () {
+    for (final accepted in [false, true]) {
+      test('erro persistente em foto antiga não bloqueia foto válida '
+          '(aceite anterior: $accepted)', () async {
+        final raw = InMemorySyncQueueRepository();
+        final store = InMemoryWorkOrderLocalStore([_order('wo-1')]);
+        await raw.enqueue(
+          _criacao(
+            status: accepted ? SyncStatus.synced : SyncStatus.pending,
+            resultRef: accepted ? 'srv-wo-1' : null,
+          ),
+        );
+        await raw.enqueue(_fotoAntiga(id: 'foto-invalida'));
+        await raw.enqueue(_fotoNova(id: 'foto-valida'));
+        final service = _servico(
+          queue: _escopada(raw, 'u'),
+          store: store,
+          resolver: (id) async => throw StateError('foto ilegível: $id'),
+        );
+        await service.replayTenant('org');
+        await service.replayTenant('org');
+        expect((await _acao(raw, 'foto-invalida')).status, SyncStatus.pending);
+        expect(
+          (await _acao(raw, 'foto-invalida')).payload['work_order_id'],
+          isNull,
+        );
+        expect(
+          (await _acao(raw, 'foto-valida')).payload['work_order_id'],
+          'srv-wo-1',
+        );
+      });
+    }
+
     test('foto NOVA · app fechou no meio: o aceite fica gravado, a foto não, e '
         'a sincronização seguinte religa', () async {
       final raw = InMemorySyncQueueRepository();
@@ -337,8 +369,9 @@ void main() {
       } catch (e) {
         erro1 = e;
       }
-      expect(erro1, isNotNull);
+      expect(erro1, isNull, reason: 'falha de leitura isolada por foto');
       expect((await _acao(raw, 'create-1')).status, SyncStatus.synced);
+      expect((await _acao(raw, 'ev-1')).payload['work_order_id'], isNull);
 
       await _servico(
         queue: _escopada(raw, 'u'),

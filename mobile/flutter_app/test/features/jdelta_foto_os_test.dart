@@ -457,8 +457,9 @@ void main() {
       } catch (e) {
         erro1 = e;
       }
-      expect(erro1, isNotNull);
+      expect(erro1, isNull, reason: 'falha de leitura isolada por foto');
       expect((await _acao(raw, 'create-1')).status, SyncStatus.synced);
+      expect((await _acao(raw, 'ev-1')).payload['work_order_id'], isNull);
 
       await _servico(
         queue: _escopada(raw, 'u'),

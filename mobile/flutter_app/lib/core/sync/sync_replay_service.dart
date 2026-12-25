@@ -1585,9 +1585,17 @@ class WorkOrderSyncReplayService {
         );
         if (photoWorkOrderId != null) continue;
         final ownerLocalId = action.payload['local_id'];
-        final resolved = ownerLocalId == localId
-            ? localId
-            : await _resolveEvidenceLocal(action);
+        String? resolved;
+        if (ownerLocalId is String && ownerLocalId.trim().isNotEmpty) {
+          resolved = ownerLocalId;
+        } else {
+          try {
+            resolved = await _resolveEvidenceLocal(action);
+          } catch (_) {
+            // Uma foto ilegível permanece intacta e não bloqueia as demais.
+            continue;
+          }
+        }
         if (resolved != localId) continue;
         await _queue.update(
           action.copyWith(
