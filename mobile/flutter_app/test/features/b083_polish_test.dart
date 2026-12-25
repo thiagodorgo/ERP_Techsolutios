@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -18,6 +20,8 @@ import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/new_work_order_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -108,6 +112,7 @@ Widget _wrapWo(
   BootstrapSession session = _sessionFull,
   List<WorkOrder> seed = const [],
   List<Override> extra = const [],
+  ThemeData? tema,
 }) {
   final router = GoRouter(
     initialLocation: '/',
@@ -122,7 +127,7 @@ Widget _wrapWo(
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
       ...extra,
     ],
-    child: MaterialApp.router(routerConfig: router),
+    child: MaterialApp.router(routerConfig: router, theme: tema),
   );
 }
 
@@ -157,6 +162,51 @@ Widget _wrapExp(
 void main() {
   // ── 1. WorkOrderListScreen — search bar ─────────────────────────────────
 
+  for (final tema in [
+    ErpMobileTheme.light(),
+    ErpMobileTheme.dark(),
+    ErpMobileTheme.highContrast(),
+  ]) {
+    final c = tema.extension<PsCores>()!;
+    double contraste(Color a, Color b) {
+      final x = a.computeLuminance(), y = b.computeLuminance();
+      return (math.max(x, y) + .05) / (math.min(x, y) + .05);
+    }
+
+    testWidgets('lista ${tema.brightness} campo de busca tem borda 3:1', (
+      t,
+    ) async {
+      await t.pumpWidget(_wrapWo(const WorkOrderListScreen(), tema: tema));
+      await t.pumpAndSettle();
+      final field = t.widget<TextField>(find.byType(TextField));
+      expect(
+        contraste(
+          field.decoration!.enabledBorder!.borderSide.color,
+          c.superficie,
+        ),
+        greaterThanOrEqualTo(3),
+      );
+    });
+    testWidgets('lista ${tema.brightness} filtro inativo tem borda 3:1', (
+      t,
+    ) async {
+      await t.pumpWidget(_wrapWo(const WorkOrderListScreen(), tema: tema));
+      await t.pumpAndSettle();
+      final box = t.widget<Container>(
+        find
+            .ancestor(
+              of: find.text('Agendadas'),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final decoration = box.decoration! as BoxDecoration;
+      expect(
+        contraste(decoration.border!.top.color, decoration.color!),
+        greaterThanOrEqualTo(3),
+      );
+    });
+  }
   group('WorkOrderListScreen — search bar', () {
     testWidgets('1. search bar visivel na tela', (tester) async {
       await tester.pumpWidget(_wrapWo(const WorkOrderListScreen()));
@@ -573,7 +623,7 @@ void main() {
   // ── 8. HomeScreen — greeting + next OS + RDV ────────────────────────────
 
   group('HomeScreen — melhorias B083', () {
-    testWidgets('23. cartão mostra função sem expor email do usuário', (
+    testWidgets('23. cartão mostra função e email sem inventar nome', (
       tester,
     ) async {
       await tester.pumpWidget(_wrapExp(HomeScreen(session: _sessionFull)));
@@ -581,7 +631,8 @@ void main() {
 
       // Sem nome na sessão, não usar o prefixo do e-mail como nome.
       expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.textContaining('tecnico'), findsNothing);
+      expect(find.text(_sessionFull.user.email), findsOneWidget);
+      expect(find.text('tecnico'), findsNothing);
     });
 
     testWidgets('24. proxima OS aparece quando ha OS do tenant', (

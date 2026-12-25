@@ -78,9 +78,9 @@ extension WorkOrderStatusX on WorkOrderStatus {
   String get statusTone => switch (this) {
     WorkOrderStatus.scheduled => 'info',
     WorkOrderStatus.dispatched => 'info',
-    WorkOrderStatus.enRoute => 'warning',
-    WorkOrderStatus.arrived => 'warning',
-    WorkOrderStatus.inService => 'warning',
+    WorkOrderStatus.enRoute => 'purple',
+    WorkOrderStatus.arrived => 'local',
+    WorkOrderStatus.inService => 'local',
     WorkOrderStatus.paused => 'warning',
     WorkOrderStatus.pendingApproval => 'warning',
     WorkOrderStatus.completed => 'success',

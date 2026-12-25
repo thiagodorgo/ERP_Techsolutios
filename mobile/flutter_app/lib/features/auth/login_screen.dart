@@ -355,12 +355,19 @@ class _ErrorBox extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.error_outline, size: 18, color: context.psCores.erro),
+            Icon(
+              Icons.error_outline,
+              size: 18,
+              color: context.psCores.textoSobreEstado(context.psCores.erro),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 message,
-                style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
+                ),
               ),
             ),
           ],
@@ -428,7 +435,9 @@ class _EntrarCard extends StatelessWidget {
                   notice!,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: context.psCores.sucesso,
+                    color: context.psCores.textoSobreEstado(
+                      context.psCores.sucesso,
+                    ),
                   ),
                 ),
               ),

@@ -1567,7 +1567,7 @@ class _PhotoRow extends StatelessWidget {
                 ? Icons.check_circle_outline
                 : Icons.add_a_photo_outlined,
             color: hasAttachment
-                ? context.psCores.sucesso
+                ? context.psCores.textoSobreEstado(context.psCores.sucesso)
                 : context.psCores.textoMudo,
             size: 24,
           ),

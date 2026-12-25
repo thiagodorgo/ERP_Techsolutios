@@ -28,6 +28,7 @@ const _session = BootstrapSession(
   user: AuthenticatedUser(
     userId: 'u1',
     email: 'ana.exemplo@teste.local',
+    name: 'Ana Exemplo',
     tenantRole: 'operator',
     tenantRoles: ['operator'],
     scope: 'tenant',
@@ -47,19 +48,23 @@ WorkOrder _os(String id, WorkOrderStatus status, SyncStatus sync) => WorkOrder(
   createdAt: _hoje,
   scheduledAt: _hoje,
 );
-Widget _app(ThemeData tema, double scale) {
+Widget _app(
+  ThemeData tema,
+  double scale, {
+  BootstrapSession session = _session,
+}) {
   final router = GoRouter(
     routes: [
       GoRoute(
         path: '/',
         builder: (_, _) =>
-            HomeScreen(session: _session, modoDev: false, clock: () => _hoje),
+            HomeScreen(session: session, modoDev: false, clock: () => _hoje),
       ),
     ],
   );
   return ProviderScope(
     overrides: [
-      bootstrapSessionProvider.overrideWith((_) async => _session),
+      bootstrapSessionProvider.overrideWith((_) async => session),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore([
           _os('1', WorkOrderStatus.enRoute, SyncStatus.synced),
@@ -85,6 +90,72 @@ Widget _app(ThemeData tema, double scale) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadRoboto);
+  const longa = BootstrapSession(
+    activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
+    enabledModules: [],
+    permissions: PermissionSet({'work_orders:read'}),
+    user: AuthenticatedUser(
+      userId: 'u1',
+      name: 'Ana Exemplo Sobrenome Comprido de Teste',
+      email: 'ana.exemplo.sobrenome.comprido@dominio-de-teste.local',
+      tenantRole: 'operator',
+      tenantRoles: ['operator'],
+      scope: 'tenant',
+    ),
+  );
+  for (final tema in [
+    ErpMobileTheme.light(),
+    ErpMobileTheme.dark(),
+    ErpMobileTheme.highContrast(),
+  ]) {
+    for (final escala in [1.3, 2.0]) {
+      testWidgets('cartão comprido sem cortes: ${tema.brightness} $escala', (
+        t,
+      ) async {
+        t.view.physicalSize = const Size(390, 844);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        await t.pumpWidget(_app(tema, escala, session: longa));
+        await t.pumpAndSettle();
+        expect(find.text(longa.user.name!), findsOneWidget);
+        expect(find.text(longa.user.email), findsOneWidget);
+        expect(find.text('Operação'), findsOneWidget);
+        expect(find.text('Online'), findsOneWidget);
+        _semCorte(t);
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
+  testWidgets('sem nome mostra e-mail, função e situação sem inventar nome', (
+    t,
+  ) async {
+    const antiga = BootstrapSession(
+      activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
+      enabledModules: [],
+      permissions: PermissionSet({'work_orders:read'}),
+      user: AuthenticatedUser(
+        userId: 'u1',
+        email: 'pessoa@exemplo.test',
+        tenantRole: 'operator',
+        tenantRoles: ['operator'],
+        scope: 'tenant',
+      ),
+    );
+    await t.pumpWidget(_app(ErpMobileTheme.light(), 1, session: antiga));
+    await t.pumpAndSettle();
+    expect(find.text('pessoa@exemplo.test'), findsOneWidget);
+    expect(find.text('Operação'), findsOneWidget);
+    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Ana Exemplo'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(PsCard).first,
+        matching: find.byIcon(Icons.person_outline),
+      ),
+      findsOneWidget,
+    );
+  });
   test('texto de situação em rota', () {
     expect(WorkOrderStatus.enRoute.label, 'A caminho');
   });
@@ -104,7 +175,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('A caminho'), findsOneWidget);
       expect(find.text('—'), findsNothing);
-      expect(find.textContaining('ana.exemplo'), findsNothing);
+      expect(find.textContaining('ana.exemplo'), findsOneWidget);
+      expect(find.text('Ana Exemplo'), findsOneWidget);
+      expect(find.text('AE'), findsOneWidget);
+      expect(find.text('Online'), findsOneWidget);
       expect(find.text('Sincronizar'), findsNothing);
       final gps = find.widgetWithText(PsSecondaryButton, 'GPS');
       final continuar = find.widgetWithText(PsPrimaryButton, 'Continuar');

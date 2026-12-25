@@ -34,6 +34,7 @@ class BootstrapSessionCodec {
   static Map<String, Object?> _userToJson(AuthenticatedUser u) => {
     'userId': u.userId,
     'email': u.email,
+    if (u.name != null) 'name': u.name,
     'tenantRole': u.tenantRole,
     'tenantRoles': u.tenantRoles,
     'scope': u.scope,
@@ -101,6 +102,7 @@ class BootstrapSessionCodec {
       AuthenticatedUser(
         userId: j['userId'] as String,
         email: j['email'] as String,
+        name: j['name'] as String?,
         tenantRole: j['tenantRole'] as String,
         tenantRoles: (j['tenantRoles'] as List<dynamic>).cast<String>(),
         scope: j['scope'] as String,

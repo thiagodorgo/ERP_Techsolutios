@@ -78,10 +78,10 @@ void main() {
       await tester.pumpWidget(_home());
       await tester.pumpAndSettle();
 
-      // O cabeçalho diz "função · tenant"; o cartão diz a função, sem e-mail.
+      // O cabeçalho diz "função · tenant"; o cartão diz função e e-mail.
       expect(find.text('Técnico de Campo · Guinchos Brasil'), findsOneWidget);
       expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.textContaining('tecnico@tenant.demo'), findsNothing);
+      expect(find.text('tecnico@tenant.demo'), findsOneWidget);
       expect(find.textContaining('field_technician'), findsNothing);
     });
 

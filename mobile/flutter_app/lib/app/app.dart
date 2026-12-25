@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'router.dart';
@@ -140,6 +141,10 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       // contraste não tem animação decorativa.
       themeAnimationDuration: Duration.zero,
       routerConfig: router,
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: theme.appBarTheme.systemOverlayStyle!,
+        child: child!,
+      ),
     );
   }
 }

@@ -102,7 +102,7 @@ class PsCard extends StatelessWidget {
       color: c.superficie,
       borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
       border: Border.all(
-        color: destacado ? c.acao : c.borda,
+        color: destacado ? c.textoMudo : c.borda,
         width: destacado ? 2 : c.larguraBorda,
       ),
       boxShadow: c.sombra,
@@ -509,7 +509,11 @@ class PsOfflineBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.wifi_off_outlined, size: 18, color: c.atencao),
+          Icon(
+            Icons.wifi_off_outlined,
+            size: 18,
+            color: c.textoSobreEstado(c.atencao),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -517,7 +521,7 @@ class PsOfflineBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: PsMedidas.letra13,
                 fontWeight: FontWeight.w600,
-                color: c.atencao,
+                color: c.textoSobreEstado(c.atencao),
               ),
             ),
           ),
