@@ -427,6 +427,24 @@ jobs:
         run: flutter test --concurrency=2 test/core/config test/features/bmobile_gate_chave_test.dart test/features/bsan319b_acesso_nao_permitido_test.dart --reporter compact
         working-directory: mobile/flutter_app
 
+      - name: Test config dev remote
+        run: |
+          flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=remote --dart-define=API_BASE_URL=http://10.0.2.2:3000
+          flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=remote
+        working-directory: mobile/flutter_app
+
+      - name: Test config production HTTP
+        run: flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL=http://api.exemplo.com.br/api/v1
+        working-directory: mobile/flutter_app
+
+      - name: Test config portal and local defaults
+        run: |
+          flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local
+          for portal in '' http://portal.exemplo.com.br https://10.0.2.2:3100 https://portal.exemplo.com.br; do
+            flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1 --dart-define=PORTAL_BASE_URL="$portal"
+          done
+        working-directory: mobile/flutter_app
+
       - name: Tests
         run: flutter test --concurrency=2 --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local --dart-define=API_BASE_URL=http://10.0.2.2:3000
         working-directory: mobile/flutter_app

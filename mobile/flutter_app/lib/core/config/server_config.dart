@@ -28,6 +28,31 @@ bool isValidServerAddress(String address) {
 }
 
 final serverConfigurationErrorProvider = Provider<String?>((ref) {
-  if (!kIsRemoteAuth || isValidServerAddress(kDefaultApiBaseUrl)) return null;
-  return kServerAddressError;
+  if (!kIsRemoteAuth) return null;
+  if (!isValidServerAddress(kDefaultApiBaseUrl)) return kServerAddressError;
+  if (!kIsDevMode && Uri.parse(kDefaultApiBaseUrl).scheme != 'https') {
+    return kServerAddressError;
+  }
+  return null;
+});
+
+/// O portal é independente da API: sua ausência não bloqueia o técnico.
+final authorityConfigurationErrorProvider = Provider<String?>((ref) {
+  final apiError = ref.watch(serverConfigurationErrorProvider);
+  if (apiError != null) return apiError;
+  if (!isValidServerAddress(kDefaultPortalBaseUrl)) return kServerAddressError;
+  if (!kIsDevMode) {
+    final portal = Uri.parse(kDefaultPortalBaseUrl);
+    final host = portal.host.toLowerCase();
+    if (portal.scheme != 'https' ||
+        host == '10.0.2.2' ||
+        host == '10.0.3.2' ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host == '[::1]') {
+      return kServerAddressError;
+    }
+  }
+  return null;
 });

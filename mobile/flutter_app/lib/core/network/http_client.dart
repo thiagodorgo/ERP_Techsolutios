@@ -1,22 +1,23 @@
 import 'package:dio/dio.dart';
 
 import '../auth/session_renewal.dart';
+import '../config/app_config.dart';
 import 'api_error.dart';
 import 'auth_interceptor.dart';
 
 /// Base URL padrão — configurável em build/CI via
 /// `--dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1`.
-/// Sem o define, não inventa um endereço para a entrada remota.
+/// Sem o define, desenvolvimento usa o emulador; produção não tem padrão.
 const String kDefaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: '',
+  defaultValue: kEnvMode == 'dev' ? 'http://10.0.2.2:3000' : '',
 );
 
 /// Portal público, separado do ERP. O login da Autoridade permanece em
 /// [kDefaultApiBaseUrl]; challenge/bootstrap/logout usam esta origem.
 const String kDefaultPortalBaseUrl = String.fromEnvironment(
   'PORTAL_BASE_URL',
-  defaultValue: 'http://10.0.2.2:3100',
+  defaultValue: kEnvMode == 'dev' ? 'http://10.0.2.2:3100' : '',
 );
 
 class ApiConfig {

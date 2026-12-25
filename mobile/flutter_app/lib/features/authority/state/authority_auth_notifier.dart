@@ -54,7 +54,7 @@ final authorityAuthStateProvider =
 class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
   @override
   Future<AuthorityAuthState> build() async {
-    if (ref.watch(serverConfigurationErrorProvider) != null) {
+    if (ref.watch(authorityConfigurationErrorProvider) != null) {
       return const AuthorityAuthState.unauthenticated();
     }
     try {
@@ -73,7 +73,7 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
   }) async {
     state = const AsyncValue.loading();
     try {
-      final configError = ref.read(serverConfigurationErrorProvider);
+      final configError = ref.read(authorityConfigurationErrorProvider);
       if (configError != null) {
         throw ApiIntegrationUnavailableError(configError);
       }

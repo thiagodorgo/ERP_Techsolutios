@@ -3,6 +3,8 @@ import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
 import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
+import 'package:erp_techsolutions_mobile/core/config/server_config.dart';
+import 'package:erp_techsolutions_mobile/core/config/app_config.dart';
 import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
@@ -13,8 +15,15 @@ const _demoExplicita =
     String.fromEnvironment('ERP_ENV') == 'dev' &&
     String.fromEnvironment('ERP_AUTH_MODE') == 'local';
 
+bool containerErrorForBuild() {
+  final container = ProviderContainer();
+  final error = container.read(serverConfigurationErrorProvider);
+  container.dispose();
+  return error != null;
+}
+
 void main() {
-  test('padrão usa repositório remoto e não inventa endereço', () {
+  test('padrões de repositório e endereço acompanham o build', () {
     final container = ProviderContainer(
       overrides: [
         authTokenStorageProvider.overrideWithValue(InMemoryAuthTokenStorage()),
@@ -30,7 +39,7 @@ void main() {
       expect(container.read(authRepositoryProvider), isA<DioAuthRepository>());
     }
     if (!const bool.hasEnvironment('API_BASE_URL')) {
-      expect(kDefaultApiBaseUrl, isEmpty);
+      expect(kDefaultApiBaseUrl, kIsDevMode ? 'http://10.0.2.2:3000' : '');
     }
   });
 
@@ -60,7 +69,11 @@ void main() {
     if (_demoExplicita) {
       expect(find.text('Sessão de desenvolvimento'), findsOneWidget);
     } else {
-      expect(find.textContaining('endereço do servidor'), findsWidgets);
+      if (containerErrorForBuild()) {
+        expect(find.textContaining('endereço do servidor'), findsWidgets);
+      } else {
+        expect(find.textContaining('endereço do servidor'), findsNothing);
+      }
       expect(find.text('Sessão de desenvolvimento'), findsNothing);
     }
   });
