@@ -96,7 +96,9 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
     final scheme = Theme.of(context).colorScheme; // EM-M1003-B-R5:theme-tokens
     final textTheme = Theme.of(context).textTheme;
     final missing = widget.draft.missingFields;
-    final canSubmit = !widget.busy && !widget.pendingSync && missing.isEmpty;
+    // Com envio pendente, o que está na fila não muda mais: não se edita.
+    final locked = widget.busy || widget.pendingSync;
+    final canSubmit = !locked && missing.isEmpty;
 
     void emitVehicle({
       String? plate,
@@ -155,7 +157,9 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           const MobileNoticeBanner(
             key: Key('tow-intake-enqueued'),
             icon: Icons.cloud_upload_outlined,
-            message: 'Pré-entrada na fila. Ela será enviada em segundo plano.',
+            message:
+                'Pré-entrada na fila. Ela será enviada em segundo plano. '
+                'Os campos não podem ser alterados até lá.',
             tone: PillTone.warning,
           ),
         ],
@@ -172,6 +176,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
         const SizedBox(height: 12),
         _SectionTitle(title: 'Veículo rebocado'),
         _IntakeTextField(
+          readOnly: locked,
           controller: _plateCtrl,
           label: 'Placa',
           hint: 'ABC1D23',
@@ -180,30 +185,35 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           onChanged: (v) => emitVehicle(plate: v),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _brandCtrl,
           label: 'Marca',
           required: true,
           onChanged: (v) => emitVehicle(brand: v),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _modelCtrl,
           label: 'Modelo',
           required: true,
           onChanged: (v) => emitVehicle(model: v),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _colorCtrl,
           label: 'Cor',
           required: true,
           onChanged: (v) => emitVehicle(color: v),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _chassisCtrl,
           label: 'Chassi (opcional)',
           textCapitalization: TextCapitalization.characters,
           onChanged: (v) => emitVehicle(chassis: v),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _renavamCtrl,
           label: 'Renavam (opcional)',
           keyboardType: TextInputType.number,
@@ -212,6 +222,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
         const SizedBox(height: 12),
         _SectionTitle(title: 'Motorista'),
         _IntakeTextField(
+          readOnly: locked,
           controller: _driverNameCtrl,
           label: 'Nome',
           required: true,
@@ -222,6 +233,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _driverDocCtrl,
           label: 'Documento (opcional)',
           onChanged: (v) => _emit(
@@ -231,6 +243,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _driverPhoneCtrl,
           label: 'Telefone (opcional)',
           keyboardType: TextInputType.phone,
@@ -243,6 +256,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
         const SizedBox(height: 12),
         _SectionTitle(title: 'Proprietário'),
         _IntakeTextField(
+          readOnly: locked,
           controller: _ownerNameCtrl,
           label: 'Nome',
           required: true,
@@ -251,6 +265,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _ownerDocCtrl,
           label: 'Documento (opcional)',
           onChanged: (v) => _emit(
@@ -260,6 +275,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         ),
         _IntakeTextField(
+          readOnly: locked,
           controller: _ownerPhoneCtrl,
           label: 'Telefone (opcional)',
           keyboardType: TextInputType.phone,
@@ -272,6 +288,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: _IntakeTextField(
+            readOnly: locked,
             controller: _drvCtrl,
             label: 'Número da DRV',
             required: true,
@@ -373,6 +390,7 @@ class _IntakeTextField extends StatelessWidget {
   const _IntakeTextField({
     required this.controller,
     required this.label,
+    required this.readOnly,
     this.hint,
     this.required = false,
     this.keyboardType,
@@ -382,6 +400,7 @@ class _IntakeTextField extends StatelessWidget {
 
   final TextEditingController controller;
   final String label;
+  final bool readOnly;
   final String? hint;
   final bool required;
   final TextInputType? keyboardType;
@@ -396,6 +415,7 @@ class _IntakeTextField extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12),
       child: TextFormField(
         controller: controller,
+        readOnly: readOnly,
         keyboardType: keyboardType,
         textCapitalization: textCapitalization,
         onChanged: onChanged,

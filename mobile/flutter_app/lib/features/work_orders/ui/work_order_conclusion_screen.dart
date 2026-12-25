@@ -54,6 +54,18 @@ class _TowSendReading {
   final SyncAction? action;
 }
 
+/// A fila ainda vai mandar este conteúdo sozinha: esperando, enviando, ou uma
+/// falha de conexão com tentativas sobrando. Recusa do servidor não entra: a
+/// pessoa precisa corrigir os dados.
+bool _stillQueued(SyncAction a) => switch (a.status) {
+  SyncStatus.local || SyncStatus.pending || SyncStatus.syncing => true,
+  SyncStatus.failed =>
+    a.retryCount < kSyncMaxRetry &&
+        (a.lastErrorCode == 'NETWORK_ERROR' ||
+            a.lastErrorCode == 'MISSING_RESULT'),
+  SyncStatus.conflict || SyncStatus.synced => false,
+};
+
 Future<_TowSendReading> _readTowSend(
   SyncQueueRepository queue,
   WorkOrder wo,
@@ -79,9 +91,12 @@ Future<_TowSendReading> _readTowSend(
     if (accepted.isNotEmpty) {
       return _TowSendReading(TowSend.enviada, accepted.first);
     }
-    final last = actions.reduce(
+    // Envio ainda na fila vale mais que uma recusa posterior.
+    final queued = actions.where(_stillQueued).toList();
+    final last = (queued.isEmpty ? actions : queued).reduce(
       (a, b) => b.createdAt.isBefore(a.createdAt) ? a : b,
     );
+    if (queued.isNotEmpty) return _TowSendReading(TowSend.naFila, last);
     final status = switch (last.status) {
       SyncStatus.synced when last.lastErrorCode == syncDiscardedErrorCode =>
         TowSend.descartada,
@@ -91,6 +106,7 @@ Future<_TowSendReading> _readTowSend(
       SyncStatus.synced ||
       SyncStatus.failed ||
       SyncStatus.conflict => TowSend.comProblema,
+      // Os demais estados já saíram acima como envio na fila.
       _ => TowSend.naFila,
     };
     return _TowSendReading(status, last);

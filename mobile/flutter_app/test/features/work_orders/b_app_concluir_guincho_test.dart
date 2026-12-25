@@ -616,6 +616,94 @@ void main() {
     expect(find.text('1 avaria marcada na coleta'), findsNothing);
   });
 
+  bool travados(WidgetTester t, bool esperado) {
+    final campos = t
+        .widgetList<EditableText>(
+          find.descendant(of: _formulario, matching: find.byType(EditableText)),
+        )
+        .toList();
+    expect(campos, hasLength(13));
+    expect(campos.map((c) => c.readOnly).toSet(), {esperado});
+    return true;
+  }
+
+  testWidgets('envio na fila trava os campos; descarte devolve a edição', (
+    t,
+  ) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    await abrir(t, inicio: _conclusao);
+    travados(t, true);
+    expect(find.textContaining('não podem ser alterados'), findsOneWidget);
+    final action = (await fila()).single.copyWith(
+      status: SyncStatus.failed,
+      retryCount: kSyncMaxRetry,
+    );
+    await queue.update(resolveStalledAction(action, StalledChoice.discard));
+    await t.pumpAndSettle();
+    travados(t, false);
+    expect(find.text('ABC1D23'), findsWidgets);
+    expect(find.textContaining('não podem ser alterados'), findsNothing);
+  });
+
+  for (final caso in [
+    (
+      nome: 'falha de rede com reenvio',
+      codigo: 'NETWORK_ERROR',
+      n: 1,
+      fila: true,
+    ),
+    (
+      nome: 'resposta ausente com reenvio',
+      codigo: 'MISSING_RESULT',
+      n: 1,
+      fila: true,
+    ),
+    (
+      nome: 'falha de rede esgotada',
+      codigo: 'NETWORK_ERROR',
+      n: 5,
+      fila: false,
+    ),
+    (nome: 'recusa do servidor', codigo: 'SERVER_FAILED', n: 1, fila: false),
+  ]) {
+    testWidgets('edição e botão: ${caso.nome}', (t) async {
+      final repo = await abrir(t, inicio: _conclusao);
+      await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+      await queue.update(
+        (await fila()).single.copyWith(
+          status: SyncStatus.failed,
+          retryCount: caso.n,
+          lastErrorCode: caso.codigo,
+        ),
+      );
+      await abrir(t, inicio: _conclusao);
+      travados(t, caso.fila);
+      final botao = t.widget<FilledButton>(
+        find.byKey(const Key('tow-intake-submit')),
+      );
+      expect(botao.onPressed == null, caso.fila);
+    });
+  }
+
+  testWidgets('N1 ação antiga na fila segura o botão apesar de recusa nova', (
+    t,
+  ) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    final action = (await fila()).single;
+    await queue.update(action.copyWith(createdAt: DateTime.utc(2026, 1)));
+    await queue.enqueue(
+      action.copyWith(
+        clientActionId: 'nova',
+        status: SyncStatus.conflict,
+        createdAt: DateTime.utc(2026, 2),
+      ),
+    );
+    await abrir(t, inicio: _conclusao);
+    travados(t, true);
+  });
+
   testWidgets('T5-1 — com a liberação, "Concluir OS" vai à pré-entrada', (
     t,
   ) async {
