@@ -286,7 +286,8 @@ test("T-03m · CA-03: família de 2 pares recebe 1 link; 2 identidades com o mes
   await once(familia.service, async () => [pairOf(1), pairOf(2)], { email: EMAIL });
 
   assert.equal(familia.delivery.recoveries.length, 1, "T-03m: um link por família");
-  assert.deepEqual(familia.repository.recoveryWrites, [pairOf(1)]);
+  // B-GRV-RECUPERACAO-SENHA — a irmã recebe só a revogação dos pendentes (desafio de segredo descartado); o link é um.
+  assert.deepEqual(familia.repository.recoveryWrites, [pairOf(2), pairOf(1)]);
 
   const duas = harness();
   duas.repository.addUser(pairOf(1));
@@ -304,6 +305,7 @@ test("T-03m · CA-03: par inelegível não tira o link do irmão elegível da fa
   h.repository.families.set(keyOf(pairOf(2)), [pairOf(1), pairOf(2)]);
   await once(h.service, async () => [pairOf(1), pairOf(2)], { email: EMAIL });
 
-  assert.deepEqual(h.repository.recoveryWrites, [pairOf(2)]);
+  assert.deepEqual(h.repository.recoveryWrites, [pairOf(1), pairOf(2)]);
   assert.equal(h.delivery.recoveries.length, 1);
+  assert.equal(h.delivery.recoveries[0]!.userId, pairOf(2).userId);
 });
