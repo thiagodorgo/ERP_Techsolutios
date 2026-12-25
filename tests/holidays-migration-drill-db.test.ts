@@ -101,6 +101,7 @@ async function screenGrants(): Promise<string[]> {
        JOIN roles r ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id
       WHERE p.key = $1
+        AND r.tenant_id IS NULL
       ORDER BY 1`,
     SCREEN_KEY,
   )) as Array<{ role: string }>;

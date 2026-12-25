@@ -56,7 +56,7 @@ class DetalheOsTela extends StatelessWidget {
 
   static CampoSelo seloDaEtapa(DetalheOsEtapa e) => switch (e) {
     DetalheOsEtapa.iniciar => const CampoSelo('A iniciar', CampoTom.neutro),
-    DetalheOsEtapa.rota => const CampoSelo('Em rota', CampoTom.atencao),
+    DetalheOsEtapa.rota => const CampoSelo('A caminho', CampoTom.atencao),
     DetalheOsEtapa.noLocal => const CampoSelo('No local', CampoTom.informacao),
     DetalheOsEtapa.concluida => const CampoSelo('Concluída', CampoTom.sucesso),
     DetalheOsEtapa.conflito => const CampoSelo('Mudou', CampoTom.erro),

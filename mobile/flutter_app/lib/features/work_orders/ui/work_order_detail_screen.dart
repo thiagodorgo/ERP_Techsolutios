@@ -67,7 +67,10 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
   Future<_VistoriaResumo?>? _vistoria;
   String? _vistoriaDe;
 
-  void _back() => context.go('/work-orders');
+  /// Voltar para a lista. Quando a OS foi aberta por cima da lista (`push`), o
+  /// `pop` devolve à MESMA lista, preservando filtro, busca e posição (tLista);
+  /// em teste ou link profundo (sem lista embaixo), recria a lista.
+  void _back() => context.canPop() ? context.pop() : context.go('/work-orders');
 
   Future<void> _ensureLoad(WorkOrderRepository repo) {
     final key = identityHashCode(repo);
@@ -258,9 +261,18 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     return DetalheOsViewProps(
       wo: wo,
       now: (widget.clock ?? DateTime.now)(),
-      // O B-GUI-D1 traz o veículo atendido e o prazo; hoje o app não os recebe, e os cartões somem (F2).
-      vehicle: null,
-      slaDueAt: null,
+      // O B-GUI-D1 já entrega o veículo atendido (placa mascarada, sem o fim) e o
+      // prazo no modelo; a tela agora os recebe, e os cartões aparecem quando a
+      // OS os tem. A placa é a mascarada (`ABC-1D**`), e o fim nunca chega à
+      // tela (D7).
+      vehicle: wo.attendedVehiclePlateMasked == null
+          ? null
+          : DetalheOsVeiculo(
+              plateMasked: wo.attendedVehiclePlateMasked!,
+              model: wo.attendedVehicleModel,
+              color: wo.attendedVehicleColor,
+            ),
+      slaDueAt: wo.slaDueAt,
       offline: offline,
       pendingSync: wo.syncStatus == SyncStatus.pending,
       stale:

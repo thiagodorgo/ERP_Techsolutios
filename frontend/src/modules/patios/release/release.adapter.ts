@@ -889,6 +889,7 @@ export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
   if (reversal === undefined) throw new ReceiptContractError();
   return {
     id: receiptText(data, "id"),
+    ...(data.dailyGroupingVersion === 1 ? { dailyGroupingVersion: 1 as const } : {}),
     paidAmount: receiptMoney(data, "paidAmount"),
     settledTotal: optional(data, "settledTotal"),
     currency: receiptText(data, "currency"),
@@ -932,6 +933,7 @@ export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
       if (!line) throw new ReceiptContractError();
       return {
         key: receiptText(line, "chargeId"),
+        kind: optional(line, "kind") ?? undefined,
         kindLabel: receiptText(line, "kindLabel"),
         description: optional(line, "description"),
         refDate: optional(line, "refDate"),

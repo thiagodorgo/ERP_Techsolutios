@@ -11,6 +11,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,17 +92,24 @@ Widget _wrapHome({List<WorkOrder> seed = const []}) {
 // Tests
 // ---------------------------------------------------------------------------
 
+String _tile(WidgetTester tester, String label) => tester
+    .widgetList<MobileStatTile>(find.byType(MobileStatTile))
+    .firstWhere((t) => t.label == label)
+    .value;
+
 void main() {
-  group('HomeScreen — stats row (B-084)', () {
-    testWidgets('1. stats row aparece quando ha OS no tenant', (tester) async {
+  group('HomeScreen — blocos "Seu dia" (B-084)', () {
+    testWidgets('1. os três blocos aparecem quando há OS no tenant', (
+      tester,
+    ) async {
       final seed = [_wo(id: 'a', status: WorkOrderStatus.scheduled)];
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
+      // COMUM-APP-VISUAL-2412: "Seu dia" em três números — OS hoje / Andamento / A enviar.
       expect(find.text('OS hoje'), findsOneWidget);
-      // B-SAN3-13 (E1, CA-21) — "Concluídas" virou "A sincronizar" (ajuste declarado no relatório do bloco).
-      expect(find.text('A sincronizar'), findsOneWidget);
-      expect(find.text('Pendentes'), findsOneWidget);
+      expect(find.text('Andamento'), findsOneWidget);
+      expect(find.text('A enviar'), findsOneWidget);
     });
 
     testWidgets('2. resumo sempre aparece; sem OS mostra estado vazio', (
@@ -110,13 +118,12 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: []));
       await tester.pumpAndSettle();
 
+      expect(find.text('Nenhuma OS para você agora'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('OS hoje'), 200);
       expect(find.text('OS hoje'), findsOneWidget);
-      expect(find.text('Nenhuma OS atribuída'), findsOneWidget);
     });
 
-    testWidgets('3. inFieldCount conta status em campo corretamente', (
-      tester,
-    ) async {
+    testWidgets('3. Andamento conta as OS em campo', (tester) async {
       final seed = [
         _wo(id: 'a', status: WorkOrderStatus.enRoute),
         _wo(id: 'b', status: WorkOrderStatus.inService),
@@ -126,16 +133,15 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      // Resumo de hoje exibe os tiles (OS hoje / A sincronizar / Pendentes) — B-SAN3-13 (E1, CA-21).
       expect(find.text('OS hoje'), findsOneWidget);
-      expect(find.text('A sincronizar'), findsOneWidget);
+      expect(find.text('Andamento'), findsOneWidget);
+      expect(find.text('A enviar'), findsOneWidget);
+      // enRoute + inService = "em campo"; a concluída sai das abertas.
+      expect(_tile(tester, 'Andamento'), '2');
     });
 
-    // B-SAN3-13 (E1, CA-21) — o antigo "doneCount" (concluídas) virou "A sincronizar": sob "Só as abertas" a OS
-    // concluída e sincronizada sai do aparelho, e o tile conta as OS com envio pendente. Ajuste declarado.
-    testWidgets('4. "A sincronizar" conta OS com envio pendente', (
-      tester,
-    ) async {
+    // B-SAN3-13 (E1, CA-21) — o tile que contava as concluídas virou "A enviar": conta as OS com envio pendente.
+    testWidgets('4. "A enviar" conta OS com envio pendente', (tester) async {
       final seed = [
         _wo(
           id: 'a',
@@ -150,13 +156,12 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      // "2" aparece como o valor de "A sincronizar"
-      expect(find.text('2'), findsWidgets);
+      expect(_tile(tester, 'A enviar'), '2');
     });
   });
 
-  group('HomeScreen — Suas OS de hoje (B-084)', () {
-    testWidgets('5. lista de hoje aparece com OS agendadas hoje', (
+  group('HomeScreen — "Seu dia" e "Depois desta" (B-084)', () {
+    testWidgets('5. OS agendada hoje aparece na próxima em destaque', (
       tester,
     ) async {
       final today = DateTime.now();
@@ -166,14 +171,11 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      // TodayOsList aparece apos o NextOsCard — rolar para trazer ao viewport
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pump();
-
-      expect(find.text('Minhas OS'), findsOneWidget);
+      expect(find.text('Instalacao x'), findsOneWidget);
+      expect(_tile(tester, 'OS hoje'), '1');
     });
 
-    testWidgets('6. lista de hoje nao aparece sem OS no dia', (tester) async {
+    testWidgets('6. OS de ontem (ainda aberta) também aparece', (tester) async {
       final yesterday = DateTime.now().subtract(const Duration(days: 1));
       final seed = [
         _wo(id: 'y', scheduledAt: yesterday, status: WorkOrderStatus.scheduled),
@@ -181,18 +183,20 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      expect(find.text('Instalacao y'), findsOneWidget);
+      expect(_tile(tester, 'OS hoje'), '0');
     });
 
-    testWidgets('7. lista de hoje nao aparece sem scheduledAt', (tester) async {
+    testWidgets('7. OS sem horário não conta em "OS hoje"', (tester) async {
       final seed = [_wo(id: 'z', status: WorkOrderStatus.scheduled)];
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      expect(find.text('Instalacao z'), findsOneWidget);
+      expect(_tile(tester, 'OS hoje'), '0');
     });
 
-    testWidgets('8. lista de hoje mostra no maximo 5 OS', (tester) async {
+    testWidgets('8. "Depois desta" mostra no máximo 5 OS', (tester) async {
       final today = DateTime.now();
       final seed = [
         for (int i = 0; i < 7; i++)
@@ -206,38 +210,31 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      // Rolar para trazer TodayOsList ao viewport
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pump();
-
-      expect(find.text('Minhas OS'), findsOneWidget);
-      // take(5) garante que apenas 5 itens entram na lista
-      // Servico 5 e 6 nao estao no todayOrders, portanto nao aparecem
-      expect(find.text('Servico 5'), findsNothing);
+      // A próxima sai do destaque; "Depois desta" guarda até 5 (Servico 1..5).
+      await tester.scrollUntilVisible(find.text('Servico 5'), 300);
+      expect(find.text('Servico 5'), findsOneWidget);
       expect(find.text('Servico 6'), findsNothing);
     });
 
-    testWidgets('9. item da lista navega para detalhe da OS ao tocar', (
+    testWidgets('9. item de "Depois desta" navega para o detalhe da OS', (
       tester,
     ) async {
       final today = DateTime.now();
       final seed = [
         _wo(id: 'nav1', scheduledAt: today, status: WorkOrderStatus.scheduled),
+        _wo(id: 'nav2', scheduledAt: today, status: WorkOrderStatus.scheduled),
       ];
       await tester.pumpWidget(_wrapHome(seed: seed));
       await tester.pumpAndSettle();
 
-      // O titulo aparece em _NextOsCard e _TodayOsItem; rolar e usar .last
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pump();
-
-      // .last garante tap no item dentro de _TodayOsList (aparece depois no tree)
-      await tester.tap(find.text('Instalacao nav1').last);
+      await tester.scrollUntilVisible(find.text('Instalacao nav2'), 300);
+      await tester.ensureVisible(find.text('Instalacao nav2'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(MobileOsCard));
       await tester.pumpAndSettle();
 
-      // Navegou para detalhe — o bloco branco exibe o codigo (B-GUI-FID1: codigo e titulo em linhas proprias)
-      expect(find.text('OS-B084-nav1'), findsOneWidget);
-      expect(find.text('Instalacao nav1'), findsOneWidget);
+      expect(find.text('OS-B084-nav2'), findsOneWidget);
+      expect(find.text('Instalacao nav2'), findsOneWidget);
       expect(find.byKey(const Key('detalhe-os')), findsOneWidget);
     });
   });

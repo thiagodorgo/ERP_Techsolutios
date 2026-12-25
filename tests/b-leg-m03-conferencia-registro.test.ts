@@ -101,7 +101,7 @@ async function withApi(service: LegacyBilledPeriodCheckService, run: (call: (met
 const headers = (role: string, permissions?: string) => ({
   "x-tenant-id": TENANT, "x-user-id": USER, "x-role": role, ...(permissions === undefined ? {} : { "x-permissions": permissions }),
 });
-const ALL = "charging:settle,legacy_archive:read_financial,charging:create";
+const ALL = "charging:settle,release:process,charging:create";
 const ROUTES = [
   ["POST", `/impound-processes/${PROCESS}/release/legacy-billed-period`, confirmed()],
   ["GET", `/impound-processes/${PROCESS}/release/legacy-billed-period/review`, undefined],
@@ -114,7 +114,7 @@ test("registro: duas chaves e organizacao inteira", async () => {
     for (const [method, path, body] of ROUTES) {
       const ok = await call(method, path, headers("manager", ALL), body);
       assert.equal(ok.status, method === "POST" ? 201 : 200, `${path}: ${JSON.stringify(ok.body)}`);
-      for (const missing of ["legacy_archive:read_financial,charging:create", "charging:settle,charging:create"]) {
+      for (const missing of ["release:process,charging:create", "charging:settle,charging:create"]) {
         assert.equal((await call(method, path, headers("manager", missing), body)).status, 403, `${path} sem uma das chaves`);
       }
       for (const role of ["platform_admin", "super_admin"]) {
@@ -132,11 +132,15 @@ test("registro: duas chaves e organizacao inteira", async () => {
   const yardOnly = fakeService({ scope: "YARD" });
   await withApi(yardOnly.service, async (call) => {
     for (const [method, path, body] of ROUTES) {
-      const refused = await call(method, path, headers("manager", ALL), body);
-      assert.deepEqual([refused.status, refused.body.error.reason], [403, "organization_scope_required"], path);
+      const ok = await call(method, path, headers("manager", ALL), body);
+      assert.equal(ok.status, method === "POST" ? 201 : 200, `${path}: ${JSON.stringify(ok.body)}`);
     }
+    // Quem é de um pátio confere no pátio dele; o valor digitado continua fechado.
+    const typed = confirmed({ other_charges: { answer: "posted", new_items: [{ kind: "REMOVAL", description: "Reboque", amount: "150" }] } });
+    const refused = await call("POST", ROUTES[0][1], headers("manager", ALL), typed);
+    assert.deepEqual([refused.status, refused.body.error.reason], [403, "charge_permission_required"]);
   });
-  assert.equal(yardOnly.calls.length, 0, "nada chega ao repositório");
+  assert.equal(yardOnly.calls.length, 1, "só a conferência chega ao repositório; o valor digitado não");
 });
 
 test("registro: resposta sobre as outras cobrancas e obrigatoria", async () => {
@@ -169,13 +173,13 @@ test("registro: resposta sobre as outras cobrancas e obrigatoria", async () => {
   const posted = { answer: "posted", new_items: [{ kind: "REMOVAL", description: "Reboque", amount: "150" }] };
   await withApi(service, async (call) => {
     const path = ROUTES[0][1];
-    const refused = await call("POST", path, headers("manager", "charging:settle,legacy_archive:read_financial"), confirmed({ other_charges: posted }));
+    const refused = await call("POST", path, headers("manager", "charging:settle,release:process"), confirmed({ other_charges: posted }));
     assert.deepEqual([refused.status, refused.body.error.reason], [403, "charge_permission_required"]);
     assert.equal(calls.length, 0);
     assert.equal((await call("POST", path, headers("manager", ALL), confirmed({ other_charges: posted }))).status, 201);
     assert.deepEqual(calls[0]?.otherCharges?.newItems, [{ kind: "REMOVAL", description: "Reboque", amount: "150.00" }]);
     const existing = { answer: "posted", existing_charge_ids: [randomUUID()] };
-    assert.equal((await call("POST", path, headers("manager", "charging:settle,legacy_archive:read_financial"), confirmed({ other_charges: existing }))).status, 201);
+    assert.equal((await call("POST", path, headers("manager", "charging:settle,release:process"), confirmed({ other_charges: existing }))).status, 201);
   });
 });
 
@@ -229,7 +233,7 @@ test("revisao nunca mostra o valor do leilao", async () => {
   await withApi(service, async (call) => {
     const { status, body } = await call("GET", `${ROUTES[1][1]}?through=2026-06-14`, headers("manager", ALL));
     assert.equal(status, 200, JSON.stringify(body));
-    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "current", "effect", "entryDay", "history", "lastCapDay", "legacy", "otherCharges", "status", "today"]);
+    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "effect", "entryDay", "history", "lastCapDay", "legacy", "otherCharges", "status", "today"]);
     assert.deepEqual(body.data.legacy, { paidOn: "2026-06-15", items: null });
     assert.equal(JSON.stringify(body).includes("9999"), false);
     assert.deepEqual(body.data.otherCharges, [{ id: removal.id, kind: "REMOVAL", kindLabel: "Reboque", description: "Reboque", amount: "150.00", settled: false }]);

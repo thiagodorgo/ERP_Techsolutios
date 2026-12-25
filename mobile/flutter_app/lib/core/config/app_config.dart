@@ -1,10 +1,12 @@
-// Set at build time via --dart-define=ERP_AUTH_MODE=remote
-// Defaults to 'local' so dev flow is unchanged without extra flags.
+// Local só é permitido com ERP_ENV=dev e ERP_AUTH_MODE=local explícitos.
 const kAuthMode = String.fromEnvironment(
   'ERP_AUTH_MODE',
-  defaultValue: 'local',
+  defaultValue: 'remote',
 );
-const kIsRemoteAuth = kAuthMode == 'remote';
+// Decisão isolada para testar todas as combinações de build.
+bool isRemoteAuthMode(String env, String mode) =>
+    !(env == 'dev' && mode == 'local');
+final kIsRemoteAuth = isRemoteAuthMode(kEnvMode, kAuthMode);
 
 // Set via --dart-define=ERP_ENV=dev to enable dev-only features.
 // Production builds must NOT include dev features (diagnostics, quick-access, etc).

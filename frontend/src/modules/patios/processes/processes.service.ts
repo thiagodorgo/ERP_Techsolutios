@@ -644,6 +644,7 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   release_second_person_required: "Quem conferiu o sistema antigo precisa de outra pessoa para autorizar, ou de um motivo escrito.",
   exit_debts_unsettled: "Há valor a pagar. Confira o extrato do veículo; receba no caixa e repita a saída.",
   exit_no_charges_posted: "O veículo ainda não tem nenhuma cobrança lançada. Lance a cobrança e repita a saída.",
+  confirmed_debt_amount_invalid: "O valor do débito conferido não é válido. Recarregue a tela e confirme de novo.",
   exit_debt_changed: "O valor do débito mudou depois da sua conferência. Confira o valor novo e confirme outra vez.",
 };
 

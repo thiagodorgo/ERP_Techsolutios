@@ -71,7 +71,7 @@ async function setup(options: { status?: ImpoundStatus; frozen?: boolean; sold?:
   const placed = impound.processes.get(base.id)!;
   impound.seedProcessForTests({ ...placed, status: options.status ?? "AUCTION_CLOSED", frozenAt: options.frozen === false ? undefined : new Date(now.getTime() - 86_400_000) });
   if (options.sold !== false) {
-    getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", createdAt: now, updatedAt: now });
+    getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: randomUUID(), createdAt: now, updatedAt: now });
   }
   const actor: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: WRITE_PERMISSIONS };
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
@@ -183,4 +183,19 @@ test("T-A12 — saída genérica recusa AUCTION_CLOSED com exit_requires_auction
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 409 && error.reason === "exit_requires_auction_pickup",
   );
   assert.deepEqual(getMemoryImpoundRepositoryForTests().processes.get(ctx.processId), before, "o bypass não muda nada");
+});
+
+test("segregacao: quem registrou o arremate nao autoriza nem registra a saida (memoria)", async () => {
+  const ctx = await setup({ sold: false });
+  const now = new Date();
+  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId: ctx.tenantId, processId: ctx.processId, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: ctx.actor.userId, createdAt: now, updatedAt: now });
+  const other: AuctionActorContext = { ...ctx.actor, userId: randomUUID() };
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: ctx.tenantId, userId: other.userId, actorUserId: other.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+
+  await assert.rejects(() => ctx.service.authorizePickup(ctx.actor, ctx.processId, selfBody(ctx)), isAuction(403, "self_pickup_forbidden"));
+  const authorized = await ctx.service.authorizePickup(other, ctx.processId, selfBody(ctx));
+  assert.equal(authorized.created, true, "outra pessoa autoriza");
+  await assert.rejects(() => ctx.service.recordPickup(ctx.actor, ctx.processId), isAuction(403, "self_pickup_forbidden"));
+  const departed = await ctx.service.recordPickup(other, ctx.processId);
+  assert.equal(departed.created, true, "outra pessoa registra a saida");
 });
