@@ -525,11 +525,13 @@ test("T-05-recorte-filial-patio-perfil-filtros (filhos) e T-05-volta-nulos (filh
   const { ProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
   const { InMemoryProviderVehicleRepository } = await import("../src/modules/provider-vehicles/provider-vehicle.repository.js");
   const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
-  const { createMemoryTowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
+  const { TowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
+  const { InMemoryTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver.repository.js");
+  const tdRepo = new InMemoryTowDriverRepository();
+  const td = new TowDriverService(tdRepo);
   const b = t.target("BRANCH");
   const pvRepo = new InMemoryProviderVehicleRepository();
   const pv = new ProviderVehicleService(pvRepo);
-  const td = createMemoryTowDriverService();
   const vis = await t.supplier("Vis", [{ type: "BRANCH", resourceId: b }]);
   const inv = await t.supplier("Inv");
   const yard = await getMemoryYardRepositoryForTests().createYard({ tenantId: t.tenant, branchId: b, name: "Pátio filhos", address: "sint" });
@@ -537,9 +539,10 @@ test("T-05-recorte-filial-patio-perfil-filtros (filhos) e T-05-volta-nulos (filh
   const vInv = await pv.create(t.org, { plate: "BBB2B22", kind: "RAMPA", supplier_id: inv, yard_id: yard.id, authorized_until: "2099-12-31" });
   // Legado: reboque sem prestador só existe como carga antiga; a rota de criação não permite mais.
   const vNul = pvRepo.seedLegacyForTests({ tenantId: t.tenant, plate: "CCC3C33", kind: "RAMPA" });
-  const dVis = await td.create(t.org, { full_name: "Motorista Vis", supplier_id: vis });
-  const dInv = await td.create(t.org, { full_name: "Motorista Inv", supplier_id: inv });
-  const dNul = await td.create(t.org, { full_name: "Motorista Nulo" });
+  const dVis = await td.create(t.org, { full_name: "Motorista Vis", supplier_id: vis, yard_id: yard.id });
+  const dInv = await td.create(t.org, { full_name: "Motorista Inv", supplier_id: inv, yard_id: yard.id });
+  // Sem prestador (cadastro antigo incompleto): só existe por carga/legado — nasce direto no repositório, NUNCA pelo serviço.
+  const dNul = await tdRepo.create({ tenantId: t.tenant, fullName: "Motorista Nulo", createdBy: t.org.userId, updatedBy: t.org.userId });
   const ids = (r: { items: readonly { id: string }[]; total: number }) => ({ ids: r.items.map((i) => i.id).sort(), total: r.total });
   const restrito = t.actor([{ type: "BRANCH", resourceId: b }]);
   assert.deepEqual(ids(await pv.list(restrito, {})), { ids: [vVis.id], total: 1 });

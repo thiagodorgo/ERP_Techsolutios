@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import {
   LegacyImportInProgressError,
   LegacyImportLeaseLostError,
@@ -1194,21 +1195,55 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           if (!usId) return null;
           return resolveMap("usuarios", usId, "User");
         },
+        resolveTowDriverYard: async (userId) => {
+          if (!userId) return null;
+          const reach = await readEffectiveReachInTx(tx, { tenantId, userId });
+          return !reach.organizationWide && reach.yardIds.size === 1 ? [...reach.yardIds][0]! : null;
+        },
+        confirmTowDriverYard: async (yardId) => {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(yardId)) return false;
+          const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { id: true } });
+          return yard !== null;
+        },
+        resolveTowDriverName: async (sourceKey) => {
+          const partyId = await resolveMap("motoristas", sourceKey, "Party");
+          if (!partyId) return null;
+          const party = await tx.party.findFirst({ where: { tenant_id: tenantId, id: partyId }, select: { display_name: true } });
+          return party?.display_name?.trim().slice(0, 160) || null;
+        },
         ensureTowDriver: async (driverInput) => {
           const existingId = await resolveMap("motoristas", driverInput.sourceKey, "TowDriver");
-          const data = {
-            branch_id: driverInput.branchId,
-            supplier_id: driverInput.supplierId,
-            usual_vehicle_id: driverInput.usualVehicleId,
-            user_id: driverInput.userId,
-            is_active: driverInput.isActive,
-            updated_by: actor,
-          };
           if (existingId) {
-            const updated = await tx.towDriver.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
-            return { id: updated.id };
+            // Repetir a carga só preenche o que está VAZIO, no próprio UPDATE (sem ler e depois gravar): a
+            // correção confirmada pela equipe, mesmo no meio da carga, fica. A carga desativa o que o legado
+            // apagou, mas nunca reativa quem a equipe desativou.
+            const fill = async (where: Prisma.TowDriverWhereInput, data: Prisma.TowDriverUncheckedUpdateManyInput) => {
+              await tx.towDriver.updateMany({ where: { tenant_id: tenantId, id: existingId, ...where }, data: { ...data, updated_by: actor } });
+            };
+            const { fullName, yardId, supplierId, branchId, usualVehicleId, userId } = driverInput;
+            if (fullName) await fill({ full_name: null }, { full_name: fullName });
+            if (yardId) await fill({ yard_id: null }, { yard_id: yardId });
+            await fill({ supplier_id: null }, { supplier_id: supplierId });
+            if (branchId) await fill({ branch_id: null }, { branch_id: branchId });
+            if (usualVehicleId) await fill({ usual_vehicle_id: null }, { usual_vehicle_id: usualVehicleId });
+            if (userId) await fill({ user_id: null }, { user_id: userId });
+            if (!driverInput.isActive) await fill({ is_active: true }, { is_active: false });
+            return { id: existingId };
           }
-          const created = await tx.towDriver.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          const created = await tx.towDriver.create({
+            data: {
+              tenant_id: tenantId,
+              branch_id: driverInput.branchId,
+              supplier_id: driverInput.supplierId,
+              full_name: driverInput.fullName,
+              yard_id: driverInput.yardId,
+              usual_vehicle_id: driverInput.usualVehicleId,
+              user_id: driverInput.userId,
+              is_active: driverInput.isActive,
+              created_by: actor,
+              updated_by: actor,
+            },
+          });
           return { id: created.id };
         },
         ensureAuthorityCredential: async (credentialInput) => {

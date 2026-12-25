@@ -10,8 +10,10 @@ import type {
   LinkUserToTowDriverInput,
 } from "./tow-driver.types.js";
 import { TowDriverError } from "./tow-driver.types.js";
-import type { ChildActor, TowDriverRepository } from "./tow-driver.repository.js";
+import type { ChildActor, TowDriverRepository, TowDriverWriteCheck } from "./tow-driver.repository.js";
 import { resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -26,6 +28,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           branch_id: input.branchId ?? null,
           supplier_id: input.supplierId ?? null,
           full_name: input.fullName ?? null,
+          yard_id: input.yardId ?? null,
           user_id: input.userId ?? null,
           usual_vehicle_id: input.usualVehicleId ?? null,
           is_active: input.isActive ?? true,
@@ -45,7 +48,8 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
   async list(input: ListTowDriverInput): Promise<ListTowDriverResult> {
     // B-LEG-M09-03a-v (462 §3): visibilidade do prestador pai pela relação, em adição aos filtros próprios.
     const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, { tenantId: input.tenantId, userId: input.actorUserId });
-    const where: Prisma.TowDriverWhereInput = { AND: [buildWhere(input), ...(parent ? [{ supplier: { is: parent } }] : [])] };
+    const yards = await this.yardFilter({ tenantId: input.tenantId, userId: input.actorUserId });
+    const where: Prisma.TowDriverWhereInput = { AND: [buildWhere(input), ...yards, ...(parent ? [{ supplier: { is: parent } }] : [])] };
     const [items, total] = await Promise.all([
       this.client.towDriver.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.towDriver.count({ where }),
@@ -60,10 +64,26 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
 
   async findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
     const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, actor);
+    const yards = await this.yardFilter(actor);
     const driver = await this.client.towDriver.findFirst({
-      where: { tenant_id: actor.tenantId, id: driverId, ...(parent ? { supplier: { is: parent } } : {}) },
+      where: { AND: [{ tenant_id: actor.tenantId, id: driverId }, ...yards, ...(parent ? [{ supplier: { is: parent } }] : [])] },
     });
     return driver ? mapDriverRecord(driver) : undefined;
+  }
+
+  // Leitura por pátio de lotação: quem vê a empresa inteira vê todos; quem não vê, só os dos pátios do alcance
+  // efetivo. Guincheiro sem pátio não pertence a pátio nenhum e fica fora.
+  private async yardFilter(actor: ChildActor): Promise<Prisma.TowDriverWhereInput[]> {
+    const reach = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, actor);
+    return reach.organizationWide ? [] : [{ yard_id: { in: [...reach.yardIds] } }];
+  }
+
+  // O vínculo já existente só volta a quem alcança o pátio dele.
+  private async assertReusable(actor: ChildActor, existing: TowDriver): Promise<void> {
+    const reach = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, actor);
+    if (!canAccessRequiredYard(reach, existing.yardId)) {
+      throw new TowDriverError(409, "TOW_DRIVER_CONFLICT", "user_already_linked", "This user is already linked to another active tow driver.");
+    }
   }
 
   async findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined> {
@@ -86,6 +106,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
       const existing = await this.findByUserId(input.tenantId, input.userId);
       if (existing) {
         if (existing.supplierId === input.supplierId) {
+          await this.assertReusable({ tenantId: input.tenantId, userId: input.createdBy }, existing);
           return existing;
         }
         throw new TowDriverError(409, "TOW_DRIVER_CONFLICT", "user_already_linked", "This user is already linked to another active tow driver.");
@@ -96,6 +117,8 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           tenant_id: input.tenantId,
           user_id: input.userId,
           supplier_id: input.supplierId,
+          full_name: input.fullName,
+          yard_id: input.yardId,
           usual_vehicle_id: input.usualVehicleId ?? null,
           is_active: true,
           created_by: input.createdBy,
@@ -108,6 +131,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
         const existing = await this.findByUserId(input.tenantId, input.userId);
         if (existing) {
           if (existing.supplierId === input.supplierId) {
+            await this.assertReusable({ tenantId: input.tenantId, userId: input.createdBy }, existing);
             return existing;
           }
           throw new TowDriverError(409, "TOW_DRIVER_CONFLICT", "user_already_linked", "This user is already linked to another active tow driver.");
@@ -117,7 +141,18 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     }
   }
 
-  async update(input: UpdateTowDriverInput): Promise<TowDriver | undefined> {
+  async update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined> {
+    if (check) {
+      // A linha fica travada até o fim da transação: o pátio conferido é o mesmo que a gravação altera.
+      const locked = await this.client.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM tow_drivers
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.driverId}::uuid
+        FOR UPDATE`;
+      if (locked.length !== 1) return undefined;
+      const current = await this.findById(input.tenantId, input.driverId);
+      if (!current) return undefined;
+      await check(current, this.client as Prisma.TransactionClient);
+    }
     try {
       const updated = await this.client.towDriver.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.driverId },
@@ -126,6 +161,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           supplier_id: nullable(input.supplierId),
           branch_id: nullable(input.branchId),
           usual_vehicle_id: nullable(input.usualVehicleId),
+          yard_id: nullable(input.yardId),
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
         }),
@@ -171,8 +207,8 @@ export class RlsPrismaTowDriverRepository implements TowDriverRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).linkUserToDriver(input));
   }
 
-  update(input: UpdateTowDriverInput): Promise<TowDriver | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).update(input));
+  update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).update(input, check));
   }
 }
 
@@ -204,6 +240,7 @@ function mapDriverRecord(record: {
   readonly full_name: string | null;
   readonly user_id: string | null;
   readonly usual_vehicle_id: string | null;
+  readonly yard_id: string | null;
   readonly is_active: boolean;
   readonly created_by: string | null;
   readonly updated_by: string | null;
@@ -218,6 +255,7 @@ function mapDriverRecord(record: {
     fullName: record.full_name ?? undefined,
     userId: record.user_id ?? undefined,
     usualVehicleId: record.usual_vehicle_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
     isActive: record.is_active,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,

@@ -208,12 +208,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     const tdService = await createDefaultTowDriverService();
     return tdService.getMeInfo(tenantId, userId);
   }, async (tenantId, userId) => {
-    const [{ prisma }, { resolveActorAccessScope }, { RlsUserAccessScopeRepository }] = await Promise.all([
-      import("./database/prisma.js"),
-      import("./modules/core-saas/access-scope/user-access-scope.js"),
-      import("./modules/core-saas/repositories/user-access-scope.repository.js"),
-    ]);
-    const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { tenantId, userId });
+    // Alcance EFETIVO, a mesma conta da trava por área: a tela só oferece o que o servidor deixa fazer.
+    const { resolveActorReach } = await import("./modules/core-saas/access-scope/user-target-reach.js");
+    const scope = await resolveActorReach({ tenantId, actorUserId: userId });
     return { organizationWide: scope.organizationWide };
   }));
   // B-CONFIGURACOES-USUARIO (F1) — a conta da própria pessoa: /me/account e /me/preferences. Logo depois do router de

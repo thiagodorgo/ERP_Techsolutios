@@ -279,8 +279,9 @@ if (!connectionString) {
     const vInv = await pv.create(w.org, { plate: mkPlate("I"), kind: "RAMPA", supplier_id: inv, yard_id: y, authorized_until: "2099-12-31" });
     // Legado sem prestador: só existe como carga antiga — a rota exige fornecedor+pátio+validade.
     const vNul = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: mkPlate("N"), kind: "RAMPA", supplier_id: null, yard_id: null, branch_id: null, authorized_until: null, is_active: true, plate_duplicate_exempt: false } });
-    const dVis = await td.create(w.org, { full_name: "Motorista Vis", supplier_id: vis });
-    const dNul = await td.create(w.org, { full_name: "Motorista Nulo" });
+    const dVis = await td.create(w.org, { full_name: "Motorista Vis", supplier_id: vis, yard_id: y });
+    // Sem prestador (cadastro antigo incompleto): só existe por carga/legado — semeado direto no banco, nunca pelo serviço.
+    const dNul = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "Motorista Nulo", created_by: w.org.userId, updated_by: w.org.userId } });
     const restrito = await w.user([{ type: "BRANCH", resourceId: b }]);
     const listIds = (r: { items: readonly { id: string }[]; total: number }) => ({ ids: r.items.map((i) => i.id).sort(), total: r.total });
     assert.deepEqual(listIds(await pv.list(restrito, {})), { ids: [vVis.id], total: 1 });
