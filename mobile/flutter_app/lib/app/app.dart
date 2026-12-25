@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'router.dart';
 import '../core/auth/auth_notifier.dart';
+import '../core/bootstrap/app_entry_provider.dart';
 import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/network/connectivity_bridge.dart';
 import '../core/location/location_gate.dart';
@@ -65,6 +66,8 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   Future<void> _resumeAfterGateCheck() async {
+    // B-APP-SO-CAMPO: quem usa o sistema pela web não tem localização capturada.
+    if (ref.read(appWebOnlyProvider)) return;
     await ref.read(locationGateProvider.notifier).recheck();
     final tenantId = _activeTenantId();
     if (!_isAuthenticated() ||
@@ -116,6 +119,9 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     // (antes so era montado ao abrir Sync/Perfil). `.notifier` evita rebuild do
     // app a cada mudanca de estado do sync. O coordinator ja ignora sessao nula.
     ref.watch(autoSyncCoordinatorProvider.notifier);
+    ref.listen<bool>(appWebOnlyProvider, (_, webOnly) {
+      if (webOnly) ref.read(telemetryCaptureServiceProvider).stop();
+    });
     final router = ref.watch(appRouterProvider);
     // B-APP-TEMAS: o tema pessoal de quem está logado (Claro enquanto lê,
     // nunca o de outra pessoa). Não consulta o tema do sistema.

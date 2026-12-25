@@ -135,6 +135,7 @@ class BootstrapSession extends Equatable {
     this.contractMeta,
     this.syncCursors = SyncCursors.empty,
     this.ownerKey,
+    this.mobileAppAllowed,
   });
 
   final TenantContext activeTenant;
@@ -156,6 +157,10 @@ class BootstrapSession extends Equatable {
   /// (`sessionKeyOf`). `null` num cache antigo, gravado antes do dono existir.
   final String? ownerKey;
 
+  /// B-APP-SO-CAMPO: o que o servidor disse sobre esta pessoa usar o app.
+  /// `null` = o servidor (ou o cache antigo) não disse: não recusa.
+  final bool? mobileAppAllowed;
+
   /// Uma cópia com o dono [key].
   BootstrapSession withOwnerKey(String key) => BootstrapSession(
     activeTenant: activeTenant,
@@ -171,6 +176,7 @@ class BootstrapSession extends Equatable {
     contractMeta: contractMeta,
     syncCursors: syncCursors,
     ownerKey: key,
+    mobileAppAllowed: mobileAppAllowed,
   );
 
   /// Returns true only when the backend explicitly enabled this flag.
@@ -197,6 +203,7 @@ class BootstrapSession extends Equatable {
     contractMeta,
     syncCursors,
     ownerKey,
+    mobileAppAllowed,
   ];
 }
 
