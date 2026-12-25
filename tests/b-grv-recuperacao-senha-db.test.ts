@@ -109,6 +109,10 @@ if (!connectionString) {
     // Link de A ainda vivo ao concluir o de B (nascido antes desta proteção, ou de pedido simultâneo).
     const root = s.m.getAccountSecurityRootSecret();
     const sibling = s.m.sealActionToken(a.tenantId, f.email, root, Date.now());
+    await s.h.admin.passwordRecoveryChallenge.updateMany({
+      where: { tenant_id: a.tenantId, user_id: a.userId, used_at: null, revoked_at: null },
+      data: { revoked_at: new Date() },
+    });
     await s.h.admin.passwordRecoveryChallenge.create({
       data: { tenant_id: a.tenantId, user_id: a.userId, token_hash: s.m.hashOpaqueValue(sibling), expires_at: new Date(Date.now() + 600_000) },
     });
