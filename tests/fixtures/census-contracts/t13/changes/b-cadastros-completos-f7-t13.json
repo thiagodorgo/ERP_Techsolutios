@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-cadastros-completos-f7-t13",
+  "reason": "Registra no ratchet T13 a consulta única da conferência de pátio do guincheiro (B-CADASTROS-COMPLETOS F7), autorizada pelo dono.",
+  "decisionRef": "D-DONO-2512-CINCO-RESPOSTAS",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tow-drivers/tow-driver.service.ts\t-.check\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-CINCO-RESPOSTAS, item 1 (autorização do dono, 2026-12-25, só para esta chave; B-CADASTROS-COMPLETOS F7): a conferência de pátio do guincheiro recebe o tx de quem grava (PATCH com a linha travada) ou abre withTenantRls(prisma, tenantId); o findFirst só lê o id do pátio, filtrado por tenant_id e id."
+    }
+  ]
+}
