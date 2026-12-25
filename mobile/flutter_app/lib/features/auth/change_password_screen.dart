@@ -468,7 +468,11 @@ class _Banner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 18, color: context.psCores.erro),
+              Icon(
+                icon,
+                size: 18,
+                color: context.psCores.textoSobreEstado(context.psCores.erro),
+              ),
               const SizedBox(width: 8),
             ],
             Expanded(
@@ -476,7 +480,7 @@ class _Banner extends StatelessWidget {
                 text,
                 style: TextStyle(
                   fontSize: 12.5,
-                  color: context.psCores.erro,
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
                   height: 1.35,
                 ),
               ),
