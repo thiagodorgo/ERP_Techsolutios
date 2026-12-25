@@ -110,6 +110,22 @@
         "address"
       ]
     },
+    "yardGroup": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/yard/yard-group.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/patios/yards/components/YardGroupModal.tsx",
+      "teste": "tests/b-cad-yard-groups-db.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-groups"
+      ],
+      "nota": "Nome obrigatório e sem repetição entre grupos ativos da organização."
+    },
     "yard": {
       "classe": "CADASTRO",
       "exige": [
