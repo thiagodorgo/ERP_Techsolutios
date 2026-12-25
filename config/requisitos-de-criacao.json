@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "rotulos": {
-    "authorized_until": "Validade",
     "access_scopes": "Áreas de acesso",
     "account_id": "Conta financeira",
     "address": "Endereço",
@@ -10,6 +9,7 @@
     "agency": "Agência",
     "area_id": "Área",
     "authority_unit_id": "Unidade da autoridade",
+    "authorized_until": "Validade da autorização",
     "bank": "Banco",
     "base_yard_id": "Pátio de base",
     "branch_id": "Filial",
@@ -19,6 +19,7 @@
     "contact": "Contato",
     "cost_center": "Centro de custo",
     "coverage": "Cobertura",
+    "cpf": "CPF",
     "default_yard_id": "Pátio padrão",
     "document": "Documento",
     "driver_or_responsible": "Condutor ou responsável",
@@ -174,7 +175,8 @@
       "classe": "CADASTRO",
       "exige": [
         "email",
-        "roles"
+        "roles",
+        "cpf"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/core-saas/services/prisma-core-saas.service.ts",
@@ -188,7 +190,7 @@
       ],
       "falta": {
         "bloco": "F11",
-        "nota": "cpf+telefone; alcance (B-USUARIOS-POR-PATIO) O serviço já exige nome, que ainda não consta em exige."
+        "nota": "telefone e alcance (B-USUARIOS-POR-PATIO). O serviço já exige nome, que ainda não consta em exige."
       }
     },
     "operatorProfile": {
