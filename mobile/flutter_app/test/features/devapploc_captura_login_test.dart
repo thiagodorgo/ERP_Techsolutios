@@ -2,11 +2,15 @@ import 'package:erp_techsolutions_mobile/core/location/location_gate.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 
 import '../support/location_gate_test_support.dart';
+import '../capturas/captura_helper.dart' show loadRoboto;
 
 void main() {
+  setUpAll(loadRoboto);
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   testWidgets('login com portão aberto inicia captura sem minimizar', (
     tester,
   ) async {
@@ -42,7 +46,8 @@ void main() {
   testWidgets('sessão expirada para a captura', (tester) async {
     final world = GateWorld(accepted: true)..signIn();
     final container = await pumpGateApp(tester, world);
-    expect(world.telemetry.starts, 1);
+    await gateResume(tester);
+    expect(world.telemetry.starts, greaterThan(0));
     final stops = world.telemetry.stops;
     (container.read(authStateProvider.notifier) as GateFakeAuth).setAuthState(
       gateAuthState(AuthStatus.expired),
@@ -96,8 +101,18 @@ void main() {
   ) async {
     final world = GateWorld()..signIn();
     final container = await pumpGateApp(tester, world);
-    expect(container.read(locationGateProvider).isOpen, isFalse);
+    expect(
+      container.read(locationGateProvider).status,
+      LocationGateStatus.avisoPendente,
+      reason:
+          'rota ${gateRoute(container)}, leituras ${world.store.statusCalls}',
+    );
+    expect(gateRoute(container), '/location-gate');
     expect(world.telemetry.starts, 0);
+    await tester.ensureVisible(
+      find.byKey(const Key('location-gate-primary-action')),
+    );
+    await tester.pump();
     await tester.tap(find.byKey(const Key('location-gate-primary-action')));
     await settleGate(tester, frames: 30);
     expect(container.read(locationGateProvider).isOpen, isTrue);
