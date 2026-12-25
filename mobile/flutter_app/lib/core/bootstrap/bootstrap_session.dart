@@ -7,6 +7,7 @@ class AuthenticatedUser extends Equatable {
   const AuthenticatedUser({
     required this.userId,
     required this.email,
+    this.name,
     required this.tenantRole,
     required this.tenantRoles,
     required this.scope,
@@ -14,12 +15,20 @@ class AuthenticatedUser extends Equatable {
 
   final String userId;
   final String email;
+  final String? name;
   final String tenantRole;
   final List<String> tenantRoles;
   final String scope;
 
   @override
-  List<Object?> get props => [userId, email, tenantRole, tenantRoles, scope];
+  List<Object?> get props => [
+    userId,
+    email,
+    name,
+    tenantRole,
+    tenantRoles,
+    scope,
+  ];
 }
 
 class TenantContext extends Equatable {
@@ -135,6 +144,7 @@ class BootstrapSession extends Equatable {
     this.contractMeta,
     this.syncCursors = SyncCursors.empty,
     this.ownerKey,
+    this.mobileAppAllowed,
   });
 
   final TenantContext activeTenant;
@@ -156,6 +166,10 @@ class BootstrapSession extends Equatable {
   /// (`sessionKeyOf`). `null` num cache antigo, gravado antes do dono existir.
   final String? ownerKey;
 
+  /// B-APP-SO-CAMPO: o que o servidor disse sobre esta pessoa usar o app.
+  /// `null` = o servidor (ou o cache antigo) não disse: não recusa.
+  final bool? mobileAppAllowed;
+
   /// Uma cópia com o dono [key].
   BootstrapSession withOwnerKey(String key) => BootstrapSession(
     activeTenant: activeTenant,
@@ -171,6 +185,7 @@ class BootstrapSession extends Equatable {
     contractMeta: contractMeta,
     syncCursors: syncCursors,
     ownerKey: key,
+    mobileAppAllowed: mobileAppAllowed,
   );
 
   /// Returns true only when the backend explicitly enabled this flag.
@@ -197,6 +212,7 @@ class BootstrapSession extends Equatable {
     contractMeta,
     syncCursors,
     ownerKey,
+    mobileAppAllowed,
   ];
 }
 

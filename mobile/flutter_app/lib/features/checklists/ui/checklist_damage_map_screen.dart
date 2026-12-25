@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import 'vehicle_asset_helper.dart';
@@ -70,9 +71,11 @@ class _ChecklistDamageMapScreenState
       return;
     }
 
-    final result = await showDialog<_MarkerInput>(
+    final result = await showModalBottomSheet<_MarkerInput>(
       context: context,
-      builder: (ctx) => const _AddMarkerDialog(),
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _AddMarkerSheet(view: _activeView),
     );
     if (result == null || !mounted) return;
 
@@ -81,9 +84,11 @@ class _ChecklistDamageMapScreenState
       runId: widget.runId,
       type: result.type,
       fieldId: componentId,
-      label: result.label.isEmpty ? null : result.label,
-      description: result.description.isEmpty ? null : result.description,
-      positionLabel: result.positionLabel.isEmpty ? null : result.positionLabel,
+      label: result.label,
+      // O servidor guarda `description ?? position_label ?? label`: o tipo e o
+      // lado precisam ir na descrição.
+      description: result.description,
+      positionLabel: result.positionLabel,
     );
     setState(() => _markers = [..._markers, marker]);
   }
@@ -91,7 +96,7 @@ class _ChecklistDamageMapScreenState
   @override
   Widget build(BuildContext context) {
     return ErpScaffold(
-      title: 'Mapa de danos',
+      title: 'Marcar avarias',
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
@@ -111,7 +116,7 @@ class _ChecklistDamageMapScreenState
                       _markers.isEmpty
                           ? const Center(
                               child: Text(
-                                'Nenhum dano registrado. Use + para adicionar.',
+                                'Nenhuma avaria marcada. Toque em + para marcar.',
                               ),
                             )
                           : ListView.separated(
@@ -127,7 +132,7 @@ class _ChecklistDamageMapScreenState
                         right: 24,
                         child: FloatingActionButton(
                           onPressed: _addMarker,
-                          tooltip: 'Adicionar dano',
+                          tooltip: 'Marcar avaria',
                           child: const Icon(Icons.add),
                         ),
                       ),
@@ -182,13 +187,15 @@ class _VehicleViewSelector extends StatelessWidget {
                   SizedBox(
                     width: 52,
                     height: 38,
-                    child: Image.asset(
-                      VehicleAssetHelper.assetPath(vehicleType, view),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => Icon(
-                        Icons.directions_car_outlined,
-                        color: context.psCores.textoMudo,
-                        size: 20,
+                    child: FundoDoDesenho(
+                      child: Image.asset(
+                        VehicleAssetHelper.assetPath(vehicleType, view),
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.directions_car_outlined,
+                          color: context.psCores.textoMudo,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ),
@@ -231,19 +238,21 @@ class _VehicleImage extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: Image.asset(
-          VehicleAssetHelper.assetPath(vehicleType, view),
-          width: double.infinity,
-          height: 120,
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => Container(
+        child: FundoDoDesenho(
+          child: Image.asset(
+            VehicleAssetHelper.assetPath(vehicleType, view),
+            width: double.infinity,
             height: 120,
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: Center(
-              child: Icon(
-                Icons.directions_car_outlined,
-                size: 48,
-                color: Theme.of(context).colorScheme.outline,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => Container(
+              height: 120,
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Center(
+                child: Icon(
+                  Icons.directions_car_outlined,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
               ),
             ),
           ),
@@ -278,7 +287,7 @@ class _MarkerCard extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Dialog for adding a marker
+// Folha "Que avaria é essa?"
 // ---------------------------------------------------------------------------
 
 class _MarkerInput {
@@ -295,102 +304,114 @@ class _MarkerInput {
   final String positionLabel;
 }
 
-class _AddMarkerDialog extends StatefulWidget {
-  const _AddMarkerDialog();
+/// Como o lado vai na descrição, por vista.
+const _ladoPorVista = {
+  'left': 'lado esquerdo',
+  'right': 'lado direito',
+  'front': 'frente',
+  'back': 'traseira',
+};
+
+class _AddMarkerSheet extends StatefulWidget {
+  const _AddMarkerSheet({required this.view});
+
+  final String view;
 
   @override
-  State<_AddMarkerDialog> createState() => _AddMarkerDialogState();
+  State<_AddMarkerSheet> createState() => _AddMarkerSheetState();
 }
 
-class _AddMarkerDialogState extends State<_AddMarkerDialog> {
-  String _type = 'damage';
-  final _labelCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _posCtrl = TextEditingController();
+class _AddMarkerSheetState extends State<_AddMarkerSheet> {
+  final _detalheCtrl = TextEditingController();
 
   @override
   void dispose() {
-    _labelCtrl.dispose();
-    _descCtrl.dispose();
-    _posCtrl.dispose();
+    _detalheCtrl.dispose();
     super.dispose();
+  }
+
+  void _marcar(String tipo) {
+    final detalhe = _detalheCtrl.text.trim();
+    final base = '$tipo, ${_ladoPorVista[widget.view] ?? widget.view}';
+    Navigator.of(context).pop(
+      _MarkerInput(
+        type: 'damage',
+        label: tipo,
+        description: detalhe.isEmpty ? base : '$base: $detalhe',
+        positionLabel:
+            VehicleAssetHelper.viewLabels[widget.view] ?? widget.view,
+      ),
+    );
+  }
+
+  Widget _botaoTipo(BuildContext context, String tipo, PillTone tom) {
+    final (fundo, frente) = MobilePill.colorsFor(tom, context.psCores);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          backgroundColor: fundo,
+          foregroundColor: frente,
+          // No escuro e no alto contraste o fundo some: a borda mostra o botão.
+          side: BorderSide(color: frente),
+        ),
+        onPressed: () => _marcar(tipo),
+        child: Text(tipo, textAlign: TextAlign.center),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Registrar dano'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Tipo',
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-              ),
-              child: DropdownButton<String>(
-                value: _type,
-                isExpanded: true,
-                underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(value: 'damage', child: Text('Dano')),
-                  DropdownMenuItem(value: 'wear', child: Text('Desgaste')),
-                  DropdownMenuItem(value: 'missing', child: Text('Faltando')),
-                  DropdownMenuItem(value: 'other', child: Text('Outro')),
-                ],
-                onChanged: (v) => setState(() => _type = v ?? 'damage'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _labelCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Identificação',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _descCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Descrição',
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 2,
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _posCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Posicao (ex: frente-esquerda)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
+    final c = context.psCores;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        16 + MediaQuery.viewInsetsOf(context).bottom,
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(
-            _MarkerInput(
-              type: _type,
-              label: _labelCtrl.text,
-              description: _descCtrl.text,
-              positionLabel: _posCtrl.text,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Que avaria é essa?',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          Text(
+            '${VehicleAssetHelper.viewLabels[widget.view] ?? widget.view} '
+            'do veículo',
+            style: TextStyle(color: c.textoMudo),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _detalheCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Detalhe (se precisar)',
+              border: OutlineInputBorder(),
             ),
           ),
-          child: const Text('Registrar'),
-        ),
-      ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (final (tipo, tom) in const [
+                ('Amassado', PillTone.danger),
+                ('Risco', PillTone.warning),
+                ('Quebrado', PillTone.purple),
+              ])
+                Expanded(child: _botaoTipo(context, tipo, tom)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Voltar'),
+          ),
+        ],
+      ),
     );
   }
 }

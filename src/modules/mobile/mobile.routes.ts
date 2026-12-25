@@ -1,5 +1,6 @@
 import { Router, type Response } from "express";
 
+import { env } from "../../config/env.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
@@ -180,7 +181,10 @@ export function createMobileRouter(
           })),
           feature_flags: featureFlags,
           mobile_policy: buildMobilePolicy(),
-          access: buildMobileAccess(actor.permissions, towResolution),
+          access: buildMobileAccess(actor.permissions, towResolution, {
+            roles: actor.roles,
+            adminEntry: env.MOBILE_APP_ADMIN_ENTRY,
+          }),
           catalogs: buildCatalogs(tenant.modules, actor, expenseCategories),
           expenseCategories,
           serverTime: serverTime.toISOString(),

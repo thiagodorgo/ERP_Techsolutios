@@ -1,5 +1,6 @@
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../network/api_contracts.dart';
+import '../sync/sync_conflict_resolver.dart';
 import '../sync/sync_models.dart';
 import '../sync/sync_stalled_resolver.dart';
 import '../sync/sync_user_scope.dart';
@@ -63,8 +64,11 @@ String? photoUploadBlockReason(
   if (!isOwnedBy(action, owner)) return photoOtherUser;
   if (!synced) return photoWaitingRecord;
   // `evidence_id` só é gravado no aceite do servidor.
+  // Versão do servidor mantida: a ação está aceita, o arquivo ainda sobe.
   if (action.payload['evidence_id'] != item.serverId ||
-      (code != null && !_retryResidueCodes.contains(code))) {
+      (code != null &&
+          code != syncServerVersionKeptErrorCode &&
+          !_retryResidueCodes.contains(code))) {
     return photoCheckRecord;
   }
   return null;

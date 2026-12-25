@@ -49,13 +49,13 @@ export function createReleaseRouter(
       sendResult(response, await controller.getLegacyBilledPeriod(request));
     }),
   );
-  // B-LEG-M03-CONFERENCIA-PERIODO (F2) — quem confere é quem já quita débitos E já vê o financeiro antigo: duas chaves que
-  // já existem. O alcance de organização inteira é do serviço, relido sob a trava. A fila tem dois segmentos fixos para não
-  // cair em /impound-processes/:processId.
+  // B-LEG-M03-CONFERENCIA-PELA-LIBERACAO (entrega 1) — quem confere é quem libera e recebe: charging:settle e
+  // release:process. O alcance de pátio é do serviço, relido sob a trava; o valor digitado continua fechado a quem não vê a
+  // empresa inteira. A fila tem dois segmentos fixos para não cair em /impound-processes/:processId.
   router.get(
     "/impound-processes/legacy-billed-periods/queue",
     requirePermission("charging:settle"), // LEGACY_CHECK_QUEUE_SETTLE
-    requirePermission("legacy_archive:read_financial"), // LEGACY_CHECK_QUEUE_FINANCIAL
+    requirePermission(RELEASE_PERMISSIONS.process), // LEGACY_CHECK_QUEUE_RELEASE
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await legacyCheck.queue(request));
     }),
@@ -63,7 +63,7 @@ export function createReleaseRouter(
   router.get(
     "/impound-processes/:processId/release/legacy-billed-period/review",
     requirePermission("charging:settle"), // LEGACY_CHECK_REVIEW_SETTLE
-    requirePermission("legacy_archive:read_financial"), // LEGACY_CHECK_REVIEW_FINANCIAL
+    requirePermission(RELEASE_PERMISSIONS.process), // LEGACY_CHECK_REVIEW_RELEASE
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await legacyCheck.review(request));
     }),
@@ -71,7 +71,7 @@ export function createReleaseRouter(
   router.post(
     "/impound-processes/:processId/release/legacy-billed-period",
     requirePermission("charging:settle"), // LEGACY_CHECK_WRITE_SETTLE
-    requirePermission("legacy_archive:read_financial"), // LEGACY_CHECK_WRITE_FINANCIAL
+    requirePermission(RELEASE_PERMISSIONS.process), // LEGACY_CHECK_WRITE_RELEASE
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await legacyCheck.register(request));
     }),

@@ -51,6 +51,7 @@ if (!connectionString) {
   let permissoes: Readonly<Record<string, readonly string[]>>;
   let catalogo: readonly string[];
   let filial = "";
+  let filial2 = "";
   let patioA = "";
   let patioB = "";
   let equipe = "";
@@ -149,6 +150,7 @@ if (!connectionString) {
     filial = (await admin.branch.create({ data: { tenant_id: org, name: `Filial ${tag}`, code: `F${tag}`, kind: "FILIAL" } })).id;
     patioA = (await admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio A ${tag}`, address: "Rua Um" } })).id;
     patioB = (await admin.yard.create({ data: { tenant_id: org, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
+    filial2 = (await admin.branch.create({ data: { tenant_id: org, name: `Filial 2 ${tag}`, code: `F2${tag}`, kind: "FILIAL" } })).id;
     equipe = (await admin.team.create({ data: { tenant_id: org, name: `Equipe ${tag}` } })).id;
 
     // O administrador da empresa inteira e o gestor só do Pátio A.
@@ -253,6 +255,34 @@ if (!connectionString) {
       });
       assert.deepEqual([noB.status, motivo(noB)], [403, "scope_not_grantable"], noB.texto);
       assert.equal(await contagemDePessoas(), antes, "nada fica pela metade");
+    });
+
+    await t.test("branchIds fora do alcance: 403 scope_not_grantable e nada nasce", async () => {
+      // B-DEVADMUNICO-2412 (P-VOTOS-2512-32): a filial legada (branchIds) passa pela MESMA conferência de concessão do
+      // alcance. O gestor do A só alcança o Pátio A — o alcance de pátio NÃO dá a filial, então nem a filial do próprio
+      // pátio passa; o administrador da empresa inteira alcança todas.
+      const antes = await contagemDePessoas();
+      const filialAlheia = await chamar(gestorA, "POST", "/users", {
+        name: `Filial alheia ${tag}`, email: `filial-alheia-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        branchIds: [filial2], ...corpoComAlcance(emA()),
+      });
+      assert.deepEqual([filialAlheia.status, motivo(filialAlheia)], [403, "scope_not_grantable"], filialAlheia.texto);
+      assert.equal(await contagemDePessoas(), antes, "nada é gravado");
+
+      // A filial do próprio pátio do gestor tampouco passa: quem alcança só o pátio não alcança filial nenhuma.
+      const daFilialDoA = await chamar(gestorA, "POST", "/users", {
+        name: `Filial do A ${tag}`, email: `filial-a-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        branchIds: [filial], ...corpoComAlcance(emA()),
+      });
+      assert.deepEqual([daFilialDoA.status, motivo(daFilialDoA)], [403, "scope_not_grantable"], daFilialDoA.texto);
+      assert.equal(await contagemDePessoas(), antes, "nada é gravado");
+
+      // O administrador da empresa inteira grava qualquer filial.
+      const doAdmin = await chamar(adminPessoa, "POST", "/users", {
+        name: `Filial2 do admin ${tag}`, email: `filial2-admin-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        branchIds: [filial2], ...corpoComAlcance({ tipo: "BRANCH", id: filial2 }),
+      });
+      assert.equal(doAdmin.status, 201, doAdmin.texto);
     });
   });
 

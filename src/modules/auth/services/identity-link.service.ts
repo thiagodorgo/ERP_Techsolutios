@@ -674,7 +674,6 @@ export class IdentityLinkService {
         for (const pair of pending) {
           await setTenantRlsContext(tx, pair.tenantId);
           await new LocalAuthCredentialRepository(tx).updatePassword(pair.userId, pair.tenantId, newPassword);
-          if (pair.tenantId !== actor.tenantId) await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
         }
 
         written.push(...pending);
@@ -682,6 +681,12 @@ export class IdentityLinkService {
       // B-SEG-2FA-PASSE (F2) — a troca da senha vale na família inteira: fecha os desafios abertos de todos os
       // pares que receberam a senha nova, na MESMA transação, para o passe antigo não completar `mfa/verify`.
       await revokeOpenLoginChallengesForPairs(tx, written, new Date());
+      // As sessões dos outros pares caem DEPOIS das travas do 2º fator (as do par do ator, no gancho, também depois):
+      // a que uma etapa em andamento abriu durante a espera pela trava cai junto.
+      for (const pair of written.filter((item) => item.tenantId !== actor.tenantId)) {
+        await setTenantRlsContext(tx, pair.tenantId);
+        await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
+      }
     } finally {
       await setTenantRlsContext(tx, actor.tenantId);
     }
@@ -870,6 +875,11 @@ export class IdentityLinkService {
 
           const family = written.filter((pair) => pair !== ownPair);
 
+          // B-SEG-2FA-PASSE (F2) — o reset por administrador também fecha os desafios abertos da família
+          // (o passe antigo não completa `mfa/verify` depois), sob as mesmas travas do reset do 2º fator. Vem ANTES
+          // de derrubar as sessões: a que uma etapa em andamento abriu durante a espera pela trava cai junto.
+          await revokeOpenLoginChallengesForPairs(tx, written, password.written_at);
+
           let revokedSessions = 0;
 
           for (const pair of [{ tenantId: actor.tenantId, userId: target.id }, ...family]) {
@@ -877,10 +887,6 @@ export class IdentityLinkService {
             const revoked = await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
             revokedSessions += revoked.count;
           }
-
-          // B-SEG-2FA-PASSE (F2) — o reset por administrador também fecha os desafios abertos da família
-          // (o passe antigo não completa `mfa/verify` depois), sob as mesmas travas do reset do 2º fator.
-          await revokeOpenLoginChallengesForPairs(tx, written, password.written_at);
 
           for (const pair of family) await this.recordPeerResetAudit(tx, pair, actorTenantName);
 

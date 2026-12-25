@@ -416,14 +416,21 @@ class _OperatorRequiredHint extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.info_outline, size: 16, color: context.psCores.atencao),
+          Icon(
+            Icons.info_outline,
+            size: 16,
+            color: context.psCores.textoSobreEstado(context.psCores.atencao),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               'Atribua um operador antes de definir viatura/equipe.',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: context.psCores.textoSobreEstado(
+                  context.psCores.atencao,
+                ),
+              ),
             ),
           ),
         ],

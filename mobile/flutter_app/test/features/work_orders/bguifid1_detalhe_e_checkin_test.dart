@@ -361,7 +361,7 @@ void main() {
   // -------------------------------------------------------------------------
   group('F1 a ordem da A', () {
     testWidgets(
-      'topo com o selo do serviço → Veículo → Local → prazo → Contato → barra',
+      'topo com o selo do serviço → etapas → Local (onde e quando) → prazo → Contato → Veículo → barra',
       (t) async {
         _telaAlta(t);
         await t.pumpWidget(
@@ -370,10 +370,11 @@ void main() {
         await t.pumpAndSettle();
         final ordem = [
           'detalhe-os-servico',
-          'detalhe-os-veiculo',
+          'detalhe-os-etapas',
           'detalhe-os-local',
           'detalhe-os-prazo',
           'detalhe-os-contato',
+          'detalhe-os-veiculo',
           'detalhe-os-barra',
         ].map((k) => _topo(t, k)).toList();
         for (var i = 1; i < ordem.length; i++) {

@@ -6,13 +6,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/location/gps_service.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/connectivity_repository.dart';
+import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_action_routing.dart';
 import '../../../core/sync/sync_models.dart';
+import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -25,7 +28,9 @@ import '../data/work_order_repository.dart';
 import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
 import '../domain/work_order_steps.dart';
+import 'abrir_no_gps_button.dart';
 import 'checkin_confirm_dialog.dart';
+import 'work_order_conclusion_screen.dart' show TowSend, readTowSend;
 import 'work_order_detail_screen.dart' show WorkOrderConflictResolutionPanel;
 import 'work_order_operational_map_screen.dart';
 import 'work_order_stepper.dart';
@@ -59,6 +64,7 @@ class _ExecData {
     this.schemas = const {},
     this.queuedRunIds = const {},
     this.refresh = _Refresh.done,
+    this.collectionDamages = 0,
   });
 
   final WorkOrder wo;
@@ -73,6 +79,9 @@ class _ExecData {
   final Set<String> queuedRunIds;
 
   final _Refresh refresh;
+
+  /// Avarias marcadas na coleta (resumo da rota até o pátio).
+  final int collectionDamages;
 
   bool get checking => refresh == _Refresh.checking;
 
@@ -231,8 +240,18 @@ class _WorkOrderExecuteScreenState
       }
       queued = await clRepo.localRunIdsWithPendingActions(widget.workOrderId);
     }
+    // A mesma escolha de _ExecData.collectionRun (a com serverId primeiro).
+    final coletas = runs.where(
+      (r) => r.kind == MobileChecklistRunKind.collection,
+    );
+    final coleta =
+        coletas.where(_hasServerRunId).firstOrNull ?? coletas.firstOrNull;
+    final damages = towWithChecklist && coleta != null
+        ? (await clRepo.getMarkers(coleta.localId)).length
+        : 0;
     return _ExecData(
       wo: wo,
+      collectionDamages: damages,
       runs: runs,
       evidences: evidences,
       schemas: schemas,
@@ -367,6 +386,20 @@ class _WorkOrderExecuteScreenState
         );
       }
     }
+  }
+
+  /// F5 — com a liberação da pré-entrada o guincheiro a preenche na conclusão;
+  /// sem ela, conclui como hoje.
+  Future<void> _concluir(
+    WorkOrderRepository repo,
+    _ExecData data,
+    BootstrapSession? session,
+  ) async {
+    if (data.isTow && MobileGates.towIntake.permite(session)) {
+      context.go('/work-orders/${widget.workOrderId}/conclusion');
+      return;
+    }
+    await _doComplete(repo, data);
   }
 
   Future<void> _doComplete(WorkOrderRepository repo, _ExecData data) async {
@@ -637,15 +670,25 @@ class _WorkOrderExecuteScreenState
                         message:
                             'Alterações locais aguardando sincronização com o servidor.',
                       ),
+                    if (data.isTow && MobileGates.towIntake.permite(session))
+                      _TowSendBanner(wo: wo),
                     const SizedBox(height: 8),
                     Card(
                       child: ListTile(
                         leading: const Icon(Icons.build_outlined),
                         title: Text('${wo.code} · ${wo.title}'),
-                        subtitle: Text(wo.customerName),
-                        trailing: OperationalStatusChip(
-                          label: wo.status.label,
-                          status: wo.status.statusTone,
+                        // O selo vai abaixo do texto: ao lado, ele espreme
+                        // o título numa coluna de poucas letras.
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(wo.customerName),
+                            const SizedBox(height: 6),
+                            OperationalStatusChip(
+                              label: wo.status.label,
+                              status: wo.status.statusTone,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -663,6 +706,19 @@ class _WorkOrderExecuteScreenState
                         ),
                       ),
                     ),
+                    if (data.towLeg == TowLeg.deliveryRoute &&
+                        !wo.status.isFinal) ...[
+                      const SizedBox(height: 8),
+                      _RotaPatioCard(
+                        wo: wo,
+                        avarias: data.collectionDamages,
+                        onChegou: () => _openRun(
+                          data.confirmedDelivery!.checklistId,
+                          wo.localId,
+                          MobileChecklistRunKind.delivery,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     OperationalLocationCard(session: session, workOrder: wo),
                     const SizedBox(height: 8),
@@ -756,10 +812,11 @@ class _WorkOrderExecuteScreenState
                         const Divider(),
                         const SizedBox(height: 8),
                         Text(
-                          'Concluir OS',
+                          data.isTow ? 'Conferir' : 'Concluir OS',
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                         const SizedBox(height: 8),
+                        if (data.isTow) _ConferirLinhas(data: data),
                         if (!data.canConclude) ...[
                           Card(
                             color: Theme.of(context).colorScheme.errorContainer,
@@ -819,7 +876,7 @@ class _WorkOrderExecuteScreenState
                           child: FilledButton.icon(
                             onPressed: _isLoading || !data.canConclude
                                 ? null
-                                : () => _doComplete(woRepo, data),
+                                : () => _concluir(woRepo, data, session),
                             icon: _isLoading
                                 ? const SizedBox(
                                     width: 18,
@@ -904,6 +961,135 @@ String _lockMessage(_ExecData data) {
 // por fase, a comparação e a trava no lugar de sempre). Maquete:
 // docs/claude-code-handoff/screen-refs/execucao-guincho-3opcoes.reference.html
 // ---------------------------------------------------------------------------
+
+/// F4 — a perna "coleta feita, falta chegar ao pátio": o destino, o GPS, o
+/// resumo do que vai no guincho e o passo seguinte (a vistoria de entrega).
+class _RotaPatioCard extends StatelessWidget {
+  const _RotaPatioCard({
+    required this.wo,
+    required this.avarias,
+    required this.onChegou,
+  });
+
+  final WorkOrder wo;
+  final int avarias;
+  final VoidCallback onChegou;
+
+  @override
+  Widget build(BuildContext context) {
+    final titulo = Theme.of(context).textTheme.titleSmall;
+    final endereco = wo.destinationAddress?.trim() ?? '';
+    final veiculo = wo.attendedVehicleModel?.trim() ?? '';
+    return Card(
+      key: const ValueKey('rota-patio'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('A caminho do pátio', style: titulo),
+            const SizedBox(height: 8),
+            Text(endereco.isEmpty ? 'Pátio sem endereço informado' : endereco),
+            const SizedBox(height: 8),
+            AbrirNoGpsBotao(wo: wo, entrega: true),
+            const SizedBox(height: 12),
+            if (veiculo.isNotEmpty) Text('Veículo: $veiculo'),
+            Text(
+              avarias == 0
+                  ? 'Nenhuma avaria marcada na coleta'
+                  : avarias == 1
+                  ? '1 avaria marcada na coleta'
+                  : '$avarias avarias marcadas na coleta',
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const ValueKey('rota-patio-cheguei'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              onPressed: onChegou,
+              icon: const Icon(Icons.flag_outlined),
+              label: const Text('Cheguei no pátio'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// F5 (tela 9) — o que já está feito antes de concluir, com dados reais.
+class _ConferirLinhas extends StatelessWidget {
+  const _ConferirLinhas({required this.data});
+
+  final _ExecData data;
+
+  @override
+  Widget build(BuildContext context) {
+    final linhas = [
+      if (data.wo.checklistId != null)
+        'Vistoria de coleta: ${data.isCollectionComplete ? 'concluída' : 'pendente'}',
+      if (data.deliveryRequired)
+        'Vistoria de entrega: ${data.isDeliveryComplete ? 'concluída' : 'pendente'}',
+      data.hasQueuedTowRuns || data.wo.syncStatus == SyncStatus.pending
+          ? 'Envio: há itens na fila'
+          : 'Envio: nada na fila',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        key: const ValueKey('conferir-linhas'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [for (final linha in linhas) Text(linha)],
+      ),
+    );
+  }
+}
+
+/// F5 (tela 10) — o estado real do envio da pré-entrada, visto na fila.
+class _TowSendBanner extends ConsumerWidget {
+  const _TowSendBanner({required this.wo});
+
+  final WorkOrder wo;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final queue = ref.watch(syncQueueRepositoryProvider);
+    return FutureBuilder<TowSend?>(
+      future: readTowSend(
+        queue,
+        wo,
+        ref.watch(bootstrapSessionProvider).asData?.value.user.userId,
+      ),
+      builder: (context, snapshot) => switch (snapshot.data) {
+        TowSend.naFila => const SyncStatusBanner(
+          status: SyncStatus.pending,
+          message: 'Pré-entrada na fila',
+        ),
+        TowSend.comProblema => const SyncStatusBanner(
+          status: SyncStatus.failed,
+          message: 'A pré-entrada não foi enviada. Abra a conclusão.',
+        ),
+        TowSend.descartada => const SyncStatusBanner(
+          status: SyncStatus.failed,
+          message:
+              'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
+        ),
+        TowSend.gestor => const SyncStatusBanner(
+          status: SyncStatus.failed,
+          message:
+              'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
+        ),
+        TowSend.indisponivel => const SizedBox.shrink(),
+        TowSend.enviada => const SyncStatusBanner(
+          status: SyncStatus.synced,
+          message: 'Pré-entrada enviada',
+        ),
+        null => const SizedBox.shrink(),
+      },
+    );
+  }
+}
 
 class _TowChecklistSection extends StatelessWidget {
   const _TowChecklistSection({
@@ -1132,27 +1318,32 @@ class _PhaseCard extends StatelessWidget {
             leading: Icon(icon),
             // P-APP-TEMA-SUCESSO-TERTIARY: o título no tom da opção A.
             title: Text(title, style: TextStyle(color: context.psCores.texto)),
-            subtitle: subtitle == null && queue == null
-                ? null
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (subtitle != null)
-                        Text(
-                          subtitle!,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            height: 19 / 13.5,
-                            color: context.psCores.textoMudo,
-                          ),
-                        ),
-                      if (queue != null) ...[
-                        const SizedBox(height: 4),
-                        MobilePill(label: queue.$1, tone: queue.$2),
-                      ],
-                    ],
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 19 / 13.5,
+                      color: context.psCores.textoMudo,
+                    ),
                   ),
-            trailing: OperationalStatusChip(label: label, status: tone),
+                const SizedBox(height: 4),
+                // O selo abaixo do texto, junto do selo da fila.
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OperationalStatusChip(label: label, status: tone),
+                    if (queue != null)
+                      MobilePill(label: queue.$1, tone: queue.$2),
+                  ],
+                ),
+              ],
+            ),
           ),
           if (note != null)
             Padding(
@@ -1234,9 +1425,12 @@ class _ChecklistStatusCard extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.checklist_outlined),
             title: Text('Checklist: ${data.wo.checklistId}'),
-            trailing: OperationalStatusChip(
-              label: statusLabel,
-              status: statusTone,
+            subtitle: Align(
+              alignment: Alignment.centerLeft,
+              child: OperationalStatusChip(
+                label: statusLabel,
+                status: statusTone,
+              ),
             ),
           ),
           Padding(
@@ -1292,6 +1486,7 @@ class _TransitionButton extends StatelessWidget {
       label: Text(targetStatus.label),
       style: FilledButton.styleFrom(
         backgroundColor: _colorFor(targetStatus, context),
+        foregroundColor: context.psCores.superficie,
       ),
     );
   }

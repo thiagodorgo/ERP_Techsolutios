@@ -402,7 +402,7 @@ class _DamageMapBuilder implements ChecklistQuestionWidgetBuilder {
     return OutlinedButton.icon(
       onPressed: null, // navigates to DamageMapScreen — wire-up pending
       icon: const Icon(Icons.car_crash_outlined),
-      label: Text(hasData ? 'Mapa de danos registrado' : 'Abrir mapa de danos'),
+      label: Text(hasData ? 'Mapa de danos registrado' : 'Marcar avaria'),
     );
   }
 }
@@ -434,12 +434,19 @@ class _SectionNoteBuilder implements ChecklistQuestionWidgetBuilder {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.info_outline, size: 16, color: c.informacao),
+              Icon(
+                Icons.info_outline,
+                size: 16,
+                color: c.textoSobreEstado(c.informacao),
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   question.label,
-                  style: TextStyle(fontSize: 13, color: c.informacao),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: c.textoSobreEstado(c.informacao),
+                  ),
                 ),
               ),
             ],
@@ -480,12 +487,19 @@ class _UnknownTypeBuilder implements ChecklistQuestionWidgetBuilder {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.warning_amber_outlined, size: 16, color: c.atencao),
+              Icon(
+                Icons.warning_amber_outlined,
+                size: 16,
+                color: c.textoSobreEstado(c.atencao),
+              ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Este tipo de pergunta ainda não é suportado nesta versão do app.',
-                  style: TextStyle(fontSize: 13),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: c.textoSobreEstado(c.atencao),
+                  ),
                 ),
               ),
             ],
@@ -576,7 +590,7 @@ class _ChoiceButton extends StatelessWidget {
           color: selected ? color : c.textoMudo,
           width: selected ? 2 : 1,
         ),
-        foregroundColor: selected ? color : c.textoMudo,
+        foregroundColor: selected ? c.textoSobreFundoDe(color) : c.textoMudo,
         minimumSize: const Size(68, 40),
         padding: EdgeInsets.zero,
       ),
