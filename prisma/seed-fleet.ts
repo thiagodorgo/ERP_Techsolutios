@@ -150,9 +150,13 @@ async function main(): Promise<void> {
     await tx.insurancePolicy.create({ data: { tenant_id: tenantId, vehicle_id: v1.id, seguradora: "Porto Seguro", numero_apolice: "AP-2026-777", vigencia_inicio: daysAgo(120), vigencia_fim: new Date(Date.now() + 245 * 864e5), valor: 3200, cobertura: "Compreensiva (colisão, roubo, terceiros).", status: "vigente", is_active: true, created_by: adminId } });
 
     // Toda OS nasce com um pátio responsável: o primeiro da organização ou um de demonstração.
-    const yard =
-      (await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } })) ??
-      (await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } }));
+    let yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } });
+    if (!yard) {
+      const group =
+        (await tx.yardGroup.findFirst({ where: { tenant_id: tenantId, active: true }, select: { id: true } })) ??
+        (await tx.yardGroup.create({ data: { tenant_id: tenantId, name: "Grupo de demonstração", created_by: adminId }, select: { id: true } }));
+      yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, yard_group_id: group.id, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } });
+    }
 
     // OS em andamento atribuída ao operador + viatura (o mapa mostra a OS ativa no pin).
     const wo = await tx.workOrder.create({ data: { tenant_id: tenantId, yard_id: yard.id, code: "OS-2026-0001", title: "Manutenção preventiva em campo", description: "Atendimento agendado — Indústria Alfa.", status: "in_progress", priority: "high", customer_id: customer.id, customer_name: customer.name ?? "Indústria Alfa Ltda", vehicle_id: v1.id, team_id: team.id, assigned_operator_id: operator.id, assigned_user_id: operator.id, service_city: "São Paulo", service_state: "SP", service_latitude: BASE_LAT, service_longitude: BASE_LNG, started_at: new Date(Date.now() - 90 * 60 * 1000), created_by: adminId }, select: { id: true } });
