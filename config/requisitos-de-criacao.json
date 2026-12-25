@@ -180,7 +180,8 @@
       "classe": "CADASTRO",
       "exige": [
         "email",
-        "roles"
+        "roles",
+        "cpf"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/core-saas/services/prisma-core-saas.service.ts",
@@ -194,7 +195,7 @@
       ],
       "falta": {
         "bloco": "F11",
-        "nota": "cpf+telefone; alcance (B-USUARIOS-POR-PATIO) O serviço já exige nome, que ainda não consta em exige."
+        "nota": "telefone e alcance (B-USUARIOS-POR-PATIO). O serviço já exige nome, que ainda não consta em exige."
       }
     },
     "operatorProfile": {
@@ -287,20 +288,14 @@
         "POST /api/v1/tow-drivers",
         "POST /api/v1/tow-drivers/from-user"
       ],
-      "falta": {
-        "bloco": "F7",
-        "nota": "nome+prestador+pátio (linha 13); ainda não cobrados pelo servidor: name, supplier_id, yard_id"
-      },
-      "naoCobrados": [
-        "name",
-        "supplier_id",
-        "yard_id"
-      ]
+      "falta": null
     },
     "providerVehicle": {
       "classe": "CADASTRO",
       "exige": [
-        "supplier_id"
+        "supplier_id",
+        "yard_id",
+        "authorized_until"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/provider-vehicles/provider-vehicle.service.ts",
@@ -311,13 +306,7 @@
       "rotas": [
         "POST /api/v1/provider-vehicles"
       ],
-      "falta": {
-        "bloco": "devcadreb-2412",
-        "nota": "Fornecedor ainda não cobrado pelo servidor (supplier_id); fatia devcadreb-2412 exige prestador, pátio e validade. O serviço já exige placa e tipo, que ainda não constam em exige."
-      },
-      "naoCobrados": [
-        "supplier_id"
-      ]
+      "falta": null
     },
     "vehicle": {
       "classe": "CADASTRO",
@@ -415,6 +404,7 @@
       "classe": "CADASTRO",
       "exige": [
         "document",
+        "contact",
         "access_scopes"
       ],
       "conferidoEm": {
@@ -426,14 +416,7 @@
       "rotas": [
         "POST /api/v1/suppliers"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "documento+contato+escopo sempre (linha 18); ainda não cobrados pelo servidor: document, access_scopes (quem tem recorte de área é recusado sem área; quem tem a organização inteira cria sem)"
-      },
-      "naoCobrados": [
-        "document",
-        "access_scopes"
-      ]
+      "falta": null
     },
     "authorityUnit": {
       "classe": "CADASTRO",
