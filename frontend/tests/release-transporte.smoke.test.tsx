@@ -19,6 +19,8 @@ const { PermissionProvider } = await import("../src/providers/PermissionProvider
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
 const { useRelease } = await import("../src/modules/patios/release/useRelease");
 const { deriveReleaseGate, isConsumeEnabled, releaseActionErrorMessage } = await import("../src/modules/patios/release/release.adapter");
+// A regra da versão do servidor de mentira é a do servidor, nunca uma cópia.
+const { RECIPIENT_GROUP, TRANSPORT_GROUP, ReleaseVersionConflictError, planContentWrite, releaseVersionToken } = await import("../../src/modules/release/release-version");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 const h = React.createElement;
@@ -42,7 +44,24 @@ const RELEASE = {
   id: "rel-1", processId: PID, kind: "STANDARD", status: "IN_PROGRESS", authorityApprovedAt: null, recipientName: "Pessoa Um", recipientPartyId: "party-1",
   recipientRelationship: "OWNER", invoiceRecipientRole: "OWNER", transportMode: null, carrierPlate: null, recipientPhone: "(81) 90000-0000", recipientStreet: "Rua Exemplo",
   releasedAt: null, repairDeadline: null, settledTotal: null, createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z",
+  contentVersion: 1, fieldVersions: {},
 };
+/** A leitura como o servidor a entrega: com `version` e sem os carimbos. */
+const read = ({ contentVersion, fieldVersions, ...release }: Record<string, unknown>) => ({ ...release, version: releaseVersionToken({ id: String(release.id), contentVersion: Number(contentVersion) }) });
+/** Grava um cartão pela regra do servidor; `null` = gravado, senão a recusa. */
+function writeCard(server: { release: Record<string, unknown> }, patch: Record<string, unknown>, expected: string, by = "user-1"): Response | null {
+  const group = "transportMode" in patch ? TRANSPORT_GROUP : RECIPIENT_GROUP;
+  try {
+    const plan = planContentWrite(server.release as never, patch, expected, group, { id: by, readsPersonal: true });
+    if (plan) server.release = { ...server.release, ...patch, ...plan };
+    return null;
+  } catch (error) {
+    if (!(error instanceof ReleaseVersionConflictError)) throw error;
+    return json(409, { error: { code: "RELEASE_CONFLICT", reason: error.reason, message: error.reason, details: { currentVersion: error.currentVersion, changedFields: error.changedFields } } });
+  }
+}
+/** Outra pessoa grava na mesma liberação, com a versão de agora. */
+const otherSaves = (server: { release: Record<string, unknown> }, patch: Record<string, unknown>) => assert.equal(writeCard(server, patch, String(read(server.release).version), "user-2"), null);
 type Server = {
   release: Record<string, unknown>;
   vehicles: Vehicle[];
@@ -64,7 +83,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     listFails: false,
     releaseStatus: 200,
     holdCheck: new Map(),
-    consume: () => json(200, { data: { ...server.release, status: "COMPLETED" }, checks: [] }),
+    consume: () => json(200, { data: { ...read(server.release), status: "COMPLETED" }, checks: [] }),
   };
   const checkOf = (plate: string) => {
     const rows = server.vehicles.filter((item) => item.isActive && item.plate === plate);
@@ -81,7 +100,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     server.calls.push(`${method} ${path}${url.search}`);
     if (method !== "GET") server.bodies.push({ path, body });
-    if (path === BASE) return server.releaseStatus === 200 ? json(200, { data: server.release, checks: [] }) : refuse(server.releaseStatus, server.releaseStatus === 404 ? "release_not_found" : "x");
+    if (path === BASE) return server.releaseStatus === 200 ? json(200, { data: read(server.release), checks: [] }) : refuse(server.releaseStatus, server.releaseStatus === 404 ? "release_not_found" : "x");
     if (path.endsWith("/legacy-billed-period")) return json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
     if (path === `/impound-processes/${PID}/parties`) return json(200, { data: PEOPLE });
     if (path === `/impound-processes/${PID}/parties/insights`) return json(200, { data: [] });
@@ -92,18 +111,16 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
       return server.checkFails ? refuse(503, "unavailable") : json(200, { data: answer });
     }
     if (path === `${BASE}/transport`) {
-      server.release = { ...server.release, transportMode: body.transport_mode, carrierPlate: body.carrier_plate ?? null };
-      return json(200, { data: server.release });
+      return writeCard(server, { transportMode: body.transport_mode, carrierPlate: body.carrier_plate ?? null }, String(body.expected_version)) ?? json(200, { data: read(server.release) });
     }
     if (path === `${BASE}/recipient`) {
-      const next: Record<string, unknown> = { ...server.release };
-      for (const [key, value] of Object.entries(body)) next[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
-      server.release = next;
-      return json(200, { data: next });
+      const patch: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(body)) if (key !== "expected_version") patch[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
+      return writeCard(server, patch, String(body.expected_version)) ?? json(200, { data: read(server.release) });
     }
     if (path === `${BASE}/approve`) {
       server.release = { ...server.release, authorityApprovedAt: "2026-12-22T12:00:00.000Z" };
-      return json(200, { data: server.release });
+      return json(200, { data: read(server.release) });
     }
     if (path === `${BASE}/consume`) return server.consume();
     if (path === "/provider-vehicles") {
@@ -114,6 +131,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     if (path.startsWith("/provider-vehicles/") && method === "PATCH") {
       const found = server.vehicles.find((item) => item.id === path.split("/")[2]);
       if (!found) return refuse(404, "not_found");
+      if (body.expected_authorized_until !== found.authorizedUntil) return refuse(409, "authorization_changed");
       found.authorizedUntil = String(body.authorizedUntil);
       return json(200, { data: found });
     }
@@ -206,7 +224,7 @@ test("T-13 dados do veículo vêm do processo; transporte, contato e data têm c
   assert.match(text(section(view.container, "transporte")), /Autorizado até 31\/01\/2027/);
   assert.equal(server.bodies.length, 0, "nada gravado antes de salvar");
   await click(button(view.container, "Salvar transporte"), "Salvar transporte");
-  assert.deepEqual(server.bodies.at(-1), { path: `${BASE}/transport`, body: { transport_mode: "THIRD_PARTY", carrier_plate: "REB0A00" } });
+  assert.deepEqual(server.bodies.at(-1), { path: `${BASE}/transport`, body: { transport_mode: "THIRD_PARTY", carrier_plate: "REB0A00", expected_version: "rel-1:1" } });
   assert.match(text(section(view.container, "transporte")), /Transporte por terceiro · REB0A00/);
 
   await type(byId(view.container, "release-contact-recipientPhone"), "(81) 91111-1111");
@@ -253,7 +271,7 @@ test("T-13 dado mascarado não entra no campo nem volta ao servidor", async () =
   assert.match(text(section(view.container, "quem-retira")), /Telefone e rua já informados/);
   await type(byId(view.container, "release-contact-recipientNumber"), "100");
   await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
-  assert.deepEqual(server.bodies.at(-1)!.body, { recipient_number: "100" }, "só o que a pessoa digitou");
+  assert.deepEqual(server.bodies.at(-1)!.body, { recipient_number: "100", expected_version: "rel-1:1" }, "só o que a pessoa digitou");
   await view.unmount();
 });
 
@@ -527,14 +545,17 @@ test("T-13 duas pessoas: mudar só o número não desfaz o telefone que outra pe
   const server = serve();
   const view = await mount(OPERATOR);
   await typeNumber(view);
-  server.release = { ...server.release, recipientPhone: NEW_PHONE };
+  otherSaves(server, { recipientPhone: NEW_PHONE });
   await click(button(view.container, SAVE), SAVE);
+  assert.equal(server.release.recipientNumber, undefined, "o cartão mudou: nada gravado antes de a pessoa ver");
+  await click(button(view.container, "Gravar o que eu informei"), "Gravar");
   assert.equal(server.release.recipientPhone, NEW_PHONE, "o telefone novo continua gravado");
-  assert.deepEqual(recipientBodies(server), [{ recipient_number: "99" }], "só vai o que esta pessoa mudou");
+  assert.equal(server.release.recipientNumber, "99");
+  assert.deepEqual(recipientBodies(server).map(({ expected_version, ...body }) => body), [{ recipient_number: "99" }, { recipient_number: "99" }], "só vai o que esta pessoa mudou");
   await view.unmount();
 });
 
-test("T-13 com 'Dados desatualizados', Salvar relê primeiro; sem conseguir reler, nada é gravado e o digitado fica", async () => {
+test("T-13 com 'Dados desatualizados', o servidor confere a versão; sem conseguir reler, nada é gravado e o digitado fica", async () => {
   const server = serve();
   const view = await mount(OPERATOR);
   await typeNumber(view);
@@ -542,15 +563,19 @@ test("T-13 com 'Dados desatualizados', Salvar relê primeiro; sem conseguir rele
   await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
   await settle();
   assert.match(text(view.container), /Dados desatualizados/);
-  server.release = { ...server.release, recipientPhone: NEW_PHONE };
+  otherSaves(server, { recipientPhone: NEW_PHONE });
   await click(button(view.container, SAVE), SAVE);
-  assert.equal(recipientBodies(server).length, 0, "sem reler não grava");
-  assert.match(text(section(view.container, "quem-retira")), /Não foi possível conferir os dados no servidor/);
+  assert.equal(server.release.recipientNumber, undefined, "nada gravado");
+  const card = () => section(view.container, "quem-retira");
+  assert.match(text(card()), /Não foi possível ler o que está gravado agora/);
+  assert.equal(button(card(), "Gravar o que eu informei"), undefined, "sem ver o que está gravado não se grava por cima");
   assert.equal(propsOf(byId(view.container, "release-contact-recipientNumber")).value, "99");
   server.releaseStatus = 200;
-  await click(button(view.container, SAVE), SAVE);
+  await click(button(card(), "Tentar novamente"), "Tentar novamente");
+  assert.ok(text(card()).includes(NEW_PHONE));
+  await click(button(card(), "Gravar o que eu informei"), "Gravar");
   assert.equal(server.release.recipientPhone, NEW_PHONE);
-  assert.deepEqual(recipientBodies(server), [{ recipient_number: "99" }]);
+  assert.equal(server.release.recipientNumber, "99");
   await view.unmount();
 });
 
@@ -559,9 +584,9 @@ test("T-13 o mesmo campo mudado por duas pessoas: mostra os dois valores e só g
     const server = serve();
     const view = await mount(OPERATOR);
     await type(byId(view.container, "release-contact-recipientPhone"), "(81) 97777-7777");
-    server.release = { ...server.release, recipientPhone: NEW_PHONE };
+    otherSaves(server, { recipientPhone: NEW_PHONE });
     await click(button(view.container, SAVE), SAVE);
-    assert.equal(recipientBodies(server).length, 0, "nada gravado antes da confirmação");
+    assert.equal(server.release.recipientPhone, NEW_PHONE, "nada gravado antes da confirmação");
     const card = text(section(view.container, "quem-retira"));
     assert.ok(card.includes(NEW_PHONE) && card.includes("(81) 97777-7777"), "os dois valores aparecem");
     await click(button(view.container, overwrite ? "Gravar o que eu informei" : "Ficar com o que está gravado"), "escolha");
@@ -575,10 +600,10 @@ test("T-13 outra pessoa trocou quem retira: a troca não é desfeita e o contato
   const server = serve();
   const view = await mount(OPERATOR);
   await typeNumber(view);
-  server.release = { ...server.release, recipientPartyId: "party-2", recipientName: "Pessoa Dois", recipientRelationship: "DRIVER", recipientPhone: NEW_PHONE };
+  otherSaves(server, { recipientPartyId: "party-2", recipientName: "Pessoa Dois", recipientRelationship: "DRIVER", recipientPhone: NEW_PHONE });
   await click(button(view.container, SAVE), SAVE);
-  assert.equal(recipientBodies(server).length, 0);
-  assert.match(text(section(view.container, "quem-retira")), /gravado agora "Pessoa Dois"/);
+  assert.equal(server.release.recipientNumber, undefined);
+  assert.match(text(section(view.container, "quem-retira")), /Gravado agora: Pessoa Dois/);
   assert.equal(button(view.container, "Gravar o que eu informei"), undefined);
   await click(button(view.container, "Ficar com o que está gravado"), "Ficar");
   assert.equal(server.release.recipientPartyId, "party-2");
@@ -591,10 +616,10 @@ test("T-13 transporte mudado por outra pessoa: mostra o que está gravado e só 
     const server = serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" }, [vehicle("REB0A00", "2027-01-31"), vehicle("NOV0A00", "2027-01-31")]);
     const view = await mount(OPERATOR);
     await pick(radio(view.container, "CONVENIADO"));
-    server.release = { ...server.release, carrierPlate: "NOV0A00" };
+    otherSaves(server, { transportMode: "THIRD_PARTY", carrierPlate: "NOV0A00" });
     await click(button(view.container, "Salvar transporte"), "Salvar transporte");
     assert.equal(server.release.transportMode, "THIRD_PARTY", "nada gravado antes da confirmação");
-    assert.match(text(section(view.container, "transporte")), /gravado agora "Transporte por terceiro · NOV0A00"; você informou "Transporte conveniado"/);
+    assert.match(text(section(view.container, "transporte")), /Gravado agora: Transporte por terceiro · NOV0A00.*Você informou: Transporte conveniado/);
     await click(button(view.container, overwrite ? "Gravar o que eu informei" : "Ficar com o que está gravado"), "escolha");
     assert.equal(server.release.transportMode, overwrite ? "CONVENIADO" : "THIRD_PARTY");
     assert.equal(server.release.carrierPlate, overwrite ? null : "NOV0A00");
@@ -609,7 +634,7 @@ test("T-13 validade do reboque informada por outra pessoa não é gravada por ci
   server.vehicles[0].authorizedUntil = "2027-06-30";
   await click(button(view.container, "Informar validade do reboque"), "Informar validade");
   assert.equal(server.vehicles[0].authorizedUntil, "2027-06-30", "a data da outra pessoa continua");
-  assert.equal(server.calls.some((call) => call.startsWith("PATCH ")), false);
+  assert.deepEqual(server.bodies.at(-1)!.body, { authorizedUntil: "2027-01-10", expected_authorized_until: null }, "vai a data que estava na tela, e o servidor recusa");
   assert.match(text(section(view.container, "transporte")), /Autorizado até 30\/06\/2027/);
   await view.unmount();
 });
