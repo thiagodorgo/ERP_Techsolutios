@@ -236,7 +236,8 @@ if (!connectionString) {
     const quem = await novaPessoa(h, org, "operator", { patios: [norte, sul] });
     const id = await novaOs({ yard_id: norte });
     const [r] = await comTrava(TRAVA_PESSOA, quem.userId, 1, () => [trocar(quem, id, sul, norte, "motivo")], async (tx) => {
-      await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: quem.userId } });
+      // Sai só o pátio ATUAL da OS; o novo continua ao alcance, então só a conferência do atual barra.
+      await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: quem.userId, yard_id: norte } });
     });
     assert.notEqual(r!.status, 200, "o pedido lê o alcance depois de quem o tirou");
     await intacta(id, norte, "alcance tirado");
