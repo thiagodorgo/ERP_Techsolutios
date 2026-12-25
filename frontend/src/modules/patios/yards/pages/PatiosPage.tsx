@@ -8,6 +8,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { usePatiosDashboardSummary } from "../../dashboard/usePatiosDashboardSummary";
+import { readsWholeCompany } from "../../../fleet/guincheiros/guincheiros.service";
 import { PatiosViewA } from "../components/aparencias/PatiosViewA";
 import { PatiosViewB } from "../components/aparencias/PatiosViewB";
 import { PatiosViewC } from "../components/aparencias/PatiosViewC";
@@ -53,6 +54,7 @@ export function PatiosPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [semGrupoOpen, setSemGrupoOpen] = useState(false);
+  const [wholeCompany, setWholeCompany] = useState<{ tenantId: string; token: string; value: boolean } | null>(null);
   const [missingOnly, setMissingOnly] = useState(false);
   // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
   const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number; error: boolean }>({ items: [], total: 0, error: false });
@@ -70,6 +72,19 @@ export function PatiosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // O mesmo alcance efetivo lido em /me pelas demais telas; resposta antiga de outra sessão não libera ações.
+  useEffect(() => {
+    if (!activeContext || !session?.accessToken || !(canCreate || canUpdate)) return;
+    let alive = true;
+    const tenantId = activeContext.tenantId;
+    const token = session.accessToken;
+    void readsWholeCompany(context).then((value) => {
+      if (alive) setWholeCompany({ tenantId, token, value });
+    });
+    return () => { alive = false; };
+  }, [activeContext, canCreate, canUpdate, context, session?.accessToken]);
+  const reachesAll = wholeCompany?.tenantId === activeContext?.tenantId && wholeCompany?.token === session?.accessToken && wholeCompany.value;
 
   // B-LEG-M01-10 (N2/V8) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique). Falha da
   // consulta (o serviço devolve `source: "fallback"`) é ERRO declarado: o bloco mostra "—" e a lista filtrada mostra
@@ -151,7 +166,7 @@ export function PatiosPage() {
 
   return (
     <>
-      {canCreate || canUpdate ? (
+      {reachesAll && (canCreate || canUpdate) ? (
         <div style={{ display: "flex", gap: "var(--space-8)", marginBottom: "var(--space-12)", alignItems: "center" }}>
           {canCreate || canUpdate ? (
             <button type="button" className="pat-btn" onClick={() => setGroupsOpen(true)}>
@@ -189,7 +204,7 @@ export function PatiosPage() {
         />
       ) : null}
 
-      {groupsOpen ? (
+      {reachesAll && (canCreate || canUpdate) && groupsOpen ? (
         <YardGroupModal
           context={context}
           groups={groups}
@@ -201,7 +216,7 @@ export function PatiosPage() {
         />
       ) : null}
 
-      {semGrupoOpen ? (
+      {reachesAll && canUpdate && semGrupoOpen ? (
         <PatiosSemGrupoWindow
           context={context}
           yards={semGrupoItems}
