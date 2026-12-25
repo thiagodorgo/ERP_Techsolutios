@@ -33,6 +33,7 @@ import {
   chargeEventType,
   dailyUncoveredPeriodSeqs,
   SETTLEMENT_DAILY_REVERSAL_TEXT,
+  legacyAccrualFields,
   legacyHoldUnderLockError,
   removalAlreadyChargedError,
   withReceiptEntryNotice,
@@ -914,10 +915,11 @@ export class PrismaChargeRepository implements ChargeRepository {
       ORDER BY started_at ASC
     `;
     const legacyBasis = await readLegacyChargeBasisTx(this.client as Prisma.TransactionClient, tenantId, processId);
+    const ledger = legacyBasis?.paidStopCandidate ? await this.listCharges({ tenantId, processId }) : []; // só quem pagou tudo no antigo
     return {
       tenantId,
       processId,
-      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      ...legacyAccrualFields(legacyBasis, ledger, row.timezone),
       processStatus: row.status,
       enteredAt: row.entered_at ?? undefined,
       frozenAt: row.frozen_at ?? undefined,

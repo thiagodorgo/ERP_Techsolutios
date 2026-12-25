@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -31,6 +31,7 @@ type LegacyBilledPeriodDecisionInput = {
     readonly checkedAt: Date;
     readonly legacyBilledThrough: Date | null;
     readonly otherCharges: string | null;
+    readonly recordedAt?: Date; // `created_at` do registro (relógio do banco)
   } | null;
 };
 
@@ -66,19 +67,82 @@ export function isLegacyPaidInFull(result: LegacyBilledPeriodResult, expectedDai
     && expectedDailyCount === 0;
 }
 
-// Base da diária de um processo do antigo: hold = parada até "conferido" com resposta; through = último dia cobrado.
-export type LegacyChargeBasis = { readonly hold: boolean; readonly through: string | null };
+// B-PAGOU-PARA-DIARIA (F2) — quem já pagou TUDO no sistema antigo para de gerar diária.
+/** Data de pagamento do veículo no antigo, só o dia. "0000-00-00" é o vazio do banco de origem; dia que não existe também. */
+export function parseLegacyPaidOn(value: unknown): string | null {
+  const day = typeof value === "string" ? /^(\d{4}-\d{2}-\d{2})/.exec(value.trim())?.[1] : undefined;
+  if (!day) return null;
+  const time = Date.parse(`${day}T00:00:00.000Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === day ? day : null; // LEGACY_PAID_ON_REAL_DAY
+}
+
+export type LegacyPaidOnIssue = "invalid" | "future";
+
+/** A data que vale como pagamento, ou por que ela não serve. `referenceDay` = dia da conferência (ou hoje, antes dela). */
+export function checkLegacyPaidOn(value: unknown, referenceDay: string): { readonly day: string | null; readonly issue: LegacyPaidOnIssue | null } {
+  const day = parseLegacyPaidOn(value);
+  if (day === null) {
+    const empty = typeof value !== "string" || value.trim() === "" || value.trim().startsWith("0000-00-00");
+    return { day: null, issue: empty ? null : "invalid" };
+  }
+  return day > referenceDay ? { day: null, issue: "future" } : { day, issue: null };
+}
+
+/** O dia em que a conta para: o maior entre o último dia cobrado e o do pagamento. Nulo = o antigo não diz que recebeu tudo. */
+export function legacyPaidStopDay(
+  latest: { readonly through: string | null; readonly otherCharges: string | null },
+  paidOn: string | null,
+): string | null {
+  if (latest.through === null || paidOn === null) return null;
+  if (latest.otherCharges !== "none") return null; // LEGACY_PAID_STOP_NONE_ONLY
+  return paidOn > latest.through ? paidOn : latest.through; // LEGACY_PAID_STOP_MAX
+}
+
+// Parada que o cadastro antigo e a conferência sustentam. Falta confirmar com o livro do ERP (confirmLegacyPaidStop).
+export type LegacyPaidStopCandidate = {
+  readonly day: string;
+  readonly paidOn: string;
+  readonly checkedAt: Date; // hora do serviço: a mesma régua do `settled_at` das cobranças
+  readonly recordedAt?: Date; // hora do banco: a mesma régua do `created_at` delas; ausente = todas as linhas contam
+};
+
+export function legacyPaidStopCandidate(
+  latest: { readonly through: string | null; readonly otherCharges: string | null; readonly checkedAt: Date; readonly recordedAt?: Date },
+  paidOnText: unknown,
+): LegacyPaidStopCandidate | null {
+  const paidOn = parseLegacyPaidOn(paidOnText);
+  const day = legacyPaidStopDay(latest, paidOn);
+  if (day === null || paidOn === null) return null;
+  return { day, paidOn, checkedAt: latest.checkedAt, ...(latest.recordedAt ? { recordedAt: latest.recordedAt } : {}) };
+}
+
+// Base da diária de um processo do antigo: hold = parada até "conferido" com resposta; through = último dia cobrado;
+// paidStopCandidate = pagou tudo no antigo (quem lê o livro confirma).
+export type LegacyChargeBasis = {
+  readonly hold: boolean;
+  readonly through: string | null;
+  readonly paidStopCandidate: LegacyPaidStopCandidate | null;
+};
 
 export function decideLegacyChargeBasis(
   legacyMapped: number,
   latest: LegacyBilledPeriodDecisionInput["latest"],
+  paidOnText: string | null = null,
 ): LegacyChargeBasis | null {
   // Comum ou SÓ promovido do arquivo (P2 aberta): a diária corre como hoje.
   if (legacyMapped === 0) return null; // LEGACY_BASIS_ORIGIN
   const result = decideLegacyBilledPeriod({ legacyMapped: true, promotedFromArchive: false, latest });
   const hold = result.status !== "confirmed";
   // Coluna DATE: a data sai como texto, sem fuso.
-  return { hold, through: hold ? null : result.legacyBilledThrough?.toISOString().slice(0, 10) ?? null };
+  const billedThrough = result.legacyBilledThrough?.toISOString().slice(0, 10) ?? null;
+  const mayStop = latest !== null && !hold; // LEGACY_PAID_STOP_CONFIRMED
+  return {
+    hold,
+    through: hold ? null : billedThrough,
+    paidStopCandidate: mayStop
+      ? legacyPaidStopCandidate({ through: billedThrough, otherCharges: latest.otherCharges, checkedAt: latest.checkedAt, recordedAt: latest.recordedAt }, paidOnText)
+      : null,
+  };
 }
 
 export async function readLegacyChargeBasisTx(
@@ -87,7 +151,38 @@ export async function readLegacyChargeBasisTx(
   processId: string,
 ): Promise<LegacyChargeBasis | null> {
   const legacyMapped = await countLegacyMapTx(tx, tenantId, processId);
-  return decideLegacyChargeBasis(legacyMapped, legacyMapped === 0 ? null : await readLatestCheckTx(tx, tenantId, processId));
+  const latest = legacyMapped === 0 ? null : await readLatestCheckTx(tx, tenantId, processId);
+  const basis = decideLegacyChargeBasis(legacyMapped, latest);
+  // A data do antigo só é lida quando o resto já vale: a varredura não ganha uma consulta por processo.
+  if (basis === null || basis.through === null || latest?.otherCharges !== "none") return basis; // LEGACY_PAID_ON_READ_ONLY_IF_NEEDED
+  return decideLegacyChargeBasis(legacyMapped, latest, await readLegacyPaidOnTx(tx, tenantId, processId));
+}
+
+// A MESMA leitura para o motor, a revisão e o registro; a fila usa o mesmo fragmento. Devolve o texto como está no antigo.
+export async function readLegacyPaidOnTx(tx: Prisma.TransactionClient, tenantId: string, processId: string): Promise<string | null> {
+  const paid = await tx.$queryRaw<Array<{ paid_on: string | null }>>`
+    WITH page AS (SELECT ip.id, ip.tenant_id FROM impound_processes ip WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid)
+    SELECT paid.paid_on FROM (${legacyPaidOnOfPageSql()}) paid
+  `;
+  return paid[0]?.paid_on ?? null;
+}
+
+// Só a data de pagamento sai do cadastro antigo. "ve_valor_pago" é o valor do leilão e não é lido.
+// Junta de uma vez os veículos de `page` (id e tenant_id), e só eles: pelo mapa da carga ou pelo vínculo do arquivo. São dois
+// ramos, e não um OR, porque cada um entra pelo seu índice; com o OR o banco relia o arquivo inteiro a cada linha da fila.
+export function legacyPaidOnOfPageSql(): Prisma.Sql {
+  return Prisma.sql`
+    SELECT DISTINCT ON (found.process_id) found.process_id, found.paid_on FROM (
+      SELECT page.id AS process_id, hr.id, hr.imported_at, hr.payload ->> 've_data_pagto' AS paid_on FROM page
+      JOIN legacy_record_maps lrm ON lrm.tenant_id = page.tenant_id AND lrm.source_system = 'patio_legacy'
+        AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = page.id
+      JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND hr.source_key = lrm.source_key
+      UNION ALL
+      SELECT page.id, hr.id, hr.imported_at, hr.payload ->> 've_data_pagto' FROM page
+      JOIN historical_links hl ON hl.tenant_id = page.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
+        AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = page.id
+      JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND hr.id = hl.historical_record_id
+    ) found ORDER BY found.process_id, found.imported_at DESC, found.id`;
 }
 
 // Alguém já respondeu aqui sobre as outras cobranças do antigo? A carga F11b chama isto e PULA o processo respondido
@@ -130,6 +225,7 @@ async function readLatestCheckTx(
     checkedAt: latest.checked_at,
     legacyBilledThrough: latest.legacy_billed_through,
     otherCharges: latest.other_charges,
+    recordedAt: latest.created_at,
   } : null;
 }
 
