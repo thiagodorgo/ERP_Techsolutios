@@ -766,7 +766,7 @@ if (!connectionString) {
 
     await t.test("dar o perfil de administrador a quem não tem alcance gravado: recusado, e o perfil não muda", async () => {
       const alvo = await cadastrar("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
-      await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), "promover sem alcance");
+      await assert.rejects(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found", "promover sem alcance");
       assert.deepEqual(await perfis(alvo.userId), ["operator"]);
       await servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(amplo));
       assert.deepEqual(await perfis(alvo.userId), ["operator", "tenant_admin"]);
@@ -849,14 +849,31 @@ if (!connectionString) {
         const alvo = await cadastrar(`corrida-${rodada}`, "operator", ROLE_PERMISSIONS.operator, doPatioA);
         const promover = () => servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["tenant_admin"] }, comoAtor(autorA)).then(() => "passou", desfecho);
         const esvaziar = () => alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [] }).then(() => "passou", desfecho);
-        // Com a linha da pessoa presa, os dois pedidos param nela; ao soltar, correm juntos.
+        // A organização é o primeiro mutex de ambos. Enfileira o primeiro antes de iniciar o segundo e mede a
+        // cadeia real de bloqueadores; nenhuma espera depende de relógio ou de outros testes no mesmo banco.
         let pedidos: Promise<string[]> = Promise.resolve([]);
         await admin.$transaction(async (tx: any) => {
-          await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", alvo.userId);
-          pedidos = Promise.all(rodada % 2 === 0 ? [promover(), esvaziar()] : [esvaziar(), promover()]);
-          await esperandoALinha(2);
+          const [{ pid }] = await tx.$queryRawUnsafe("SELECT pg_backend_pid()::int AS pid");
+          await tx.$queryRawUnsafe("SELECT id FROM tenants WHERE id = $1::uuid FOR NO KEY UPDATE", org);
+          const espera = async (bloqueador: number): Promise<number> => {
+            for (let i = 0; i < 10000; i += 1) {
+              const rows = await admin.$queryRawUnsafe(
+                `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query ILIKE '%FROM%tenants%FOR NO KEY UPDATE%' AND $1::int = ANY(pg_blocking_pids(pid))`, bloqueador,
+              ) as Array<{ pid: number }>;
+              if (rows.length === 1) return rows[0]!.pid;
+              await new Promise<void>((resolve) => setImmediate(resolve));
+            }
+            throw new Error("pedido não aguardou a trava da organização");
+          };
+          const primeiro = rodada % 2 === 0 ? promover() : esvaziar();
+          const primeiroPid = await espera(pid);
+          const segundo = rodada % 2 === 0 ? esvaziar() : promover();
+          await espera(primeiroPid);
+          pedidos = Promise.all([primeiro, segundo]);
         }, { timeout: 60_000 });
-        assert.deepEqual((await pedidos).sort(), ["passou", "scope_not_grantable"], `rodada ${rodada}`);
+        const resultados = await pedidos;
+        assert.deepEqual(resultados, rodada % 2 === 0 ? ["passou", "scope_not_grantable"] : ["passou", "user_not_found"], `rodada ${rodada}`);
         const virouAdministrador = (await perfis(alvo.userId)).includes("tenant_admin");
         assert.equal((await linhas(alvo.userId)).length, virouAdministrador ? 1 : 0, "nunca administrador sem alcance");
       }

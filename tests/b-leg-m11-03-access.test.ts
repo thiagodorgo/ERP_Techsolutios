@@ -286,9 +286,12 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     permission: { key: "reports:billing" },
   };
   const tx = {
+    $queryRaw: async () => [{ id: subjectUserId }],
     $executeRaw: async () => 1,
     permission: { findUnique: async () => ({ id: row.permission_id }) },
-    user: { findFirst: async () => ({ id: subjectUserId }) },
+    user: { findFirst: async () => ({ id: subjectUserId, branch_id: null }) },
+    userAccessScope: { findMany: async () => [] },
+    userRoleAssignment: { count: async ({ where }: { where: { user_id: string } }) => where.user_id === actorUserId ? 1 : 0 },
     userPermissionGrant: {
       findUnique: async () => null,
       upsert: async () => row,

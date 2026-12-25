@@ -167,7 +167,7 @@ test("T-18 o administrador da organização não abre a Frota — serviço Prism
   const tenantId = randomUUID();
   const userId = randomUUID();
   const actor = adminOf(tenantId, randomUUID());
-  const { service, log } = prismaDouble(tenantId, userId);
+  const { service, log } = prismaDouble(tenantId, userId, actor.userId);
   const upsert = (permission: string, effect: "allow" | "deny") =>
     service.upsertUserPermissionGrant(grantInput(tenantId, userId, permission, effect), actor);
 
@@ -267,7 +267,7 @@ async function withRoute(
   }
 }
 
-function prismaDouble(tenantId: string, userId: string) {
+function prismaDouble(tenantId: string, userId: string, actorUserId: string) {
   const log: string[] = [];
   const row = (key: string, effect: string) => ({
     id: randomUUID(),
@@ -284,10 +284,13 @@ function prismaDouble(tenantId: string, userId: string) {
     permission: { key },
   });
   const tx = {
+    $queryRaw: async () => [{ id: userId }],
     $executeRaw: async () => 1,
     // O id da permissão é a própria chave: o registro da escrita diz qual tela foi gravada.
     permission: { findUnique: async ({ where }: { where: { key: string } }) => ({ id: where.key, key: where.key }) },
-    user: { findFirst: async () => ({ id: userId }) },
+    user: { findFirst: async () => ({ id: userId, branch_id: null }) },
+    userAccessScope: { findMany: async () => [] },
+    userRoleAssignment: { count: async ({ where }: { where: { user_id: string } }) => where.user_id === actorUserId ? 1 : 0 },
     userPermissionGrant: {
       findUnique: async () => null,
       findFirst: async () => row(PLATFORM_ONLY_KEYS[0], "allow"),

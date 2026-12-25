@@ -72,6 +72,7 @@ if (!connectionString) {
     readonly globalRoleIds: Map<string, string>;
   };
 
+  const createdYardIds: string[] = [];
   let harnessPromise: Promise<Harness> | undefined;
 
   const harness = (): Promise<Harness> =>
@@ -115,6 +116,7 @@ if (!connectionString) {
 
     try {
       await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
+      await h.admin.yard.deleteMany({ where: { id: { in: createdYardIds } } });
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
       // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
@@ -541,12 +543,44 @@ if (!connectionString) {
     assert.equal(await activeAdminCount(h, org.tenantId), 1);
   });
 
-  test("S5·a (Prisma, corrida) — rebaixamento × rebaixamento: o segundo recusa com last_tenant_admin e a organização fica com um administrador", async () => {
+  test("S3·empresa inteira (Prisma) — último admin amplo não é rebaixado nem desativado", async (t) => {
+    for (const [acao, mudanca] of [
+      ["rebaixar", { roles: ["operator"] }],
+      ["desativar", { status: "inactive" as const }],
+    ] as const) {
+      await t.test(acao, async () => {
+        const h = await harness();
+        const org = await seedOrganization(h, `s3-amplo-${acao}`);
+        const gestor = await addUser(h, org, `gestor-${acao}`, { roleKeys: ["operator"] });
+        const restrito = await addUser(h, org, `restrito-${acao}`, { roleKeys: ["tenant_admin"] });
+        const patio = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "Pátio", address: "Rua Um" } });
+        createdYardIds.push(patio.id);
+        await h.admin.userAccessScope.createMany({ data: [
+          { tenant_id: org.tenantId, user_id: gestor.id, scope_type: "ORGANIZATION", created_by: gestor.id, updated_by: gestor.id },
+          { tenant_id: org.tenantId, user_id: restrito.id, scope_type: "YARD", yard_id: patio.id, created_by: gestor.id, updated_by: gestor.id },
+        ] });
+        const antes = await adminAssignmentIds(h, org.tenantId, org.adminUserId);
+        assert.equal(await activeAdminCount(h, org.tenantId), 2, "o administrador restrito não pode contar como amplo");
+        const service = await buildService(h);
+        await assert.rejects(
+          service.updateUser({ userId: org.adminUserId, tenantId: org.tenantId, ...mudanca }, actorFor(org, gestor.id)),
+          (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 &&
+            (error as { reason?: string }).reason === "last_org_wide_admin",
+        );
+        assert.deepEqual(await adminAssignmentIds(h, org.tenantId, org.adminUserId), antes, "papel preservado");
+        assert.equal((await h.admin.user.findUniqueOrThrow({ where: { id: org.adminUserId } })).status, "active");
+        assert.equal(await activeAdminCount(h, org.tenantId), 2);
+      });
+    }
+  });
+
+  test("S5·a (Prisma, corrida) — rebaixamento × rebaixamento: o segundo recusa com user_not_found e a organização fica com um administrador", async () => {
     const h = await harness();
     const org = await seedOrganization(h, "s5a");
     const other = await addUser(h, org, "admin2-s5a", { roleKeys: ["tenant_admin"] });
     const service = await buildService(h);
     const operatorRoleId = h.globalRoleIds.get("operator")!;
+    const alvoAntes = await adminAssignmentIds(h, org.tenantId, org.adminUserId);
 
     // O vencedor rebaixa o segundo administrador (apaga e recria o vínculo, como o produto faz).
     const outcome = await raceAgainstWinner(
@@ -567,7 +601,8 @@ if (!connectionString) {
       "S5·a",
     );
 
-    assert.equal(rejectionReason(outcome), "last_tenant_admin", "quem chega depois vê o rebaixamento já gravado");
+    assert.equal(rejectionReason(outcome), "user_not_found", "quem chega depois perdeu a visão do alvo");
+    assert.deepEqual(await adminAssignmentIds(h, org.tenantId, org.adminUserId), alvoAntes, "nenhum papel do alvo foi gravado");
     assert.equal(await activeAdminCount(h, org.tenantId), 1, "a organização nunca fica sem administrador ativo");
   });
 
@@ -617,6 +652,7 @@ if (!connectionString) {
     const other = await addUser(h, org, "admin2-s5c", { roleKeys: ["tenant_admin"] });
     const third = await addUser(h, org, "gestor-s5c", { roleKeys: ["operator"] });
     const service = await buildService(h);
+    const alvoAntes = await adminAssignmentIds(h, org.tenantId, org.adminUserId);
 
     // O vencedor DESATIVA o segundo administrador (muda o status, não o vínculo).
     const outcome = await raceAgainstWinner(
@@ -633,7 +669,8 @@ if (!connectionString) {
       "S5·c",
     );
 
-    assert.equal(rejectionReason(outcome), "last_tenant_admin");
+    assert.equal(rejectionReason(outcome), "user_not_found");
+    assert.deepEqual(await adminAssignmentIds(h, org.tenantId, org.adminUserId), alvoAntes, "nenhum papel do alvo foi gravado");
     assert.equal(await activeAdminCount(h, org.tenantId), 1);
   });
 
