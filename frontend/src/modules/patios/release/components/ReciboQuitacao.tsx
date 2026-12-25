@@ -8,7 +8,7 @@ import { formatDocumentBr, formatPhoneBr } from "../../../../lib/mascaras-br";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
 import { formatReceiptInstant, receiptMethodLabel } from "../release.adapter";
 import { fetchSettlementReceiptLogoUrl, getSettlementReceipt, ReleaseActionError } from "../release.service";
-import type { ReleaseApiContext, SettlementReceipt } from "../release.types";
+import type { ReleaseApiContext, SettlementReceipt, SettlementReceiptLine } from "../release.types";
 import { valorPorExtenso } from "../valor-por-extenso";
 
 // B-LEG-M03-04c — o recibo de quitação: a folha no molde do sistema antigo (`imprReciboPagto`, D-DONO-1612-RECIBO-QUITACAO-
@@ -90,13 +90,81 @@ function payerDocument(receipt: SettlementReceipt): string {
 
 const joined = (parts: readonly (string | null)[], separator: string) => parts.filter(Boolean).join(separator);
 
-/** A folha: só apresenta o retrato gravado. Campo ausente sai em branco, com o rótulo no lugar. */
+type DisplayLine = SettlementReceiptLine & { readonly endDate?: string };
+
+// Soma decimal por inteiros: o total é a soma dos líquidos congelados, nunca quantidade × preço.
+function sumDecimal(a: string, b: string): string | null {
+  const left = /^(\d+)(?:\.(\d+))?$/.exec(a);
+  const right = /^(\d+)(?:\.(\d+))?$/.exec(b);
+  if (!left || !right) return null;
+  const scale = Math.max(left[2]?.length ?? 0, right[2]?.length ?? 0);
+  const integer = (m: RegExpExecArray) => BigInt(m[1] + (m[2] ?? "").padEnd(scale, "0"));
+  const sum = (integer(left) + integer(right)).toString().padStart(scale + 1, "0");
+  return scale ? `${sum.slice(0, -scale)}.${sum.slice(-scale)}` : sum;
+}
+
+function nextDay(day: string | null): string | null {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) return null;
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function toCents(value: string | null): bigint | null {
+  const match = value === null ? null : /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+  return match ? BigInt(match[1] + (match[2] ?? "").padEnd(2, "0")) : null;
+}
+
+// Desconto (ou acréscimo) lançado no dia: o líquido gravado não é quantidade × unitário. Esse dia fica em linha própria.
+function isFullPrice(line: SettlementReceiptLine): boolean {
+  const quantity = toCents(line.quantity);
+  const unit = toCents(line.unitAmount);
+  const amount = toCents(line.amount);
+  return quantity !== null && unit !== null && amount !== null && quantity * unit === amount * 100n;
+}
+
+/** O nome impresso na coluna Item. */
+const lineName = (line: SettlementReceiptLine) => line.description ?? line.kindLabel;
+
+function displayLines(receipt: SettlementReceipt): readonly DisplayLine[] {
+  if (receipt.dailyGroupingVersion !== 1) return receipt.lines;
+  // Ordenar por data só as diárias independe da ordem dos IDs selecionados.
+  const indexed = receipt.lines.map((line, index) => ({ line, index }));
+  const daily = indexed.filter(({ line }) => line.kind === "DAILY" && line.refDate && nextDay(line.refDate))
+    .sort((a, b) => a.line.refDate!.localeCompare(b.line.refDate!) || a.index - b.index);
+  const groups: { line: DisplayLine; index: number }[] = [];
+  for (const { line, index } of daily) {
+    const previous = groups[groups.length - 1];
+    const prevLine = previous?.line;
+    const quantity = prevLine?.quantity && line.quantity ? sumDecimal(prevLine.quantity, line.quantity) : null;
+    const total = prevLine ? sumDecimal(prevLine.amount, line.amount) : null;
+    if (previous && prevLine && lineName(prevLine) === lineName(line) && prevLine.unitAmount === line.unitAmount &&
+        isFullPrice(prevLine) && isFullPrice(line) &&
+        nextDay(prevLine.endDate ?? prevLine.refDate) === line.refDate && quantity && total) {
+      previous.line = { ...prevLine, quantity, amount: total, endDate: line.refDate ?? undefined };
+      previous.index = Math.min(previous.index, index);
+    } else {
+      groups.push({ line, index });
+    }
+  }
+  const starts = new Map(groups.map((group) => [group.index, group.line]));
+  const dailyIndexes = new Set(daily.map(({ index }) => index));
+  return indexed.flatMap(({ line, index }) => {
+    const group = starts.get(index);
+    if (group) return [group];
+    return dailyIndexes.has(index) ? [] : [line];
+  });
+}
+
+/** A folha apresenta somente dados congelados no retrato. */
 export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: SettlementReceipt; readonly logoUrl: string | null }) {
   const paidLabel = formatMoney(receipt.paidAmount, receipt.currency); // RECEIPT_PAID_AMOUNT
   const inWords = receipt.currency === "BRL" ? valorPorExtenso(receipt.paidAmount) : null;
   const { letterhead, vehicle, entry } = receipt;
   const company = letterhead?.legalName ? letterhead : null;
-  const showCap = receipt.lines.some((line) => line.quantityCap !== null);
+  const lines = displayLines(receipt);
+  const showCap = lines.some((line) => line.quantityCap !== null);
   const showPeriod = receipt.billingPeriod.start !== null && receipt.billingPeriod.end !== null;
   const fields: readonly (readonly [string, string | null, ("3" | "largo")?])[] = [
     ["Entrada", entryDate(receipt.entry.date)],
@@ -167,15 +235,15 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
           </tr>
         </thead>
         <tbody>
-          {receipt.lines.map((line) => (
+          {lines.map((line) => (
             <tr key={line.key}>
-              <td>{line.description ?? line.kindLabel}</td>
+              <td>{lineName(line)}</td>
               <td>{line.kindLabel}</td>
               <td className="recibo-num">{formatQuantity(line.quantity)}</td>
               {showCap ? <td className="recibo-num">{formatQuantity(line.quantityCap)}</td> : null}
               <td className="recibo-num">{line.unitAmount === null ? "" : formatMoney(line.unitAmount, receipt.currency)}</td>
               <td className="recibo-num">{formatMoney(line.amount, receipt.currency)}</td>
-              {showPeriod ? <td>{line.refDate ? formatRefDate(line.refDate) : ""}</td> : null}
+              {showPeriod ? <td>{line.refDate ? `${formatRefDate(line.refDate)}${line.endDate ? ` a ${formatRefDate(line.endDate)}` : ""}` : ""}</td> : null}
             </tr>
           ))}
         </tbody>
