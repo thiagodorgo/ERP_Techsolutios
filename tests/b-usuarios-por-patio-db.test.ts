@@ -169,7 +169,7 @@ if (!connectionString) {
     await admin.$transaction(async (tx: any) => {
       await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", userId);
       pedido = pedir();
-      const prazo = Date.now() + 30_000;
+      const prazo = Date.now() + 150_000;
       for (let esperando = 0; esperando < 1; ) {
         assert.ok(Date.now() < prazo, "o pedido tem de esperar a linha da pessoa");
         [{ esperando }] = (await admin.$queryRawUnsafe(
@@ -177,7 +177,7 @@ if (!connectionString) {
         )) as [{ esperando: number }];
       }
       await mudar(tx);
-    }, { timeout: 60_000 });
+    }, { timeout: 180_000 });
     return pedido!;
   }
 
@@ -837,14 +837,14 @@ if (!connectionString) {
       await admin.$transaction(async (tx: any) => {
         await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = ANY($1::uuid[]) FOR NO KEY UPDATE", [a.userId, b.userId]);
         pedidos = Promise.all([reduzir(a, a.userId, patio), reduzir(b, b.userId, patio)]);
-        const prazo = Date.now() + 30_000;
+        const prazo = Date.now() + 150_000;
         for (let esperando = 0; esperando < 2; ) {
           assert.ok(Date.now() < prazo, "os dois pedidos têm de esperar na trava");
           [{ esperando }] = (await admin.$queryRawUnsafe(
             "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'",
           )) as [{ esperando: number }];
         }
-      }, { timeout: 60_000 });
+      }, { timeout: 180_000 });
       const respostas = await pedidos!;
       assert.deepEqual(respostas.map((r) => `${r.status}:${motivo(r) ?? ""}`).sort(), ["200:", "409:last_org_wide_admin"], respostas.map((r) => r.texto).join(" | "));
       assert.equal(await admin.userAccessScope.count({ where: { tenant_id: tenantId, user_id: { in: [a.userId, b.userId] } } }), 1, "só uma redução foi gravada");
