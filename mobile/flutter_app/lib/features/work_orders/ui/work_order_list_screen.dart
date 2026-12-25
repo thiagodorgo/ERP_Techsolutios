@@ -134,6 +134,11 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
     } else if (g == 'hoje') {
       _soHoje = true;
     }
+    // A lista se atualiza sozinha (#1165/#1173), com o filtro da rota.
+    _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
+      if (!mounted) return;
+      ref.read(workOrderRepositoryProvider).refresh();
+    });
   }
 
   bool _ehHoje(WorkOrder o) {
@@ -166,15 +171,6 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   String? _switchingTo;
   bool _switchBusy = false;
   (String, String)? _switchFailure;
-
-  @override
-  void initState() {
-    super.initState();
-    _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
-      if (!mounted) return;
-      ref.read(workOrderRepositoryProvider).refresh();
-    });
-  }
 
   @override
   void didChangeDependencies() {
