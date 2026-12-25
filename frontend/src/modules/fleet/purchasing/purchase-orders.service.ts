@@ -1,6 +1,6 @@
 import { apiRequest } from "../../../services/api/client";
 
-export type PurchaseOrderRow = { id: string; title: string; supplierName: string | null; status: string; createdAt: string; items: readonly { id: string; description: string; quantity: string; unitValue: string }[] };
+export type PurchaseOrderRow = { id: string; title: string; supplierName: string | null; status: string; createdAt: string; items: readonly { id: string; description: string; quantity: string; unitValue: string | null }[] };
 export type PurchaseOrderContext = { token?: string; tenantId?: string; branchId?: string; role?: string; permissions?: string[] };
 
 export async function listPurchaseOrders(context: PurchaseOrderContext): Promise<PurchaseOrderRow[]> {
