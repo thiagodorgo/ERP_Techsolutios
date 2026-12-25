@@ -89,6 +89,8 @@ export type LegacyReview = {
   readonly paidOn: string | null;
   readonly charges: readonly LegacyErpCharge[];
   readonly effect: LegacyEffect | null;
+  /** O servidor diz se a pessoa pode lançar cobrança nova com valor digitado (charging:create + organização inteira). */
+  readonly canPostNewItems: boolean;
 };
 
 export type LegacyNewCharge = { readonly kind: "REMOVAL" | "ADDITIONAL"; readonly description: string; readonly amount: string };

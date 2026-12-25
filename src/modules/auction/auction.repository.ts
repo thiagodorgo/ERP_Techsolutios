@@ -86,7 +86,7 @@ export function findActiveSoldRound(attempts: readonly AuctionAttempt[]): number
 export function assertSecondPerson(
   attempts: readonly AuctionAttempt[],
   actorId: string | undefined,
-  reason: "self_confirmation_forbidden",
+  reason: "self_confirmation_forbidden" | "self_pickup_forbidden",
 ): void {
   if (!actorId) throw saleAuthorUnknownError();
   const sale = findActiveSale(attempts);
@@ -1685,11 +1685,13 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return process;
   }
 
-  private async assertPickupSaleConsummated(tenantId: string, processId: string, process: { readonly status: string; readonly frozenAt?: Date }): Promise<number> {
+  private async assertPickupSaleConsummated(tenantId: string, processId: string, actorId: string, process: { readonly status: string; readonly frozenAt?: Date }): Promise<number> {
     if (process.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
-    const soldRound = findActiveSoldRound(this.attemptsFor(tenantId, processId));
+    const attempts = this.attemptsFor(tenantId, processId);
+    const soldRound = findActiveSoldRound(attempts);
     if (soldRound === undefined) throw pickupError(409, "pickup_sale_missing");
     if (!process.frozenAt) throw pickupError(409, "pickup_payment_unconfirmed");
+    assertSecondPerson(attempts, actorId, "self_pickup_forbidden");
     return soldRound;
   }
 
@@ -1741,7 +1743,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       if (root && samePickupAuthorizationFields(root, input.fields)) return { authorization: root, created: false };
       throw pickupError(409, "pickup_authorization_conflict");
     }
-    const soldRound = await this.assertPickupSaleConsummated(input.tenantId, input.processId, process);
+    const soldRound = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process);
     const authorization = await this.buildPickupAuthorization(input, soldRound, null);
     this.pickupAuthorizations.push(authorization);
     return { authorization, created: true };
@@ -1754,7 +1756,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (existing) return { pickup: existing, created: false };
     const authorization = this.currentPickupAuthorization(input.tenantId, input.processId);
     if (!authorization) throw pickupError(409, "pickup_authorization_missing");
-    await this.assertPickupSaleConsummated(input.tenantId, input.processId, process);
+    await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process);
     assertPickupRoleBinding(await deps.findRoleById(input.tenantId, authorization.winnerRoleId), { processId: input.processId, partyId: authorization.winnerPartyId, roles: ["AUCTION_WINNER"] });
     assertPickupRoleBinding(await deps.findRoleById(input.tenantId, authorization.collectorRoleId), { processId: input.processId, partyId: authorization.collectorPartyId, roles: ["AUCTION_WINNER", "RECIPIENT"] });
     assertPickupCollectorDocument(assertPickupParty(await deps.findParty(input.tenantId, authorization.collectorPartyId)));
@@ -1801,7 +1803,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       throw pickupReplacementError(409, "pickup_authorization_superseded");
     }
     if (target.authorizedBy === input.actorId) throw pickupReplacementError(403, "self_revocation_forbidden");
-    const soldRound = await this.assertPickupSaleConsummated(input.tenantId, input.processId, process);
+    const soldRound = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process);
     const replacement = await this.buildPickupAuthorization(input, soldRound, target.id);
     const revocation = { id: randomUUID(), tenantId: input.tenantId, processId: input.processId, revokedAuthorizationId: target.id, replacementAuthorizationId: replacement.id, reason: input.reason, revokedBy: input.actorId, revokedAt: input.occurredAt };
     this.pickupAuthorizations.push(replacement);

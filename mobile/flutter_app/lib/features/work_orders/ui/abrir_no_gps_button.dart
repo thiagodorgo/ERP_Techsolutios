@@ -24,9 +24,16 @@ bool abrirGpsNoDetalhe(WorkOrderStatus s) => switch (s) {
 /// Desligado e com o apoio "Sem endereço para abrir no GPS" quando a OS não
 /// tem destino.
 class AbrirNoGpsBotao extends ConsumerStatefulWidget {
-  const AbrirNoGpsBotao({required this.wo, super.key});
+  const AbrirNoGpsBotao({required this.wo, this.entrega = false, super.key});
 
   final WorkOrder wo;
+
+  /// `true`: o destino é o da ENTREGA (o pátio); `false`: o da coleta.
+  final bool entrega;
+
+  NavigationDestination get destino => entrega
+      ? NavigationDestination.entregaDe(wo)
+      : NavigationDestination.coletaDe(wo);
 
   @override
   ConsumerState<AbrirNoGpsBotao> createState() => _AbrirNoGpsBotaoState();
@@ -37,7 +44,7 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
 
   Future<void> _abrir() async {
     if (_abrindo) return;
-    final destino = NavigationDestination.coletaDe(widget.wo);
+    final destino = widget.destino;
     if (!destino.temDestino) return;
     setState(() => _abrindo = true);
     final resultado = await ref.read(navigationLauncherProvider).open(destino);
@@ -52,7 +59,7 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
 
   @override
   Widget build(BuildContext context) {
-    final destino = NavigationDestination.coletaDe(widget.wo);
+    final destino = widget.destino;
     final semDestino = !destino.temDestino;
     return Semantics(
       button: true,

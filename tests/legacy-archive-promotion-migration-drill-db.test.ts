@@ -59,7 +59,7 @@ test("B-LEG-M14-03P M3: catálogo PostgreSQL aplicado preserva o CHECK e a conce
 
     await provisionMigrationGrants(db, ["tenant_admin", "manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"], grantStatements(MIGRATION_NAME));
     const grants = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id WHERE p.key = 'legacy_archive:promote' ORDER BY 1`,
+      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id WHERE p.key = 'legacy_archive:promote' AND r.tenant_id IS NULL ORDER BY 1`,
     );
     const granted = grants.map((row) => row.role);
     assert.ok(granted.includes("tenant_admin"), "a migração concede a chave ao tenant_admin no banco");

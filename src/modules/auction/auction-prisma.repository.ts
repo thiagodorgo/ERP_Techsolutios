@@ -1271,11 +1271,13 @@ export class PrismaAuctionRepository implements AuctionRepository {
     return locked;
   }
 
-  private async assertPickupSaleConsummatedTx(tenantId: string, processId: string, locked: PickupLockedProcessRow): Promise<number> {
+  private async assertPickupSaleConsummatedTx(tenantId: string, processId: string, actorId: string, locked: PickupLockedProcessRow): Promise<number> {
     if (locked.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
-    const soldRound = findActiveSoldRound(await this.listAttempts(tenantId, processId));
+    const attempts = await this.listAttempts(tenantId, processId);
+    const soldRound = findActiveSoldRound(attempts);
     if (soldRound === undefined) throw pickupError(409, "pickup_sale_missing");
     if (locked.frozen_at === null) throw pickupError(409, "pickup_payment_unconfirmed");
+    assertSecondPerson(attempts, actorId, "self_pickup_forbidden");
     return soldRound;
   }
 
@@ -1367,7 +1369,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
       }
       throw pickupError(409, "pickup_authorization_conflict");
     }
-    const soldRound = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, locked);
+    const soldRound = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked);
     const row = await this.insertPickupAuthorizationTx(input, soldRound, null);
     return { authorization: mapPickupAuthorization(row), created: true };
   }
@@ -1378,7 +1380,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (existing) return { pickup: mapPickup(existing), created: false };
     const { tip: authorization } = await this.currentPickupAuthorizationTx(input.tenantId, input.processId);
     if (!authorization) throw pickupError(409, "pickup_authorization_missing");
-    await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, locked);
+    await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked);
     const roleRows = await this.client.processPartyRole.findMany({
       where: { tenant_id: input.tenantId, id: { in: [authorization.winner_role_id, authorization.collector_role_id] } },
       select: { id: true, process_id: true, party_id: true, role: true },
@@ -1461,7 +1463,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     }
     const approvingUserId = current.authorized_by;
     if (approvingUserId === input.actorId) throw pickupReplacementError(403, "self_revocation_forbidden");
-    const soldRound = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, locked);
+    const soldRound = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked);
     const replacement = await this.insertPickupAuthorizationTx(input, soldRound, current.id);
     const revocationRow = await this.client.auctionPickupAuthorizationRevocation.create({
       data: {

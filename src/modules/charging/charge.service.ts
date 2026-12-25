@@ -2113,6 +2113,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   const issuedAt = new Date();
   const receipt: ManualSettlementReceiptV2 = {
     version: 2,
+    dailyGroupingVersion: 1,
     settlementId,
     processId,
     titleId: title.id,
