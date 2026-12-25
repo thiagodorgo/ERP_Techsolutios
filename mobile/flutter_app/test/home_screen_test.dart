@@ -17,7 +17,9 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(_homeWithPermissions({'expense_report:create'}));
+    await tester.pumpAndSettle();
 
+    await _scrollDown(tester);
     expect(find.text('Despesas'), findsOneWidget);
   });
 
@@ -27,15 +29,37 @@ void main() {
     await tester.pumpWidget(
       _homeWithPermissions({'expense_report:read', 'expense_report:create'}),
     );
+    await tester.pumpAndSettle();
 
+    await _scrollDown(tester);
     expect(find.text('Despesas'), findsOneWidget);
   });
 
   testWidgets('home hides expense module without permission', (tester) async {
     await tester.pumpWidget(_homeWithPermissions({'expense_report:read'}));
+    await tester.pumpAndSettle();
 
+    await _scrollDown(tester);
     expect(find.text('Despesas'), findsNothing);
   });
+
+  // F01 — o atalho "Vistoria de pátio" apontava para uma rota que só existe no
+  // roteador de teste. O atalho saiu do Início e nenhuma rota nova nasceu.
+  testWidgets('home não mostra o atalho Vistoria de pátio', (tester) async {
+    await tester.pumpWidget(_homeWithPermissions({'expense_report:create'}));
+    await tester.pumpAndSettle();
+
+    await _scrollDown(tester);
+    expect(find.text('Vistoria de pátio'), findsNothing);
+  });
+}
+
+Future<void> _scrollDown(WidgetTester tester) async {
+  final scrollable = find.byType(Scrollable).first;
+  for (var i = 0; i < 12; i++) {
+    await tester.drag(scrollable, const Offset(0, -400));
+    await tester.pumpAndSettle();
+  }
 }
 
 Widget _homeWithPermissions(Set<String> permissions) {

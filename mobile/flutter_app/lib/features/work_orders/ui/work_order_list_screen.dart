@@ -103,7 +103,12 @@ extension _WoGroupX on _WoGroup {
 // ---------------------------------------------------------------------------
 
 class WorkOrderListScreen extends ConsumerStatefulWidget {
-  const WorkOrderListScreen({super.key});
+  const WorkOrderListScreen({this.grupoInicial, super.key});
+
+  /// O filtro inicial vindo da rota (`/work-orders?grupo=…`): `em-campo`,
+  /// `hoje` (OS abertas de hoje) ou `a-enviar` (OS com envio pendente).
+  /// Outros valores (ou ausente) abrem em "Todas".
+  final String? grupoInicial;
 
   @override
   ConsumerState<WorkOrderListScreen> createState() =>
@@ -112,9 +117,32 @@ class WorkOrderListScreen extends ConsumerStatefulWidget {
 
 class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   _WoGroup _group = _WoGroup.all;
+  bool _soHoje = false;
+  bool _soPendentesEnvio = false;
   WorkOrderPriority? _priority;
   WorkOrderServiceType? _tipo;
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.grupoInicial;
+    if (g == 'em-campo') {
+      _group = _WoGroup.field;
+    } else if (g == 'a-enviar') {
+      _soPendentesEnvio = true;
+    } else if (g == 'hoje') {
+      _soHoje = true;
+    }
+  }
+
+  bool _ehHoje(WorkOrder o) {
+    final t = o.scheduledAt;
+    if (t == null) return false;
+    final agora = DateTime.now();
+    return t.year == agora.year && t.month == agora.month && t.day == agora.day;
+  }
+
   int _dispatchInboxToken = 0;
   final _searchController = TextEditingController();
   WorkOrderRepository? _repo;
@@ -881,6 +909,8 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   List<WorkOrder> _applyFilters(List<WorkOrder> orders) {
     return orders.where((o) {
       if (!_group.matches(o.status)) return false;
+      if (_soHoje && (!_ehHoje(o) || o.status.isFinal)) return false;
+      if (_soPendentesEnvio && o.syncStatus == SyncStatus.synced) return false;
       if (_priority != null && o.priority != _priority) return false;
       if (_tipo != null && o.serviceType != _tipo) return false;
       if (_query.isNotEmpty) {

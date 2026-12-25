@@ -296,7 +296,7 @@ void main() {
     ) async {
       const etapas = {
         WorkOrderStatus.scheduled: 'A INICIAR',
-        WorkOrderStatus.enRoute: 'EM ROTA',
+        WorkOrderStatus.enRoute: 'A CAMINHO',
         WorkOrderStatus.arrived: 'NO LOCAL',
         WorkOrderStatus.inService: 'EM ATENDIMENTO',
         WorkOrderStatus.completed: 'CONCLUÍDA',
@@ -573,12 +573,15 @@ void main() {
   // ── 8. HomeScreen — greeting + next OS + RDV ────────────────────────────
 
   group('HomeScreen — melhorias B083', () {
-    testWidgets('23. saudacao usa parte do email do usuario', (tester) async {
+    testWidgets('23. cartão mostra função sem expor email do usuário', (
+      tester,
+    ) async {
       await tester.pumpWidget(_wrapExp(HomeScreen(session: _sessionFull)));
       await tester.pumpAndSettle();
 
-      // Cartão do usuário exibe o prefixo do e-mail (tecnico)
-      expect(find.textContaining('tecnico'), findsWidgets);
+      // Sem nome na sessão, não usar o prefixo do e-mail como nome.
+      expect(find.text('Técnico de Campo'), findsOneWidget);
+      expect(find.textContaining('tecnico'), findsNothing);
     });
 
     testWidgets('24. proxima OS aparece quando ha OS do tenant', (
@@ -614,10 +617,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      // COMUM-APP-VISUAL-2412: a próxima OS vem em destaque, com a ação de agora.
+      expect(find.text('Instalacao home-os-1'), findsOneWidget);
+      expect(find.text('Iniciar'), findsOneWidget);
     });
 
-    testWidgets('25. RDV summary card aparece com relatorio local', (
+    testWidgets('25. atalho Despesas aparece com relatorio local', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -630,19 +635,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      // COMUM-APP-VISUAL-2412: o cartão-resumo de RDV saiu da home; a porta do RDV é o atalho Despesas.
+      await tester.scrollUntilVisible(find.text('Despesas'), 300);
+      expect(find.text('Despesas'), findsOneWidget);
     });
 
     testWidgets('26. acoes rapidas visiveis com permissoes completas', (
       tester,
     ) async {
       // B-MOBILE-GATE-CHAVE (resposta 2.2): o atalho de Diagnóstico só existe no modo de desenvolvimento.
+      // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (a sincronização é automática).
       await tester.pumpWidget(
         _wrapExp(HomeScreen(session: _sessionFull, modoDev: true)),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Sincronizar'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Despesas'), 300);
+      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.text('Sincronizar'), findsNothing);
       expect(find.text('Diagnóstico'), findsOneWidget);
     });
 

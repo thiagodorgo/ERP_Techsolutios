@@ -22,7 +22,11 @@ Widget _app({required Widget child, double textScale = 1.0}) {
   );
 }
 
-Future<void> _pump(Widget w, WidgetTester tester, {double textScale = 1}) async {
+Future<void> _pump(
+  Widget w,
+  WidgetTester tester, {
+  double textScale = 1,
+}) async {
   await tester.pumpWidget(_app(child: w, textScale: textScale));
   await tester.pumpAndSettle();
 }
@@ -91,10 +95,7 @@ void main() {
     });
 
     testWidgets('principal desligado não chama', (tester) async {
-      await _pump(
-        PsPrimaryButton(label: 'Iniciar', onPressed: null),
-        tester,
-      );
+      await _pump(PsPrimaryButton(label: 'Iniciar', onPressed: null), tester);
       await tester.tap(find.byType(PsPrimaryButton), warnIfMissed: false);
       expect(tester.takeException(), isNull);
     });

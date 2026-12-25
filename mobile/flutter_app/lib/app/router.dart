@@ -244,7 +244,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
       GoRoute(
         path: '/work-orders',
-        builder: (context, state) => const WorkOrderListScreen(),
+        builder: (context, state) => WorkOrderListScreen(
+          grupoInicial: state.uri.queryParameters['grupo'],
+        ),
       ),
       // B-APP-ACEITE-DESPACHO — a OS que a central mandou: aceitar ou recusar com motivo.
       GoRoute(
@@ -434,7 +436,8 @@ final appRouter = GoRouter(
     GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
     GoRoute(
       path: '/work-orders',
-      builder: (context, state) => const WorkOrderListScreen(),
+      builder: (context, state) =>
+          WorkOrderListScreen(grupoInicial: state.uri.queryParameters['grupo']),
     ),
     // B-APP-ACEITE-DESPACHO — a OS que a central mandou: aceitar ou recusar com motivo.
     GoRoute(

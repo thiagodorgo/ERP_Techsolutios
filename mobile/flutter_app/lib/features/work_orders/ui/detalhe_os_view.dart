@@ -145,7 +145,7 @@ class DetalheOsViewProps {
 /// como no desenho aprovado).
 String detalheOsSituacao(WorkOrderStatus s) => switch (s) {
   WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => 'A iniciar',
-  WorkOrderStatus.enRoute => 'Em rota',
+  WorkOrderStatus.enRoute => 'A caminho',
   WorkOrderStatus.arrived => 'No local',
   WorkOrderStatus.inService => 'Em atendimento',
   WorkOrderStatus.paused => 'Pausada',
