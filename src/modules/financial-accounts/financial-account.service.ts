@@ -141,6 +141,7 @@ export class FinancialAccountService {
   // inexistente (404); conta que ele vê em parte não se altera nem inativa (403).
   private async assertAccountConsolidated(actor: FinancialAccountActorContext, account: { readonly id: string }): Promise<void> {
     const reach = await this.accountReach(actor);
+    if (reach.organizationWide) return; // a organização inteira altera qualquer conta dela
     if (!reach.reachable.has(account.id)) throw accountNotFoundError(); // conta alheia = inexistente
     if (!reach.consolidated.has(account.id)) throw accountScopeForbiddenError(); // conta dividida
   }
