@@ -28,6 +28,7 @@ import '../../features/checklists/data/entry_charge_remote_api.dart';
 import '../../features/checklists/data/entry_charge_repository.dart';
 import '../../features/checklists/data/entry_charge_sync_replay_service.dart';
 import 'sync_action_factory.dart';
+import 'sync_conflict_resolver.dart';
 import 'sync_action_store.dart';
 import 'sync_engine.dart';
 import 'sync_models.dart';
@@ -500,7 +501,8 @@ final evidenceBinaryUploadServiceProvider =
                 action.type == EvidenceSyncActionTypes.workOrderPhoto &&
                 action.clientActionId == item.localId &&
                 action.status == SyncStatus.synced &&
-                action.lastErrorCode == null &&
+                (action.lastErrorCode == null ||
+                    action.lastErrorCode == syncServerVersionKeptErrorCode) &&
                 action.payload['evidence_id'] == item.serverId &&
                 isOwnedBy(action, owner),
           );

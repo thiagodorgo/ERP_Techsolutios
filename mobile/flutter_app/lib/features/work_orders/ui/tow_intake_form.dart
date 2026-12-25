@@ -96,7 +96,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
     final scheme = Theme.of(context).colorScheme; // EM-M1003-B-R5:theme-tokens
     final textTheme = Theme.of(context).textTheme;
     final missing = widget.draft.missingFields;
-    final canSubmit = !widget.busy && missing.isEmpty;
+    final canSubmit = !widget.busy && !widget.pendingSync && missing.isEmpty;
 
     void emitVehicle({
       String? plate,

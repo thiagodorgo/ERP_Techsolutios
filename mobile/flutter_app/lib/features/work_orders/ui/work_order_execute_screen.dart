@@ -1056,7 +1056,11 @@ class _TowSendBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final queue = ref.watch(syncQueueRepositoryProvider);
     return FutureBuilder<TowSend?>(
-      future: readTowSend(queue, wo),
+      future: readTowSend(
+        queue,
+        wo,
+        ref.watch(bootstrapSessionProvider).asData?.value.user.userId,
+      ),
       builder: (context, snapshot) => switch (snapshot.data) {
         TowSend.naFila => const SyncStatusBanner(
           status: SyncStatus.pending,
@@ -1066,6 +1070,17 @@ class _TowSendBanner extends ConsumerWidget {
           status: SyncStatus.failed,
           message: 'A pré-entrada não foi enviada. Abra a conclusão.',
         ),
+        TowSend.descartada => const SyncStatusBanner(
+          status: SyncStatus.failed,
+          message:
+              'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
+        ),
+        TowSend.gestor => const SyncStatusBanner(
+          status: SyncStatus.failed,
+          message:
+              'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
+        ),
+        TowSend.indisponivel => const SizedBox.shrink(),
         TowSend.enviada => const SyncStatusBanner(
           status: SyncStatus.synced,
           message: 'Pré-entrada enviada',

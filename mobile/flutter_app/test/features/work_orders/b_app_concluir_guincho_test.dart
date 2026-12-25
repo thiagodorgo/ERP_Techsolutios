@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -5,6 +7,9 @@ import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_stalled_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
@@ -333,6 +338,7 @@ void main() {
     WidgetTester t, {
     bool comLiberacao = true,
     List<MobileChecklistRun>? runs,
+    List<MobileChecklistMarker> markers = const [],
     String inicio = _execucao,
     bool semRede = false,
     Size tela = const Size(800, 4000),
@@ -344,10 +350,11 @@ void main() {
     addTearDown(t.view.resetDevicePixelRatio);
     final session = _sessao(comLiberacao: comLiberacao);
     final repo = _woRepo(session, _towOrder(), queue, drafts);
-    final cl = _checklists(
-      await _storeWith(runs ?? [_collectionDone()]),
-      _FakeRemoteApi(),
-    );
+    final store = await _storeWith(runs ?? [_collectionDone()]);
+    for (final marker in markers) {
+      await store.saveMarker(marker);
+    }
+    final cl = _checklists(store, _FakeRemoteApi());
     await t.pumpWidget(
       _app(
         session,
@@ -362,6 +369,252 @@ void main() {
     await t.pumpAndSettle();
     return repo;
   }
+
+  testWidgets('G1 descarte não é aceite e mantém formulário', (t) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    final action = (await fila()).single.copyWith(
+      status: SyncStatus.failed,
+      retryCount: 5,
+    );
+    await queue.update(resolveStalledAction(action, StalledChoice.discard));
+    drafts = InMemoryTowIntakeDraftStore();
+    await abrir(t, inicio: _conclusao);
+    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(_formulario, findsOneWidget);
+    expect(find.text('ABC1D23'), findsWidgets);
+    expect(find.textContaining('não foi enviada'), findsWidgets);
+  });
+
+  testWidgets('N1 na fila não permite outro toque', (t) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    await abrir(t, inicio: _conclusao);
+    final button = t.widget<FilledButton>(
+      find.byKey(const Key('tow-intake-submit')),
+    );
+    expect(button.onPressed, isNull);
+  });
+
+  test('G1 versão do gestor deixa marca persistente', () async {
+    final action = SyncAction(
+      clientActionId: 'a',
+      tenantId: _tenant,
+      userId: _session.user.userId,
+      type: WorkOrderSyncActionTypes.towIntake,
+      payload: const {'local_id': _wo},
+      status: SyncStatus.conflict,
+      createdAt: DateTime.utc(2026),
+    );
+    final resolved = resolveConflictAction(action, ConflictChoice.useServer);
+    expect(resolved.status, SyncStatus.synced);
+    expect(resolved.lastErrorCode, 'sync_server_version_kept');
+  });
+
+  testWidgets('G1 gestor recupera rascunho e explica nas duas telas', (
+    t,
+  ) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    final action = (await fila()).single.copyWith(status: SyncStatus.conflict);
+    await queue.update(resolveConflictAction(action, ConflictChoice.useServer));
+    drafts = InMemoryTowIntakeDraftStore();
+    await abrir(t, inicio: _conclusao);
+    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.text('ABC1D23'), findsWidgets);
+    expect(find.textContaining('versão do gestor'), findsWidgets);
+    await abrir(t);
+    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.textContaining('versão do gestor'), findsOneWidget);
+  });
+
+  for (final status in [SyncStatus.failed, SyncStatus.conflict]) {
+    testWidgets('N3 $status não é aceite', (t) async {
+      final repo = await abrir(t, inicio: _conclusao);
+      await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+      await queue.update((await fila()).single.copyWith(status: status));
+      drafts = InMemoryTowIntakeDraftStore();
+      await abrir(t, inicio: _conclusao);
+      expect(find.text('Pré-entrada enviada'), findsNothing);
+      expect(find.textContaining('não foi enviada'), findsWidgets);
+      expect(find.text('ABC1D23'), findsWidgets);
+      await abrir(t);
+      expect(find.text('Pré-entrada enviada'), findsNothing);
+      expect(find.textContaining('não foi enviada'), findsOneWidget);
+    });
+  }
+
+  testWidgets('N3 ação mais nova na fila prevalece sobre falha antiga', (
+    t,
+  ) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    final action = (await fila()).single;
+    await queue.update(
+      action.copyWith(
+        status: SyncStatus.failed,
+        createdAt: DateTime.utc(2026, 1),
+      ),
+    );
+    await queue.enqueue(
+      action.copyWith(clientActionId: 'nova', createdAt: DateTime.utc(2026, 2)),
+    );
+    await abrir(t, inicio: _conclusao);
+    expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
+    expect(find.textContaining('não foi enviada'), findsNothing);
+  });
+
+  testWidgets('N1 recusa de repetição não apaga aceite anterior', (t) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    final action = (await fila()).single;
+    await queue.update(
+      action.copyWith(
+        status: SyncStatus.synced,
+        createdAt: DateTime.utc(2026, 1),
+      ),
+    );
+    await queue.enqueue(
+      action.copyWith(
+        clientActionId: 'repeticao',
+        status: SyncStatus.failed,
+        createdAt: DateTime.utc(2026, 2),
+      ),
+    );
+    await abrir(t, inicio: _conclusao);
+    expect(find.text('Pré-entrada enviada'), findsOneWidget);
+    expect(find.textContaining('não foi enviada'), findsNothing);
+  });
+
+  testWidgets('N2 outra OS e outra pessoa não aparecem', (t) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
+    final action = (await fila()).single;
+    await queue.update(action.copyWith(userId: 'outra-pessoa'));
+    await queue.enqueue(
+      action.copyWith(
+        clientActionId: 'outra-os',
+        payload: {...action.payload, 'local_id': 'outra-os'},
+      ),
+    );
+    await abrir(t, inicio: _conclusao);
+    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.textContaining('Pré-entrada na fila'), findsNothing);
+    await abrir(t);
+    expect(find.textContaining('Pré-entrada na fila'), findsNothing);
+  });
+
+  testWidgets('N1 toque duplo enfileira uma ação', (t) async {
+    final repo = await abrir(t, inicio: _conclusao);
+    await repo.saveTowIntakeDraft(_wo, _rascunho);
+    await abrir(t, inicio: _conclusao);
+    await t.tap(find.byKey(const Key('tow-intake-submit')));
+    await t.tap(find.byKey(const Key('tow-intake-submit')));
+    await t.pumpAndSettle();
+    expect(
+      (await fila()).where((a) => a.type == WorkOrderSyncActionTypes.towIntake),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('N3 reinício lê arquivo da fila e recupera payload', (t) async {
+    late List<SyncAction> reloaded;
+    await t.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('tow-intake-test-');
+      final file = File('${dir.path}/fila.json');
+      stderr.writeln('CRIADO: pasta ${dir.path}');
+      stderr.writeln('CRIADO: arquivo ${file.path}');
+      final q1 = PersistentSyncQueueRepository(
+        JsonFileSyncActionStore.file(file),
+      );
+      final r1 = _woRepo(
+        _session,
+        _towOrder(),
+        q1,
+        InMemoryTowIntakeDraftStore(),
+      );
+      await r1.load();
+      await r1.completeTowWorkOrderWithIntake(_wo, _rascunho);
+      final action = (await q1.actionsForTenant(
+        _tenant,
+      )).single.copyWith(status: SyncStatus.conflict);
+      await q1.update(resolveConflictAction(action, ConflictChoice.useServer));
+      final afterRestart = PersistentSyncQueueRepository(
+        JsonFileSyncActionStore.file(file),
+      );
+      reloaded = await afterRestart.actionsForTenant(_tenant);
+      expect(
+        await readTowSend(afterRestart, _towOrder(), _session.user.userId),
+        TowSend.gestor,
+      );
+    });
+    // O retrato lido do arquivo alimenta a tela; a E/S real foi concluída fora
+    // do relógio falso do teste de widget.
+    final q2 = PersistentSyncQueueRepository(InMemorySyncActionStore(reloaded));
+    final r2 = _woRepo(
+      _session,
+      _towOrder(),
+      q2,
+      InMemoryTowIntakeDraftStore(),
+    );
+    final cl = _checklists(
+      await _storeWith([_collectionDone()]),
+      _FakeRemoteApi(),
+    );
+    t.view.physicalSize = const Size(800, 4000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      _app(_session, r2, cl, q2, inicio: _conclusao, semRede: false),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.text('ABC1D23'), findsWidgets);
+    expect(find.textContaining('versão do gestor'), findsWidgets);
+  });
+
+  testWidgets('N3 avarias vêm da coleta confirmada e não da local', (t) async {
+    await abrir(
+      t,
+      runs: [
+        _local(
+          'local-coleta',
+          MobileChecklistRunKind.collection,
+          status: MobileChecklistRunStatus.completed,
+        ),
+        _local(
+          'servidor-coleta',
+          MobileChecklistRunKind.collection,
+          serverId: 'servidor',
+          status: MobileChecklistRunStatus.completed,
+        ),
+        _local('entrega', MobileChecklistRunKind.delivery, serverId: 'entrega'),
+      ],
+      markers: const [
+        MobileChecklistMarker(
+          localId: 'a',
+          runId: 'local-coleta',
+          type: 'damage',
+          syncStatus: SyncStatus.synced,
+        ),
+        MobileChecklistMarker(
+          localId: 'b',
+          runId: 'servidor-coleta',
+          type: 'damage',
+          syncStatus: SyncStatus.synced,
+        ),
+        MobileChecklistMarker(
+          localId: 'c',
+          runId: 'servidor-coleta',
+          type: 'damage',
+          syncStatus: SyncStatus.synced,
+        ),
+      ],
+    );
+    expect(find.text('2 avarias marcadas na coleta'), findsOneWidget);
+    expect(find.text('1 avaria marcada na coleta'), findsNothing);
+  });
 
   testWidgets('T5-1 — com a liberação, "Concluir OS" vai à pré-entrada', (
     t,
