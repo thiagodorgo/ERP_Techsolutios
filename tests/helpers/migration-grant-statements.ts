@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { PrismaClient } from "@prisma/client";
+
+import { ensureSharedGlobalRole } from "./shared-global-roles.js";
+
 // -----------------------------------------------------------------------------------------------
 // Corpo de concessão de uma migração: só as sentenças de permissão e de concessão (`permissions` e
 // `role_permissions`). O drill re-aplica essas sentenças num banco que já rodou a migração inteira
@@ -27,4 +31,19 @@ export function grantStatements(migrationName: string, rootDir?: string): string
     .map((statement) => statement.replace(/;\s*$/, "").trim())
     .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement))
     .filter(isGrantStatement);
+}
+
+/**
+ * Banco só migrado (job `backend`, sem seed): garante os papéis GLOBAIS que o drill mede (mesma trava do
+ * provisionamento) e re-aplica o corpo de grant da própria migração. Idempotente.
+ */
+export async function provisionMigrationGrants(
+  db: PrismaClient,
+  roles: readonly string[],
+  statements: readonly string[],
+): Promise<void> {
+  for (const key of roles) {
+    await ensureSharedGlobalRole(db, { key });
+  }
+  await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
 }
