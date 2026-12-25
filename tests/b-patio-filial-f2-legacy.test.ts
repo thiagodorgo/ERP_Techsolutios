@@ -211,7 +211,7 @@ test("T-09k · CA-08 · pátio retido pelo planejador cai em patio_nao_mapeado n
     },
   );
   assert.equal(decision.kind, "hold");
-  assert.equal(decision.kind === "hold" ? decision.holdReason : null, "patio_nao_mapeado");
+  assert.equal(decision.kind === "hold" ? decision.reason : null, "patio_nao_mapeado");
 });
 
 test("T-09l · CA-07/CA-08 · o código de filial divergente tem rótulo próprio", () => {
