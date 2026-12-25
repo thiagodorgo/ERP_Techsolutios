@@ -528,7 +528,7 @@ function decodeOffset(cursor?: string): number { if (!cursor) return 0; const va
 
 type Owner = Extract<RecordLookupInput["result"], { status: "FOUND" }>["owner"];
 // B-FIX-M08-CONTATO-VIGENTE-UNICO: a mesma trava da pessoa do update de contato; a ordem processo → reserva → pessoa continua.
-async function lockPartyTx(tx: Prisma.TransactionClient, tenantId: string, partyId: string): Promise<void> {
+export async function lockPartyTx(tx: Prisma.TransactionClient, tenantId: string, partyId: string): Promise<void> {
   await tx.$queryRaw`SELECT p.id FROM parties p WHERE p.tenant_id = ${tenantId}::uuid AND p.id = ${partyId}::uuid FOR UPDATE`;
 }
 async function addMissingContacts(tx: Prisma.TransactionClient, tenantId: string, partyId: string, actorId: string, owner: Owner): Promise<number> {

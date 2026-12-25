@@ -1,11 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
+import '../../../core/network/api_contracts.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/sync/sync_models.dart';
+import '../../../core/sync/sync_conflict_resolver.dart';
+import '../../../core/sync/sync_stalled_resolver.dart';
+import '../../../core/sync/sync_user_scope.dart';
+import '../../../core/sync/sync_providers.dart';
+import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -35,6 +43,139 @@ const _kRetome = 'Retome o atendimento para concluir.';
 const _kSemConexao =
     'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
     'o sinal voltar.';
+
+/// F5 (tela 10) — em que pé está o envio da pré-entrada desta OS, lido da fila
+/// do aparelho: `enviada` só quando o servidor aceitou a ação.
+enum TowSend { naFila, comProblema, descartada, gestor, enviada, indisponivel }
+
+class _TowSendReading {
+  const _TowSendReading(this.status, this.action);
+  final TowSend? status;
+  final SyncAction? action;
+}
+
+/// A fila ainda vai mandar este conteúdo sozinha: esperando, enviando, ou uma
+/// falha de conexão com tentativas sobrando. Recusa do servidor não entra: a
+/// pessoa precisa corrigir os dados.
+bool _stillQueued(SyncAction a) => switch (a.status) {
+  SyncStatus.local || SyncStatus.pending || SyncStatus.syncing => true,
+  SyncStatus.failed =>
+    a.retryCount < kSyncMaxRetry &&
+        (a.lastErrorCode == 'NETWORK_ERROR' ||
+            a.lastErrorCode == 'MISSING_RESULT'),
+  SyncStatus.conflict || SyncStatus.synced => false,
+};
+
+Future<_TowSendReading> _readTowSend(
+  SyncQueueRepository queue,
+  WorkOrder wo,
+  String? userId,
+) async {
+  if (userId == null || userId.trim().isEmpty) {
+    return const _TowSendReading(TowSend.indisponivel, null);
+  }
+  try {
+    final actions = (await queue.actionsForTenant(wo.tenantId))
+        .where(
+          (a) =>
+              a.type == WorkOrderSyncActionTypes.towIntake &&
+              a.payload['local_id'] == wo.localId &&
+              isOwnedBy(a, userId),
+        )
+        .toList();
+    if (actions.isEmpty) return const _TowSendReading(null, null);
+    // Uma repetição recusada não desfaz o aceite da primeira ação.
+    final accepted = actions.where(
+      (a) => a.status == SyncStatus.synced && a.lastErrorCode == null,
+    );
+    if (accepted.isNotEmpty) {
+      return _TowSendReading(TowSend.enviada, accepted.first);
+    }
+    // Envio ainda na fila vale mais que uma recusa posterior.
+    final queued = actions.where(_stillQueued).toList();
+    final last = (queued.isEmpty ? actions : queued).reduce(
+      (a, b) => b.createdAt.isBefore(a.createdAt) ? a : b,
+    );
+    if (queued.isNotEmpty) return _TowSendReading(TowSend.naFila, last);
+    final status = switch (last.status) {
+      SyncStatus.synced when last.lastErrorCode == syncDiscardedErrorCode =>
+        TowSend.descartada,
+      SyncStatus.synced
+          when last.lastErrorCode == syncServerVersionKeptErrorCode =>
+        TowSend.gestor,
+      SyncStatus.synced ||
+      SyncStatus.failed ||
+      SyncStatus.conflict => TowSend.comProblema,
+      // Os demais estados já saíram acima como envio na fila.
+      _ => TowSend.naFila,
+    };
+    return _TowSendReading(status, last);
+  } catch (_) {
+    return const _TowSendReading(TowSend.indisponivel, null);
+  }
+}
+
+Future<TowSend?> readTowSend(
+  SyncQueueRepository queue,
+  WorkOrder wo,
+  String? userId,
+) async => (await _readTowSend(queue, wo, userId)).status;
+
+/// Reconstrói apenas dados do próprio envio, que sobrevive ao reinício.
+TowIntakeDraft? _draftFromPayload(Map<String, Object?> payload) {
+  final vehicle = payload['vehicle'];
+  final driver = payload['driver'];
+  final owner = payload['owner'];
+  if (vehicle is! Map || driver is! Map || owner is! Map) return null;
+  String text(Object? value) => value is String ? value : '';
+  String? optional(Object? value) => value is String ? value : null;
+  double? number(Object? value) => value is num ? value.toDouble() : null;
+  final call = payload['call'];
+  return TowIntakeDraft(
+    drvNumber: text(payload['drv_number']),
+    vehicle: TowIntakeVehicle(
+      plate: text(vehicle['plate']),
+      brand: text(vehicle['brand']),
+      model: text(vehicle['model']),
+      color: text(vehicle['color']),
+      chassis: optional(vehicle['chassis']),
+      renavam: optional(vehicle['renavam']),
+    ),
+    driver: TowIntakePerson(
+      name: text(driver['name']),
+      document: optional(driver['document']),
+      phone: optional(driver['phone']),
+    ),
+    owner: TowIntakePerson(
+      name: text(owner['name']),
+      document: optional(owner['document']),
+      phone: optional(owner['phone']),
+    ),
+    call: call is Map
+        ? TowIntakeCall(
+            calledAt: optional(call['called_at']),
+            arrivalAt: optional(call['arrival_at']),
+            origin: optional(call['origin']),
+            destination: optional(call['destination']),
+            notes: optional(call['notes']),
+            latitude: number(call['latitude']),
+            longitude: number(call['longitude']),
+          )
+        : null,
+  );
+}
+
+String? _towSendMessage(TowSend? status) => switch (status) {
+  TowSend.descartada =>
+    'A pré-entrada não foi enviada porque foi descartada. Confira os dados e envie novamente.',
+  TowSend.gestor =>
+    'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Confira os dados e envie novamente.',
+  TowSend.comProblema =>
+    'A pré-entrada não foi enviada. Confira os dados e envie novamente.',
+  TowSend.indisponivel =>
+    'Não foi possível consultar o envio. Abra esta tela novamente.',
+  _ => null,
+};
 
 /// O que a conclusão mostra, lido do aparelho.
 class _ConclusionData {
@@ -78,8 +219,31 @@ class _WorkOrderConclusionScreenState
   // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro, na conclusão da OS.
   TowIntakeDraft? _towDraft;
   bool _towCompleting = false;
-  bool _towEnqueued = false;
+  StreamSubscription<void>? _towQueueSubscription;
+  int _towReadGeneration = 0;
   String? _towError;
+  TowSend? _towSend;
+
+  String? get _towUserId =>
+      ref.read(bootstrapSessionProvider).asData?.value.user.userId;
+
+  Future<void> _refreshTowSend(WorkOrder wo) async {
+    final generation = ++_towReadGeneration;
+    final send = await readTowSend(
+      ref.read(syncQueueRepositoryProvider),
+      wo,
+      _towUserId,
+    );
+    if (mounted && generation == _towReadGeneration && send != _towSend) {
+      setState(() => _towSend = send);
+    }
+  }
+
+  @override
+  void dispose() {
+    _towQueueSubscription?.cancel();
+    super.dispose();
+  }
 
   Future<_ConclusionData> _ensure(
     WorkOrderRepository woRepo,
@@ -110,9 +274,21 @@ class _WorkOrderConclusionScreenState
               .maybeWhen(data: (v) => v, orElse: () => null),
         );
     if (tow) {
+      final queue = ref.read(syncQueueRepositoryProvider);
+      final reading = await _readTowSend(queue, wo, _towUserId);
+      _towSend = reading.status;
       _towDraft =
           await woRepo.loadTowIntakeDraft(widget.workOrderId) ??
+          (reading.action == null
+              ? null
+              : _draftFromPayload(reading.action!.payload)) ??
           const TowIntakeDraft.empty();
+      await _towQueueSubscription?.cancel();
+      if (queue is ObservableSyncQueue) {
+        _towQueueSubscription = (queue as ObservableSyncQueue).changes.listen(
+          (_) => unawaited(_refreshTowSend(wo)),
+        );
+      }
     } else {
       _towDraft = null;
     }
@@ -200,14 +376,25 @@ class _WorkOrderConclusionScreenState
   /// preservado (o replay só limpa quando o servidor aceita).
   Future<void> _concludeTow(_ConclusionData data) async {
     final draft = _towDraft;
-    if (draft == null) return;
+    if (draft == null || _towCompleting) return;
     setState(() {
       _towCompleting = true;
       _towError = null;
     });
     try {
+      final current = await readTowSend(
+        ref.read(syncQueueRepositoryProvider),
+        data.wo,
+        _towUserId,
+      );
+      if (current == TowSend.naFila ||
+          current == TowSend.enviada ||
+          current == TowSend.indisponivel) {
+        if (mounted) setState(() => _towSend = current);
+        return;
+      }
       await _repo!.completeTowWorkOrderWithIntake(widget.workOrderId, draft);
-      if (mounted) setState(() => _towEnqueued = true);
+      await _refreshTowSend(data.wo);
     } on StateError catch (e) {
       if (mounted) setState(() => _towError = e.message);
     } catch (_) {
@@ -270,6 +457,32 @@ class _WorkOrderConclusionScreenState
     required bool offline,
   }) {
     final draft = _towDraft ?? const TowIntakeDraft.empty();
+    if (_towSend == TowSend.enviada) {
+      return ErpScaffold(
+        title: 'Pré-entrada',
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              key: const Key('tow-intake-sent'),
+              child: ListTile(
+                leading: const Icon(Icons.cloud_done_outlined),
+                title: const Text('Pré-entrada enviada'),
+                subtitle: Text('${data.wo.code} já chegou à organização.'),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              onPressed: () => context.go('/work-orders/${widget.workOrderId}'),
+              child: const Text('Voltar à OS'),
+            ),
+          ],
+        ),
+      );
+    }
     return ErpScaffold(
       title: 'Pré-entrada',
       body: TowIntakeForm(
@@ -281,9 +494,9 @@ class _WorkOrderConclusionScreenState
         },
         onSubmit: () => _concludeTow(data),
         offline: offline,
-        pendingSync: _towEnqueued,
-        busy: _towCompleting,
-        safeError: _towError,
+        pendingSync: _towSend == TowSend.naFila,
+        busy: _towCompleting || _towSend == TowSend.indisponivel,
+        safeError: _towError ?? _towSendMessage(_towSend),
       ),
     );
   }

@@ -412,7 +412,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "liberacao", class: "SEPARA", owner: null,
-    reach: ["charging:settle", "impound:read", "legacy_archive:read_financial"],
+    reach: ["charging:settle", "impound:read", "release:process"],
     evidence: "tests/b-leg-m03-conferencia-registro-db.test.ts",
   }, [
     "GET /impound-processes/:processId/release/legacy-billed-period",

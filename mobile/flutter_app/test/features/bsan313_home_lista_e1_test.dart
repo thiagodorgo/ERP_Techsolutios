@@ -80,9 +80,10 @@ String _tile(WidgetTester tester, String label) => tester
 
 void main() {
   group('B-SAN3-13 · Home sob a E1', () {
-    // F26 (CA-21)
+    // F26 (CA-21) — COMUM-APP-VISUAL-2412: "Concluídas"/"Pendentes" viraram
+    // "A enviar"/"Andamento" nos três blocos de "Seu dia".
     testWidgets(
-      'F26 — sem "Concluídas"; "A sincronizar" = 0 com tudo sincronizado; "OS hoje" só abertas de hoje',
+      'F26 — sem "Concluídas"; "A enviar" = 0 com tudo sincronizado; "OS hoje" só abertas de hoje',
       (tester) async {
         final hoje = DateTime.now();
         await tester.pumpWidget(
@@ -102,13 +103,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Concluídas'), findsNothing);
-        expect(_tile(tester, 'A sincronizar'), '0');
+        expect(_tile(tester, 'A enviar'), '0');
         expect(_tile(tester, 'OS hoje'), '1');
-        expect(_tile(tester, 'Pendentes'), '2');
+        expect(_tile(tester, 'Andamento'), '0');
       },
     );
 
-    testWidgets('F26b — uma OS com envio pendente → "A sincronizar" = 1', (
+    testWidgets('F26b — uma OS com envio pendente → "A enviar" = 1', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -118,7 +119,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      expect(_tile(tester, 'A sincronizar'), '1');
+      expect(_tile(tester, 'A enviar'), '1');
     });
   });
 

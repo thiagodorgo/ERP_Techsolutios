@@ -36,7 +36,7 @@ test("T-A13 — payload e auditoria da retirada obedecem allowlist", async () =>
     originAuthority: "Autoridade Municipal", enteredAt: new Date(now.getTime() - 90 * 86_400_000), custodySeqHead: 0, createdAt: now, updatedAt: now,
   };
   getMemoryImpoundRepositoryForTests().seedProcessForTests(process);
-  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", createdAt: now, updatedAt: now });
+  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: randomUUID(), createdAt: now, updatedAt: now });
   await getMemoryImpoundRepositoryForTests().createLegalRestriction({ tenantId, processId, type: "JUDICIAL_CASE", reason: "Ação 0009999-11.2026", origin: "MANUAL", validFrom: new Date(now.getTime() - 3_600_000), caseNumber: "0009999-11.2026.8.26.0001" });
   const parties = getMemoryPartyRepositoryForTests();
   const winner = await parties.create({ tenantId, kind: "PERSON", displayName: "Pessoa Teste Arrematante", documentType: "CPF", documentKey: "00000000191", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [] });

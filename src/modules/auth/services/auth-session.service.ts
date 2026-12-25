@@ -84,6 +84,11 @@ export class AuthSessionService {
     private readonly options: AuthSessionServiceOptions = {}, // as janelas, para os testes
   ) {}
 
+  // O mesmo serviço dentro de uma transação já aberta (o GUC de organização é de quem a abriu).
+  within(tx: Prisma.TransactionClient): AuthSessionService {
+    return new AuthSessionService((_tenantId, work) => work(tx), this.createAuditLogRepository, this.options);
+  }
+
   async createSession(input: CreateSessionInput): Promise<AuthSessionTokenResult> {
     const sessionId = randomUUID();
     const refreshTokenExpiresIn = getRefreshTokenExpiresInSeconds();

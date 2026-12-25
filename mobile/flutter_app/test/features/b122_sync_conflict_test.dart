@@ -1,6 +1,11 @@
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_presentation.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_routing.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_resolution_side_effects.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -69,7 +74,7 @@ void main() {
       );
       expect(resolved.status, SyncStatus.synced);
       expect(resolved.processedAt, DateTime.utc(2026, 7, 2));
-      expect(resolved.lastErrorCode, isNull);
+      expect(resolved.lastErrorCode, syncServerVersionKeptErrorCode);
     });
 
     test('3. acao sem conflito e retornada inalterada', () {
@@ -77,6 +82,44 @@ void main() {
       final resolved = resolveConflictAction(pending, ConflictChoice.keepMine);
       expect(identical(resolved, pending), isTrue);
     });
+  });
+
+  test('versão do gestor segue processada e compensa material', () async {
+    final before = _conflict(
+      'material',
+      type: InventorySyncActionTypes.materialAdd,
+    ).copyWith(payload: const {'material_local_id': 'm1', 'quantity': 3});
+    final after = resolveConflictAction(before, ConflictChoice.useServer);
+    expect(
+      presentSyncAction(after, expenseChannelOff: false),
+      SyncPresentation.synced,
+    );
+    final counts = SyncPresentationCounts.fromActions([
+      after,
+    ], expenseChannelOff: false);
+    expect(
+      [counts.pending, counts.errors, counts.conflicts, counts.synced],
+      [0, 0, 0, 1],
+    );
+    expect(routeOf(after), SyncActionRoute.replay);
+    var compensated = 0;
+    int? delta;
+    SyncStatus? status;
+    await SyncResolutionSideEffects(
+      InMemorySyncQueueRepository(),
+      materialCompensator: (a) async {
+        expect(a, before);
+        compensated++;
+      },
+      materialUpdater: (id, value, {quantityDelta}) async {
+        expect(id, 'm1');
+        status = value;
+        delta = quantityDelta;
+      },
+    ).apply(before, after);
+    expect(compensated, 1);
+    expect(delta, -3);
+    expect(status, SyncStatus.synced);
   });
 
   // ── Group 2: card de conflito na SyncScreen ──────────────────────────────

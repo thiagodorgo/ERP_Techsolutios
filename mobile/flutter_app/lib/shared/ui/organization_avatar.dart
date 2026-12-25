@@ -6,10 +6,7 @@ import 'package:flutter/material.dart';
 import '../theme/ps_cores.dart';
 
 List<(Color, Color)> _avatarColors(PsCores c) => <(Color, Color)>[
-  (c.informacaoFundo, c.link),
-  (c.sucessoFundo, c.sucesso),
-  (c.atencaoFundo, c.atencao),
-  (c.pendenteFundo, c.pendente),
+  (c.superficie2, c.texto),
 ];
 
 /// O avatar de iniciais da organização (o da Seleção de organização desde

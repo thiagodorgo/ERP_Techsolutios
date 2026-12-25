@@ -6,6 +6,7 @@ import '../network/api_error.dart';
 import '../network/http_client.dart';
 import '../network/work_order_api_codec.dart';
 import 'sync_models.dart';
+import 'sync_conflict_resolver.dart';
 import 'sync_queue_repository.dart';
 import 'sync_session_changed.dart';
 import 'sync_session_expired.dart';
@@ -1534,7 +1535,8 @@ class WorkOrderSyncReplayService {
       final localId = _readBackendWorkOrderId(create.payload['local_id']);
       if (serverId == null ||
           localId == null ||
-          create.lastErrorCode != null ||
+          (create.lastErrorCode != null &&
+              create.lastErrorCode != syncServerVersionKeptErrorCode) ||
           _isLocalWorkOrderId(serverId)) {
         continue;
       }

@@ -301,6 +301,9 @@ export const envSchema = z.object({
   // `.default()` de propósito, como o EVIDENCE_SCANNER: o default sai do `NODE_ENV` no export
   // (`production` → `enforce`; dev/test → `skip`), e `skip` em produção é recusado pelo gate G-DB-ROLE.
   DATABASE_RUNTIME_ROLE_GUARD: z.enum(["enforce", "skip"]).optional(),
+  // B-APP-SO-CAMPO — o administrador entra no app? Sem `.default()`: o default sai do `NODE_ENV` no export
+  // (`production` → não; dev/test → sim). Só `true`/`false`; qualquer outro valor recusa o boot.
+  MOBILE_APP_ADMIN_ENTRY: z.preprocess(emptyToUndefined, z.enum(["true", "false"]).optional()),
   AWS_CUR_IMPORT_ENABLED: z.coerce.boolean().default(false),
   AWS_CUR_S3_BUCKET: z.string().trim().optional().default(""),
   AWS_CUR_S3_PREFIX: z.string().trim().optional().default(""),
@@ -1022,6 +1025,11 @@ export const envSchema = z.object({
   }
 });
 
+/** B-APP-SO-CAMPO — valor efetivo de `MOBILE_APP_ADMIN_ENTRY`: o declarado; sem ele, só fora de produção. */
+export function resolveMobileAppAdminEntry(value: "true" | "false" | undefined, nodeEnv: string): boolean {
+  return value === undefined ? nodeEnv !== "production" : value === "true";
+}
+
 const parsedEnv = envSchema.parse(process.env);
 
 export const env = {
@@ -1063,6 +1071,7 @@ export const env = {
   // `noop`, para a máquina de desenvolvimento e a suíte continuarem funcionando.
   // ESQUECER a variável em produção cai em `unavailable` — o lado seguro. SETAR `noop` em produção não
   // sobe: o gate G-EVIDENCE-SCANNER do superRefine recusa o boot.
+  MOBILE_APP_ADMIN_ENTRY: resolveMobileAppAdminEntry(parsedEnv.MOBILE_APP_ADMIN_ENTRY, parsedEnv.NODE_ENV),
   EVIDENCE_SCANNER:
     parsedEnv.EVIDENCE_SCANNER ?? (parsedEnv.NODE_ENV === "production" ? "unavailable" : "noop"),
   CLAMAV_MAX_DB_AGE_HOURS:
