@@ -551,6 +551,7 @@ void main() {
       );
 
       final r = await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
         store: store,
         blobStore: blobStore,
         api: DioEvidenceUploadApi(_client(server)),

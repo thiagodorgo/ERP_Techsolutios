@@ -30,7 +30,6 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
-import 'package:erp_techsolutions_mobile/core/sync/sync_resolution_side_effects.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_sync_entity_updater.dart';
@@ -247,7 +246,8 @@ void main() {
         reason: 'o id recuperado não sobreviveu a reabrir o banco',
       );
 
-      // ── Caso 2 (`ATK_GESTOR`): o `itemCreate` em conflito resolvido pela "Versão do gestor". ──
+      // ── Caso 2 (`ATK_GESTOR`): a "Versão do gestor" sobre um `itemCreate` em conflito SEM versão
+      //    do servidor é RECUSADA (a criação sem versão só reenvia). ──
       final c2 = await _scene(
         queue: InMemorySyncQueueRepository(),
         store: InMemoryExpenseLocalStore(),
@@ -261,6 +261,7 @@ void main() {
         conflicted,
         ConflictChoice.useServer,
       );
+      expect(resolved.status, SyncStatus.conflict);
       expect(resolved.payload['result_ref'], isNull);
       await c2.queue.update(resolved);
 
@@ -274,26 +275,25 @@ void main() {
       expect(c2.server.sentItemCreate, isFalse);
       expect(
         (await c2.action(c2.submitAction!)).status,
-        SyncStatus.synced,
-        reason: 'caso 2: o comprovante prendeu o envio do relatório',
+        SyncStatus.pending,
+        reason:
+            'caso 2: o item em conflito segura o relatório (não vira "submitted" sem o item)',
       );
 
-      // ── Caso 3: a cascata `SUPERSEDED_BY_SERVER` (o relatório resolvido pela "Versão do gestor"). ──
+      // ── Caso 3: estado histórico já gravado pela antiga cascata.
+      // Mesmo agora que ela não é permitida, comprovante sem id do item
+      // continua local e não pode ser enviado nem apagado.
       final c3 = await _scene(
         queue: InMemorySyncQueueRepository(),
         store: InMemoryExpenseLocalStore(),
       );
-      final reportCreate = (await c3.queue.actionsForTenant(
-        _tenant,
-      )).singleWhere((a) => a.type == ExpenseSyncActionTypes.reportCreate);
-      final before = reportCreate.copyWith(
-        status: SyncStatus.conflict,
-        lastErrorCode: 'payload_mismatch',
+      final previous = await c3.itemCreateAction();
+      await c3.queue.update(
+        previous.copyWith(
+          status: SyncStatus.synced,
+          lastErrorCode: 'SUPERSEDED_BY_SERVER',
+        ),
       );
-      await c3.queue.update(before);
-      final after = resolveConflictAction(before, ConflictChoice.useServer);
-      await c3.queue.update(after);
-      await SyncResolutionSideEffects(c3.queue).apply(before, after);
       final cascaded = await c3.itemCreateAction();
       expect(cascaded.status, SyncStatus.synced);
       expect(cascaded.lastErrorCode, 'SUPERSEDED_BY_SERVER');
