@@ -13,6 +13,7 @@ import type { LegacyColumnDestination, LegacyColumnPlan } from "../legacy-column
 import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { LegacyImportAuthorizationError } from "../legacy-import.service.js";
+import { assertAndClaimLegacyImportBranch } from "../legacy-import-branch-binding.js";
 import type {
   LegacyHistoricalRecordInput,
   LegacyImportBatchIdentity,
