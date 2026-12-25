@@ -10,6 +10,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
+import pg from "pg";
+
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LEGACY_IMPORT_ISSUE_CODES } from "../src/modules/legacy-import/legacy-import-issues.types.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
@@ -97,6 +99,28 @@ test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e é
     assert.equal(await definition(), before);
     await drill.$transaction(statements.map((statement) => drill.$executeRawUnsafe(statement)));
     assert.equal(await definition(), applied);
+
+    // Drill por prefixo da vinculação (20261226040000_legacy_import_tenant_branch_binding): falha injetada depois
+    // de cada corte dentro da transação não deixa tabela; o arquivo íntegro reaplica.
+    const binding = readFileSync("prisma/migrations/20261226040000_legacy_import_tenant_branch_binding/migration.sql", "utf8")
+      .replaceAll("\r\n", "\n");
+    const exists = async () => (await drill.$queryRawUnsafe<Array<{ found: string | null }>>(
+      "SELECT to_regclass('legacy_import_tenant_branch_bindings')::text AS found",
+    ))[0]!.found !== null;
+    const run = async (text: string) => {
+      const client = new pg.Client({ connectionString: url.toString() });
+      await client.connect();
+      try { await client.query(text); } finally { await client.end(); }
+    };
+    await drill.$executeRawUnsafe('DROP TABLE "legacy_import_tenant_branch_bindings"');
+    for (const cut of ['ALTER TABLE "legacy_import_tenant_branch_bindings"\n', "-- Detector:", "COMMIT;\n"]) {
+      const at = binding.lastIndexOf(cut);
+      assert.ok(at > 0, cut);
+      await assert.rejects(run(`${binding.slice(0, at)}SELECT * FROM f2_falha_injetada;\n${binding.slice(at)}`), /f2_falha_injetada/);
+      assert.equal(await exists(), false, cut);
+    }
+    await run(binding);
+    assert.equal(await exists(), true);
   } finally {
     await db?.$disconnect();
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
