@@ -11,6 +11,8 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryFiscalDocumentRepositoryForTests, resetFiscalDocumentRuntimeForTests } from "../src/modules/fiscal/fiscal-document.service.js";
+import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -108,9 +110,20 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
       assert.equal((await call("GET", path(processA.id), a!, permissions, undefined, role)).status, 403, `${role} cannot read`);
     }
     assert.equal((await impound.findProcessById(a!, processB.id)), undefined);
+    // A nota pertence ao processo e encargo reais; não é identificador fornecido pelo cliente.
+    const noteNumber = "4000000000000000006";
+    const fiscalId = randomUUID();
+    const fiscal = getMemoryFiscalDocumentRepositoryForTests();
+    fiscal.seedDocumentForTests({ id: fiscalId, tenantId: a!, processId: processA2.id, chargeId: charge.id,
+      number: noteNumber } as FiscalDocument);
+    assert.equal((await fiscal.findById(a!, fiscalId))?.number, noteNumber);
+    const ownNote = await call("POST", path(processA2.id), a!, create, { body: noteNumber, chargeId: charge.id });
+    assert.equal(ownNote.status, 201);
+    assert.equal(ownNote.body.data.body, noteNumber);
+
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    resetChargeCommentsForTests(); resetChargeRuntimeForTests(); resetImpoundRuntimeForTests();
+    resetChargeCommentsForTests(); resetChargeRuntimeForTests(); resetImpoundRuntimeForTests(); resetFiscalDocumentRuntimeForTests();
   }
 });
 
