@@ -268,7 +268,7 @@ if (!connectionString) {
   test("campo com empresa inteira não lista pendentes nem recebe autorização de troca no detalhe", async () => {
     const antiga = await novaOs();
     const noNorte = await novaOs({ yard_id: norte });
-    await admin.workOrder.updateMany({ where: { id: { in: [antiga, noNorte] } }, data: { assigned_user_id: campo.userId } });
+    await admin.workOrder.updateMany({ where: { id: { in: [antiga, noNorte] } }, data: { assigned_operator_id: campo.userId } });
     const lista = await chamar(campo, "GET", "/work-orders?yard=none");
     assert.equal(lista.status, 403, "campo com empresa inteira não pode listar pendentes");
     for (const id of [antiga, noNorte]) {
