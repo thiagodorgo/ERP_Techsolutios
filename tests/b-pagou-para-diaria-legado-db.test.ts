@@ -6,7 +6,7 @@ import test, { after, before, mock } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { PrismaSettlementUnitRunner, RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
@@ -44,7 +44,8 @@ if (!url) {
     role = await createEphemeralRole(admin, url);
     assert.deepEqual(await role.client.$queryRawUnsafe("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"), [{ rolsuper: false, rolbypassrls: false }]);
     repo = new RlsPrismaChargeRepository(role.client);
-    charges = new ChargeService(repo, async () => ({ id: randomUUID(), unitPrice: 45, currency: "BRL" }) as never);
+    charges = new ChargeService(repo, async () => ({ id: randomUUID(), unitPrice: 45, currency: "BRL" }) as never,
+      undefined, undefined, async () => new PrismaSettlementUnitRunner(role.client), undefined, undefined, (actor, id) => impoundUnderRole().get(actor, id)); // o portão de pátio lê o mesmo banco
     own = await createOrg();
   });
   after(async () => {
@@ -96,12 +97,14 @@ if (!url) {
   }
 
   // ── atos ──────────────────────────────────────────────────────────────────────────────────────────────────────
+  function impoundUnderRole(): ImpoundService {
+    return new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, new RlsUserAccessScopeRepository(role.client));
+  }
   function serviceAt(clock: Date): LegacyBilledPeriodCheckService {
     const accessScopes = new RlsUserAccessScopeRepository(role.client);
-    const impound = new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, accessScopes);
     return new LegacyBilledPeriodCheckService({
       repository: new RlsPrismaLegacyCheckRepository(role.client),
-      getProcess: (actor, id) => impound.get(actor, id),
+      getProcess: (actor, id) => impoundUnderRole().get(actor, id),
       accessScopes,
       accrueProcess: (...args) => charges.accrueProcess(...args),
       resolveTariff: async () => ({ id: randomUUID(), unitPrice: 45, currency: "BRL" }) as never,
