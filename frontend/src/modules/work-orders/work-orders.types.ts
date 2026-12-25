@@ -41,6 +41,9 @@ export type WorkOrderListItem = {
   // de escrita não traz `yardName`, e isso não é "Sem pátio" (rótulo em `workOrderYardLabel`).
   readonly yardId?: string | null;
   readonly yardName?: string | null;
+  // OS de antes, sem pátio gravado. A sugestão é o padrão da unidade do órgão: só informa, nunca vem marcada.
+  readonly yardPending?: boolean;
+  readonly suggestedYardName?: string;
   readonly checklistId?: string | null;
   readonly scheduledFor?: string | null;
   // M-7 (J-MAPAS-8) — prazo de SLA REAL derivado pelo backend (PR-A, aditivo tenant-scoped). ISO/TIMESTAMPTZ
@@ -207,6 +210,8 @@ export type WorkOrdersFilters = {
   readonly assignedOperatorId: string;
   readonly from: string;
   readonly to: string;
+  /** Só as OS sem pátio gravado (o servidor recusa a quem não vê a empresa inteira). */
+  readonly yard?: "none";
 };
 
 export type WorkOrdersApiContext = {
@@ -248,6 +253,13 @@ export type WorkOrderCreatePayload = {
   readonly service_catalog_id?: string;
   // Pátio responsável. O servidor é a autoridade (422 sem pátio ou com pátio fora do alcance).
   readonly yard_id?: string;
+};
+
+// Completar ou trocar o pátio. `expected_yard_id` é o que a tela mostrava (`null` = sem pátio).
+export type WorkOrderYardChangePayload = {
+  readonly yard_id: string;
+  readonly expected_yard_id: string | null;
+  readonly reason?: string;
 };
 
 // Um pátio que a pessoa pode pôr numa OS nova (GET /work-orders/options/yards): só id e nome.

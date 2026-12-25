@@ -1,5 +1,5 @@
 import type { AuditRequestContext } from "../core-saas/audit/audit-request-context.js";
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/access-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { WorkOrderError, type WorkOrder, type WorkOrderStatus } from "./work-order.types.js";
 
 // B-REQUISITOS-DE-CRIACAO (F3) — completar e trocar o pátio da OS é UMA unidade: o pátio novo e a pessoa são travados, depois a
