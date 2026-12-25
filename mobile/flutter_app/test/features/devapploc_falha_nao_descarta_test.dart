@@ -233,14 +233,14 @@ void main() {
     }
 
     test(
-      '30 minutos falhando: nada some e a espera cresce até 30 min',
+      '30 minutos falhando: nada some e a espera cresce até 5 min',
       () async {
         await minutes(31);
         expect(await buffered(), 2);
-        expect(api.calls, 5); // minutos 0, 2, 6, 14 e 30
+        expect(api.calls, 7); // minutos 0, 2, 6, 11, 16, 21 e 26
         await minutes(120);
         expect(await buffered(), 2);
-        expect(api.calls, 9); // teto da espera: 60, 90, 120 e 150
+        expect(api.calls, 31); // teto da espera: de 5 em 5, de 31 a 146
       },
     );
 
@@ -264,6 +264,31 @@ void main() {
       await minutes(2);
       expect(api.sent, unorderedEquals(['posicao', 'recusa']));
       expect(await buffered(), 0);
+    });
+
+    test('item retido por 400 genérico: o vizinho sai e há espera entre as '
+        'tentativas', () async {
+      api.error = null;
+      api.responder = (events) {
+        if (events.any((e) => e.clientActionId == 'posicao')) {
+          throw const TelemetryUnidentifiedRefusal();
+        }
+        return [
+          for (final e in events)
+            TelemetrySyncResult(
+              clientActionId: e.clientActionId,
+              status: 'accepted',
+            ),
+        ];
+      };
+      await minutes(1);
+      expect(api.calls, 3); // o lote e um pedido por item
+      expect(await buffered(), 1); // o vizinho saiu
+      await minutes(1);
+      expect(api.calls, 3); // esperando: sem laço
+      await minutes(1);
+      expect(api.calls, 5); // passados 2 minutos: o lote de um e ele sozinho
+      expect(await buffered(), 1);
     });
 
     test('entrar de novo depois da sessão vencida envia sem esperar', () async {

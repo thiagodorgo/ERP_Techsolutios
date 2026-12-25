@@ -153,7 +153,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
 
   /// Depois de falhar o envio das posições, as tentativas automáticas (a
   /// captura, a passada de um minuto, a volta ao app e a rede voltando)
-  /// esperam cada vez mais (2, 4, 8, 16 e no máximo 30 minutos): sem laço.
+  /// esperam cada vez mais (2, 4 e no máximo 5 minutos): sem laço.
   /// Nada é apagado por falhar.
   bool get _waitingToRetry =>
       _positionRetryAt != null &&
@@ -178,9 +178,9 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     }
     _positionFailures++;
     _positionRetryEpoch = epoch;
-    final minutes = 1 << _positionFailures.clamp(1, 5);
+    final minutes = 1 << _positionFailures.clamp(1, 3);
     _positionRetryAt = clock().add(
-      Duration(minutes: minutes > 30 ? 30 : minutes),
+      Duration(minutes: minutes > 5 ? 5 : minutes),
     );
   }
 

@@ -17,7 +17,9 @@ abstract class TelemetryLocalStore {
   /// Upsert (usado para `markFailed`/retry).
   Future<void> save(TelemetryEvent event);
 
-  /// Eventos pendentes/failed do tenant, `capturedAt` ASC, com teto de lote.
+  /// Eventos pendentes/failed do tenant, com teto de lote: menos tentativas
+  /// primeiro e, no empate, `capturedAt` ASC, para itens retidos não ocuparem
+  /// o lote inteiro na frente de uma posição nova.
   /// Nenhum número de falhas tira um evento daqui.
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
@@ -71,7 +73,12 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
                   event.syncStatus == SyncStatus.failed,
             )
             .toList()
-          ..sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
+          ..sort((a, b) {
+            final byRetry = a.retryCount.compareTo(b.retryCount);
+            return byRetry != 0
+                ? byRetry
+                : a.capturedAt.compareTo(b.capturedAt);
+          });
     return pending.take(limit).toList(growable: false);
   }
 
@@ -157,7 +164,7 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
           'SELECT * FROM telemetry_events '
           'WHERE tenant_id = ? '
           "AND sync_status IN ('pending', 'failed') "
-          'ORDER BY captured_at ASC LIMIT ?',
+          'ORDER BY retry_count ASC, captured_at ASC LIMIT ?',
           variables: [Variable<String>(tenantId), Variable<int>(limit)],
         )
         .get();
