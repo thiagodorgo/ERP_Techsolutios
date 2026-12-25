@@ -14,7 +14,7 @@ import '../features/auth/login_screen.dart';
 import '../features/auth/auth_models.dart';
 import '../features/auth/second_factor_screen.dart';
 import '../features/auth/splash_screen.dart';
-import '../features/auth/web_only_screen.dart';
+import '../features/auth/ui/web_only_screen.dart';
 import '../features/authority/domain/authority_session.dart';
 import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_home_screen.dart';

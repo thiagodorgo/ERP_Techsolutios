@@ -3,16 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/auth/auth_notifier.dart';
-import '../../core/bootstrap/bootstrap_repository.dart';
-import '../../core/network/connectivity_repository.dart';
-import '../../core/sync/auto_sync_coordinator.dart';
-import '../../core/sync/sync_models.dart';
-import '../../core/sync/sync_providers.dart';
-import '../../core/sync/sync_queue_repository.dart';
-import '../../core/sync/sync_user_scope.dart';
-import '../../shared/theme/ps_cores.dart';
-import '../../shared/ui/erp_scaffold.dart';
+import '../../../core/auth/auth_notifier.dart';
+import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../../core/network/connectivity_repository.dart';
+import '../../../core/sync/auto_sync_coordinator.dart';
+import '../../../core/sync/sync_models.dart';
+import '../../../core/sync/sync_providers.dart';
+import '../../../core/sync/sync_queue_repository.dart';
+import '../../../core/sync/sync_user_scope.dart';
+import '../../../shared/theme/ps_cores.dart';
 
 /// O que esta pessoa ainda tem no aparelho para enviar, na organização atual.
 final webOnlyPendingProvider = FutureProvider.autoDispose<List<SyncAction>>((
@@ -76,8 +75,8 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
     };
     final cores = context.psCores;
 
-    return ErpScaffold(
-      showAppBar: false,
+    // Sem a barra de abas do técnico: daqui só se envia e se sai.
+    return Scaffold(
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),

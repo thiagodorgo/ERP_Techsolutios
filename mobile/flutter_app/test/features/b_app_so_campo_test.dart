@@ -12,9 +12,10 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
-import 'package:erp_techsolutions_mobile/features/auth/web_only_screen.dart';
+import 'package:erp_techsolutions_mobile/features/auth/ui/web_only_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -215,6 +216,8 @@ void main() {
 
     expect(gateRoute(run.container), '/web-only');
     expect(find.text('Seu perfil usa o sistema pela web'), findsOneWidget);
+    // Quem é da web não vê nem toca as abas do técnico.
+    expect(find.byType(MobileBottomNav), findsNothing);
     expect(repo.fetches, 1);
     expect(run.api.received, containsAll(['so-campo-1', 'so-campo-2']));
     expect(await run.left(), isEmpty);
