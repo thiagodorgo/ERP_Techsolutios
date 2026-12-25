@@ -333,6 +333,8 @@ model Branch {
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
+  teams Team[] @relation("TeamBranch")
+
   @@unique([tenant_id, id])
   @@unique([tenant_id, code])
   @@index([tenant_id])
@@ -3839,6 +3841,7 @@ model Team {
   name           String
   type           String       @default("operational")
   leader_user_id String?      @db.Uuid
+  branch_id      String?      @db.Uuid
   status         String       @default("active")
   notes          String?
   is_active      Boolean      @default(true)
@@ -3847,6 +3850,7 @@ model Team {
   created_at     DateTime     @default(now()) @db.Timestamptz(6)
   updated_at     DateTime     @default(now()) @updatedAt @db.Timestamptz(6)
   leader         User?        @relation("TeamLeader", fields: [tenant_id, leader_user_id], references: [tenant_id, id], onDelete: Restrict)
+  branch         Branch?      @relation("TeamBranch", fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   tenant         Tenant       @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   members        TeamMember[]
   work_orders    WorkOrder[]  @relation("WorkOrderTeam")

@@ -116,9 +116,9 @@ export class PrismaBranchRepository implements BranchRepository {
     }
   }
 
-  async findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+  async findYardBranchId(tenantId: string, yardId: string, onlyActive = false): Promise<string | undefined> {
     const yard = await this.client.yard.findFirst({
-      where: { tenant_id: tenantId, id: yardId },
+      where: { tenant_id: tenantId, id: yardId, ...(onlyActive ? { active: true } : {}) },
       select: { branch_id: true },
     });
     return yard ? yard.branch_id ?? "" : undefined;
@@ -144,8 +144,8 @@ export class RlsPrismaBranchRepository implements BranchRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaBranchRepository(tx).update(input));
   }
 
-  findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaBranchRepository(tx).findYardBranchId(tenantId, yardId));
+  findYardBranchId(tenantId: string, yardId: string, onlyActive = false): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaBranchRepository(tx).findYardBranchId(tenantId, yardId, onlyActive));
   }
 }
 

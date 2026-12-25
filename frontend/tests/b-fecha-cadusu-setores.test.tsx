@@ -186,6 +186,13 @@ async function press(el: MiniDomElement | undefined, what: string) {
   await settle();
 }
 
+const fillAddress = async (root: MiniDomNode) => {
+  for (const [id, value] of [["address-cep", "01000-000"], ["address-logradouro", "Rua Um"], ["address-cidade", "Cidade"], ["address-uf", "SP"]] as const) {
+    const el = all(root, (node) => (node.localName === "input" || node.localName === "select") && node.getAttribute("id") === id)[0];
+    await type(el, value, id);
+  }
+};
+
 async function type(el: MiniDomElement | undefined, value: string, what: string) {
   assert.ok(el, `campo não encontrado: ${what}`);
   const onChange = propsOf(el).onChange as ((event: unknown) => void) | undefined;
@@ -361,6 +368,7 @@ test("T-07 · CA-07: Filial segue sem kind de setor e sem parentBranchId", async
     await type(inputById(page.container, "branch-field-name"), "Filial Nova", "nome");
     await type(inputById(page.container, "branch-field-code"), "nov", "código");
     await type(inputById(page.container, "branch-field-cnpj"), "11222333000181", "CNPJ");
+    await fillAddress(page.container);
     await submitForm(page.container);
     const post = calls.filter((call) => call.method === "POST").at(-1);
     assert.ok(post, "enviou");

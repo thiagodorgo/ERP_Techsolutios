@@ -307,7 +307,7 @@ test("B-LEG-M12-11b: CNPJ — dígito verificador (mod 11), máscara progressiva
 });
 
 test("B-LEG-M12-11b: formulário exige CNPJ válido e confere o e-mail da empresa (t3-01/t3-08)", async () => {
-  const base = { name: "Filial Centro", code: "CTR-01" };
+  const base = { name: "Filial Centro", code: "CTR-01", postalCode: "01000000", street: "Rua Um", city: "Cidade", state: "SP" };
   assert.ok(validateBranch(base).some((error) => error.field === "cnpj"), "sem CNPJ → erro no campo cnpj");
   assert.ok(validateBranch({ ...base, cnpj: "11222333000182" }).some((error) => error.field === "cnpj"), "DV errado → erro no campo cnpj");
   assert.equal(validateBranch({ ...base, cnpj: "11.222.333/0001-81" }).length, 0, "CNPJ válido mascarado passa");

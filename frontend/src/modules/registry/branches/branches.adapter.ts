@@ -63,7 +63,18 @@ export function filterBranches(items: readonly BranchItem[], filters: { search: 
   });
 }
 
-export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL"): BranchFieldError[] {
+// Critérios da filial (espelho do servidor): CNPJ e endereço com CEP, rua, cidade e UF.
+export const BRANCH_ADDRESS_MESSAGE = "Informe o endereço com CEP, rua, cidade e UF.";
+
+export function branchMissingFields(item: Pick<BranchItem, "cnpj" | "postalCode" | "street" | "city" | "state">): string[] {
+  const missing: string[] = [];
+  if (!item.cnpj) missing.push("CNPJ");
+  if (!item.postalCode || !item.street || !item.city || !item.state) missing.push("endereço");
+  return missing;
+}
+
+/** `requireAddress: false` só na edição de filial antiga que nunca teve endereço completo. */
+export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL", requireAddress = true): BranchFieldError[] {
   const errors: BranchFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -86,6 +97,10 @@ export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "F
   const cnpj = (input.cnpj ?? "").trim();
   if (!cnpj) errors.push({ field: "cnpj", message: "CNPJ é obrigatório." });
   else if (!isValidCnpj(cnpj)) errors.push({ field: "cnpj", message: "CNPJ inválido — confira os dígitos." });
+
+  if (requireAddress && [input.postalCode, input.street, input.city, input.state].some((value) => !(value ?? "").trim())) {
+    errors.push({ field: "postalCode", message: BRANCH_ADDRESS_MESSAGE });
+  }
 
   const companyEmail = (input.companyEmail ?? "").trim();
   if (companyEmail && !EMAIL_PATTERN.test(companyEmail)) {
