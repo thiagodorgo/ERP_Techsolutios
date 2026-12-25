@@ -49,6 +49,7 @@ import { resolveAccessTokenScope } from "../services/access-token-scope.js";
 import {
   AccountSecurityError,
   type AccountSecurityService,
+  type SecondFactorSessionOpener,
   type SecurityLoginPair,
 } from "../services/account-security.service.js";
 import type { SecondFactorMethod } from "../services/second-factor-policy.js";
@@ -104,6 +105,11 @@ type AuthRouterOptions = {
   // POST /login é o de username (login ÚNICO). Ausente (produção deste app) → a via MÓVEL responde 500 fechado
   // (o BFF móvel é deploy separado; só os testes o injetam).
   readonly getAuthorityMobileAuthService?: () => Promise<AuthorityMobileAuthService>;
+};
+
+type SecondFactorSession = {
+  readonly pair: SecurityLoginPair;
+  readonly login: Awaited<ReturnType<AuthSessionService["createSession"]>>;
 };
 
 type LoginRequestBody = {
@@ -206,38 +212,48 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     return true;
   };
 
+  // Abre a sessão DENTRO da unidade travada do 2º fator (`tx`): ela nasce junto com o consumo do passe ou não nasce.
+  const secondFactorSessionOpener = async (request: Request): Promise<SecondFactorSessionOpener<SecondFactorSession>> => {
+    const sessions = await resolveSessionService();
+    return async (pair, method, tx) => ({
+      pair,
+      login: await (tx ? sessions.within(tx) : sessions).createSession({
+        tenant_id: pair.tenant.id,
+        user_id: pair.user.id,
+        user_agent: readHeader(request.headers["user-agent"]),
+        ip_address: request.ip,
+        second_factor_method: method,
+      }),
+    });
+  };
+
   const sendCompletedSecondFactorLogin = async (input: {
-    pair: SecurityLoginPair;
+    session: SecondFactorSession | undefined;
     method: SecondFactorMethod;
     request: Request;
     response: Response;
     recoveryCodesRemaining?: number;
     recoveryCodes?: readonly string[];
   }): Promise<void> => {
-    const roleKeys = input.pair.roles.map((role) => role.key);
-    const tokenScope = resolveAccessTokenScope(input.pair.mustChangePassword, roleKeys);
+    if (!input.session) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    const { pair, login: loginSession } = input.session;
+    const roleKeys = pair.roles.map((role) => role.key);
+    const tokenScope = resolveAccessTokenScope(pair.mustChangePassword, roleKeys);
     let identityId: string | null = null;
     if (resolveCoreSaasService) {
       try {
         identityId = await (await resolveCoreSaasService()).resolveIdentityForUser({
-          tenantId: input.pair.tenant.id,
-          userId: input.pair.user.id,
+          tenantId: pair.tenant.id,
+          userId: pair.user.id,
         });
       } catch {
         identityId = null;
       }
     }
-    const loginSession = await (await resolveSessionService()).createSession({
-      tenant_id: input.pair.tenant.id,
-      user_id: input.pair.user.id,
-      user_agent: readHeader(input.request.headers["user-agent"]),
-      ip_address: input.request.ip,
-      second_factor_method: input.method,
-    });
     const accessToken = await issueAccessToken({
-      user_id: input.pair.user.id,
-      tenant_id: input.pair.tenant.id,
-      email: input.pair.user.email,
+      user_id: pair.user.id,
+      tenant_id: pair.tenant.id,
+      email: pair.user.email,
       roles: tokenScope.roles,
       ...(tokenScope.scope ? { scope: tokenScope.scope } : {}),
       ...(identityId ? { identity_id: identityId } : {}),
@@ -261,10 +277,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         refreshExpiresIn: loginSession.refreshTokenExpiresIn,
         session_id: loginSession.sessionId,
         sessionId: loginSession.sessionId,
-        user: input.pair.user,
-        tenant: input.pair.tenant,
+        user: pair.user,
+        tenant: pair.tenant,
         must_change_password: tokenScope.restricted,
-        roles: tokenScope.restricted ? [] : input.pair.roles,
+        roles: tokenScope.restricted ? [] : pair.roles,
         permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         second_factor: {
           method: input.method,
@@ -921,10 +937,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
     try {
       const security = await resolveAccountSecurityService();
-      const result = await security.verifyLoginChallenge(challengeToken, code);
-      const pair = await security.readLoginPairForChallenge(result.challenge);
+      const result = await security.verifyLoginChallenge(challengeToken, code, await secondFactorSessionOpener(request));
       await sendCompletedSecondFactorLogin({
-        pair,
+        session: result.session,
         method: result.method,
         request,
         response,
@@ -985,10 +1000,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
     try {
       const security = await resolveAccountSecurityService();
-      const result = await security.confirmChallengeEnrollment(challengeToken, code);
-      const pair = await security.readLoginPairForChallenge(result.challenge);
+      const result = await security.confirmChallengeEnrollment(challengeToken, code, await secondFactorSessionOpener(request));
       await sendCompletedSecondFactorLogin({
-        pair,
+        session: result.session,
         method: "enrollment",
         request,
         response,

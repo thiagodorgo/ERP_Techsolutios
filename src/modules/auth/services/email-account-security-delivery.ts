@@ -1,10 +1,10 @@
 // B-EMAIL-SES — a entrega de conta por e-mail: implementa a `AccountSecurityDelivery` do serviço de segurança de conta
 // sobre a porta única `TransactionalEmailSender` (desligada por padrão).
 //
-// Limite por usuário e por organização (baldes `TokenBucket` em memória). `admit` só ESPIA os dois baldes, antes de o
-// serviço gravar o convite/desafio; `deliver*` CONSOME os dois e só então envia. É "melhor esforço" sob concorrência
-// num processo só (dois pedidos simultâneos podem passar no `admit` antes de qualquer consumo) e por processo com mais
-// de uma instância (`P-EMAIL-LIMITE-REDIS`). A chave do balde é HMAC com rótulo de domínio próprio: nenhum id nem
+// Limite por usuário e por organização (baldes `TokenBucket` em memória). `admit` confere e CONSOME os dois baldes num
+// passo só, antes de o serviço gravar o convite/desafio: pedidos simultâneos nunca gravam um link (derrubando o
+// anterior) para depois serem barrados no envio. `deliver*` com `admitted` só envia; sem ele, confere e consome antes.
+// O limite é por processo com mais de uma instância (`P-EMAIL-LIMITE-REDIS`). A chave do balde é HMAC com rótulo de domínio próprio: nenhum id nem
 // e-mail em claro no store.
 //
 // Nada de token, link, e-mail nem texto de erro do provedor no log: a linha de falha é só `{ purpose, failureClass }`.
@@ -83,11 +83,10 @@ export class EmailAccountSecurityDelivery implements AccountSecurityDelivery {
 
   isAvailable(): boolean { return this.sender.enabled; }
 
-  // ESPIA (não consome) os dois baldes. Falso = acima do limite; a linha de log não leva id nenhum.
+  // Reserva o envio: confere e consome os dois baldes. Falso = acima do limite, nada consumido; a linha de log não
+  // leva id nenhum.
   admit(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean {
-    const blocked = this.blockedScope(input.purpose, input.tenantId, input.personId ?? input.userId, this.clock());
-    if (blocked) this.logger.warn({ purpose: input.purpose, limit: blocked }, "email_delivery_rate_limited");
-    return blocked === null;
+    return this.reserve(input.purpose, input.tenantId, input.personId ?? input.userId);
   }
 
   deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void> {
@@ -107,17 +106,23 @@ export class EmailAccountSecurityDelivery implements AccountSecurityDelivery {
     return null;
   }
 
-  private async deliver(purpose: AccountEmailPurpose, input: AccountSecurityDeliveryInput): Promise<void> {
+  private reserve(purpose: AccountEmailPurpose, tenantId: string, personId: string): boolean {
     const nowMs = this.clock();
-    const personId = input.personId ?? input.userId;
-    const blocked = this.blockedScope(purpose, input.tenantId, personId, nowMs);
+    const blocked = this.blockedScope(purpose, tenantId, personId, nowMs);
     if (blocked) {
       this.logger.warn({ purpose, limit: blocked }, "email_delivery_rate_limited");
-      throw new EmailDeliveryError("rate_limited");
+      return false;
     }
     const buckets = this.buckets[purpose];
     buckets.user.consume(emailBucketKey(this.bucketSecret, purpose, "user", personId), nowMs);
-    buckets.organization.consume(emailBucketKey(this.bucketSecret, purpose, "organization", input.tenantId), nowMs);
+    buckets.organization.consume(emailBucketKey(this.bucketSecret, purpose, "organization", tenantId), nowMs);
+    return true;
+  }
+
+  private async deliver(purpose: AccountEmailPurpose, input: AccountSecurityDeliveryInput): Promise<void> {
+    if (!input.admitted && !this.reserve(purpose, input.tenantId, input.personId ?? input.userId)) {
+      throw new EmailDeliveryError("rate_limited");
+    }
 
     const link = buildAccountActionLink(this.linkBaseUrl, PURPOSE_PATH[purpose], input.token);
     try {

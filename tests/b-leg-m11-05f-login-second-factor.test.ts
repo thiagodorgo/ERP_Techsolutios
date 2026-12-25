@@ -332,24 +332,11 @@ test("T-R10 troca de organização exige o fator do destino mesmo com sessão de
 test("T-R12 rota relê o par depois do código e não cria sessão para conta inativa", async () => {
   let pairReads = 0;
   let createdSessions = 0;
-  const security = {
-    verifyLoginChallenge: async () => ({
-      challenge: {
-        id: "88888888-8888-4888-8888-888888888888",
-        tenantId: TENANT,
-        userId: USER,
-        purpose: "verify",
-        origin: "login",
-        expiresAt: new Date("2030-01-01T00:00:00.000Z"),
-      },
-      method: "recovery_code",
-      recoveryCodesRemaining: 0,
-    }),
-    readLoginPairForChallenge: async () => {
-      pairReads += 1;
-      throw new AccountSecurityError("inactive_account", 401);
-    },
-  } as unknown as AccountSecurityService;
+  const harness = challengeHarness();
+  const issued = await harness.service.issueLoginChallenge({ tenantId: TENANT, userId: USER, purpose: "verify", origin: "login" });
+  harness.deactivatePair();
+  const readPair = harness.service.readLoginPairForChallenge.bind(harness.service);
+  harness.service.readLoginPairForChallenge = async (...input) => { pairReads += 1; return readPair(...input); };
   const sessionService = {
     createSession: async () => { createdSessions += 1; throw new Error("sessão indevida"); },
   } as unknown as AuthSessionService;
@@ -357,7 +344,7 @@ test("T-R12 rota relê o par depois do código e não cria sessão para conta in
   app.use(express.json());
   app.use("/api/v1/auth", createAuthRouter({
     getSessionService: async () => sessionService,
-    getAccountSecurityService: async () => security,
+    getAccountSecurityService: async () => harness.service,
     loginIpRateLimit: { resolveClientIp: () => "127.0.0.1" },
   }));
   const server = createServer(app);
@@ -369,7 +356,7 @@ test("T-R12 rota relê o par depois do código e não cria sessão para conta in
     const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/mfa/verify`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ challengeToken: "challenge", code: "AAAA-BBBB-CCCC-DDDD-EEEE" }),
+      body: JSON.stringify({ challengeToken: issued.challengeToken, code: "AAAA-BBBB-CCCC-DDDD-EEEE" }),
     });
     const body = await response.json() as { error: Record<string, unknown> };
     assert.equal(response.status, 401);
