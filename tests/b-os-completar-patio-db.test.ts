@@ -360,6 +360,7 @@ if (!connectionString) {
   test("T-9 lista sem pátio: só a empresa inteira, total igual ao do bloco, sugestão sem gravar", async () => {
     const unidade = await novaUnidade(sul);
     const sugerida = await novaOs({ authority_unit_id: unidade });
+    await novaOs(); // uma segunda, para o total não se confundir com o tamanho da página
     const total = await admin.workOrder.count({ where: { tenant_id: org, yard_id: null } });
     assert.ok(total >= 2, "a fixture precisa de mais de uma OS sem pátio para o total valer");
 
