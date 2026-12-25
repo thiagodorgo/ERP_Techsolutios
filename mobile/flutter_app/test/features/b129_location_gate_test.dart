@@ -640,10 +640,15 @@ void main() {
       final world = GateWorld(accepted: true);
       final c = await _open(tester, world);
       expect(gateRoute(c), '/');
+      expect(world.telemetry.isCapturing, isTrue);
+      final starts = world.telemetry.starts;
+      final stops = world.telemetry.stops;
       world.port.accuracy = geo.LocationAccuracyStatus.reduced;
       await gateResume(tester);
       expect(gateRoute(c), '/location-gate');
-      expect(world.telemetry.starts, 0);
+      expect(world.telemetry.starts, starts);
+      expect(world.telemetry.stops, greaterThan(stops));
+      expect(world.telemetry.isCapturing, isFalse);
     });
 
     testWidgets('navegar → portão', (tester) async {

@@ -258,12 +258,22 @@ class GateTelemetrySpy implements TelemetryCaptureService {
   int stops = 0;
   int connects = 0;
   int disconnects = 0;
+  bool _capturing = false;
 
   @override
-  void start(TenantIdResolver tenantIdResolver) => starts++;
+  bool get isCapturing => _capturing;
 
   @override
-  void stop() => stops++;
+  void start(TenantIdResolver tenantIdResolver) {
+    starts++;
+    _capturing = true;
+  }
+
+  @override
+  void stop() {
+    stops++;
+    _capturing = false;
+  }
 
   @override
   Future<TelemetryEvent?> recordAppConnect({required String tenantId}) async {
