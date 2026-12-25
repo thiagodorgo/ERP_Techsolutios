@@ -461,6 +461,7 @@ const GRANT_REASON_MESSAGE: Record<string, string> = {
   cpf_required: "CPF é obrigatório.",
   cpf_invalid: "CPF inválido. Confira os 11 dígitos.",
   access_scope_required: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
+  scope_type_not_allowed: "Ao criar a pessoa, escolha empresa inteira, filial ou pátio. Outros locais podem ser escolhidos depois, na edição.",
   scope_not_available: "O pátio ou a filial marcada não está disponível. Atualize e marque outra.",
   scope_not_grantable: "Você só pode dar o pátio ou a filial que você mesmo alcança.",
 };
@@ -598,6 +599,15 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     reason: "access_scope_required",
     field: "scope",
     message: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
+  },
+  last_org_wide_admin: {
+    reason: "last_org_wide_admin",
+    message: "Esta pessoa é a única que administra a empresa inteira. Dê esse acesso a outra pessoa antes de alterar seu cadastro.",
+  },
+  scope_type_not_allowed: {
+    reason: "scope_type_not_allowed",
+    field: "scope",
+    message: "Ao criar a pessoa, escolha empresa inteira, filial ou pátio. Outros locais podem ser escolhidos depois, na edição.",
   },
   scope_not_available: {
     reason: "scope_not_available",

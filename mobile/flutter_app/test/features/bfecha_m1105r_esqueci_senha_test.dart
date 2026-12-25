@@ -77,10 +77,10 @@ class _RouteAdapter implements HttpClientAdapter {
     }
     final reply = replies[options.path] ?? const _Reply(404, {});
     return ResponseBody.fromString(
-      jsonEncode(reply.body),
+      reply.raw ?? jsonEncode(reply.body),
       reply.status,
       headers: {
-        Headers.contentTypeHeader: ['application/json; charset=utf-8'],
+        Headers.contentTypeHeader: [reply.contentType],
       },
     );
   }
@@ -90,9 +90,15 @@ class _RouteAdapter implements HttpClientAdapter {
 }
 
 class _Reply {
-  const _Reply(this.status, this.body);
+  const _Reply(this.status, this.body)
+    : raw = null,
+      contentType = 'application/json; charset=utf-8';
+  const _Reply.raw(this.status, String this.raw, this.contentType)
+    : body = const {};
   final int status;
   final Map<String, dynamic> body;
+  final String? raw;
+  final String contentType;
 }
 
 Dio _dio(_RouteAdapter adapter) {
@@ -250,6 +256,55 @@ void main() {
       expect(semRede.queue.enqueued, isEmpty);
     },
   );
+
+  const json = 'application/json; charset=utf-8';
+  const html = 'text/html; charset=utf-8';
+  for (final (nome, corpo, tipo) in [
+    ('corpo vazio', '', json),
+    ('corpo vazio sem JSON', '', html),
+    ('HTML de um intermediário', '<html><body>ok</body></html>', html),
+    ('HTML rotulado como JSON', '<html><body>ok</body></html>', json),
+  ]) {
+    test('repositório: 200 com $nome é falha, nunca "enviado"', () async {
+      final h = _harness({_recoveryPath: _Reply.raw(200, corpo, tipo)});
+      addTearDown(h.container.dispose);
+      await expectLater(
+        h.repo.requestPasswordRecovery(email: _email),
+        throwsA(isA<ApiError>()),
+      );
+      expect(h.adapter.count(_recoveryPath), 1, reason: 'UMA requisição');
+    });
+  }
+
+  test(
+    'repositório: 200 com objeto sem o estado da entrega não promete envio',
+    () async {
+      for (final corpo in ['{}', '{"data":null}', '{"data":{}}']) {
+        final h = _harness({_recoveryPath: _Reply.raw(200, corpo, json)});
+        addTearDown(h.container.dispose);
+        expect(
+          await h.repo.requestPasswordRecovery(email: _email),
+          isFalse,
+          reason: corpo,
+        );
+      }
+    },
+  );
+
+  testWidgets('tela: 200 com HTML mostra a falha, sem o aviso de envio', (
+    tester,
+  ) async {
+    final h = await _pumpApp(tester, {
+      _recoveryPath: const _Reply.raw(200, '<html></html>', html),
+    });
+    await _abrirFolha(tester);
+    await tester.enterText(find.byKey(const Key('recuperar-email')), _email);
+    await tester.tap(find.byKey(const Key('recuperar-enviar')));
+    await tester.pumpAndSettle();
+    expect(h.adapter.count(_recoveryPath), 1);
+    expect(find.text(kRecoveryRequestErrorMessage), findsOneWidget);
+    expect(find.text(kRecoverySentMessage), findsNothing);
+  });
 
   testWidgets(
     'tela: a folha envia o e-mail e mostra o recado uniforme; sem rede, avisa e não enfileira',

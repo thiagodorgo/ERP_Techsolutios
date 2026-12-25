@@ -123,9 +123,25 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       `;
       const row = rows[0];
       if (!row) return null;
-      const result = await setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+      // Trava da família, depois as do 2º fator, e só então a senha e as sessões: a etapa de 2º fator em andamento ou
+      // termina antes (e a sessão dela cai aqui) ou encontra o passe fechado.
+      await lockPasswordFamily(tx, input.tenantId, row.user_id);
       await revokeOpenLoginChallenges(tx, input.tenantId, row.user_id, input.now);
-      return result;
+      return setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+    });
+  }
+
+  // Pedidos simultâneos da mesma pessoa: as travas `recovery` de TODOS os pares da família, em ordem fixa, e as
+  // gravações de `work` numa transação só. O último pedido a gravar derruba os anteriores por inteiro, e o link dele
+  // é o único que vale.
+  runPasswordRecoveryUnit<R>(
+    pairs: readonly RecoveryPair[],
+    work: (repository: AccountSecurityRepository) => Promise<R>,
+  ): Promise<R> {
+    const ordered = [...pairs].sort((a, b) => `${a.tenantId}:${a.userId}`.localeCompare(`${b.tenantId}:${b.userId}`));
+    return withTenantRls(this.client, ordered[0]!.tenantId, async (tx) => {
+      for (const pair of ordered) await lockUserSecurityFlow(tx, pair.tenantId, pair.userId, "recovery");
+      return work(new PrismaAccountSecurityRepository(joinedTo(tx)));
     });
   }
 
@@ -227,19 +243,16 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
 
   // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator: sob as travas `mfa` e `mfa-login` do par (a mesma ordem
   // da revogação), tudo o que `work` fizer pelo repositório recebido roda nesta ÚNICA transação — reconferir o
-  // passe, gastar código, consumir o passe, ativar e zerar falhas valem juntos ou não valem.
+  // passe, gastar código, consumir o passe, ativar, zerar falhas e abrir a sessão (pelo `tx` entregue) valem juntos ou não valem.
   runSecondFactorUnit<R>(
     tenantId: string,
     userId: string,
-    work: (repository: AccountSecurityRepository) => Promise<R>,
+    work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient) => Promise<R>,
   ): Promise<R> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
-      const joinedToTx = {
-        $transaction: <T>(inner: (client: Prisma.TransactionClient) => Promise<T>) => inner(tx),
-      } as unknown as PrismaClient;
-      return work(new PrismaAccountSecurityRepository(joinedToTx));
+      return work(new PrismaAccountSecurityRepository(joinedTo(tx)), tx);
     });
   }
 
@@ -433,6 +446,13 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
   }
 }
 
+// Um cliente que não abre transação: tudo roda na `tx` dada.
+function joinedTo(tx: Prisma.TransactionClient): PrismaClient {
+  return {
+    $transaction: <T>(inner: (client: Prisma.TransactionClient) => Promise<T>) => inner(tx),
+  } as unknown as PrismaClient;
+}
+
 async function lockUserSecurityFlow(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -512,7 +532,6 @@ async function writeRecoveredPasswordToFamily(
       for (const pair of pending) {
         await setTenantRlsContext(tx, pair.tenantId);
         await new LocalAuthCredentialRepository(tx).updatePassword(pair.userId, pair.tenantId, newPassword);
-        await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
       }
 
       written.push(...pending);
@@ -521,6 +540,12 @@ async function writeRecoveredPasswordToFamily(
     // todos os pares que receberam a senha nova (o do token incluído), numa ORDEM ÚNICA de travas: nenhum par é
     // travado antes da volta ordenada.
     await revokeOpenLoginChallengesForPairs(tx, written, now);
+    // As sessões caem DEPOIS das travas do 2º fator, inclusive no par do token: a sessão que uma etapa em andamento
+    // abriu enquanto esta transação esperava a trava já está visível e cai junto.
+    for (const pair of written) {
+      await setTenantRlsContext(tx, pair.tenantId);
+      await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
+    }
   } finally {
     await setTenantRlsContext(tx, own.tenantId);
   }

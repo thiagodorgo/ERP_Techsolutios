@@ -6,6 +6,7 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dar
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_interrupted_reclaim.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
@@ -91,6 +92,29 @@ void main() {
     expect(find.text(syncDiscardedErrorCode), findsNothing);
     expect(find.textContaining(syncDiscardedErrorCode), findsNothing);
     expect(find.text(syncDiscardedSafeError), findsNothing);
+  });
+
+  testWidgets('versão do gestor não vira erro nem pendência no diagnóstico', (
+    tester,
+  ) async {
+    final conflict = _a(
+      'gestor',
+      'work_order.status_update',
+      SyncStatus.conflict,
+      code: 'CONFLICT',
+      error: 'erro antigo',
+    );
+    await _pump(tester, [
+      resolveConflictAction(conflict, ConflictChoice.useServer),
+    ]);
+    expect(find.byIcon(Icons.report_problem_outlined), findsNothing);
+    expect(find.textContaining(syncServerVersionKeptErrorCode), findsNothing);
+    expect(
+      find.textContaining(
+        'Pendentes: 0 · Processadas: 1 · Erros: 0 · Conflitos: 0',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('d3. envio interrompido mostra o rótulo da ação, nunca o '
