@@ -330,7 +330,10 @@ WorkOrderSyncEntityUpdater buildWorkOrderSyncEntityUpdater(
         await store.saveWorkOrder(
           current.copyWith(
             serverId: result.resultRef,
-            syncStatus: hasLaterWork ? current.syncStatus : SyncStatus.synced,
+            syncStatus:
+                !hasLaterWork && current.syncStatus == SyncStatus.pending
+                ? SyncStatus.synced
+                : current.syncStatus,
           ),
         );
         return;

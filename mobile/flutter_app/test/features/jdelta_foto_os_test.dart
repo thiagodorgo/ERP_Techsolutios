@@ -178,6 +178,23 @@ const _sessao = BootstrapSession(
 
 void main() {
   group('B-FOTO-PRESA — a passada seguinte religa a foto presa', () {
+    test('recuperação liga o id sem apagar conflito local anterior', () async {
+      final raw = InMemorySyncQueueRepository();
+      final store = InMemoryWorkOrderLocalStore([
+        _order('wo-1').copyWith(syncStatus: SyncStatus.conflict),
+      ]);
+      await raw.enqueue(
+        _criacao(status: SyncStatus.synced, resultRef: 'srv-wo-1'),
+      );
+      await _servico(
+        queue: _escopada(raw, 'u'),
+        store: store,
+      ).replayTenant('org');
+      final row = (await store.loadWorkOrders()).single;
+      expect(row.serverId, 'srv-wo-1');
+      expect(row.syncStatus, SyncStatus.conflict);
+    });
+
     test('OS recuperada não duplica na atualização remota repetida', () async {
       final raw = InMemorySyncQueueRepository();
       final store = InMemoryWorkOrderLocalStore([_order('wo-1')]);

@@ -96,6 +96,12 @@ void main() {
         }),
         isEmpty,
       );
+      // Uma rota de ação fora da classe de contrato também obriga
+      // classificação explícita; a vistoria de pátio é a exceção conhecida.
+      expect(
+        {...syncActionRoutes.keys, yardRunCreateActionType},
+        {...creationActionTypes, ..._tiposSemProtecaoDeCriacao},
+      );
     });
     test('cobre exatamente as famílias de criação do mandato', () {
       expect(creationActionTypes, {
