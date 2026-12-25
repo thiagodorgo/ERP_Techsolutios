@@ -280,3 +280,17 @@ test("A7 (iv) 422 period_closed ⇒ a mensagem do mês fechado com MM/AAAA, e a 
     await unmount();
   }
 });
+
+test("recusa title_yard_pending aparece no cheque sem mensagem genérica", async () => {
+  const { container, unmount } = await mount({
+    override: (call) => (call.method === "POST" && call.url.endsWith("/clear") ? json(422, { error: { code: "CHEQUE_UNPROCESSABLE", reason: "title_yard_pending", message: "texto não exibido" } }) : null),
+  });
+  try {
+    await openClearConfirm(container, "chq-dep-in");
+    await press(button(container, "Confirmar compensação"));
+    assert.match(text(container), /O título deste cheque está sem pátio\. Peça a quem vê a empresa inteira para definir o pátio do título\./);
+    assert.doesNotMatch(text(container), /Não foi possível concluir\. Nada foi alterado|texto não exibido|title_yard_pending/);
+  } finally {
+    await unmount();
+  }
+});
