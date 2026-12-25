@@ -286,7 +286,7 @@ test("users adapter: validação de campos (nome/e-mail/papéis; e-mail imutáve
   assert.ok(validateUser({ name: "Ana", roles: [] }, { isEdit: true }).some((error) => error.field === "roles"));
 
   // Rascunho completo e válido não gera erros.
-  assert.equal(validateUser({ name: "Ana", email: "ana@techsolutions.example", roles: ["manager"] }).length, 0);
+  assert.equal(validateUser({ name: "Ana", email: "ana@techsolutions.example", cpf: "11144477735", roles: ["manager"] }).length, 0);
 });
 
 test("users adapter: filtro por situação lógica e busca (nome/e-mail/papel)", async () => {

@@ -227,6 +227,6 @@ test("B-LEG-M11-06 (V6/V8): Suporte, Perfis de acesso e os nove perfis atribuív
   assert.ok(USER_ROLE_OPTIONS.some((option) => option.value === "inventory" && option.label === "Estoque"));
   assert.ok(USER_ROLE_OPTIONS.some((option) => option.value === "support" && option.label === "Suporte"));
   assert.ok(USER_ROLE_OPTIONS.every((option) => !["platform_admin", "super_admin"].includes(option.value)));
-  assert.deepEqual(validateUser({ name: "X", email: "x@exemplo.invalid", roles: [] }).map((error) => error.message), ["Selecione ao menos um perfil de acesso."]);
+  assert.deepEqual(validateUser({ name: "X", email: "x@exemplo.invalid", cpf: "11144477735", roles: [] }).map((error) => error.message), ["Selecione ao menos um perfil de acesso."]);
   assert.match(USER_REASON_FEEDBACK.invalid_role.message, /Perfil de acesso inválido/);
 });

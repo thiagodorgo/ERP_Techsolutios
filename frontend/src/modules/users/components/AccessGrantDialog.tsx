@@ -73,6 +73,7 @@ export function AccessGrantDialog({
     if (scopeRequested.current) return;
     scopeRequested.current = true;
     let cancelled = false;
+    let settled = false;
     setAccessScopeLoadState("loading");
     void (async () => {
       try {
@@ -87,13 +88,17 @@ export function AccessGrantDialog({
           TEAM: toScopeOptionList({ ...teams, items: teams.items.filter((team) => !isAdministrativeTeam(team)) }),
           AUTHORITY: toScopeOptionList(profiles),
         });
+        settled = true;
         setAccessScopeLoadState("loaded");
       } catch {
+        settled = true;
         if (!cancelled) setAccessScopeLoadState("error");
       }
     })();
     return () => {
       cancelled = true;
+      // Carga interrompida (efeito remontado ou contexto novo) volta a poder ser pedida; senão o campo fica carregando.
+      if (!settled) scopeRequested.current = false;
     };
   }, [context]);
 

@@ -47,7 +47,7 @@ const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // `padding: 0 var(--space-14, 0.875rem)` (28 px), e os 4 rótulos somam bem mais que isso. A quebra
 // autorizada pelo plano (§3.5, "permitir quebra se necessário, sem token novo") vem do `flexWrap`: o
 // grupo da esquerda fica na 1ª linha e "Cancelar"/"Salvar alterações" na 2ª, ainda à direita.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 // B-APP-ORG-2S (S3, Emenda 1.8.3.4 + D-DONO-2111-BOTAO-38):
 // "Redefinir senha" no modo de edição, à esquerda do rodapé, com 38 px (altura padrão de `.ui-button`).
 const resetPasswordStyle: CSSProperties = { minHeight: 38 };
@@ -151,6 +151,7 @@ export function UserFormModal({
     if (scopeRequested.current) return;
     scopeRequested.current = true;
     let cancelled = false;
+    let settled = false;
     setAccessScopeLoadState("loading");
     void (async () => {
       try {
@@ -168,13 +169,17 @@ export function UserFormModal({
           TEAM: toScopeOptionList({ ...teams, items: teams.items.filter((team) => !isAdministrativeTeam(team)) }),
           AUTHORITY: toScopeOptionList(profiles),
         });
+        settled = true;
         setAccessScopeLoadState("loaded");
       } catch {
+        settled = true;
         if (!cancelled) setAccessScopeLoadState("error");
       }
     })();
     return () => {
       cancelled = true;
+      // Carga interrompida (efeito remontado ou contexto novo) volta a poder ser pedida; senão o campo fica carregando.
+      if (!settled) scopeRequested.current = false;
     };
   }, [isEdit, user, context, scopeOpen]);
 

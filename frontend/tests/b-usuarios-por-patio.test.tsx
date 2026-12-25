@@ -40,6 +40,7 @@ const { createRoot } = await import("react-dom/client");
 const { useUserYardOptions } = await import("../src/modules/users/useUserYardOptions");
 const { UserAccessScopeField } = await import("../src/modules/users/components/UserAccessScopeField");
 const { UserFormModal } = await import("../src/modules/users/components/UserFormModal");
+const { AccessGrantDialog } = await import("../src/modules/users/components/AccessGrantDialog");
 
 type User = import("../src/modules/users/users.types").User;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -201,6 +202,7 @@ test("T-19 CA-14 · UserFormModal cria a pessoa com DOIS pátios marcados (multi
   const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
   await type(input(create.container, "user-field-name"), "Nova Pessoa");
   await type(input(create.container, "user-field-email"), "nova@exemplo.invalid");
+  await type(input(create.container, "user-field-cpf"), "11144477735");
   // Um perfil (o primeiro papel) + DOIS pátios.
   await toggle(checkboxes(create.container)[0]);
   const yardInputs = checkboxes(create.container).filter((el) => el.getAttribute("id")?.startsWith("user-field-scope-yard-"));
@@ -223,6 +225,58 @@ test("T-19 CA-14 · UserFormModal cria a pessoa com DOIS pátios marcados (multi
     ],
     "dois pátios gravados, em snake_case (scope_type/resource_id)",
   );
+  await create.unmount();
+});
+
+test("T-19 · na criação, a montagem repetida dos efeitos (StrictMode) não prende o campo em carregando", async () => {
+  serve(
+    on("GET", "/yards", { body: { data: { items: [yard(1)], pagination: { limit: 20, offset: 0, total: 1 } } } }),
+    on("GET", "/branches", { body: EMPTY_LIST }),
+    on("GET", "/teams", { body: EMPTY_LIST }),
+    on("GET", "/jurisdiction-profiles", { body: EMPTY_LIST }),
+  );
+  const create = await mount(
+    React.createElement(React.StrictMode, null, React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} })),
+  );
+  assert.equal(
+    checkboxes(create.container).filter((el) => el.getAttribute("id")?.startsWith("user-field-scope-yard-")).length,
+    1,
+    "o pátio aparece para marcar",
+  );
+  await create.unmount();
+});
+
+test("T-19 · dar acesso: a montagem repetida dos efeitos (StrictMode) não prende o campo em carregando", async () => {
+  serve(
+    on("GET", "/yards", { body: { data: { items: [yard(1)], pagination: { limit: 20, offset: 0, total: 1 } } } }),
+    on("GET", "/branches", { body: EMPTY_LIST }),
+    on("GET", "/teams", { body: EMPTY_LIST }),
+    on("GET", "/jurisdiction-profiles", { body: EMPTY_LIST }),
+  );
+  const view = await mount(
+    React.createElement(React.StrictMode, null, React.createElement(AccessGrantDialog, { email: "carlos@grupo.example", initialName: "Carlos", context: CONTEXT, onClose: () => {}, onGranted: () => {} })),
+  );
+  assert.equal(checkboxes(view.container).filter((el) => el.getAttribute("id")?.includes("-yard-")).length, 1, "o pátio aparece para marcar");
+  await view.unmount();
+});
+
+test("T-19 · criar sem onde trabalhar: a recusa do servidor aparece ao lado do campo", async () => {
+  serve(
+    on("GET", "/yards", { body: { data: { items: [yard(1)], pagination: { limit: 20, offset: 0, total: 1 } } } }),
+    on("GET", "/branches", { body: EMPTY_LIST }),
+    on("GET", "/teams", { body: EMPTY_LIST }),
+    on("GET", "/jurisdiction-profiles", { body: EMPTY_LIST }),
+    on("POST", "/users", { status: 422, reason: "access_scope_required" }),
+  );
+  const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => assert.fail("não salvou") }));
+  await type(input(create.container, "user-field-name"), "Nova Pessoa");
+  await type(input(create.container, "user-field-email"), "nova@exemplo.invalid");
+  await type(input(create.container, "user-field-cpf"), "11144477735");
+  await toggle(checkboxes(create.container)[0]);
+  await submit(create.container);
+  const marked = elements(create.container, (el) => el.localName === "small" && el.getAttribute("id") === "user-field-scope-error");
+  assert.equal(marked.length, 1, "erro ao lado do campo");
+  assert.match(text(marked[0]), /Marque onde a pessoa trabalha/);
   await create.unmount();
 });
 

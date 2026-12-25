@@ -460,6 +460,9 @@ const GRANT_REASON_MESSAGE: Record<string, string> = {
   // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS).
   cpf_required: "CPF é obrigatório.",
   cpf_invalid: "CPF inválido. Confira os 11 dígitos.",
+  access_scope_required: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
+  scope_not_available: "O pátio ou a filial marcada não está disponível. Atualize e marque outra.",
+  scope_not_grantable: "Você só pode dar o pátio ou a filial que você mesmo alcança.",
 };
 
 export function interpretAccessGrantError(error: unknown): string {
@@ -590,6 +593,22 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   },
   // B-APP-ORG-2S (S3) — o e-mail já tem login em outro pátio do grupo (plano 1.7.1 §2.1, 1.8.1 §3). A frase é fixa:
   // não diz qual pátio, nome, perfil nem situação (1.7.2 §2.4). A tela oferece dar acesso ao login que já existe.
+  // B-USUARIOS-POR-PATIO F2 — "onde a pessoa trabalha": o erro aparece ao lado do campo.
+  access_scope_required: {
+    reason: "access_scope_required",
+    field: "scope",
+    message: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
+  },
+  scope_not_available: {
+    reason: "scope_not_available",
+    field: "scope",
+    message: "O pátio ou a filial marcada não está disponível. Atualize e marque outra.",
+  },
+  scope_not_grantable: {
+    reason: "scope_not_grantable",
+    field: "scope",
+    message: "Você só pode dar o pátio ou a filial que você mesmo alcança.",
+  },
   email_in_group: {
     reason: "email_in_group",
     field: "email",
