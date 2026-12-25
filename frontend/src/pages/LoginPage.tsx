@@ -13,6 +13,7 @@ import { isPlatformAdmin } from "../navigation/types";
 import { useAuth } from "../providers/AuthProvider";
 import type { LoginNotice } from "./ChangePasswordPage";
 import { SecondFactorEnrollmentStep } from "./login/SecondFactorEnrollmentStep";
+import { SecondFactorPasswordStep } from "./login/SecondFactorPasswordStep";
 import { SecondFactorStep } from "./login/SecondFactorStep";
 
 // Login web · alvo: docs/claude-code-handoff/Login.dc.html (card único centrado).
@@ -47,8 +48,6 @@ export function LoginPage() {
   const [enrollment, setEnrollment] = useState<SecondFactorEnrollment | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [completedSession, setCompletedSession] = useState<AuthSession | null>(null);
-  // B-SEG-2FA-PASSE (F1) — senha do cadastro forçado vindo da troca de pátio (origin=tenant_switch).
-  const [enrollPassword, setEnrollPassword] = useState("");
 
   async function authenticate() {
     setLoading(true);
@@ -121,19 +120,18 @@ export function LoginPage() {
     setEnrollment(null);
     setRecoveryCodes([]);
     setCompletedSession(null);
-    setEnrollPassword("");
     setError("");
   }
 
   // B-SEG-2FA-PASSE (F1) — a tela que não existia (lev2fa §1.6): o passe `enroll` vindo da TROCA DE PÁTIO
   // chega aqui sem cadastro iniciado; com a senha ATUAL o cadastro forçado começa (o servidor exige a senha
   // só nessa origem; o `login` segue iniciando o cadastro direto, no `catch`).
-  async function startEnrollmentFromSwitch() {
-    if (!challenge || !enrollPassword) return;
+  async function startEnrollmentFromSwitch(currentPassword: string) {
+    if (!challenge) return;
     setLoading(true);
     setError("");
     try {
-      setEnrollment(await startForcedEnrollment(challenge.challengeToken, enrollPassword));
+      setEnrollment(await startForcedEnrollment(challenge.challengeToken, currentPassword));
     } catch (currentError) {
       setError(currentError instanceof Error ? currentError.message : "Não foi possível iniciar o cadastro.");
     } finally {
@@ -175,33 +173,7 @@ export function LoginPage() {
               }}
             />
           ) : challenge?.purpose === "enroll" && challenge.origin === "tenant_switch" ? (
-          <>
-          <h1 className="ps-login__titulo">Proteja sua conta</h1>
-          <p className="ps-login__sub">Digite sua senha para cadastrar o segundo fator.</p>
-          {error ? (
-            <div role="alert" data-faixa="erro" className="ps-login__faixa">
-              <CircleAlert size={16} aria-hidden="true" />
-              <p>{error}</p>
-            </div>
-          ) : null}
-          <form className="ps-login__form" onSubmit={(event) => { event.preventDefault(); void startEnrollmentFromSwitch(); }}>
-            <div className="ps-login__campo">
-              <PasswordInput
-                label="Senha"
-                id="enroll-password"
-                className="ps-login__input"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                value={enrollPassword}
-                onChange={(e) => setEnrollPassword(e.target.value)}
-              />
-            </div>
-            <button type="submit" className="ps-login__botao" disabled={loading || !enrollPassword} aria-busy={loading ? true : undefined}>
-              {loading ? <span className="ps-login__giro" aria-hidden="true" /> : null}
-              <span>{loading ? "Continuando…" : "Continuar"}</span>
-            </button>
-          </form>
-          </>
+            <SecondFactorPasswordStep busy={loading} error={error} onContinue={startEnrollmentFromSwitch} onBack={resetSecondFactor} />
           ) : (
           <>
           <h1 className="ps-login__titulo">Entrar</h1>

@@ -116,7 +116,7 @@ export class SecondFactorChallengeError extends Error {
 }
 
 export class SecondFactorVerificationError extends Error {
-  constructor(readonly failure: "invalid_code" | "expired" | "locked" | "rate_limited" | "unavailable") {
+  constructor(readonly failure: "invalid_code" | "wrong_password" | "temporary_password_expired" | "expired" | "locked" | "rate_limited" | "unavailable") {
     super(secondFactorMessage(failure));
     this.name = "SecondFactorVerificationError";
   }
@@ -136,6 +136,8 @@ export function readSecondFactorChallenge(error?: SecondFactorErrorBody): Second
 
 function secondFactorMessage(failure: SecondFactorVerificationError["failure"]): string {
   if (failure === "invalid_code") return "O código informado não confere.";
+  if (failure === "wrong_password") return "A senha não confere.";
+  if (failure === "temporary_password_expired") return "Sua senha provisória venceu. Peça uma nova ao administrador da sua organização.";
   if (failure === "expired") return "O tempo para confirmar acabou. Entre de novo.";
   if (failure === "locked") return "Muitas tentativas. Tente de novo em 15 minutos.";
   if (failure === "rate_limited") return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
@@ -157,6 +159,8 @@ async function readSecondFactorFailure(response: Response): Promise<never> {
   if (response.status === 423) throw new SecondFactorVerificationError("locked");
   if (response.status === 429) throw new SecondFactorVerificationError("rate_limited");
   if (code === "invalid_or_expired_challenge") throw new SecondFactorVerificationError("expired");
+  if (reason === "invalid_credentials") throw new SecondFactorVerificationError("wrong_password");
+  if (reason === "temporary_password_expired") throw new SecondFactorVerificationError("temporary_password_expired");
   if (code === "invalid_mfa_code" || reason === "invalid_mfa_code") throw new SecondFactorVerificationError("invalid_code");
   throw new SecondFactorVerificationError("unavailable");
 }
