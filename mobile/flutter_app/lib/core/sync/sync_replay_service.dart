@@ -1417,10 +1417,11 @@ class WorkOrderSyncReplayService {
           lastSafeError: 'Ação sem resposta do servidor.',
         );
       } else {
+        final resultId = _readBackendWorkOrderId(result.resultRef);
         final createNeedsResultRef =
             a.type == WorkOrderSyncActionTypes.create &&
             (result.status == 'processed' || result.status == 'ignored') &&
-            _readBackendWorkOrderId(result.resultRef) == null;
+            (resultId == null || _isLocalWorkOrderId(resultId));
         next = switch (result.status) {
           'processed' when createNeedsResultRef => a.copyWith(
             status: SyncStatus.failed,
@@ -1531,12 +1532,15 @@ class WorkOrderSyncReplayService {
       if (create.status != SyncStatus.synced) continue;
       final serverId = _readBackendWorkOrderId(create.payload['result_ref']);
       final localId = _readBackendWorkOrderId(create.payload['local_id']);
-      if (serverId == null || localId == null) continue;
+      if (serverId == null ||
+          localId == null ||
+          create.lastErrorCode != null ||
+          _isLocalWorkOrderId(serverId)) {
+        continue;
+      }
       // A fila expõe ações de todas as pessoas para religar dependentes; a
       // própria OS, porém, só pode ser recuperada pelo dono da sessão.
-      if (create.lastErrorCode == null &&
-          !_isLocalWorkOrderId(serverId) &&
-          (_canRecoverCreation?.call(create) ?? false)) {
+      if (_canRecoverCreation?.call(create) ?? false) {
         try {
           await _entityUpdater?.call(
             create,

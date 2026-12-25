@@ -183,6 +183,58 @@ const _sessao = BootstrapSession(
 
 void main() {
   group('B-FOTO-PRESA — a passada seguinte religa a foto presa', () {
+    for (final bad in [
+      _criacao(
+        status: SyncStatus.synced,
+        resultRef: 'srv-outra-os',
+      ).copyWith(lastErrorCode: 'DISCARDED_BY_TECHNICIAN'),
+      _criacao(status: SyncStatus.synced, resultRef: 'wo-local-falso'),
+    ]) {
+      test(
+        'não religa foto com criação descartada ou referência local: ${bad.lastErrorCode ?? bad.payload['result_ref']}',
+        () async {
+          final raw = InMemorySyncQueueRepository();
+          final store = InMemoryWorkOrderLocalStore([_order('wo-1')]);
+          await raw.enqueue(bad);
+          await raw.enqueue(_fotoNova());
+          await _servico(
+            queue: _escopada(raw, 'u'),
+            store: store,
+          ).replayTenant('org');
+          expect((await _acao(raw, 'ev-1')).payload['work_order_id'], isNull);
+          expect((await store.loadWorkOrders()).single.serverId, isNull);
+        },
+      );
+    }
+    test(
+      'aceite com referência local não confirma criação nem vincula foto',
+      () async {
+        final raw = InMemorySyncQueueRepository();
+        final store = InMemoryWorkOrderLocalStore([_order('wo-1')]);
+        await raw.enqueue(_criacao());
+        await raw.enqueue(_fotoNova());
+        final queue = _escopada(raw, 'u');
+        final service = WorkOrderSyncReplayService(
+          queue: queue,
+          api: CaptureWorkOrderBatchApi(
+            (batch) => [
+              for (final a in batch)
+                SyncActionResult(
+                  clientActionId: a.clientActionId,
+                  status: 'processed',
+                  resultRef: 'wo-local-falso',
+                ),
+            ],
+          ),
+          entityUpdater: buildWorkOrderSyncEntityUpdater(store, queue: queue),
+          canRecoverCreation: (a) => a.userId == 'u',
+        );
+        await service.replayTenant('org');
+        expect((await _acao(raw, 'create-1')).status, SyncStatus.failed);
+        expect((await _acao(raw, 'ev-1')).payload['work_order_id'], isNull);
+        expect((await store.loadWorkOrders()).single.serverId, isNull);
+      },
+    );
     test(
       'interrupção após aceite persiste e religa somente foto correta ao reabrir SQLite',
       () async {
