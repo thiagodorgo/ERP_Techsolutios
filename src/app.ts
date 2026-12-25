@@ -84,6 +84,7 @@ import { createFinancialEntryRouter, createFinancialSettlementBatchRouter, creat
 import { createFinancialPeriodCloseRouter } from "./modules/financial-period-closes/index.js";
 import { createFinancialCashSessionRouter, createYardCashSessionRouter } from "./modules/financial-cash-sessions/index.js";
 import { createChequeRouter } from "./modules/cheques/index.js";
+import { createFinancialYardStampRouter } from "./modules/financial-yard-stamps/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
 import { createFiscalRouter } from "./modules/fiscal/index.js";
@@ -340,6 +341,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // /financial-accounts/:id/balance não colidem com os routers de título/conta (3 segmentos). Vem DEPOIS.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialEntryRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialSettlementBatchRouter());
+  // B-SEG-FINANCEIRO-CARIMBO (F1) — carimbo do pátio do dinheiro legado. Rotas só da organização inteira.
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialYardStampRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialCashSessionRouter());
   // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão (/yard-cash-sessions/*): abrir/fechar delegam ao B-J4 (E4).
   app.use("/api/v1", attachAuthenticatedActor(), createYardCashSessionRouter());

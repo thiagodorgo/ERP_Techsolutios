@@ -1773,6 +1773,37 @@
       "rotas": [],
       "falta": null,
       "motivo": "metadado de mídia histórica privado, escrito pelo importador como peça de origem; não é cadastro de negócio"
+    },
+    "financialYardStampBatch": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-yard-stamps/financial-yard-stamp.service.ts",
+        "funcao": "createBatch"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/financial-yard-stamps/batches",
+        "POST /api/v1/financial-yard-stamps/batches/:batchId/apply",
+        "POST /api/v1/financial-yard-stamps/batches/:batchId/exclude",
+        "POST /api/v1/financial-yard-stamps/batches/:batchId/undo"
+      ],
+      "falta": null,
+      "motivo": "lote de conferência que marca o pátio do dinheiro antigo que nasceu sem ele; corrige registros que já existem e não cria título, cheque nem lançamento; não é cadastro de negócio"
+    },
+    "financialYardStampItem": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts",
+        "funcao": "saveDraft"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "linha do lote de marcação de pátio: aponta um título, cheque ou lançamento que já existe, com o pátio proposto e a prova; não é cadastro de negócio"
     }
   },
   "semCriterio": [
