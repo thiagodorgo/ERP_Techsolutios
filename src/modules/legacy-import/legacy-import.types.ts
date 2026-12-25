@@ -306,8 +306,18 @@ export interface LegacyImportRepository {
   readTenantModules?(tenantId: string): Promise<readonly string[]>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
   projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM02InspectionCounters>;
-  /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
-  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
+  /** Devolve, dentre `branchIds`, só as filiais da organização `tenantId` (RLS + filtro explícito), com tipo e situação. */
+  listTenantBranches(
+    tenantId: string,
+    branchIds: readonly string[],
+  ): Promise<readonly { readonly id: string; readonly kind: string; readonly status: string }[]>;
+  /** Filial à qual a carga da organização já está vinculada, ou null antes da primeira gravação. */
+  readLegacyImportBranchBinding(tenantId: string): Promise<string | null>;
+  /** Chave antiga do pátio → pátio do ERP e a filial dele, só da organização do lote. */
+  readLegacyYardBranchLinks?(
+    tenantId: string,
+    sourceSystem: string,
+  ): Promise<ReadonlyMap<string, { readonly yardId: string; readonly branchId: string | null }>>;
   listRecordMapsByNormalizedSource(
     tenantId: string,
     sourceSystem: string,
