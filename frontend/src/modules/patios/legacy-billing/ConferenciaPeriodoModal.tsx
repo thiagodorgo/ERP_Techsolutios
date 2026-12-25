@@ -92,14 +92,52 @@ export function recordSignature(record: LegacyCheckRecord): string {
   return [who, when].filter(Boolean).join(" ");
 }
 
+/** A data de pagamento do antigo, ou por que ela não serve. */
+export function describePaidOn(review: Pick<LegacyReview, "paidOn" | "paidOnIssue">, absent: string): string {
+  if (review.paidOnIssue === "invalid") return "A data de pagamento do sistema antigo é inválida";
+  if (review.paidOnIssue === "future") return "A data de pagamento do sistema antigo está no futuro";
+  return review.paidOn ? formatDay(review.paidOn) : absent;
+}
+
+/** Pagou tudo no antigo. Com cobrança nova em aberto no ERP, nunca diz que não há nada a cobrar. */
+function PaidStopText({ stopDay, paidOn, openAmount }: { readonly stopDay: string; readonly paidOn: string | null; readonly openAmount: string | null }) {
+  const paidDay = paidOn ?? stopDay;
+  const billedLater = stopDay > paidDay;
+  const paid = `Quitado no sistema antigo em ${formatDay(paidDay)}`;
+  if (openAmount !== null && Number(openAmount) > 0) {
+    return (
+      <p style={plain}>
+        <strong>{billedLater ? `${paid}, com diárias pagas até ${formatDay(stopDay)}.` : `${paid}.`}</strong> A diária parou. Há {formatMoney(openAmount)} em aberto neste processo.
+      </p>
+    );
+  }
+  return (
+    <p style={plain}>
+      {billedLater ? `${paid}, com diárias pagas até ${formatDay(stopDay)}. Não há nada a cobrar.` : `${paid}. A diária parou nesse dia: não há nada a cobrar.`}
+    </p>
+  );
+}
+
 /** O que o ERP vai cobrar, com os números do servidor. */
-export function EffectSummary({ effect, prepaid = false }: { readonly effect: LegacyEffect | null; readonly prepaid?: boolean }) {
+export function EffectSummary({ effect, paidOn, prepaid = false }: { readonly effect: LegacyEffect | null; readonly paidOn: string | null; readonly prepaid?: boolean }) {
   if (!effect) return <p style={help}>O sistema não informou o que será cobrado.</p>;
   if (effect.settledDays.length > 0) {
     return (
       <p style={{ margin: 0, color: "var(--ps-perigo)" }}>
         <strong>Estes dias já foram pagos no ERP: {effect.settledDays.map(formatDay).join(", ")}.</strong> Faça a devolução pelo financeiro e registre. A conferência atual continua valendo.
       </p>
+    );
+  }
+  const reversal =
+    effect.reversedDailies > 0 ? (
+      <p style={{ margin: "var(--space-4) 0 0" }}>{plural(effect.reversedDailies, "diária já lançada no ERP será estornada", "diárias já lançadas no ERP serão estornadas")}.</p>
+    ) : null;
+  if (effect.paidStopDay) {
+    return (
+      <>
+        <PaidStopText stopDay={effect.paidStopDay} paidOn={paidOn} openAmount={effect.openAmount} />
+        {reversal}
+      </>
     );
   }
   const from = effect.firstErpDay ? ` a partir de ${formatDay(effect.firstErpDay)}` : "";
@@ -122,14 +160,15 @@ export function EffectSummary({ effect, prepaid = false }: { readonly effect: Le
           </strong>{" "}
           até hoje{effect.unitAmount ? ` (${formatMoney(effect.unitAmount)} cada)` : ""}.
         </p>
-      ) : (
+      ) : effect.stopBlockedByOpenCharges ? null : (
         <p style={plain}>
           <strong>Nenhuma diária do ERP a cobrar até hoje.</strong>
         </p>
       )}
-      {effect.reversedDailies > 0 ? (
-        <p style={{ margin: "var(--space-4) 0 0" }}>{plural(effect.reversedDailies, "diária já lançada no ERP será estornada", "diárias já lançadas no ERP serão estornadas")}.</p>
+      {effect.stopBlockedByOpenCharges ? (
+        <p style={{ margin: "var(--space-4) 0 0" }}>Há {formatMoney(effect.openAmount ?? "0")} em aberto neste processo. A diária continua até a quitação.</p>
       ) : null}
+      {reversal}
       {effect.capRemaining === 0 ? <p style={{ margin: "var(--space-4) 0 0" }}>O limite de diárias deste veículo já foi atingido.</p> : null}
     </>
   );
@@ -272,7 +311,7 @@ function JanelaDoVeiculo({
   const prepaid = choice === "through" && validDay && day > today;
   // O efeito do dia escolhido vem do servidor; sem escolha (ou divergente) não há o que calcular.
   const wantsEffect = choice === "nothing" || (choice === "through" && validDay && !beforeEntry);
-  const effectRead = useLegacyReview(context, review && wantsEffect ? processId : null, choice === "through" ? day : null, readVersion);
+  const effectRead = useLegacyReview(context, review && wantsEffect ? processId : null, choice === "through" ? day : null, readVersion, choice === "divergent" ? null : answer);
   const effect = effectRead.state.status === "ready" ? effectRead.state.review.effect : null;
 
   const correcting = review !== null && review.current !== null;
@@ -354,7 +393,7 @@ function JanelaDoVeiculo({
       if (lostReply.current && sent && isOwnRecord(sent, chargesBefore.current, userName, latest)) {
         setSaved(latest.current);
         // O que a resposta perdida diria: sem tarifa, a conferência está gravada e as diárias não.
-        setResult({ reversedDailies: 0, postedDailies: 0, postingBlocked: sent.status === "confirmed" && latest.effect?.blocked === true });
+        setResult({ reversedDailies: 0, postedDailies: 0, postingBlocked: sent.status === "confirmed" && latest.effect?.blocked === true && !effect?.paidStopDay });
         setNotice(null);
         setPhase("saved");
         onSaved();
@@ -481,7 +520,7 @@ function JanelaDoVeiculo({
         <strong style={{ color: "var(--text-strong)" }}>{vehicleLabel}</strong>
         {yardName ? <DetailProp label="Pátio">{yardName}</DetailProp> : null}
         <DetailProp label="Entrada">{review?.entryDay ? formatDay(review.entryDay) : enteredAt ? new Date(enteredAt).toLocaleDateString("pt-BR") : "sem data"}</DetailProp>
-        {review ? <DetailProp label="Pagamento no sistema antigo">{review.paidOn ? formatDay(review.paidOn) : "não consta"}</DetailProp> : null}
+        {review ? <DetailProp label="Pagamento no sistema antigo">{describePaidOn(review, "não consta")}</DetailProp> : null}
       </div>
 
       {phase === "saved" ? (
@@ -577,7 +616,7 @@ function JanelaDoVeiculo({
                       </Button>
                     </>
                   ) : (
-                    <EffectSummary effect={effect} prepaid={prepaid} />
+                    <EffectSummary effect={effect} paidOn={effectRead.state.review.paidOn} prepaid={prepaid} />
                   )}
                 </div>
               ) : null}
