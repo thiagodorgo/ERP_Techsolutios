@@ -986,6 +986,10 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }); // renajud repair prisma
     // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
+    // B-SAIDA-SEM-AUTORIZACAO (avisos) — a saída para reparo cria a obrigação de reapresentação com o prazo da
+    // liberação, reusando a inserção existente (não duplica quando já existe a da mesma liberação).
+    const { PrismaPresentationRepository } = await import("../impound/impound.presentation-prisma.repository.js");
+    await new PrismaPresentationRepository(this.client).createFromForRepairRelease({ tenantId: input.tenantId, processId: input.processId, actorId: input.actorId }); // REPAIR_EXIT_CREATES_OBLIGATION
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "RELEASED_FOR_REPAIR", reason: "released_for_repair" },
@@ -1034,6 +1038,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       where: { id: input.releaseId },
       data: { status: "RETURNED", updated_by: input.actorId ?? null },
     });
+    // B-SAIDA-SEM-AUTORIZACAO (avisos) — a volta fecha a obrigação ainda aberta da liberação; 0 linhas não lança erro.
+    const { PrismaPresentationRepository } = await import("../impound/impound.presentation-prisma.repository.js");
+    await new PrismaPresentationRepository(this.client).closeOpenForRelease({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId }); // REPAIR_RETURN_CLOSES_OBLIGATION
     const checks = await this.client.releaseRequirementCheck.findMany({
       where: { tenant_id: input.tenantId, release_id: input.releaseId },
       orderBy: [{ code: "asc" }],

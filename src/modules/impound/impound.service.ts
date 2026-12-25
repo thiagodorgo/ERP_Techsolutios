@@ -1910,7 +1910,7 @@ export class ImpoundService {
     if (closing.errors > 0) throw legacyDailiesUnpostableError(); // LEGACY_EXIT_CLOSE_DAILIES
     const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now };
     try {
-      return await this.repository.performOtherDestinationExit({
+      const result = await this.repository.performOtherDestinationExit({
         tenantId: actor.tenantId,
         processId: process.id,
         destinationType: draft.destinationType,
@@ -1924,6 +1924,11 @@ export class ImpoundService {
         actorId: actor.userId,
         recordedAt: now,
       });
+      // B-SAIDA-SEM-AUTORIZACAO (avisos) — mesma pessoa conferiu o antigo e autorizou: avisa os outros, nunca o autor.
+      if (result.exit.authorization?.samePersonReason) {
+        await this.notifySamePersonExit({ tenantId: actor.tenantId, processId: process.id, exitId: result.exit.id, authorId: actor.userId });
+      }
+      return result;
     } catch (error) {
       // Valor mudou na hora: o mesmo lançamento que a recusa por débito faz, para o extrato mostrar o valor novo.
       if (isExitDebtsUnsettled(error) || isExitDebtChanged(error)) await this.postRefusedExitDebt(refused); // REFUSED_DEBT_BECOMES_PAYABLE
@@ -1942,6 +1947,17 @@ export class ImpoundService {
         "impound.exit: a dívida da saída recusada não foi lançada",
       );
     }
+  }
+
+  // B-SAIDA-SEM-AUTORIZACAO (avisos) — mesma pessoa que conferiu o sistema antigo autorizou a saída `…/exits`:
+  // avisa os outros que autorizam no pátio de saída, nunca o autor. A fábrica engole a própria falha, então o aviso
+  // NUNCA desfaz a saída nem muda a resposta. Sem persistência prisma (memória), não há audiência para avisar.
+  private async notifySamePersonExit(input: { readonly tenantId: string; readonly processId: string; readonly exitId: string; readonly authorId: string }): Promise<void> {
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") return;
+    const { createExitSamePersonNotice, readYardApprovers } = await import("./impound-exit.notifications.js");
+    const { prisma } = await import("../../database/prisma.js");
+    const { createDefaultNotificationService } = await import("../notifications/notification.service.js");
+    await createExitSamePersonNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultNotificationService })(input);
   }
 
   // B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination). A permissão é conferida AQUI

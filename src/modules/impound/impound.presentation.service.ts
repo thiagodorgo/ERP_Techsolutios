@@ -7,6 +7,7 @@ import {
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
+import type { RepairOverdueNotice } from "./impound-exit.notifications.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
   InMemoryPresentationRepository,
@@ -36,6 +37,7 @@ export class PresentationService {
     private readonly notificationService?: NotificationService,
     private readonly processReader?: Pick<ImpoundRepository, "findProcessById">,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly repairOverdueNotice?: RepairOverdueNotice,
   ) {}
 
   async list(
@@ -158,7 +160,7 @@ export class PresentationService {
   // notificação é uma por processo, e quem tem duas obrigações vencidas recebe a do prazo mais antigo.
   async markOverdueTenant(tenantId: string, now = new Date()): Promise<number> {
     if (!this.notificationService) return 0;
-    const overdue: Array<Pick<ImpoundPresentation, "processId" | "dueAt">> = [];
+    const overdue: Array<Pick<ImpoundPresentation, "id" | "processId" | "dueAt">> = [];
     let afterId: string | undefined;
     for (;;) {
       const page = await this.repository.listOverdueCandidates(
@@ -167,7 +169,7 @@ export class PresentationService {
         OVERDUE_PAGE,
         afterId,
       );
-      for (const { processId, dueAt } of page) overdue.push({ processId, dueAt });
+      for (const { id, processId, dueAt } of page) overdue.push({ id, processId, dueAt });
       if (page.length < OVERDUE_PAGE) break;
       afterId = page[page.length - 1].id;
     }
@@ -186,6 +188,11 @@ export class PresentationService {
             now,
           );
         if (result) marked += 1;
+        // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
+        // atrasado do mesmo veículo avisa de novo. A fábrica engole a própria falha e não para a varredura.
+        if (this.repairOverdueNotice) {
+          await this.repairOverdueNotice({ tenantId, processId: candidate.processId, presentationId: candidate.id, dueAt: candidate.dueAt, now });
+        }
       } catch (error) {
         failed += 1; // isola a obrigação que lança; as demais seguem
         firstFailure ??= { processId: candidate.processId, error };
@@ -270,18 +277,23 @@ async function createPrismaPresentationService(): Promise<PresentationService> {
     { createPrismaImpoundRepository },
     { prisma },
     { RlsUserAccessScopeRepository },
+    { createRepairOverdueNotice, readYardApprovers },
+    { createDefaultNotificationService: createDefaultGenericNotificationService },
   ] = await Promise.all([
     import("./impound.presentation-prisma.repository.js"),
     import("./impound.notifications.service.js"),
     import("./impound-prisma.repository.js"),
     import("../../database/prisma.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("./impound-exit.notifications.js"),
+    import("../notifications/notification.service.js"),
   ]);
   return new PresentationService(
     await createPrismaPresentationRepository(),
     await createDefaultNotificationService(),
     await createPrismaImpoundRepository(),
     new RlsUserAccessScopeRepository(prisma),
+    createRepairOverdueNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultGenericNotificationService }),
   );
 }
 

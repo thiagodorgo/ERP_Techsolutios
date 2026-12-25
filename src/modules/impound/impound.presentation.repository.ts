@@ -34,6 +34,13 @@ export type PresentationNotificationProvider = (
   processId: string,
 ) => Promise<readonly ProcessNotification[]>;
 
+export type CloseOpenForReleaseInput = {
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly presentedAt: Date;
+  readonly actorId?: string;
+};
+
 export interface PresentationRepository {
   list(input: PresentationListQuery): Promise<PresentationListResult>;
   findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined>;
@@ -43,6 +50,8 @@ export interface PresentationRepository {
   void(input: VoidPresentationInput): Promise<ImpoundPresentation>;
   // B-GRV-VARREDURA-DIARIA-500 — página por cursor (ordem por `id`, só `id > afterId`).
   listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]>;
+  // B-SAIDA-SEM-AUTORIZACAO (avisos) — volta do reparo fecha a obrigação aberta da liberação; 0 linhas não lança erro.
+  closeOpenForRelease(input: CloseOpenForReleaseInput): Promise<void>;
   reset?(): void;
 }
 
@@ -230,6 +239,21 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       .filter((row) => afterId === undefined || row.id > afterId)
       .sort((left, right) => (left.id < right.id ? -1 : 1))
       .slice(0, limit);
+  }
+
+  async closeOpenForRelease(input: CloseOpenForReleaseInput): Promise<void> {
+    const index = this.rows.findIndex(
+      (row) => row.tenantId === input.tenantId && row.releaseId === input.releaseId && !row.presentedAt && !row.voidedAt,
+    );
+    if (index < 0) return;
+    const current = this.rows[index];
+    this.rows[index] = {
+      ...current,
+      presentedAt: input.presentedAt,
+      presentedBy: input.actorId,
+      updatedBy: input.actorId,
+      updatedAt: new Date(),
+    };
   }
 
   registerForRepairReleaseForTests(release: ReleaseSubject): void {
