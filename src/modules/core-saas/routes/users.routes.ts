@@ -4,6 +4,7 @@ import {
   canGrantUserAccessScopes,
   canManageUserTarget,
   canReadUserTarget,
+  isSamePerson,
   scopesNotHeld,
 } from "../access-scope/user-access-scope.js";
 import { resolveUserTargetReach, resolveUsersReach } from "../access-scope/user-target-reach.js";
@@ -63,7 +64,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
   // como veio no caminho) de quem não existe. Depois disto vale o id gravado: o do caminho pode vir em maiúsculas.
   const assertSees = async (actor: AuthenticatedActor & { readonly tenantId: string }, user: User, requestedId: string) => {
     const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [user.id] });
-    const sameUser = user.id === actor.userId;
+    const sameUser = isSamePerson(user.id, actor.userId);
     if (!canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), sameUser)) {
       throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${requestedId}`);
     }
@@ -82,8 +83,8 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
       const wholeCompany = reach.actorScope.organizationWide;
       const users = everyone
-        .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), user.id === actor.userId)) // USR-PATIO:lista
-        .map((user) => ({ ...user, manageable: canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), user.id === actor.userId) }));
+        .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))) // USR-PATIO:lista
+        .map((user) => ({ ...user, manageable: canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)) }));
       const visibleIds = new Set(users.map((user) => user.id));
       const canReadLegacyArchive = actor.permissions.includes("legacy_archive:read_people");
       const legacyAccounts = canReadLegacyArchive
@@ -334,7 +335,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       // B-GRV-USUARIO-ALVO-ESCOPO — escrita "só dentro do dele": o restrito não mexe no próprio escopo, alvo
       // invisível é 404 uniforme, alvo visível maior que o ator é 403, e só se concede o que o ator alcança.
       const reach = await resolveUserTargetReach({ tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
-      if (userId === actor.userId && !reach.actorScope.organizationWide) {
+      if (isSamePerson(userId, actor.userId) && !reach.actorScope.organizationWide) {
         throw new CoreSaasError(403, "FORBIDDEN", "own_scope_forbidden", "A restricted user cannot change their own access scope.");
       }
       if (!canReadUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) throw userNotFound();

@@ -10,7 +10,7 @@ import {
   isValidPermission,
 } from "../permissions/catalog.js";
 import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
-import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
+import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed, targetNotManageableError } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
   EmailInGroupError,
@@ -42,7 +42,7 @@ import {
 } from "../types/core-saas.types.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { assertWriterMayTouchTarget, assertWriterSeesTarget, readWriterAndTargetReach } from "../access-scope/effective-reach.js";
+import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../access-scope/effective-reach.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { IdentityLinkRepository } from "../../auth/repositories/identity-link.repository.js";
 import { hashPassword } from "../../auth/services/password.service.js";
@@ -446,7 +446,8 @@ export class PrismaCoreSaasService {
       targetUserId,
     });
     assertWriterSeesTarget(reach, targetUserId); // USR-PATIO:liberacoes-404-antes
-    assertWriterMayTouchTarget(reach, targetUserId); // USR-PATIO:liberacoes-alcance-na-tx
+    // A mesma regra da rota: quem é restrito não dá nem tira liberação de si mesmo, mesmo restringido no meio do pedido.
+    if (!writerManagesTarget(reach)) throw targetNotManageableError(); // USR-PATIO:liberacoes-alcance-na-tx
   }
 
   async upsertUserPermissionGrant(

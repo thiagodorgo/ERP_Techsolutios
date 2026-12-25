@@ -142,6 +142,11 @@ export function scopeFitsWithin(inner: EffectiveUserAccessScope, outer: Effectiv
   return true;
 }
 
+// A mesma pessoa, sem olhar maiúsculas: o identificador é UUID, e o banco o compara assim.
+export function isSamePerson(left: string | undefined, right: string | undefined): boolean {
+  return left !== undefined && right !== undefined && left.toLowerCase() === right.toLowerCase();
+}
+
 // Leitura: o próprio sempre vê o próprio; ator ORGANIZATION vê a organização; alvo ORGANIZATION é visível ao
 // restrito que tenha ao menos um pátio ou filial; os demais exigem pátio ou filial em comum (alvo vazio não cruza).
 export function canReadUserTarget(

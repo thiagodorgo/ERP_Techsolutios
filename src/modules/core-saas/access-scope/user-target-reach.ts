@@ -1,7 +1,7 @@
 import { env } from "../../../config/env.js";
 import { RlsUserAccessScopeRepository } from "../repositories/user-access-scope.repository.js";
 import { createDefaultUserAccessScopeStore } from "../services/user-access-scope.service.js";
-import { resolveActorAccessScope, resolveUserAccessScope, type EffectiveUserAccessScope } from "./user-access-scope.js";
+import { isSamePerson, resolveActorAccessScope, resolveUserAccessScope, type EffectiveUserAccessScope } from "./user-access-scope.js";
 
 // B-GRV-USUARIO-ALVO-ESCOPO (M09-06) — wiring ÚNICO do alcance para o predicado ator × usuário-alvo.
 // B-DEPLOY-ACESSOS-INICIAIS (F6) — autor, alvo e trava por área passam pela MESMA conta: no Prisma, o alcance EFETIVO
@@ -51,7 +51,7 @@ export async function resolveUserTargetReach(input: {
 }): Promise<UserTargetReach> {
   const actorScope = await reachOf(input.actorUserId, input.tenantId);
   const targetScope = await reachOf(input.targetUserId, input.tenantId);
-  return { actorScope, targetScope, sameUser: input.actorUserId === input.targetUserId };
+  return { actorScope, targetScope, sameUser: isSamePerson(input.actorUserId, input.targetUserId) };
 }
 
 export type UsersReach = {

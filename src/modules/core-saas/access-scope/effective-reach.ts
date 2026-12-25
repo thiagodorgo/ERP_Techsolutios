@@ -11,6 +11,7 @@ import {
   canGrantUserAccessScopes,
   canManageUserTarget,
   canReadUserTarget,
+  isSamePerson,
   resolveUserAccessScope,
   scopeFitsWithin,
   scopeFromPersistedRows,
@@ -64,7 +65,7 @@ export async function readWriterAndTargetReach(tx: Prisma.TransactionClient, inp
     ? await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.actorUserId })
     : resolveUserAccessScope([]);
   const target = await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.targetUserId });
-  return { writer, target, sameUser: input.actorUserId === input.targetUserId };
+  return { writer, target, sameUser: isSamePerson(input.actorUserId, input.targetUserId) };
 }
 
 export function writerManagesTarget(reach: WriterAndTargetReach): boolean {

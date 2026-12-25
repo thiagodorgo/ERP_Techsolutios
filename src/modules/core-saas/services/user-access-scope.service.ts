@@ -6,6 +6,7 @@ import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
 import {
   USER_ACCESS_SCOPE_TYPES,
+  isSamePerson,
   isSameScopeSet,
   scopesNotHeld,
   type PersistedUserAccessScope,
@@ -213,7 +214,7 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       // da trava. A conferência da rota lê o alcance ANTES da trava; numa corrida, um administrador recém-restringido
       // a um pátio apagaria o próprio pátio (scopes: []) e voltaria a valer como empresa inteira (o fallback de
       // administrador sem linha gravada). Aqui a comparação é com o alcance gravado sob a trava.
-      if (reach !== undefined && input.actorUserId === input.userId && !reach.writer.organizationWide) {
+      if (reach !== undefined && isSamePerson(input.actorUserId, input.userId) && !reach.writer.organizationWide) {
         throw new CoreSaasError(403, "FORBIDDEN", "own_scope_forbidden", "A restricted user cannot change their own access scope.");
       }
       assertWriterMayTouchTarget(reach, input.userId);
@@ -248,7 +249,7 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       });
       const cargo: Parameters<typeof assertTargetBelowActor>[0] = {
         actorRoles: input.actorRoles,
-        isSelf: input.actorUserId === input.userId,
+        isSelf: isSamePerson(input.actorUserId, input.userId),
         currentRoles: (people?.role_assignments ?? []).map(({ role }) => role.key),
         heldPermissionKeys: [
           ...(people?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),

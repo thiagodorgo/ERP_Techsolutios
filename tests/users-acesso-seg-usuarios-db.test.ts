@@ -543,6 +543,11 @@ if (!connectionString) {
     assert.equal(await activeAdminCount(h, org.tenantId), 1);
   });
 
+  // Quem pede a mudança segue vendo o alvo depois de perder o perfil de administrador: a corrida mede a recusa do último
+  // administrador, e não a da pessoa fora da vista.
+  const grantWholeCompany = (h: Harness, tenantId: string, userId: string) =>
+    h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
+
   test("S3·empresa inteira (Prisma) — último admin amplo não é rebaixado nem desativado", async (t) => {
     for (const [acao, mudanca] of [
       ["rebaixar", { roles: ["operator"] }],
@@ -574,10 +579,11 @@ if (!connectionString) {
     }
   });
 
-  test("S5·a (Prisma, corrida) — rebaixamento × rebaixamento: o segundo recusa com user_not_found e a organização fica com um administrador", async () => {
+  test("S5·a (Prisma, corrida) — rebaixamento × rebaixamento: o segundo recusa com last_tenant_admin e a organização fica com um administrador", async () => {
     const h = await harness();
     const org = await seedOrganization(h, "s5a");
     const other = await addUser(h, org, "admin2-s5a", { roleKeys: ["tenant_admin"] });
+    await grantWholeCompany(h, org.tenantId, other.id);
     const service = await buildService(h);
     const operatorRoleId = h.globalRoleIds.get("operator")!;
     const alvoAntes = await adminAssignmentIds(h, org.tenantId, org.adminUserId);
@@ -601,7 +607,7 @@ if (!connectionString) {
       "S5·a",
     );
 
-    assert.equal(rejectionReason(outcome), "user_not_found", "quem chega depois perdeu a visão do alvo");
+    assert.equal(rejectionReason(outcome), "last_tenant_admin", "quem chega depois vê o rebaixamento já gravado");
     assert.deepEqual(await adminAssignmentIds(h, org.tenantId, org.adminUserId), alvoAntes, "nenhum papel do alvo foi gravado");
     assert.equal(await activeAdminCount(h, org.tenantId), 1, "a organização nunca fica sem administrador ativo");
   });
@@ -651,6 +657,7 @@ if (!connectionString) {
     const org = await seedOrganization(h, "s5c");
     const other = await addUser(h, org, "admin2-s5c", { roleKeys: ["tenant_admin"] });
     const third = await addUser(h, org, "gestor-s5c", { roleKeys: ["operator"] });
+    await grantWholeCompany(h, org.tenantId, third.id);
     const service = await buildService(h);
     const alvoAntes = await adminAssignmentIds(h, org.tenantId, org.adminUserId);
 
@@ -669,7 +676,7 @@ if (!connectionString) {
       "S5·c",
     );
 
-    assert.equal(rejectionReason(outcome), "user_not_found");
+    assert.equal(rejectionReason(outcome), "last_tenant_admin");
     assert.deepEqual(await adminAssignmentIds(h, org.tenantId, org.adminUserId), alvoAntes, "nenhum papel do alvo foi gravado");
     assert.equal(await activeAdminCount(h, org.tenantId), 1);
   });

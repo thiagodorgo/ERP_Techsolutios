@@ -813,9 +813,13 @@ if (!connectionString) {
     const w = await seedWorld("r21");
     const a = w.a1.userId;
     const b = w.ao.userId;
-    // Preparo: os dois autores partem da empresa inteira e cada um dá só um pátio ao outro. Quem alcança um pátio não troca
-    // o alcance de quem alcança a empresa, e aqui o assunto é só a fila das travas.
+    // Preparo: os dois alcançam a empresa inteira antes e DEPOIS da troca do outro (cada um tem a empresa e um pátio, e o
+    // outro tira só o pátio). Quem é reduzido a um pátio já não troca o alcance de quem alcança a empresa, e a segunda troca
+    // seria recusada; aqui o assunto é só a fila das travas, com as duas gravando.
     await admin.$executeRawUnsafe(`UPDATE user_access_scopes SET scope_type = 'ORGANIZATION', yard_id = NULL WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, w.tenantId, a);
+    for (const userId of [a, b]) {
+      await admin.userAccessScope.create({ data: { tenant_id: w.tenantId, user_id: userId, scope_type: "YARD", yard_id: w.yardY, created_by: userId, updated_by: userId } });
+    }
     // A transação externa segura o mutex da organização. O segundo pedido entra apenas depois de o primeiro
     // já estar bloqueado nela; pg_blocking_pids prova que o segundo espera aquele primeiro, não outra suíte.
     let releaseBarrier!: () => void;
@@ -848,11 +852,11 @@ if (!connectionString) {
     let replaceBA: Promise<number> | undefined;
     try {
       replaceAB = scopeStore
-        .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, scopes: [{ scopeType: "YARD", resourceId: w.yardY }] })
+        .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
         .then(() => results.push("ok"), (error: any) => results.push(String(error?.reason ?? error?.message ?? error)));
       const firstPid = await waitingBehind(blockerPid);
       replaceBA = scopeStore
-        .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "YARD", resourceId: w.yardY }] })
+        .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
         .then(() => results.push("ok"), (error: any) => results.push(String(error?.reason ?? error?.message ?? error)));
       await waitingBehind(firstPid);
     } finally {
