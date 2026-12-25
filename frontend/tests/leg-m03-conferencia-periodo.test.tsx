@@ -735,6 +735,7 @@ test("T-09 a conferência mostra quitado no antigo e nenhum aviso de limite", as
   ] as const;
   const stopEffect = { firstErpDay: null, dailyCount: 0, total: "0.00", remainingCapDays: 0, blocked: null, paidStopBlockedBy: null, openAmount: "0.00" };
   const saved = record(CHECK_1, "confirmed", "2026-06-14", ME);
+  const confirmedQueue = () => json(200, { ...QUEUE, data: [{ ...row(PID, "TST1A11", "confirmed"), legacyBilledThrough: "2026-06-14", checkedAt: "2026-06-20T13:00:00.000Z" }] });
 
   for (const [paidStopDay, sentence] of quitted) {
     // Janela: antes da resposta a prévia é a de sempre; com "nenhuma em aberto", o texto é o de quitado.
@@ -755,6 +756,7 @@ test("T-09 a conferência mostra quitado no antigo e nenhum aviso de limite", as
 
     // Aba: vale a parada do registro atual.
     resetNetwork();
+    onQueue = confirmedQueue;
     onReview = (call) => json(200, review(throughOf(call), saved, { currentPaidStop: { paidStopDay, paidStopBlockedBy: null, openAmount: "0.00" } }, { remainingCapDays: 0 }));
     page = await mountPage();
     await openRow(page.container, "TST1A11");
@@ -767,6 +769,7 @@ test("T-09 a conferência mostra quitado no antigo e nenhum aviso de limite", as
   // Cobrança em aberto no ERP: a diária continua, e nenhuma das duas telas diz que não há nada a cobrar.
   const owing = { paidStopDay: null, paidStopBlockedBy: "erp_charges_open", openAmount: "150.00" };
   resetNetwork();
+  onQueue = confirmedQueue;
   onReview = (call) => json(200, review(throughOf(call), saved, { currentPaidStop: owing }, owing));
   let page = await mountPage();
   await openRow(page.container, "TST1A11");
@@ -782,6 +785,7 @@ test("T-09 a conferência mostra quitado no antigo e nenhum aviso de limite", as
 
   // Taxa nova depois da parada: quitado no antigo, mas há o que pagar.
   resetNetwork();
+  onQueue = confirmedQueue;
   onReview = (call) => json(200, review(throughOf(call), saved, { currentPaidStop: { paidStopDay: "2026-06-15", paidStopBlockedBy: null, openAmount: "80.00" } }));
   page = await mountPage();
   await openRow(page.container, "TST1A11");
