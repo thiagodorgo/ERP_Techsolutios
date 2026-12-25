@@ -223,8 +223,14 @@ fluxo de decisao permanece exclusivo da UI web neste bloco.
   (orderIndex->order, type/componentKey->type). Tipo desconhecido vira
   `unsupported` e a tela mostra "Componente nao suportado nesta versao do app.".
 - A base URL da API e configuravel em build/CI:
-  `--dart-define=API_BASE_URL=https://.../api/v1` (default: localhost do emulador,
-  para dev/test sem rede real).
+  `--dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1`. Em produção
+  não há padrão e somente HTTPS é aceito. Em desenvolvimento, sem o
+  parâmetro, usa `http://10.0.2.2:3000`, tanto com autenticação local como
+  remota. A autoridade também exige
+  `--dart-define=PORTAL_BASE_URL=https://portal.exemplo.com.br`: em produção,
+  deve ser HTTPS e não pode apontar ao emulador; sem configuração válida a
+  entrada da autoridade mostra um aviso, sem impedir o técnico. Em dev o
+  portal usa `http://10.0.2.2:3100` por padrão.
 
 ## B-APP-SESSAO-RENOVA - Sessão do app (item 68 do portão)
 

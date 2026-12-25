@@ -2,6 +2,8 @@ import '../network/api_contracts.dart';
 import 'sync_action_routing.dart';
 import 'sync_models.dart';
 
+const syncServerVersionKeptErrorCode = 'sync_server_version_kept';
+
 /// Escolha manual do usuário para resolver um conflito de sincronização.
 enum ConflictChoice {
   /// Mantém a versão local e reenfileira para reenvio.
@@ -102,7 +104,7 @@ SyncAction resolveConflictAction(
     ConflictChoice.useServer => action.copyWith(
       status: SyncStatus.synced,
       processedAt: resolvedAt ?? action.processedAt,
-      clearLastErrorCode: true,
+      lastErrorCode: syncServerVersionKeptErrorCode,
       clearLastSafeError: true,
     ),
   };

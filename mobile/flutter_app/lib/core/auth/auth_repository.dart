@@ -728,10 +728,13 @@ class DioAuthRepository implements AuthRepository {
         data: <String, Object?>{'email': email},
       );
       final data = response.data;
-      final deliveryEnabled = data is Map && data['data'] is Map
-          ? (data['data'] as Map)['delivery_enabled'] == true
-          : true;
-      return deliveryEnabled;
+      // Resposta 200 que não é a do servidor (corpo vazio, HTML de um intermediário)
+      // é falha do pedido, nunca "e-mail enviado". Igual à web.
+      if (data is! Map) {
+        throw ApiServerError(statusCode: response.statusCode ?? 0);
+      }
+      final body = data['data'];
+      return body is Map && body['delivery_enabled'] == true;
     } on DioException catch (error) {
       throw mapDioError(error);
     }
@@ -964,6 +967,12 @@ class DioAuthRepository implements AuthRepository {
   Future<AuthSession?> restoreSession() async {
     final stored = await _storage.loadSession();
     if (stored == null) return null;
+    // Builds antigos também gravavam a sessão de demonstração. Ela nunca foi
+    // emitida pelo servidor e não pode ser restaurada na entrada remota.
+    if (stored.tokens.accessToken == 'dev-token-local' ||
+        stored.tokens.refreshToken == 'dev-refresh-local') {
+      return null;
+    }
     _current = stored;
     return stored;
   }

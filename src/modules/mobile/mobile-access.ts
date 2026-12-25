@@ -41,6 +41,40 @@ export const MOBILE_SCREEN_ACCESS = [
 
 export const MOBILE_HOME_SCREEN = "mobile.workOrders";
 
+// B-APP-SO-CAMPO (D-DONO-2512-APP-SO-CAMPO-E-AUTORIDADE) — o app é do técnico de campo; o escritório usa a
+// web. O bootstrap segue 200 para todos (a fila de quem foi recusado precisa da sessão para subir): quem
+// decide é o servidor, por este bloco, e o app obedece. Toda rota continua exigindo a própria permissão.
+export const MOBILE_APP_WEB_ONLY_REASON = "web_only";
+
+const MOBILE_APP_FIELD_ROLES: readonly string[] = ["field_technician", "technician"];
+const MOBILE_APP_ADMIN_ROLES: readonly string[] = ["tenant_admin", "platform_admin", "super_admin"];
+
+export type MobileAppChannelState = {
+  readonly allowed: boolean;
+  readonly reason: typeof MOBILE_APP_WEB_ONLY_REASON | null;
+};
+
+// `adminEntry` (configuração MOBILE_APP_ADMIN_ENTRY) entra como argumento, nunca é lido daqui.
+export type MobileAppEntry = {
+  readonly roles: readonly string[];
+  readonly adminEntry: boolean;
+};
+
+export function resolveMobileAppChannel(
+  permissions: readonly string[],
+  entry: MobileAppEntry,
+): MobileAppChannelState {
+  const allowed =
+    permissions.includes(MOBILE_TOW_APP_PERMISSION) &&
+    entry.roles.some(
+      (role) =>
+        MOBILE_APP_FIELD_ROLES.includes(role) ||
+        (entry.adminEntry && MOBILE_APP_ADMIN_ROLES.includes(role)),
+    );
+
+  return { allowed, reason: allowed ? null : MOBILE_APP_WEB_ONLY_REASON };
+}
+
 export type MobileScreenId = (typeof MOBILE_SCREEN_ACCESS)[number]["id"];
 
 export type MobileAccessChannelReason =
@@ -56,7 +90,10 @@ export type MobileAccessChannelState = {
 
 export type MobileAccess = {
   readonly version: string;
-  readonly channel: { readonly tow_app: MobileAccessChannelState };
+  readonly channel: {
+    readonly tow_app: MobileAccessChannelState;
+    readonly mobile_app: MobileAppChannelState;
+  };
   readonly home: MobileScreenId | null;
   readonly screens: readonly MobileScreenId[];
   // B-LEG-M10-01p: dados do guincho do ator (allowlist id/name, id/name, id/plate/kind).
@@ -70,6 +107,8 @@ export type MobileAccess = {
 export function buildMobileAccess(
   permissions: readonly string[],
   resolution: MobileTowResult | null = null,
+  // Sem perfil informado: fora do app (fail-closed).
+  appEntry: MobileAppEntry = { roles: [], adminEntry: false },
 ): MobileAccess {
   const allowed = permissions.includes(MOBILE_TOW_APP_PERMISSION);
   const screens = allowed
@@ -92,6 +131,7 @@ export function buildMobileAccess(
     version: MOBILE_ACCESS_VERSION,
     channel: {
       tow_app: { allowed, reason },
+      mobile_app: resolveMobileAppChannel(permissions, appEntry),
     },
     home: home as MobileScreenId | null,
     screens,

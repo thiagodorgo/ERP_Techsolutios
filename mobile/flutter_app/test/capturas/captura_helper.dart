@@ -415,14 +415,18 @@ String? get capturasDir {
 }
 
 /// Grava o `RepaintBoundary` do app como `<nome>.png` na pasta das capturas.
-Future<void> capturar(WidgetTester t, String nome) async {
+Future<void> capturar(
+  WidgetTester t,
+  String nome, {
+  double pixelRatio = 2,
+}) async {
   final dir = capturasDir;
   if (dir == null) return;
   final boundary = t.renderObject<RenderRepaintBoundary>(
     find.byKey(capturaKey),
   );
   await t.runAsync(() async {
-    final image = await boundary.toImage(pixelRatio: 2);
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     await Directory(dir).create(recursive: true);

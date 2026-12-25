@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/prestador/data/prestador_repository.dart';
 import '../network/api_contracts.dart';
 import 'sync_models.dart';
+import 'sync_conflict_resolver.dart';
 import 'sync_providers.dart';
 import 'sync_queue_repository.dart';
 import 'sync_stalled_resolver.dart';
@@ -48,7 +49,7 @@ class SyncResolutionSideEffects {
     final useServer =
         before.status == SyncStatus.conflict &&
         after.status == SyncStatus.synced &&
-        after.lastErrorCode == null;
+        after.lastErrorCode == syncServerVersionKeptErrorCode;
     if (before.type == InventorySyncActionTypes.materialAdd &&
         (discarded || useServer)) {
       final quantity = before.payload['quantity'];

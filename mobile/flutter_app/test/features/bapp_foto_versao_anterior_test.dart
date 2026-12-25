@@ -129,6 +129,7 @@ void main() {
     'SYNC_BUSY',
     'SERVICE_UNAVAILABLE',
     'evidence_index_unavailable',
+    'sync_server_version_kept',
   ]) {
     test('aceita na versão anterior com resto $code volta a subir', () async {
       final (calls, photo) = await _pass(_action(code: code));

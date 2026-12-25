@@ -45,10 +45,10 @@ const muted: CSSProperties = { margin: 0, color: "var(--text-secondary)", fontSi
 const detailTitle: CSSProperties = { margin: 0, fontSize: "var(--text-md)", color: "var(--text-strong)" };
 const historyList: CSSProperties = { margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-primary)" };
 
-/** Quem confere: as duas chaves do servidor, que recusa sempre o administrador de plataforma. A tela só esconde. */
+/** Quem confere: as duas chaves do servidor (libera e recebe), que recusa sempre o administrador de plataforma. A tela só esconde. */
 export function useCanCheckLegacyBilling(): boolean {
   const { can, roles, permissions } = usePermissions();
-  const canCheck = can("charging:settle") && can("legacy_archive:read_financial"); // LEGACY_CHECK_TAB
+  const canCheck = can("charging:settle") && can("release:process"); // LEGACY_CHECK_TAB
   return canCheck && !isPlatformAdmin({ roles, permissions }); // LEGACY_CHECK_PLATFORM
 }
 
@@ -140,7 +140,7 @@ function ConferenciaPeriodoFila() {
   }, [refresh]);
 
   if (forbidden) {
-    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não confere o que o sistema antigo cobrou. Peça a conferência ao gestor ou ao administrador." />;
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não confere o que o sistema antigo cobrou. Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor." />;
   }
   if (!hasData && rows === "error") {
     return (
@@ -468,7 +468,7 @@ function AvisoDoVeiculo({
               </Button>
             </>
           ) : (
-            "Peça a conferência ao gestor ou ao administrador."
+            "Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor."
           )}
         </Alert>
       ) : null}
