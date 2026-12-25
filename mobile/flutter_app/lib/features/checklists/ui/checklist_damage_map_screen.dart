@@ -187,13 +187,15 @@ class _VehicleViewSelector extends StatelessWidget {
                   SizedBox(
                     width: 52,
                     height: 38,
-                    child: Image.asset(
-                      VehicleAssetHelper.assetPath(vehicleType, view),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => Icon(
-                        Icons.directions_car_outlined,
-                        color: context.psCores.textoMudo,
-                        size: 20,
+                    child: FundoDoDesenho(
+                      child: Image.asset(
+                        VehicleAssetHelper.assetPath(vehicleType, view),
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.directions_car_outlined,
+                          color: context.psCores.textoMudo,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ),
@@ -236,19 +238,21 @@ class _VehicleImage extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: Image.asset(
-          VehicleAssetHelper.assetPath(vehicleType, view),
-          width: double.infinity,
-          height: 120,
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => Container(
+        child: FundoDoDesenho(
+          child: Image.asset(
+            VehicleAssetHelper.assetPath(vehicleType, view),
+            width: double.infinity,
             height: 120,
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: Center(
-              child: Icon(
-                Icons.directions_car_outlined,
-                size: 48,
-                color: Theme.of(context).colorScheme.outline,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => Container(
+              height: 120,
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Center(
+                child: Icon(
+                  Icons.directions_car_outlined,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
               ),
             ),
           ),

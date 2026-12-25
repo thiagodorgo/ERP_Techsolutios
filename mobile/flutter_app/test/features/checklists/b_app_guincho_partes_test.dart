@@ -165,7 +165,7 @@ Widget _app({
       checklistLocalStoreProvider.overrideWithValue(store),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
       workOrderLocalStoreProvider.overrideWithValue(
-        InMemoryWorkOrderLocalStore([?os]),
+        InMemoryWorkOrderLocalStore([os ?? _os()]),
       ),
     ],
     child: RepaintBoundary(
@@ -213,9 +213,10 @@ ThemeData _comRoboto(ThemeData t) {
   );
 }
 
-Future<void> _abrir(WidgetTester tester, Widget app, {bool os = false}) async {
+/// Sem `os`, a OS atendida é de guincho: só ela ganha as partes.
+Future<void> _abrir(WidgetTester tester, Widget app) async {
   await tester.pumpWidget(app);
-  if (os) await _carregarOs(tester);
+  await _carregarOs(tester);
   await tester.pumpAndSettle();
 }
 
@@ -426,7 +427,6 @@ void main() {
         _app(
           os: _os(placa: 'ABC1D**', modelo: 'Nivus', cor: 'prata'),
         ),
-        os: true,
       );
 
       expect(find.text('Placa'), findsOneWidget);
@@ -438,14 +438,14 @@ void main() {
     testWidgets('veículo: OS sem esses dados não mostra o cartão', (
       tester,
     ) async {
-      await _abrir(tester, _app(os: _os()), os: true);
+      await _abrir(tester, _app(os: _os()));
 
       expect(find.byType(VistoriaVeiculoCard), findsNothing);
       expect(find.text('Placa'), findsNothing);
     });
 
     testWidgets('veículo: só o que a OS traz', (tester) async {
-      await _abrir(tester, _app(os: _os(modelo: 'Nivus')), os: true);
+      await _abrir(tester, _app(os: _os(modelo: 'Nivus')));
 
       expect(find.text('Modelo'), findsOneWidget);
       expect(find.text('Placa'), findsNothing);
@@ -468,7 +468,6 @@ void main() {
             escala: 2,
             os: _os(placa: 'ABC1D**', modelo: 'Nivus', cor: 'prata'),
           ),
-          os: true,
         );
 
         for (var i = 0; i < 3; i++) {
@@ -512,7 +511,6 @@ void main() {
               tema: _comRoboto(temaDe(tema)),
               os: _os(placa: 'ABC1D**', modelo: 'Nivus', cor: 'prata'),
             ),
-            os: true,
           );
           final partes = ['veiculo', 'avarias', 'fotos', 'assinatura'];
           for (var i = 0; i < partes.length; i++) {

@@ -347,7 +347,7 @@ void main() {
         await tester.pump();
 
         final btn = tester.widget<FilledButton>(
-          find.widgetWithText(FilledButton, 'Concluir a coleta'),
+          find.widgetWithText(FilledButton, 'Concluir checklist'),
         );
         expect(btn.onPressed, isNull);
       },
@@ -368,7 +368,7 @@ void main() {
         await tester.pump();
 
         final btn = tester.widget<FilledButton>(
-          find.widgetWithText(FilledButton, 'Concluir a coleta'),
+          find.widgetWithText(FilledButton, 'Concluir checklist'),
         );
         expect(btn.onPressed, isNotNull);
       },
@@ -390,7 +390,7 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -800));
       await tester.pump();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Concluir a coleta'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Concluir checklist'));
       await tester.pumpAndSettle();
 
       final actions = await actionStore.load();

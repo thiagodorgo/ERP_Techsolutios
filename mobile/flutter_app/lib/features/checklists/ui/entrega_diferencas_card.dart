@@ -93,6 +93,7 @@ class _Comparacao {
     this.mudancas = const [],
     this.comparouRespostas = false,
     this.comparouAvarias = false,
+    this.coletaConcluida = false,
   });
 
   /// As marcadas na vistoria de entrega.
@@ -101,6 +102,7 @@ class _Comparacao {
   final List<String> mudancas;
   final bool comparouRespostas;
   final bool comparouAvarias;
+  final bool coletaConcluida;
 }
 
 class EntregaDiferencasCard extends ConsumerWidget {
@@ -109,6 +111,8 @@ class EntregaDiferencasCard extends ConsumerWidget {
     required this.runId,
     required this.schema,
     required this.respostas,
+    required this.avariasVistas,
+    required this.mapaDaColeta,
     super.key,
   });
 
@@ -120,6 +124,13 @@ class EntregaDiferencasCard extends ConsumerWidget {
   /// O modelo da entrega e as respostas que estão na tela agora.
   final MobileChecklistSchema schema;
   final Map<String, MobileChecklistAnswer> respostas;
+
+  /// A parte Avarias da entrega já foi aberta.
+  final bool avariasVistas;
+
+  /// Guarda, por modelo da coleta, se ele tem mapa: o quadro redesenha a cada
+  /// resposta e o modelo não pode ser buscado de novo em cada uma.
+  final Map<String, Future<bool>> mapaDaColeta;
 
   bool _temMapa(MobileChecklistSchema? s) =>
       s?.fields.any((f) => f.type == MobileChecklistFieldType.damageMap) ??
@@ -136,20 +147,26 @@ class EntregaDiferencasCard extends ConsumerWidget {
       return _Comparacao(novas: novas);
     }
     final marcadas = await repo.getMarkers(coleta.localId);
-    // Coleta feita em outro aparelho chega sem resposta nem marcador: não é
-    // "sem avaria", é não saber.
-    if (marcadas.isEmpty && coleta.answers.isEmpty) {
+    // Sem marca e sem ter sido concluída aqui, a coleta pode ter sido feita em
+    // outro aparelho: não é "sem avaria", é não saber.
+    final concluida = coleta.status == MobileChecklistRunStatus.completed;
+    if (!concluida && marcadas.isEmpty && coleta.answers.isEmpty) {
       return _Comparacao(novas: novas);
     }
     final mapaNaColeta =
         marcadas.isNotEmpty ||
-        _temMapa(await repo.getSchema(coleta.checklistId));
+        (concluida &&
+            await mapaDaColeta.putIfAbsent(
+              coleta.checklistId,
+              () async => _temMapa(await repo.getSchema(coleta.checklistId)),
+            ));
     return _Comparacao(
       novas: novas,
       coleta: marcadas,
       mudancas: _mudancas(coleta),
       comparouRespostas: true,
       comparouAvarias: mapaNaColeta,
+      coletaConcluida: concluida,
     );
   }
 
@@ -206,6 +223,7 @@ class EntregaDiferencasCard extends ConsumerWidget {
   Widget _corpo(BuildContext context, _Comparacao d) {
     final temMapa = _temMapa(schema);
     final n = d.novas.length;
+    final nenhuma = d.coletaConcluida && avariasVistas;
     return PsCard(
       padding: const EdgeInsets.all(PsMedidas.espaco16),
       child: Column(
@@ -214,11 +232,19 @@ class EntregaDiferencasCard extends ConsumerWidget {
           if (!d.comparouRespostas || (temMapa && !d.comparouAvarias))
             const _Faixa('Não foi possível comparar agora', PillTone.neutral),
           if (temMapa && d.comparouAvarias)
-            _Faixa(switch (n) {
-              0 => 'Nenhuma avaria nova depois da coleta',
-              1 => '1 avaria nova depois da coleta',
-              _ => '$n avarias novas depois da coleta',
-            }, n == 0 ? PillTone.done : PillTone.danger),
+            _Faixa(
+              switch (n) {
+                0 when !nenhuma => 'Confira o veículo e marque o que encontrar',
+                0 => 'Nenhuma avaria nova depois da coleta',
+                1 => '1 avaria nova depois da coleta',
+                _ => '$n avarias novas depois da coleta',
+              },
+              n > 0
+                  ? PillTone.danger
+                  : nenhuma
+                  ? PillTone.done
+                  : PillTone.neutral,
+            ),
           if (d.coleta.isNotEmpty) ...[
             const _Titulo('Marcadas na coleta'),
             ListaAvarias(marcadores: d.coleta),
