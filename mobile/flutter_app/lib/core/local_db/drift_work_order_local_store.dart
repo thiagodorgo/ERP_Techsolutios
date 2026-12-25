@@ -339,26 +339,41 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
         syncStatus: SyncStatus.values.byName(row.read<String>('sync_status')),
       );
 
-  WorkOrderEvidence _evidenceFromRow(QueryRow row) => WorkOrderEvidence(
-    localId: row.read<String>('local_id'),
-    serverId: row.readNullable<String>('server_id'),
-    workOrderLocalId: row.read<String>('work_order_local_id'),
-    tenantId: row.read<String>('tenant_id'),
-    fileName: row.read<String>('file_name'),
-    mimeType: row.read<String>('mime_type'),
-    sizeBytes: row.read<int>('size_bytes'),
-    captureSource: row.read<String>('capture_source'),
-    checksum: row.readNullable<String>('checksum'),
-    syncStatus: SyncStatus.values.byName(row.read<String>('sync_status')),
-    uploadStatus: SyncStatus.values.byName(row.read<String>('upload_status')),
-    createdAt: DateTime.fromMillisecondsSinceEpoch(
-      row.read<int>('created_at'),
-      isUtc: true,
-    ),
-    uploadedAt: _fromMs(row.readNullable<int>('uploaded_at')),
-    uploadErrorCode: row.readNullable<String>('upload_error_code'),
-    localBlobRef: row.readNullable<String>('local_blob_ref'),
-  );
+  WorkOrderEvidence _evidenceFromRow(QueryRow row) {
+    SyncStatus? parseStatus(String name) {
+      for (final status in SyncStatus.values) {
+        if (status.name == name) return status;
+      }
+      return null;
+    }
+
+    final sync = parseStatus(row.read<String>('sync_status'));
+    final upload = parseStatus(row.read<String>('upload_status'));
+    final invalid = sync == null || upload == null;
+    return WorkOrderEvidence(
+      localId: row.read<String>('local_id'),
+      serverId: row.readNullable<String>('server_id'),
+      workOrderLocalId: row.read<String>('work_order_local_id'),
+      tenantId: row.read<String>('tenant_id'),
+      fileName: row.read<String>('file_name'),
+      mimeType: row.read<String>('mime_type'),
+      sizeBytes: row.read<int>('size_bytes'),
+      captureSource: row.read<String>('capture_source'),
+      checksum: row.readNullable<String>('checksum'),
+      syncStatus: sync ?? SyncStatus.conflict,
+      // Dado desconhecido não é prova de que o blob pode ser enviado.
+      uploadStatus: invalid ? SyncStatus.conflict : upload!,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        row.read<int>('created_at'),
+        isUtc: true,
+      ),
+      uploadedAt: _fromMs(row.readNullable<int>('uploaded_at')),
+      uploadErrorCode: invalid
+          ? 'LOCAL_STATUS_INVALID'
+          : row.readNullable<String>('upload_error_code'),
+      localBlobRef: row.readNullable<String>('local_blob_ref'),
+    );
+  }
 
   static int? _msOrNull(DateTime? dt) => dt?.millisecondsSinceEpoch;
 

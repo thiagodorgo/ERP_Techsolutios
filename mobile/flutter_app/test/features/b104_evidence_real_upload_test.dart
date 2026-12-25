@@ -30,6 +30,54 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 void main() {
+  for (final column in ['sync_status', 'upload_status']) {
+    test(
+      'status ilegível $column em uma foto não bloqueia upload das outras',
+      () async {
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final store = DriftWorkOrderLocalStore(db);
+        final blobs = InMemoryEvidenceBlobStore();
+        final bytes = Uint8List.fromList([1, 2, 3]);
+        final badBlob = await blobs.save(bytes, contentType: 'image/jpeg');
+        final goodBlob = await blobs.save(bytes, contentType: 'image/jpeg');
+        final bad = _evidence(
+          serverId: 'srv-bad',
+          checksum: sha256.convert(bytes).toString(),
+          localBlobRef: badBlob,
+        );
+        final good = bad.copyWith(
+          localId: 'good',
+          serverId: 'srv-good',
+          localBlobRef: goodBlob,
+        );
+        await store.saveEvidence(bad);
+        await store.saveEvidence(good);
+        await db.customStatement(
+          "UPDATE work_order_evidence SET $column = 'valor_legado_invalido' WHERE local_id = 'woevid-local-104'",
+        );
+        final api = _FakeEvidenceUploadApi();
+        final result = await EvidenceBinaryUploadService(
+          store: store,
+          blobStore: blobs,
+          api: api,
+          canUpload: (_) async => true,
+        ).uploadTenant(_tenantId);
+        expect(result.uploaded.map((e) => e.localId), ['good']);
+        expect(api.requests.single.evidenceId, 'srv-good');
+        final unreadable = (await store.findEvidence(bad.localId))!;
+        expect(unreadable.uploadStatus, SyncStatus.conflict);
+        expect(unreadable.uploadErrorCode, 'LOCAL_STATUS_INVALID');
+        expect(await blobs.load(badBlob), bytes);
+        final raw = await db
+            .customSelect(
+              "SELECT $column FROM work_order_evidence WHERE local_id = 'woevid-local-104'",
+            )
+            .getSingle();
+        expect(raw.read<String>(column), 'valor_legado_invalido');
+      },
+    );
+  }
   test('metadado aceito limpa erro antigo antes de autorizar foto', () async {
     final queue = InMemorySyncQueueRepository();
     final action = SyncAction(
