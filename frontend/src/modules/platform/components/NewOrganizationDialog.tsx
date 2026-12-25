@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { Modal, StepList } from "../../../components/ui";
+import { Alert, Modal, StepList } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
+import { interpretAdminInvitation, toInvitationStatus } from "../../users/users.adapter";
 import { createPlatformTenant, createTenantAdminUser, getPlatformTenantById, listPlatformEconomicGroups, listPlatformPlans } from "../platform.service";
 import type { CreatePlatformOrganizationResult, CreateTenantInput, PlatformCatalogPlan, PlatformEconomicGroup, PlatformOrganization, PlatformPlan } from "../platform.types";
 import { OrganizationSetupDialog } from "./OrganizationSetupDialog";
@@ -14,12 +15,14 @@ export function pendingProvisioningSteps(result: CreatePlatformOrganizationResul
   return (["costCenter", "profile", "subscription", "admin"] as const).filter((key) => result.provisioning[key].status !== "done");
 }
 
-export function NewOrganizationResultView({ result, onClose, permissions = [] }: { readonly result: CreatePlatformOrganizationResult; readonly onClose: () => void; readonly permissions?: readonly string[] }) {
+export function NewOrganizationResultView({ result, onClose, permissions = [], adminEmail = "" }: { readonly result: CreatePlatformOrganizationResult; readonly onClose: () => void; readonly permissions?: readonly string[]; readonly adminEmail?: string }) {
   const [copied, setCopied] = useState(false);
   const [setup, setSetup] = useState<"plan" | "profile" | null>(null);
   const [admin, setAdmin] = useState(false);
   const [organization, setOrganization] = useState<PlatformOrganization | null>(null);
   const pending = pendingProvisioningSteps(result);
+  const invitationStatus = toInvitationStatus(result.invitation?.status);
+  const invitation = invitationStatus && invitationStatus !== "disabled" ? interpretAdminInvitation(invitationStatus, adminEmail) : null;
   const refreshOrganization = useCallback(async () => {
     const fresh = await getPlatformTenantById(result.organization.id);
     setOrganization(fresh);
@@ -35,6 +38,9 @@ export function NewOrganizationResultView({ result, onClose, permissions = [] }:
   return <>
     <div className="ui-alert ui-alert--info"><strong>Organização criada.</strong> Os complementos abaixo refletem o retorno real da provisão.</div>
     <ul>{(["group", "costCenter", "profile", "subscription", "admin"] as const).map((key) => <li key={key}>{key === "group" ? "Grupo" : key === "costCenter" ? "Centro de custo padrão" : key === "profile" ? "Dados da empresa" : key === "subscription" ? "Plano" : "Administrador"}: {result.provisioning[key].status === "done" ? "Concluído" : result.provisioning[key].status === "failed" ? "Falhou" : "Pendente"}</li>)}</ul>
+    {invitation ? (invitationStatus === "sent"
+      ? <p role="status">{invitation.message}</p>
+      : <div role="alert"><Alert title="Atenção" tone="warning">{invitation.message}</Alert></div>) : null}
     {result.temporaryPassword ? <div className="platform-organizations__temporary-password"><p>A senha provisória aparece somente agora.</p><code aria-label="Senha provisória">{result.temporaryPassword}</code><button type="button" className="pat-btn" onClick={() => void copyPassword()}>{copied ? "Copiada" : "Copiar"}</button></div> : null}
     {organization ? <OrganizationSetupMissing organization={organization} permissions={permissions} actionsAllowed onAction={(action) => { if (action === "setup-plan") setSetup("plan"); else if (action === "setup-profile") setSetup("profile"); else if (action === "admin") setAdmin(true); }} /> : null}
     <div className="platform-organizations__dialog-actions">
@@ -104,7 +110,7 @@ export function NewOrganizationDialog({ onClose, onCreated, groups: suppliedGrou
   ] as const;
 
   return <Modal title="Nova organização" open onClose={onClose} size="lg">
-    {result ? <NewOrganizationResultView result={result} onClose={onClose} permissions={permissions} /> : <>
+    {result ? <NewOrganizationResultView result={result} onClose={onClose} permissions={permissions} adminEmail={adminEmail.trim()} /> : <>
       <StepList label="Criação da organização" steps={stepNames.map((name, index) => ({
         key: name,
         state: index < step ? "done" : index === step ? "current" : "future",
