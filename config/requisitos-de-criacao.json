@@ -428,8 +428,12 @@
       ],
       "falta": {
         "bloco": "F12",
-        "nota": "documento+contato+escopo sempre (linha 18)"
-      }
+        "nota": "documento+contato+escopo sempre (linha 18); ainda não cobrados pelo servidor: document, access_scopes (quem tem recorte de área é recusado sem área; quem tem a organização inteira cria sem)"
+      },
+      "naoCobrados": [
+        "document",
+        "access_scopes"
+      ]
     },
     "authorityUnit": {
       "classe": "CADASTRO",
@@ -449,8 +453,11 @@
       ],
       "falta": {
         "bloco": "B-ORGAO-NASCE-COM-PATIO",
-        "nota": "pátio ativo em toda porta (linhas 19-20)"
-      }
+        "nota": "pátio ativo em toda porta (linhas 19-20); ainda não cobrados pelo servidor: default_yard_id"
+      },
+      "naoCobrados": [
+        "default_yard_id"
+      ]
     },
     "authorityCredential": {
       "classe": "CADASTRO",
@@ -488,8 +495,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "filial + registro (linha 22)"
-      }
+        "nota": "filial + registro (linha 22); ainda não cobrados pelo servidor: branch_id, registration_number"
+      },
+      "naoCobrados": [
+        "branch_id",
+        "registration_number"
+      ]
     },
     "officialSignatory": {
       "classe": "CADASTRO",
@@ -507,8 +518,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "unidade/papel escrito (linha 23)"
-      }
+        "nota": "unidade/papel escrito (linha 23); ainda não cobrados pelo servidor: authority_unit_id"
+      },
+      "naoCobrados": [
+        "authority_unit_id"
+      ]
     },
     "officialAuthoritySeal": {
       "classe": "FILHO",
@@ -566,8 +580,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "categoria/tipo/preço ou tarifa (linha 24)"
-      }
+        "nota": "categoria/tipo/preço ou tarifa (linha 24); ainda não cobrados pelo servidor: category, type"
+      },
+      "naoCobrados": [
+        "category",
+        "type"
+      ]
     },
     "priceTable": {
       "classe": "CADASTRO",
@@ -586,8 +604,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "vigência + escopo (linha 25)"
-      }
+        "nota": "vigência + escopo (linha 25); ainda não cobrados pelo servidor: validity, scope"
+      },
+      "naoCobrados": [
+        "validity",
+        "scope"
+      ]
     },
     "yardPriceSheet": {
       "classe": "FILHO",
@@ -605,8 +627,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "tabela de pátio (linha 25)"
-      }
+        "nota": "tabela de pátio (linha 25); ainda não cobrados pelo servidor: price_table_id"
+      },
+      "naoCobrados": [
+        "price_table_id"
+      ]
     },
     "yardPriceSheetItem": {
       "classe": "FILHO",
@@ -644,8 +669,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "serviço ligado + vigência (linha 26)"
-      }
+        "nota": "serviço ligado + vigência (linha 26); ainda não cobrados pelo servidor: service_catalog_id, validity"
+      },
+      "naoCobrados": [
+        "service_catalog_id",
+        "validity"
+      ]
     },
     "tag": {
       "classe": "CADASTRO",
@@ -682,8 +711,11 @@
       ],
       "falta": {
         "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável"
-      }
+        "nota": "nome não repetido + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
+      },
+      "naoCobrados": [
+        "name"
+      ]
     },
     "poi": {
       "classe": "CADASTRO",
@@ -760,8 +792,13 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "banco/agência/número quando kind bank (linha 27)"
-      }
+        "nota": "banco/agência/número quando kind bank (linha 27); ainda não cobrados pelo servidor: bank, agency, number"
+      },
+      "naoCobrados": [
+        "bank",
+        "agency",
+        "number"
+      ]
     },
     "financialInstitution": {
       "classe": "CADASTRO",
@@ -836,8 +873,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "vínculo com pátio (linha 38)"
-      }
+        "nota": "vínculo com pátio (linha 38); ainda não cobrados pelo servidor: yard_id"
+      },
+      "naoCobrados": [
+        "yard_id"
+      ]
     },
     "insurancePolicy": {
       "classe": "CADASTRO",
@@ -855,8 +895,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "cobertura + ≥1 bem (linha 35)"
-      }
+        "nota": "cobertura + ≥1 bem (linha 35); ainda não cobrados pelo servidor: coverage"
+      },
+      "naoCobrados": [
+        "coverage"
+      ]
     },
     "tenantFiscalSetting": {
       "classe": "CADASTRO",
@@ -893,8 +936,11 @@
       ],
       "falta": {
         "bloco": "proposta-linha-51",
-        "nota": "identificador único + responsável"
-      }
+        "nota": "identificador único + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
+      },
+      "naoCobrados": [
+        "name"
+      ]
     },
     "fiscalTaxRule": {
       "classe": "CADASTRO",
@@ -912,8 +958,11 @@
       ],
       "falta": {
         "bloco": "proposta-linha-51",
-        "nota": "regra com vigência"
-      }
+        "nota": "regra com vigência; ainda não cobrados pelo servidor: validity"
+      },
+      "naoCobrados": [
+        "validity"
+      ]
     },
     "cheque": {
       "classe": "CADASTRO",
@@ -931,8 +980,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "data bom-para quando pré-datado (linha 29)"
-      }
+        "nota": "data bom-para quando pré-datado (linha 29); ainda não cobrados pelo servidor: good_for_date"
+      },
+      "naoCobrados": [
+        "good_for_date"
+      ]
     },
     "financialTitle": {
       "classe": "CADASTRO",
@@ -952,8 +1004,13 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "conta+categoria+centro ou não-se-aplica (linha 28)"
-      }
+        "nota": "conta+categoria+centro ou não-se-aplica (linha 28); ainda não cobrados pelo servidor: account_id, category, cost_center"
+      },
+      "naoCobrados": [
+        "account_id",
+        "category",
+        "cost_center"
+      ]
     },
     "fine": {
       "classe": "CADASTRO",
@@ -971,8 +1028,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "condutor ou responsável (linha 34)"
-      }
+        "nota": "condutor ou responsável (linha 34); ainda não cobrados pelo servidor: driver_or_responsible"
+      },
+      "naoCobrados": [
+        "driver_or_responsible"
+      ]
     },
     "damage": {
       "classe": "CADASTRO",
@@ -991,8 +1051,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "responsável + OS (linha 41)"
-      }
+        "nota": "responsável + OS (linha 41); ainda não cobrados pelo servidor: work_order_id"
+      },
+      "naoCobrados": [
+        "work_order_id"
+      ]
     },
     "fuelLog": {
       "classe": "CADASTRO",
@@ -1011,8 +1074,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "operador + pátio; fornecedor externo (linha 32)"
-      }
+        "nota": "operador + pátio; fornecedor externo (linha 32); ainda não cobrados pelo servidor: operator, yard_id"
+      },
+      "naoCobrados": [
+        "operator",
+        "yard_id"
+      ]
     },
     "purchaseOrder": {
       "classe": "CADASTRO",
@@ -1030,8 +1097,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "pátio que gasta (linha 31)"
-      }
+        "nota": "pátio que gasta (linha 31); ainda não cobrados pelo servidor: yard_id"
+      },
+      "naoCobrados": [
+        "yard_id"
+      ]
     },
     "inventoryItem": {
       "classe": "CADASTRO",
@@ -1049,8 +1119,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "preço; pátio/depósito pendente (linha 30)"
-      }
+        "nota": "preço; pátio/depósito pendente (linha 30); ainda não cobrados pelo servidor: price"
+      },
+      "naoCobrados": [
+        "price"
+      ]
     },
     "auctionEdict": {
       "classe": "CADASTRO",
@@ -1069,8 +1142,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "filial + data do edital (linha 36)"
-      }
+        "nota": "filial + data do edital (linha 36); ainda não cobrados pelo servidor: branch_id, edict_date"
+      },
+      "naoCobrados": [
+        "branch_id",
+        "edict_date"
+      ]
     },
     "auctionLot": {
       "classe": "FILHO",
@@ -1090,8 +1167,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "número + classificação (linha 37)"
-      }
+        "nota": "número + classificação (linha 37); ainda não cobrados pelo servidor: number, classification (a rota não recebe número)"
+      },
+      "naoCobrados": [
+        "number",
+        "classification"
+      ]
     },
     "checklistTemplate": {
       "classe": "CADASTRO",
