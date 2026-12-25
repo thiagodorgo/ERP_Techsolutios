@@ -125,6 +125,53 @@ if (!connectionString) {
     assert.equal((await h!.admin.yard.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: criado.corpo.data.id } } })).yard_group_id, grupoAtivo);
   });
 
+  // Barreira do banco: SHARE impede a escrita de yards sem impedir a leitura/contagem.
+  // Em seguida, a desativação deve esperar a trava do grupo até a gravação terminar.
+  async function esperarTravaOuFim(pendente: Promise<unknown>, primeira: string, segunda: string): Promise<boolean> {
+    let terminou = false;
+    void pendente.then(() => { terminou = true; }, () => { terminou = true; });
+    while (!terminou) {
+      const rows = await h!.admin.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query ILIKE ${`%${primeira}%`} AND query ILIKE ${`%${segunda}%`}
+          AND pid <> pg_backend_pid()`;
+      if (rows[0]!.n > 0) return true;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    return false;
+  }
+
+  for (const metodo of ["POST", "PATCH"] as const) {
+    test(`${metodo} e desativação concorrente: grupo não fica inativo com pátio ativo`, { timeout: 90_000 }, async () => {
+      const admin = h!.admin;
+      const grupo = await admin.yardGroup.create({ data: { tenant_id: org, name: `Corrida ${metodo} ${randomUUID()}` } });
+      const patio = metodo === "PATCH"
+        ? await admin.yard.create({ data: { tenant_id: org, branch_id: filial, yard_group_id: grupoAtivo, name: `Anterior ${randomUUID()}`, address: "Endereço sintético" } })
+        : undefined;
+      let gravar!: ReturnType<typeof chamar>;
+      let desativar!: ReturnType<typeof chamar>;
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('LOCK TABLE "yards" IN SHARE MODE');
+        gravar = metodo === "POST"
+          ? chamar(amplo, "POST", "/yards", corpoBase(grupo.id))
+          : chamar(amplo, "PATCH", `/yards/${patio!.id}`, { yardGroupId: grupo.id });
+        assert.equal(await esperarTravaOuFim(gravar, metodo === "POST" ? "INSERT" : "UPDATE", "yards"), true, "gravação aguarda a barreira");
+        desativar = chamar(amplo, "PATCH", `/yard-groups/${grupo.id}`, { active: false });
+        // Antes do conserto, desativar termina; depois dele, aguarda FOR UPDATE no grupo.
+        await esperarTravaOuFim(desativar, "yard_groups", "FOR UPDATE");
+      }, { timeout: 80_000 });
+      const resultado = await gravar;
+      const fechamento = await desativar;
+      assert.equal(resultado.status, metodo === "POST" ? 201 : 200, JSON.stringify(resultado.corpo));
+      assert.equal(fechamento.status, 409, JSON.stringify(fechamento.corpo));
+      assert.equal(fechamento.corpo.error.reason, "yard_group_in_use");
+      assert.equal((await admin.yardGroup.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: grupo.id } } })).active, true);
+      const yardId = metodo === "POST" ? resultado.corpo.data.id : patio!.id;
+      assert.equal((await admin.yard.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: yardId } } })).yard_group_id, grupo.id);
+    });
+  }
+
   test("PATCH move grupo só para empresa inteira e recusa destino indisponível", async () => {
     const admin = h!.admin;
     const destino = await admin.yardGroup.create({ data: { tenant_id: org, name: `Destino ${randomUUID()}` } });
