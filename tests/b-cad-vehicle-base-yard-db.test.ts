@@ -147,6 +147,29 @@ if (!connectionString) {
     assert.equal(inexistente.status, 404);
   });
 
+  test("N1: pátio inativo não é escolhido, mas sua viatura continua editável", async () => {
+    await h!.admin.yard.update({ where: { id: patioB }, data: { active: false } });
+    try {
+      const plate = placa();
+      const inativo = await chamar(amplo, "POST", "/vehicles", { plate, model: "Guincho", base_yard_id: patioB });
+      const fora = await chamar(amplo, "POST", "/vehicles", { plate, model: "Guincho", base_yard_id: patioDeFora });
+      assert.equal(inativo.status, 404);
+      assert.deepEqual(inativo.corpo.error, fora.corpo.error);
+      assert.equal(await h!.admin.vehicle.count({ where: { tenant_id: org, plate } }), 0);
+      const antes = await linha(viatura.a);
+      const troca = await chamar(amplo, "PATCH", `/vehicles/${viatura.a}`, { base_yard_id: patioB, model: "Não gravar" });
+      assert.equal(troca.status, 404);
+      assert.deepEqual(troca.corpo.error, fora.corpo.error);
+      assert.deepEqual(await linha(viatura.a), antes);
+      const editar = await chamar(amplo, "PATCH", `/vehicles/${viatura.b}`, { model: "Base desativada" });
+      assert.equal(editar.status, 200, JSON.stringify(editar.corpo));
+      assert.equal((await linha(viatura.b)).base_yard_id, patioB);
+    } finally {
+      await h!.admin.yard.update({ where: { id: patioB }, data: { active: true } });
+      await h!.admin.vehicle.update({ where: { tenant_id_id: { tenant_id: org, id: viatura.b } }, data: { model: "Guincho" } });
+    }
+  });
+
   test("T-09c: cada pátio vê as suas na lista, no total, na busca e no detalhe", async () => {
     const lista = await chamar(deA, "GET", "/vehicles?limit=100");
     assert.equal(lista.status, 200, JSON.stringify(lista.corpo));

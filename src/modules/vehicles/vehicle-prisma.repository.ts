@@ -66,8 +66,8 @@ export class PrismaVehicleRepository implements VehicleRepository {
   }
 
   // O pátio tem de existir na organização e caber no alcance de quem grava; os dois casos respondem igual.
-  async canUseYard(reader: VehicleReader, yardId: string): Promise<boolean> {
-    const yard = await this.client.yard.findFirst({ where: { tenant_id: reader.tenantId, id: yardId }, select: { id: true } });
+  async canUseYard(reader: VehicleReader, yardId: string, requireActive = false): Promise<boolean> {
+    const yard = await this.client.yard.findFirst({ where: { tenant_id: reader.tenantId, id: yardId, ...(requireActive ? { active: true } : {}) }, select: { id: true } });
     if (!yard) return false;
     const reach = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, reader);
     return reach.organizationWide || reach.yardIds.has(yardId);
@@ -119,7 +119,7 @@ export class PrismaVehicleRepository implements VehicleRepository {
       if (locked.length !== 1) return undefined;
       const current = await this.findById(input.tenantId, input.vehicleId);
       if (!current) return undefined;
-      await check(current, (yardId) => this.canUseYard({ tenantId: input.tenantId, userId: input.updatedBy ?? "" }, yardId));
+      await check(current, (yardId, requireActive) => this.canUseYard({ tenantId: input.tenantId, userId: input.updatedBy ?? "" }, yardId, requireActive));
     }
     try {
       const updated = await this.client.vehicle.updateManyAndReturn({
@@ -178,8 +178,8 @@ export class RlsPrismaVehicleRepository implements VehicleRepository {
     return withTenantRls(this.prismaClient, reader.tenantId, (tx) => new PrismaVehicleRepository(tx).findVisibleById(reader, vehicleId));
   }
 
-  canUseYard(reader: VehicleReader, yardId: string): Promise<boolean> {
-    return withTenantRls(this.prismaClient, reader.tenantId, (tx) => new PrismaVehicleRepository(tx).canUseYard(reader, yardId));
+  canUseYard(reader: VehicleReader, yardId: string, requireActive = false): Promise<boolean> {
+    return withTenantRls(this.prismaClient, reader.tenantId, (tx) => new PrismaVehicleRepository(tx).canUseYard(reader, yardId, requireActive));
   }
 }
 

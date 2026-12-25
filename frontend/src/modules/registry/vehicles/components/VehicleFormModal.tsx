@@ -149,7 +149,7 @@ export function VehicleFormModal({
                   {vehicle?.baseYardId && !yards.items.some((yard) => yard.id === vehicle.baseYardId) ? (
                     <option value={vehicle.baseYardId}>Pátio atual</option>
                   ) : null}
-                  {yards.items.map((yard) => (
+                  {yards.items.filter((yard) => yard.active || yard.id === vehicle?.baseYardId).map((yard) => (
                     <option key={yard.id} value={yard.id}>
                       {yard.name}
                     </option>

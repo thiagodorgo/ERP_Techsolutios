@@ -11,13 +11,13 @@ process.env.VITE_API_BASE_URL = "/api/v1";
 
 const { doc } = installMiniDom();
 
-const yards = [{ id: "yard-1", name: "Pátio Central", address: "Endereço sintético", active: true, createdAt: "2026-12-24T00:00:00.000Z" }];
+const yards = [{ id: "yard-1", name: "Pátio Central", address: "Endereço sintético", active: true, createdAt: "2026-12-24T00:00:00.000Z" }, { id: "yard-2", name: "Pátio Inativo", address: "Endereço sintético", active: false, createdAt: "2026-12-24T00:00:00.000Z" }];
 const antiga = { id: "veh-1", plate: "ANT0001", model: "Guincho antigo", status: "active", isActive: true, baseYardId: null, createdAt: "2026-12-24T00:00:00.000Z" };
 const comBase = { ...antiga, id: "veh-2", plate: "BAS0002", model: "Guincho com base", baseYardId: "yard-1" };
 const lista = (items: unknown[]) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-type Cenario = { yardsFail?: boolean };
+type Cenario = { yardsFail?: boolean; baseInativa?: boolean };
 
 async function montar(qual: "pagina" | "modal", cenario: Cenario = {}) {
   const escritas: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
@@ -66,7 +66,7 @@ async function montar(qual: "pagina" | "modal", cenario: Cenario = {}) {
             <ViaturasPage />
           ) : (
             // É assim que a Nova OS abre o modal: viatura nova.
-            <VehicleFormModal vehicle={null} context={{ tenantId: "ten-industrial-01" }} onClose={() => {}} onSaved={() => {}} />
+            <VehicleFormModal vehicle={cenario.baseInativa ? { ...comBase, baseYardId: "yard-2" } : null} context={{ tenantId: "ten-industrial-01" }} onClose={() => {}} onSaved={() => {}} />
           )}
         </PermissionProvider></TenantProvider></AuthProvider>
       </MemoryRouter>,
@@ -150,4 +150,16 @@ test("lista mostra o pátio; editar exige a base e manda só o que mudou", async
     [["PATCH", { model: "Guincho revisado", baseYardId: "yard-1" }]],
   );
   await tela.fechar();
+});
+
+
+test("só pátios ativos aparecem, exceto o atual da viatura", async () => {
+  const nova = await montar("modal");
+  assert.match(nova.html(), /Pátio Central/);
+  assert.doesNotMatch(nova.html(), /Pátio Inativo/);
+  await nova.fechar();
+  const editar = await montar("modal", { baseInativa: true });
+  assert.match(editar.html(), /Pátio Central/);
+  assert.match(editar.html(), /Pátio Inativo/);
+  await editar.fechar();
 });

@@ -11,7 +11,7 @@ import type {
 import { VehicleError } from "./vehicle.types.js";
 
 /** Conferência na própria gravação: recebe a viatura atual (travada) e a pergunta "este pátio cabe no alcance?". */
-export type VehicleWriteCheck = (current: Vehicle, canUseYard: (yardId: string) => Promise<boolean>) => Promise<void>;
+export type VehicleWriteCheck = (current: Vehicle, canUseYard: (yardId: string, requireActive?: boolean) => Promise<boolean>) => Promise<void>;
 
 export interface VehicleRepository {
   create(input: CreateVehicleInput): Promise<Vehicle>;
@@ -21,7 +21,7 @@ export interface VehicleRepository {
   // Recorte por pátio de base: só as rotas de `/vehicles` usam. `list` e `findById` seguem inteiros para os demais módulos.
   listVisible(reader: VehicleReader, input: ListVehiclesInput): Promise<ListVehiclesResult>;
   findVisibleById(reader: VehicleReader, vehicleId: string): Promise<Vehicle | undefined>;
-  canUseYard(reader: VehicleReader, yardId: string): Promise<boolean>;
+  canUseYard(reader: VehicleReader, yardId: string, requireActive?: boolean): Promise<boolean>;
   reset?(): void;
 }
 

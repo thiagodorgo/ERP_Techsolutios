@@ -32,13 +32,13 @@ test("B-LEG-M12-01 G2: catálogo PostgreSQL aplicado tem a tabela e os grants", 
   const db = createPrismaClient(databaseUrl);
   try {
     const roles = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = 'geographic:read' ORDER BY 1`,
+      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key = 'geographic:read' ORDER BY 1`,
     );
     assert.ok(roles.some((row) => row.role === "tenant_admin"));
     assert.ok(roles.some((row) => row.role === "manager"));
     assert.ok(roles.some((row) => row.role === "support"));
     const manage = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = 'geographic:manage' ORDER BY 1`,
+      `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key = 'geographic:manage' ORDER BY 1`,
     );
     // O provisionamento dá o catálogo integral a super_admin (provision-rbac.ts exclui só platform_admin);
     // a migração concede geographic:manage a tenant_admin. Logo o banco aplicado tem exatamente estes dois.

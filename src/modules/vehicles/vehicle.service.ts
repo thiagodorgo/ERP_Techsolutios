@@ -48,7 +48,7 @@ export class VehicleService {
     const requestedYard = body.base_yard_id ?? body.baseYardId;
     if (isBlank(requestedYard)) throw baseYardRequired();
     const baseYardId = parseRequiredUuid(requestedYard, "baseYardId");
-    if (!(await this.repository.canUseYard(actor, baseYardId))) throw baseYardNotFound();
+    if (!(await this.repository.canUseYard(actor, baseYardId, true))) throw baseYardNotFound();
 
     const vehicle = await this.repository.create({
       tenantId: actor.tenantId,
@@ -111,7 +111,7 @@ export class VehicleService {
     const updated = await this.repository.update(input, async (current, canUseYard) => {
       if (current.baseYardId && !(await canUseYard(current.baseYardId))) throw vehicleNotFound();
       if (clearsYard || !(baseYardId ?? current.baseYardId)) throw baseYardRequired();
-      if (baseYardId && !(await canUseYard(baseYardId))) throw baseYardNotFound();
+      if (baseYardId && baseYardId !== current.baseYardId && !(await canUseYard(baseYardId, true))) throw baseYardNotFound();
     });
 
     if (!updated) {
