@@ -395,10 +395,13 @@ test("T-05-escrita-organizacao-total e T-05-escrita-reativa-id: ORGANIZATION sub
   const b1 = t.target("BRANCH"); const b2 = t.target("BRANCH"); const y = t.target("YARD"); const p = t.target("AUTHORITY");
   const s = await t.supplier("S", [{ type: "BRANCH", resourceId: b1 }, { type: "BRANCH", resourceId: b2 }, { type: "YARD", resourceId: y }]);
   const ids = new Map(t.repo.linksForTests(s).map((l) => [l.resourceId, l.id]));
-  const r1 = await t.svc.update(t.org, s, { accessScopes: [{ type: "AUTHORITY", resourceId: p }] });
-  assert.deepEqual(r1.accessScopes, [{ type: "AUTHORITY", resourceId: p }]);
-  await t.svc.update(t.org, s, { accessScopes: [] });
-  assert.equal(t.repo.linksForTests(s).filter((l) => l.isActive).length, 0);
+  const r1 = await t.svc.update(t.org, s, { accessScopes: [{ type: "AUTHORITY", resourceId: p }, { type: "YARD", resourceId: y }] });
+  assert.deepEqual(r1.accessScopes.map((x) => x.resourceId).sort(), [p, y].sort());
+  // Retirar o último pátio/filial (vazio ou só autoridade) é recusado e nada muda.
+  for (const accessScopes of [[], [{ type: "AUTHORITY", resourceId: p }]]) {
+    await assert.rejects(() => t.svc.update(t.org, s, { accessScopes }), isErr(422, "access_scope_requires_yard_or_branch"));
+  }
+  assert.equal(t.repo.linksForTests(s).filter((l) => l.isActive).length, 2);
   await t.svc.update(t.org, s, { accessScopes: [{ type: "BRANCH", resourceId: b1 }] });
   await t.svc.update(t.org, s, { accessScopes: [{ type: "BRANCH", resourceId: b1 }] });
   const links = t.repo.linksForTests(s);
@@ -508,9 +511,11 @@ test("T-05-volta-titulos-consumidor (ponte, memória): ID invisível não existe
   const n = t.repo.memoryRows().suppliers.size;
   await assert.rejects(() => bridge.resolveOrCreate(ctx, "supplier", { name: "Novo", document: "222" }), isErr(422, "access_scope_required"));
   assert.equal(t.repo.memoryRows().suppliers.size, n);
-  const created = await bridge.resolveOrCreate(t.org, "supplier", { name: "NovoOrg" });
+  // Fornecedor novo nasce completo também pela ponte, mesmo para a organização inteira.
+  await assert.rejects(() => bridge.resolveOrCreate(t.org, "supplier", { name: "NovoOrg" }), isErr(422, "access_scope_required"));
+  const created = await bridge.resolveOrCreate(t.org, "supplier", { name: "NovoOrg", document: "333", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: b }] });
   assert.equal(created.created, true);
-  assert.equal(t.repo.linksForTests(created.id).length, 0);
+  assert.equal(t.repo.linksForTests(created.id).length, 1);
 });
 
 // ── Filhos ProviderVehicle/TowDriver (462 §3; MV-B11) ────────────────────────────────────────────

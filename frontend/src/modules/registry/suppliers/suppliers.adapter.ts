@@ -74,8 +74,8 @@ export function validateSupplier(input: SupplierCreatePayload): SupplierFieldErr
     errors.push({ field: "phone", message: `Telefone deve ter entre ${PHONE_MIN} e ${PHONE_MAX} caracteres.` });
   }
 
-  const scopes = input.accessScopes ?? [];
-  if (scopes.length === 0) {
+  // Vínculo só de órgão não basta: precisa de ao menos um pátio ou uma filial.
+  if (!(input.accessScopes ?? []).some((scope) => scope.type !== "AUTHORITY")) {
     errors.push({ field: "accessScopes", message: "Vincule ao menos um pátio ou filial." });
   }
 

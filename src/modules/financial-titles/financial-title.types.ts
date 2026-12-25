@@ -314,6 +314,7 @@ export type QuickPartyPayload = {
   readonly zipCode?: string;
   readonly notes?: string;
   readonly category?: string; // fornecedor
+  readonly accessScopes?: readonly { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[]; // fornecedor
 };
 
 // Resultado da ponte: a pessoa vinculada ao título. created=true → cadastro novo; false → reuso por documento.

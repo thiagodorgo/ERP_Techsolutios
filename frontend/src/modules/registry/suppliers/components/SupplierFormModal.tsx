@@ -63,6 +63,28 @@ function toggleScopeEntry(
   return [...entries, item];
 }
 
+type SupplierPatch = SupplierCreatePayload & { isActive?: boolean };
+
+// Na EDIÇÃO só conta o que a pessoa mudou em relação ao cadastro carregado: o antigo incompleto segue editável
+// (inclusive desativar) e o que ela não tocou não é reenviado nem cobrado.
+function changedKeys(before: SupplierPatch, after: SupplierPatch): Set<keyof SupplierPatch> {
+  const changed = new Set<keyof SupplierPatch>();
+  for (const key of Object.keys(after) as (keyof SupplierPatch)[]) {
+    const same =
+      key === "accessScopes"
+        ? sameScopeSet(before.accessScopes ?? [], after.accessScopes ?? [])
+        : JSON.stringify(before[key] ?? null) === JSON.stringify(after[key] ?? null);
+    if (!same) changed.add(key);
+  }
+  return changed;
+}
+
+function errorTouchesChange(field: SupplierField, changed: ReadonlySet<string>): boolean {
+  if (field === "phone") return changed.has("phone") || changed.has("email");
+  if (field === "workshopSpecialties") return changed.has("workshopSpecialties") || changed.has("isWorkshop");
+  return changed.has(field);
+}
+
 function sameScopeSet(a: readonly SupplierAccessScopeItem[], b: readonly SupplierAccessScopeItem[]): boolean {
   const aKeys = new Set(a.map(scopeKey));
   const bKeys = new Set(b.map(scopeKey));
@@ -142,12 +164,35 @@ export function SupplierFormModal({
     };
   }
 
+  // O mesmo formato do corpo, montado com o que veio do cadastro (a base de comparação da edição).
+  function originalPayload(item: SupplierItem): SupplierPatch {
+    return {
+      name: item.name.trim(),
+      document: item.document?.trim() || undefined,
+      email: item.email?.trim() || undefined,
+      phone: item.phone?.trim() || undefined,
+      address: item.address?.trim() || undefined,
+      category: item.category?.trim() || undefined,
+      notes: item.notes?.trim() || undefined,
+      accessScopes: (item.accessScopes ?? []).map((entry) => ({ type: entry.type, resourceId: entry.resourceId })),
+      ...(canManageWorkshop
+        ? {
+            isWorkshop: item.isWorkshop ?? false,
+            workshopSpecialties: item.isWorkshop ? parseWorkshopSpecialties((item.workshopSpecialties ?? []).join(", ")) : [],
+          }
+        : {}),
+      isActive: item.isActive ?? true,
+    };
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateSupplier(payload);
+    const current: SupplierPatch = { ...payload, isActive };
+    const changed = isEdit && supplier ? changedKeys(originalPayload(supplier), current) : null;
+    const errors = validateSupplier(payload).filter((error) => !changed || errorTouchesChange(error.field, changed));
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<SupplierField, string>>);
       focusField(errors[0].field);
@@ -157,13 +202,14 @@ export function SupplierFormModal({
 
     setSaving(true);
     try {
-      if (isEdit && supplier) {
-        // Edição manda `accessScopes` SÓ se os vínculos mudaram: reenviar apagaria vínculos que a tela não
-        // mostrou (AUTHORITY ou fora da janela). O backend, sem a chave, mantém os vínculos atuais.
-        const scopesChanged = !sameScopeSet(supplier.accessScopes ?? [], scopeEntries);
-        const base = { ...payload };
-        const withoutScopes = scopesChanged ? base : (() => { const { accessScopes: _omit, ...rest } = base; return rest; })();
-        const patch: SupplierCreatePayload & { isActive?: boolean } = { ...withoutScopes, isActive };
+      if (isEdit && supplier && changed) {
+        // Só o que mudou vai no corpo: reenviar os vínculos apagaria os que a tela não mostrou (AUTHORITY ou fora da
+        // janela), e reenviar o resto cobraria do cadastro antigo o que ninguém tocou.
+        if (changed.size === 0) {
+          onClose();
+          return;
+        }
+        const patch = Object.fromEntries([...changed].map((key) => [key, current[key]])) as SupplierPatch;
         const updated = await updateSupplier(context, supplier.id, patch);
         onSaved(updated ?? undefined);
       } else {

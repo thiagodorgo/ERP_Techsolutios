@@ -2,10 +2,13 @@ import { env } from "../../config/env.js";
 import type { CustomerRepository } from "../customers/customer.repository.js";
 import type { SupplierRepository } from "../suppliers/supplier.repository.js";
 import {
+  assertSupplierDocumentAndContact,
   createSupplierInUnit,
   findVisibleSupplierById,
   findVisibleSuppliersByDocument,
+  supplierScopeAlwaysRequired,
 } from "../suppliers/supplier.service.js";
+import { SupplierError } from "../suppliers/supplier.types.js";
 import {
   FinancialTitleError,
   type PartyBridgeResult,
@@ -132,8 +135,8 @@ export class RepoPartyBridge implements PartyBridge {
       return { type, id: created.id, name: created.name, document: created.document, created: true };
     }
 
-    const created = await this.suppliers.withAccessUnit(actor, (unit) =>
-      createSupplierInUnit(unit, actor, {
+    const created = await this.suppliers.withAccessUnit(actor, async (unit) => {
+      const input = {
         tenantId,
         name: payload.name,
         document: payload.document,
@@ -142,12 +145,22 @@ export class RepoPartyBridge implements PartyBridge {
         address: payload.address,
         category: payload.category,
         notes: payload.notes,
-        status: "active",
+        status: "active" as const,
         isActive: true,
         createdBy: actorUserId,
         updatedBy: actorUserId,
-      }, []),
-    );
+      };
+      const desired = payload.accessScopes ?? [];
+      // Prestador novo nasce completo também por aqui (a mesma regra de POST /suppliers).
+      if (!(await unit.resolveAccess()).isLinkedDriver) {
+        if (desired.length === 0) {
+          throw new SupplierError(422, "SUPPLIER_INVALID", "access_scope_required", "Fornecedor novo precisa de pelo menos um vínculo de pátio ou filial.");
+        }
+        supplierScopeAlwaysRequired(desired);
+        assertSupplierDocumentAndContact(input);
+      }
+      return createSupplierInUnit(unit, actor, input, desired);
+    });
     return { type, id: created.id, name: created.name, document: created.document, created: true };
   }
 }

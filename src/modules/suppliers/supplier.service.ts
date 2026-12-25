@@ -158,6 +158,7 @@ export class SupplierService {
       if (isLinkedDriver && hasAccessScopes) throw supplierForbiddenError();
       const scope = await unit.resolveWriteScope();
       if (hasAccessScopes) await assertDesiredScopes(unit, scope, desired);
+      if (hasAccessScopes) assertKeepsYardOrBranch(await unit.listLinks(id), scope, desired);
       const workshopChange = resolveWorkshopUpdate(visibleCurrent, workshop);
       Object.assign(common, workshopChange);
       let current: Supplier = visibleCurrent;
@@ -228,18 +229,34 @@ export async function createSupplierInUnit(
 // #1182: vínculo só de órgão (AUTHORITY) não basta — o prestador precisa de ao menos UM pátio ou filial.
 export function supplierScopeAlwaysRequired(desired: readonly SupplierAccessScopeItem[]): void {
   if (desired.length === 0) throw accessScopeRequiredError();
-  if (!desired.some((item) => item.type === "YARD" || item.type === "BRANCH")) {
-    throw new SupplierError(
-      422,
-      "SUPPLIER_INVALID",
-      "access_scope_requires_yard_or_branch",
-      "O fornecedor precisa de pelo menos um vínculo de pátio ou filial.",
-    );
-  }
+  if (!desired.some((item) => item.type === "YARD" || item.type === "BRANCH")) throw yardOrBranchRequiredError();
+}
+
+// Edição: só conta o que muda. Quem TINHA pátio ou filial não pode ficar sem nenhum (o antigo que nunca teve segue
+// editável). Os vínculos que o autor não gerencia permanecem e contam.
+function assertKeepsYardOrBranch(
+  existing: readonly SupplierAccessScopeRecord[],
+  scope: EffectiveUserAccessScope,
+  desired: readonly SupplierAccessScopeItem[],
+): void {
+  const active = existing.filter((link) => link.isActive);
+  const isYardOrBranch = (item: SupplierAccessScopeItem) => item.type === "YARD" || item.type === "BRANCH";
+  if (!active.some(isYardOrBranch)) return;
+  const kept = active.filter((link) => !isManageableSupplierScope(scope, link));
+  if (![...kept, ...desired].some(isYardOrBranch)) throw yardOrBranchRequiredError();
+}
+
+function yardOrBranchRequiredError(): SupplierError {
+  return new SupplierError(
+    422,
+    "SUPPLIER_INVALID",
+    "access_scope_requires_yard_or_branch",
+    "O fornecedor precisa de pelo menos um vínculo de pátio ou filial.",
+  );
 }
 
 // CA-F12-4 (linha 18 da tabela): documento + ao menos um contato (telefone ou e-mail) no cadastro do prestador.
-function assertSupplierDocumentAndContact(input: CreateSupplierInput): void {
+export function assertSupplierDocumentAndContact(input: CreateSupplierInput): void {
   const missing: string[] = [];
   if (!input.document) missing.push("documento");
   if (!input.email && !input.phone) missing.push("contato (telefone ou e-mail)");

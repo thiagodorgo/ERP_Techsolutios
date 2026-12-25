@@ -82,6 +82,11 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
       setError("Preencha a placa e o tipo do reboque.");
       return;
     }
+    // Na edição, o que já estava informado não pode ser retirado (o antigo que nunca teve segue editável).
+    if (isEdit && ((reboque?.supplierId && !supplierId) || (reboque?.yardId && !yardId))) {
+      setError("O fornecedor e o pátio já informados não podem ser retirados. Escolha outro.");
+      return;
+    }
     // A regra de completude vale para o cadastro NOVO; a edição de um reboque legado pode ser parcial.
     if (!isEdit && (!supplierId || !yardId || !authorizedUntil)) {
       setError("Reboque novo precisa de fornecedor, pátio e validade (Autorizado até).");
