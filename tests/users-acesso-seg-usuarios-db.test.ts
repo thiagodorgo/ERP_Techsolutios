@@ -223,7 +223,7 @@ if (!connectionString) {
       const first = await requestJson(baseUrl, "/api/v1/users", {
         method: "POST",
         headers: await adminHeaders(orgA),
-        body: { name: "Fulano", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: "10000000108", name: "Fulano", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
 
       assert.equal(first.status, 201);
@@ -231,7 +231,7 @@ if (!connectionString) {
       const duplicate = await requestJson(baseUrl, "/api/v1/users", {
         method: "POST",
         headers: await adminHeaders(orgA),
-        body: { name: "Fulano de novo", email: `  ${email.toUpperCase()} `, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: "10000000280", name: "Fulano de novo", email: `  ${email.toUpperCase()} `, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
 
       assert.equal(duplicate.status, 409, "o segundo cadastro com o mesmo e-mail é recusado");
@@ -251,7 +251,7 @@ if (!connectionString) {
       const otherOrganization = await requestJson(baseUrl, "/api/v1/users", {
         method: "POST",
         headers: await adminHeaders(orgB),
-        body: { name: "Fulano em B", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: "10000000361", name: "Fulano em B", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
 
       assert.equal(otherOrganization.status, 201, "o e-mail não decide entre organizações");
@@ -272,12 +272,12 @@ if (!connectionString) {
         requestJson(baseUrl, "/api/v1/users", {
           method: "POST",
           headers,
-          body: { name: "Esquerda", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
+          body: { cpf: "10000000442", name: "Esquerda", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
         }),
         requestJson(baseUrl, "/api/v1/users", {
           method: "POST",
           headers,
-          body: { name: "Direita", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
+          body: { cpf: "10000000523", name: "Direita", email, roles: ["auditor"], scopes: [{ scope_type: "ORGANIZATION" }] },
         }),
       ]);
 

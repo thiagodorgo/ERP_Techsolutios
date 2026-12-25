@@ -235,7 +235,7 @@ if (!connectionString) {
     const created = await requestJson(h.baseUrl, "/api/v1/users", {
       method: "POST",
       headers: admin.headers,
-      body: { name: "Usuário Novo A6", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+      body: { cpf: "10000000108", name: "Usuário Novo A6", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201, "a criação (S2) entrega a provisória");
