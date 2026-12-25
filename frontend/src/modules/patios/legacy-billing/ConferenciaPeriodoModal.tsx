@@ -6,7 +6,6 @@ import { Link } from "react-router-dom";
 import { DetailProp } from "../../../components/patterns";
 import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
-import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoneyInput, parseMoneyInput } from "../../finance/entries/useFinanceActions";
 import { localIsoDate } from "../../finance/pages/financeiro.state";
 import { formatMoney } from "../charges/charges.adapter";
@@ -224,8 +223,6 @@ function JanelaDoVeiculo({
   onSaved,
   onClose,
 }: ModalProps) {
-  const { can } = usePermissions();
-  const canCreateCharge = can("charging:create");
   const { session } = useAuth();
   const userName = session?.user?.name ?? null;
   const first = useLegacyReview(context, processId, null);
@@ -240,6 +237,8 @@ function JanelaDoVeiculo({
   // Só vale a revisão DESTE veículo: o que foi lido de outro nunca chega ao formulário nem ao envio.
   const own = [reread, loaded].find((read) => read?.processId === processId);
   const review = own?.review ?? firstReview;
+  // O servidor diz quem pode lançar cobrança nova com valor digitado (charging:create + organização inteira).
+  const canCreateCharge = review?.canPostNewItems ?? false; // LEGACY_CHECK_CAN_POST
 
   const [choice, setChoice] = useState<Choice | null>(null);
   const [day, setDay] = useState("");

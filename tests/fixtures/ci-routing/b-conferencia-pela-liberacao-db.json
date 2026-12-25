@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-conferencia-pela-liberacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-CONFERENCIA-PELA-LIBERACAO (entrega 1): prova de permissão, isolamento e dinheiro com papel NOSUPERUSER NOBYPASSRLS e login real, pelo job backend-postgres."
+}

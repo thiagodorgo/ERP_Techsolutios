@@ -45,7 +45,7 @@ async function setup(): Promise<Fixture> {
   impound.seedProcessForTests(base);
   await impound.assignSpotAtomic({ tenantId, processId: base.id, spotId: spot.id, occurredAt: now });
   impound.seedProcessForTests({ ...impound.processes.get(base.id)!, status: "AUCTION_CLOSED", frozenAt: new Date(now.getTime() - 86_400_000) });
-  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", createdAt: now, updatedAt: now });
+  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: randomUUID(), createdAt: now, updatedAt: now });
   const winner = await getMemoryPartyRepositoryForTests().create({ tenantId, kind: "PERSON", displayName: "Pessoa Teste Arrematante", documentType: "CPF", documentKey: "00000000191", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [] });
   return { tenantId, processId: base.id, yardId: createdYard.id, userId: randomUUID(), winnerId: winner.id };
 }

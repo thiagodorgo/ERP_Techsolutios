@@ -56,9 +56,14 @@ class SyncStatusBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, color: color),
+          Icon(icon, color: context.psCores.textoSobreFundoDe(color)),
           const SizedBox(width: 8),
-          Expanded(child: Text(message)),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(color: context.psCores.textoSobreFundoDe(color)),
+            ),
+          ),
         ],
       ),
     );
@@ -98,7 +103,7 @@ class StaleDataBanner extends StatelessWidget {
           Icon(
             Icons.warning_amber_outlined,
             size: 18,
-            color: context.psCores.atencao,
+            color: context.psCores.textoSobreEstado(context.psCores.atencao),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -107,13 +112,20 @@ class StaleDataBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 height: 18 / 13,
-                color: context.psCores.atencao,
+                color: context.psCores.textoSobreEstado(
+                  context.psCores.atencao,
+                ),
               ),
             ),
           ),
           TextButton(
             onPressed: onRefresh,
-            style: TextButton.styleFrom(minimumSize: const Size(64, 44)),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(64, 44),
+              foregroundColor: context.psCores.textoSobreEstado(
+                context.psCores.atencao,
+              ),
+            ),
             child: Text(refreshLabel),
           ),
         ],
@@ -139,6 +151,8 @@ class OperationalStatusChip extends StatelessWidget {
       'warning' => context.psCores.atencao,
       'danger' => context.psCores.erro,
       'info' => context.psCores.informacao,
+      'local' => context.psCores.noLocal,
+      'purple' => context.psCores.pendente,
       _ => context.psCores.pendente,
     };
 
@@ -146,7 +160,10 @@ class OperationalStatusChip extends StatelessWidget {
       label: Text(label),
       side: BorderSide(color: color, width: context.psCores.larguraBorda),
       backgroundColor: context.psCores.fundoDe(color),
-      labelStyle: TextStyle(color: color, fontWeight: FontWeight.w800),
+      labelStyle: TextStyle(
+        color: context.psCores.textoSobreFundoDe(color),
+        fontWeight: FontWeight.w800,
+      ),
     );
   }
 }
@@ -291,7 +308,11 @@ class NetworkStatusBanner extends StatelessWidget {
         children: [
           Padding(
             padding: EdgeInsets.only(top: situation ? 1 : 0),
-            child: Icon(icon, color: color, size: 18),
+            child: Icon(
+              icon,
+              color: context.psCores.textoSobreFundoDe(color),
+              size: 18,
+            ),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -301,9 +322,11 @@ class NetworkStatusBanner extends StatelessWidget {
                   ? TextStyle(
                       fontSize: 13,
                       height: 18 / 13,
-                      color: context.psCores.erro,
+                      color: context.psCores.textoSobreEstado(
+                        context.psCores.erro,
+                      ),
                     )
-                  : TextStyle(color: color),
+                  : TextStyle(color: context.psCores.textoSobreFundoDe(color)),
             ),
           ),
         ],
@@ -332,11 +355,19 @@ class PolicyViolationBanner extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.policy_outlined, color: context.psCores.erro),
+                Icon(
+                  Icons.policy_outlined,
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
+                ),
                 SizedBox(width: 8),
                 Text(
                   'Violação de política',
-                  style: TextStyle(fontWeight: FontWeight.w800),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: context.psCores.textoSobreEstado(
+                      context.psCores.erro,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -344,6 +375,9 @@ class PolicyViolationBanner extends StatelessWidget {
             for (final violation in violations)
               Text(
                 '- ${_violationLabel(violation.code)}: ${violation.message}',
+                style: TextStyle(
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
+                ),
               ),
           ],
         ),
@@ -472,7 +506,7 @@ class _PsFocusRingState extends State<PsFocusRing> {
       child: CustomPaint(
         foregroundPainter: _focused
             ? PsFocusRingPainter(
-                color: c.acao,
+                color: c.texto,
                 width: c.altoContraste ? 3 : 2,
                 radius: widget.radius,
               )
