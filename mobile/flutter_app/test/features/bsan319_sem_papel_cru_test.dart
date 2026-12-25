@@ -78,12 +78,10 @@ void main() {
       await tester.pumpWidget(_home());
       await tester.pumpAndSettle();
 
-      // COMUM-APP-VISUAL-2412: o cabeçalho diz "função · tenant"; o cartão diz "função · e-mail".
+      // O cabeçalho diz "função · tenant"; o cartão diz a função, sem e-mail.
       expect(find.text('Técnico de Campo · Guinchos Brasil'), findsOneWidget);
-      expect(
-        find.text('Técnico de Campo · tecnico@tenant.demo'),
-        findsOneWidget,
-      );
+      expect(find.text('Técnico de Campo'), findsOneWidget);
+      expect(find.textContaining('tecnico@tenant.demo'), findsNothing);
       expect(find.textContaining('field_technician'), findsNothing);
     });
 

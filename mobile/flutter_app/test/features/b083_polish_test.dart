@@ -296,7 +296,7 @@ void main() {
     ) async {
       const etapas = {
         WorkOrderStatus.scheduled: 'A INICIAR',
-        WorkOrderStatus.enRoute: 'EM ROTA',
+        WorkOrderStatus.enRoute: 'A CAMINHO',
         WorkOrderStatus.arrived: 'NO LOCAL',
         WorkOrderStatus.inService: 'EM ATENDIMENTO',
         WorkOrderStatus.completed: 'CONCLUÍDA',
@@ -573,12 +573,15 @@ void main() {
   // ── 8. HomeScreen — greeting + next OS + RDV ────────────────────────────
 
   group('HomeScreen — melhorias B083', () {
-    testWidgets('23. saudacao usa parte do email do usuario', (tester) async {
+    testWidgets('23. cartão mostra função sem expor email do usuário', (
+      tester,
+    ) async {
       await tester.pumpWidget(_wrapExp(HomeScreen(session: _sessionFull)));
       await tester.pumpAndSettle();
 
-      // Cartão do usuário exibe o prefixo do e-mail (tecnico)
-      expect(find.textContaining('tecnico'), findsWidgets);
+      // Sem nome na sessão, não usar o prefixo do e-mail como nome.
+      expect(find.text('Técnico de Campo'), findsOneWidget);
+      expect(find.textContaining('tecnico'), findsNothing);
     });
 
     testWidgets('24. proxima OS aparece quando ha OS do tenant', (

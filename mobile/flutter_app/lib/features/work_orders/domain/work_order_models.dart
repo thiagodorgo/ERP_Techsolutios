@@ -63,7 +63,7 @@ extension WorkOrderStatusX on WorkOrderStatus {
   String get label => switch (this) {
     WorkOrderStatus.scheduled => 'Agendada',
     WorkOrderStatus.dispatched => 'Despachada',
-    WorkOrderStatus.enRoute => 'Em rota',
+    WorkOrderStatus.enRoute => 'A caminho',
     WorkOrderStatus.arrived => 'No local',
     WorkOrderStatus.inService => 'Em atendimento',
     WorkOrderStatus.paused => 'Pausada',

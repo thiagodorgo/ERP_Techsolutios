@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -220,7 +222,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
               future: _loadFuture,
               builder: (context, snapshot) {
                 return Transform.translate(
-                  offset: const Offset(0, -22),
+                  offset: const Offset(0, -8),
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(
                       PsMedidas.margemTela,
@@ -230,9 +232,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                     ),
                     children: [
                       _UserCard(
-                        nome: session.user.email.split('@').first,
                         funcao: roleLabel(session.user.tenantRole),
-                        contato: session.user.email,
                         online: online,
                         pendentesEnvio: aEnviar.length,
                         lastPulledAt: woRepository.lastPulledAt,
@@ -279,7 +279,15 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             onPressed: () => woRepository.refresh(),
                           ),
                         ),
-                      const PsSectionTitle('Seu dia'),
+                      const PsSectionTitle(
+                        'Seu dia',
+                        padding: EdgeInsets.only(
+                          top: 12,
+                          bottom: 8,
+                          left: 4,
+                          right: 4,
+                        ),
+                      ),
                       Row(
                         children: [
                           Expanded(
@@ -313,33 +321,49 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 18),
-                      const PsSectionTitle('Atalhos'),
-                      Row(
-                        children: [
-                          if (canCreatePc) ...[
-                            Expanded(
-                              child: MobileActionTile(
-                                icon: Icons.receipt_long_outlined,
-                                label: 'Despesas',
-                                onTap: () => context.go('/expenses'),
+                      if (canCreatePc || modoDev) ...[
+                        const PsSectionTitle(
+                          'Atalhos',
+                          padding: EdgeInsets.only(
+                            top: 12,
+                            bottom: 8,
+                            left: 4,
+                            right: 4,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            if (canCreatePc) ...[
+                              Expanded(
+                                child: _HomeShortcut(
+                                  key: const Key('home-despesas'),
+                                  icon: Icons.receipt_long_outlined,
+                                  label: 'Despesas',
+                                  onTap: () => context.go('/expenses'),
+                                ),
                               ),
-                            ),
-                            if (modoDev) const SizedBox(width: 10),
+                              if (modoDev) const SizedBox(width: 10),
+                            ],
+                            if (modoDev)
+                              Expanded(
+                                child: _HomeShortcut(
+                                  key: const Key('home-diagnostico'),
+                                  icon: Icons.shield_outlined,
+                                  label: 'Diagnóstico',
+                                  onTap: () => context.go('/diagnostics'),
+                                ),
+                              ),
                           ],
-                          if (modoDev)
-                            Expanded(
-                              child: MobileActionTile(
-                                icon: Icons.shield_outlined,
-                                label: 'Diagnóstico',
-                                onTap: () => context.go('/diagnostics'),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
+                        ),
+                      ],
                       PsSectionTitle(
                         'Depois desta',
+                        padding: const EdgeInsets.only(
+                          top: 8,
+                          bottom: 4,
+                          left: 4,
+                          right: 4,
+                        ),
                         trailing: GestureDetector(
                           onTap: () => context.go('/work-orders'),
                           child: Padding(
@@ -384,23 +408,61 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
   }
 }
 
+class _HomeShortcut extends StatelessWidget {
+  const _HomeShortcut({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    return PsCard(
+      onTap: onTap,
+      semanticsLabel: label,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 38),
+        child: Row(
+          children: [
+            Icon(icon, color: c.textoMudo, size: 22),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: PsMedidas.letra16,
+                  fontWeight: FontWeight.w700,
+                  color: c.texto,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Cartão da pessoa
 // ---------------------------------------------------------------------------
 
 class _UserCard extends StatelessWidget {
   const _UserCard({
-    required this.nome,
     required this.funcao,
-    required this.contato,
     required this.online,
     required this.pendentesEnvio,
     required this.lastPulledAt,
   });
 
-  final String nome;
   final String funcao;
-  final String contato;
   final bool online;
   final int pendentesEnvio;
   final DateTime? lastPulledAt;
@@ -414,7 +476,6 @@ class _UserCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
-    final inicial = nome.isNotEmpty ? nome[0].toUpperCase() : 'U';
     return PsCard(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
@@ -431,14 +492,7 @@ class _UserCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   alignment: Alignment.center,
-                  child: Text(
-                    inicial,
-                    style: TextStyle(
-                      color: c.sobreAcao,
-                      fontWeight: FontWeight.w800,
-                      fontSize: PsMedidas.letra16,
-                    ),
-                  ),
+                  child: Icon(Icons.person_outline, color: c.sobreAcao),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -446,22 +500,11 @@ class _UserCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        nome,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        funcao,
                         style: TextStyle(
                           fontSize: PsMedidas.letra16,
                           fontWeight: FontWeight.w700,
                           color: c.texto,
-                        ),
-                      ),
-                      Text(
-                        '$funcao · $contato',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: PsMedidas.letra12,
-                          color: c.textoMudo,
                         ),
                       ),
                     ],
@@ -501,15 +544,14 @@ class _UserCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Text(
-                  lastPulledAt != null
-                      ? 'Atualizado às ${_hhmm(lastPulledAt!)}'
-                      : '—',
-                  style: TextStyle(
-                    fontSize: PsMedidas.letra12,
-                    color: c.textoMudo,
+                if (lastPulledAt != null)
+                  Text(
+                    'Atualizado às ${_hhmm(lastPulledAt!)}',
+                    style: TextStyle(
+                      fontSize: PsMedidas.letra12,
+                      color: c.textoMudo,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -549,6 +591,22 @@ class _NextOsCard extends StatelessWidget {
     final c = context.psCores;
     final emAndamento = _emCampo(order.status);
     final acao = _acao;
+    final letraGrande = MediaQuery.textScalerOf(context).scale(16) > 16 * 1.1;
+    final iconesCabem = MediaQuery.textScalerOf(context).scale(16) < 16 * 1.8;
+    final alturaBotaoGrande = math.max(
+      PsMedidas.botaoPrincipal,
+      MediaQuery.textScalerOf(context).scale(PsMedidas.letra16) * 1.5 + 20,
+    );
+    final botaoAcao = PsPrimaryButton(
+      label: acao.rotulo,
+      icon: iconesCabem ? acao.icone : null,
+      onPressed: onAcao,
+    );
+    final botaoGps = PsSecondaryButton(
+      label: 'GPS',
+      icon: iconesCabem ? Icons.navigation_outlined : null,
+      onPressed: onGps,
+    );
     return PsCard(
       destacado: true,
       padding: const EdgeInsets.all(14),
@@ -600,8 +658,6 @@ class _NextOsCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   order.serviceAddress,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: PsMedidas.letra14,
                     color: c.textoMudo,
@@ -611,27 +667,32 @@ class _NextOsCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                flex: 17,
-                child: PsPrimaryButton(
-                  label: acao.rotulo,
-                  icon: acao.icone,
-                  onPressed: onAcao,
+          if (letraGrande)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: alturaBotaoGrande),
+                  child: botaoAcao,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 8,
-                child: PsSecondaryButton(
-                  label: 'GPS',
-                  icon: Icons.navigation_outlined,
-                  onPressed: onGps,
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: alturaBotaoGrande),
+                  child: botaoGps,
                 ),
+              ],
+            )
+          else
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 17, child: botaoAcao),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 8, child: botaoGps),
+                ],
               ),
-            ],
-          ),
+            ),
         ],
       ),
     );

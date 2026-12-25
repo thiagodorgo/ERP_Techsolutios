@@ -25,7 +25,6 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
-import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -326,11 +325,17 @@ void main() {
 
   group('T5 — Diagnóstico na tela inicial só com modoDev', () {
     Finder icone() => find.byTooltip('Diagnóstico');
-    Finder atalho() => find.widgetWithText(MobileActionTile, 'Diagnóstico');
+    Finder atalho() => find.ancestor(
+      of: find.text('Diagnóstico'),
+      matching: find.byKey(const Key('home-diagnostico')),
+    );
     // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (sincronização
     // automática). A âncora de rolagem vira "Despesas", o atalho fixo do
     // tenant_admin (que tem expense_report:create).
-    Finder despesas() => find.widgetWithText(MobileActionTile, 'Despesas');
+    Finder despesas() => find.ancestor(
+      of: find.text('Despesas'),
+      matching: find.byKey(const Key('home-despesas')),
+    );
 
     // COMUM-APP-VISUAL-2412: os atalhos ficam abaixo de "Seu dia"; no estoque
     // vazio da fixture eles caem abaixo da dobra — rola até a fileira (o
