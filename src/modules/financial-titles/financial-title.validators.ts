@@ -13,6 +13,7 @@ import {
 } from "../customers/customer.validators.js";
 import { SupplierError } from "../suppliers/supplier.types.js";
 import {
+  parseAccessScopes,
   parseOptionalAddress as parseSupplierAddress,
   parseOptionalCategory as parseSupplierCategory,
   parseOptionalDocument as parseSupplierDocument,
@@ -438,5 +439,6 @@ export function parseQuickPartyPayload(value: unknown, partyType: QuickPartyType
     city: parseOptionalBounded(record.city, "city", 120),
     state: parseOptionalBounded(record.state, "state", 2),
     zipCode: parseOptionalBounded(record.zip_code ?? record.zipCode, "zip_code", 12),
+    ...(record.accessScopes === undefined ? {} : { accessScopes: parsePartyField(() => parseAccessScopes(record.accessScopes)) }),
   };
 }

@@ -47,8 +47,8 @@ export async function getReboque(context: ReboquesApiContext, id: string): Promi
 }
 
 export async function createReboque(context: ReboquesApiContext, payload: ReboqueCreatePayload): Promise<ReboqueItem | null> {
-  const { plate, kind, isActive, authorizedUntil, supplierId } = payload;
-  const body = { plate, kind, isActive, authorizedUntil, supplierId };
+  const { plate, kind, isActive, authorizedUntil, supplierId, yardId } = payload;
+  const body = { plate, kind, isActive, authorizedUntil, supplierId, yardId };
   const response = await apiRequest<unknown>("/provider-vehicles", {
     ...context,
     method: "POST",

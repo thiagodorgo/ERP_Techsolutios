@@ -4648,6 +4648,7 @@ model Yard {
   purchase_orders      PurchaseOrder[]
   authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
   work_orders          WorkOrder[]
+  provider_vehicles    ProviderVehicle[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -8607,6 +8608,7 @@ model ProviderVehicle {
   tenant_id        String    @db.Uuid
   branch_id        String?   @db.Uuid
   supplier_id      String?   @db.Uuid
+  yard_id          String?   @db.Uuid
   plate            String // normalizada (maiúsculas/alfanumérica) — CHECK de formato na migração
   kind             String // PLATAFORMA_HIDRAULICA | RAMPA | LANCA | ASA_DELTA | MUNK | LANCA_CAMINHAO | PLATAFORMA_CAMINHAO | CARRO_MOTOS_SOS
   is_active        Boolean   @default(true)
@@ -8615,10 +8617,13 @@ model ProviderVehicle {
   updated_by       String?   @db.Uuid
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  // Linha legada marcada por trazer placa repetida na virada: fica FORA da trava única parcial (nunca apagada).
+  plate_duplicate_exempt Boolean @default(false)
 
   tenant      Tenant      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch      Branch?     @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier    Supplier?   @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
+  yard        Yard?       @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   tow_drivers TowDriver[]
   carrier_releases ImpoundRelease[] // B-LEG-M01-06a — lado reverso da FK composta do retrato do transportador
 
@@ -8626,6 +8631,7 @@ model ProviderVehicle {
   @@index([tenant_id, plate])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, supplier_id])
+  @@index([tenant_id, yard_id])
   @@index([tenant_id, kind, is_active])
   @@map("provider_vehicles")
 }

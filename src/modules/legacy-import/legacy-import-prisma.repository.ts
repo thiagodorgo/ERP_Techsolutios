@@ -1137,6 +1137,14 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         ensureProviderVehicle: async (vehicleInput) => {
           const existingId = await resolveMap("reboques", vehicleInput.sourceKey, "ProviderVehicle");
+          // B-LEG-M09-01 — o legado pode trazer a MESMA placa em mais de um reboque (linha repetida na virada).
+          // Essa linha fica FORA da trava única parcial (plate_duplicate_exempt): o índice (tenant_id, plate) só
+          // vigora entre não-isentas, então a repetição não quebra a carga nem esconde o cadastro novo.
+          const samePlate = await tx.providerVehicle.findMany({
+            where: { tenant_id: tenantId, plate: vehicleInput.plate },
+            select: { id: true },
+          });
+          const dataExempt = samePlate.some((row) => row.id !== existingId);
           const data = {
             plate: vehicleInput.plate,
             kind: vehicleInput.kind,
@@ -1144,6 +1152,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             supplier_id: vehicleInput.supplierId,
             is_active: vehicleInput.isActive,
             updated_by: actor,
+            ...(dataExempt ? { plate_duplicate_exempt: true } : {}),
           };
           if (existingId) {
             const updated = await tx.providerVehicle.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });

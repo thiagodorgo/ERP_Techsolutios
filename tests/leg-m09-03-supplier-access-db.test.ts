@@ -73,8 +73,27 @@ if (!connectionString) {
     const org = await user([{ type: "ORGANIZATION", resourceId: null }]);
     const service = (probes: SupplierWriteProbes = {}) => new SupplierService(new RlsPrismaSupplierRepository(role!.client), probes);
     const svc = service();
-    const supplier = async (name: string, links: { type: "BRANCH" | "YARD" | "AUTHORITY"; resourceId: string }[] = []) =>
-      (await svc.create(org, { name, accessScopes: links })).id;
+    // CA-F12-4: semente de ARRANJO (ex.: "Sem vínculo"/"Inv"/"Só órgão"), sempre direto no banco — nunca pela
+    // rota, para não depender das regras de completude da criação (documento+contato+≥1 pátio/filial).
+    const supplier = async (name: string, links: { type: "BRANCH" | "YARD" | "AUTHORITY"; resourceId: string }[] = []) => {
+      const created = await admin.supplier.create({ data: { tenant_id: tenant.id, name, status: "active" } });
+      for (const link of links) {
+        await admin.supplierAccessScope.create({
+          data: {
+            tenant_id: tenant.id,
+            supplier_id: created.id,
+            scope_type: link.type,
+            branch_id: link.type === "BRANCH" ? link.resourceId : null,
+            yard_id: link.type === "YARD" ? link.resourceId : null,
+            jurisdiction_profile_id: link.type === "AUTHORITY" ? link.resourceId : null,
+            is_active: true,
+            created_by: org.userId,
+            updated_by: org.userId,
+          },
+        });
+      }
+      return created.id;
+    };
     const links = async (supplierId: string) =>
       (await admin.supplierAccessScope.findMany({ where: { tenant_id: tenant.id, supplier_id: supplierId }, orderBy: { created_at: "asc" } }))
         .map((row) => ({ id: row.id, type: row.scope_type, resourceId: row.branch_id ?? row.yard_id ?? row.jurisdiction_profile_id, isActive: row.is_active }));
@@ -195,7 +214,7 @@ if (!connectionString) {
     const before = await w.snapshot(s);
     await assert.rejects(() => failing.update(w.org, s, { name: "Mudou", accessScopes: [{ type: "BRANCH", resourceId: b2 }] }), /falha-injetada/);
     assert.equal(await w.snapshot(s), before);
-    await assert.rejects(() => failing.create(w.org, { name: "Novo atômico", accessScopes: [{ type: "BRANCH", resourceId: b1 }, { type: "BRANCH", resourceId: b2 }] }), /falha-injetada/);
+    await assert.rejects(() => failing.create(w.org, { name: "Novo atômico", document: "12345678901", phone: "1123456789", accessScopes: [{ type: "BRANCH", resourceId: b1 }, { type: "BRANCH", resourceId: b2 }] }), /falha-injetada/);
     assert.equal(await admin.supplier.count({ where: { tenant_id: w.tenantId, name: "Novo atômico" } }), 0);
     assert.equal(await admin.supplierAccessScope.count({ where: { tenant_id: w.tenantId, supplier: { name: "Novo atômico" } } }), 0);
   });
@@ -250,13 +269,16 @@ if (!connectionString) {
   test("T-05-recorte-filial-patio-perfil-filtros (-db, filhos): ProviderVehicle/TowDriver de prestador invisível ou nulo não são enumerados nem lidos", async () => {
     const w = await world();
     const b = await w.branch("b");
+    const y = await w.yard(b, "filhos");
     const vis = await w.supplier("Vis", [{ type: "BRANCH", resourceId: b }]);
     const inv = await w.supplier("Inv");
     const pv = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role!.client));
     const td = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client));
-    const vVis = await pv.create(w.org, { plate: `V${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A"), kind: "RAMPA", supplier_id: vis });
-    const vInv = await pv.create(w.org, { plate: `I${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A"), kind: "RAMPA", supplier_id: inv });
-    const vNul = await pv.create(w.org, { plate: `N${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A"), kind: "RAMPA" });
+    const mkPlate = (prefix: string) => `${prefix}${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A");
+    const vVis = await pv.create(w.org, { plate: mkPlate("V"), kind: "RAMPA", supplier_id: vis, yard_id: y, authorized_until: "2099-12-31" });
+    const vInv = await pv.create(w.org, { plate: mkPlate("I"), kind: "RAMPA", supplier_id: inv, yard_id: y, authorized_until: "2099-12-31" });
+    // Legado sem prestador: só existe como carga antiga — a rota exige fornecedor+pátio+validade.
+    const vNul = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: mkPlate("N"), kind: "RAMPA", supplier_id: null, yard_id: null, branch_id: null, authorized_until: null, is_active: true, plate_duplicate_exempt: false } });
     const dVis = await td.create(w.org, { full_name: "Motorista Vis", supplier_id: vis });
     const dNul = await td.create(w.org, { full_name: "Motorista Nulo" });
     const restrito = await w.user([{ type: "BRANCH", resourceId: b }]);

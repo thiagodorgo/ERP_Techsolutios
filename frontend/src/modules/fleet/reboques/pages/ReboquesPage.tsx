@@ -1,4 +1,4 @@
-import { Building2, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -12,6 +12,8 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
+import { useYards } from "../../../patios/yards/useYards";
+import type { YardsFilters } from "../../../patios/yards/yards.types";
 import {
   addDays,
   authorizationDay,
@@ -26,6 +28,7 @@ import {
   getReboqueStatusLabel,
   getReboqueStatusTone,
   isStaleRenewal,
+  reboqueMissingFields,
 } from "../reboques.adapter";
 import { getReboque, renewReboqueAuthorization } from "../reboques.service";
 import { getProviderVehicleKindLabel } from "../reboques.types";
@@ -37,7 +40,8 @@ import { useReboqueAuthorizationBlocks, useReboques } from "../useReboques";
 // janela (`limit`). Espelha o padrão dos Cadastros irmãos (Fornecedores / Credenciais).
 const STABLE_FILTERS: ReboquesFilters = { search: "", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
-type SummaryFilter = "all" | "active" | "inactive" | "withoutSupplier";
+const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+type SummaryFilter = "all" | "active" | "inactive" | "incomplete";
 
 const AUTHORIZATION_FILTER_LABELS: Record<ReboqueAuthorizationFilter, string> = {
   valid: "Vigente",
@@ -53,7 +57,7 @@ function blockLabel(filter: ReboqueAuthorizationFilter, value: number | null): s
   if (filter === "expired") return "Vencidas";
   return AUTHORIZATION_FILTER_LABELS[filter];
 }
-const SUMMARY_FILTER_LABELS: Record<Exclude<SummaryFilter, "all">, string> = { active: "Ativos", inactive: "Inativos", withoutSupplier: "Sem fornecedor" };
+const SUMMARY_FILTER_LABELS: Record<Exclude<SummaryFilter, "all">, string> = { active: "Ativos", inactive: "Inativos", incomplete: "Falta completar" };
 const CHART_DAYS = 7;
 const AUTHORIZATION_BLOCK_META = {
   valid: { icon: ShieldCheck, bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)", hint: "autorizado além de 2 dias" },
@@ -83,6 +87,7 @@ export function ReboquesPage() {
   const filtered = useReboques(serverFilters, { enabled: authorizationFilter !== null });
   const authorizationBlocks = useReboqueAuthorizationBlocks();
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
+  const yards = useYards(STABLE_YARD_FILTERS);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -110,11 +115,12 @@ export function ReboquesPage() {
   }, [tenantId]);
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
+  const yardById = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
   const counts = useMemo(() => ({
     all: items.length,
     active: items.filter((item) => item.isActive).length,
     inactive: items.filter((item) => !item.isActive).length,
-    withoutSupplier: items.filter((item) => !item.supplierId).length,
+    incomplete: items.filter((item) => reboqueMissingFields(item).length > 0).length,
   }), [items]);
   const summarizedItems = useMemo(() => {
     if (authorizationFilter) return filtered.items;
@@ -122,7 +128,7 @@ export function ReboquesPage() {
       if (dayFilter) return item.isActive && authorizationDay(item.authorizedUntil) === dayFilter;
       if (summaryFilter === "active") return item.isActive;
       if (summaryFilter === "inactive") return !item.isActive;
-      if (summaryFilter === "withoutSupplier") return !item.supplierId;
+      if (summaryFilter === "incomplete") return reboqueMissingFields(item).length > 0;
       return true;
     });
   }, [authorizationFilter, dayFilter, filtered.items, items, summaryFilter]);
@@ -322,7 +328,7 @@ export function ReboquesPage() {
         <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="reboques cadastrados" pressed={!anyFilter} onClick={() => selectSummary("all")} />
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={error && !items.length ? "—" : counts.active} label="Ativos" hint="aptos para operação" pressed={!authorizationFilter && !dayFilter && summaryFilter === "active"} onClick={() => selectSummary(summaryFilter === "active" ? "all" : "active")} />
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={!authorizationFilter && !dayFilter && summaryFilter === "inactive"} onClick={() => selectSummary(summaryFilter === "inactive" ? "all" : "inactive")} />
-        <KpiStatCard icon={Building2} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.withoutSupplier} label="Sem fornecedor" hint="cadastro incompleto" pressed={!authorizationFilter && !dayFilter && summaryFilter === "withoutSupplier"} onClick={() => selectSummary(summaryFilter === "withoutSupplier" ? "all" : "withoutSupplier")} />
+        <KpiStatCard icon={AlertTriangle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem fornecedor, pátio ou validade" pressed={!authorizationFilter && !dayFilter && summaryFilter === "incomplete"} onClick={() => selectSummary(summaryFilter === "incomplete" ? "all" : "incomplete")} />
       </div>
       <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
         {authorizationBlocks.blocks.map((block) => {
@@ -372,7 +378,7 @@ export function ReboquesPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
@@ -398,10 +404,11 @@ export function ReboquesPage() {
   );
 }
 
-function ReboqueDetail({ item, supplierName, canUpdate, renewing, renewError, onRenew, onEdit }: { readonly item: ReboqueItem; readonly supplierName: string; readonly canUpdate: boolean; readonly renewing: boolean; readonly renewError: string | null; readonly onRenew: () => void; readonly onEdit: () => void }) {
+function ReboqueDetail({ item, supplierName, yardName, canUpdate, renewing, renewError, onRenew, onEdit }: { readonly item: ReboqueItem; readonly supplierName: string; readonly yardName: string; readonly canUpdate: boolean; readonly renewing: boolean; readonly renewError: string | null; readonly onRenew: () => void; readonly onEdit: () => void }) {
   // Sem data não há o que renovar: a primeira autorização se dá editando e informando o dia.
   const canRenew = canUpdate && item.isActive && item.authorizationStatus !== "NONE";
   const withoutAuthorization = item.authorizationStatus === "NONE";
+  const missing = reboqueMissingFields(item);
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -412,11 +419,13 @@ function ReboqueDetail({ item, supplierName, canUpdate, renewing, renewError, on
         </div>
         <div className="pat-ab-detail-col">
           <DetailField label="Fornecedor">{supplierName}</DetailField>
+          <DetailField label="Pátio">{yardName}</DetailField>
           <DetailField label="Autorizado até">{item.authorizedUntil === undefined ? "Carregando…" : withoutAuthorization ? "Sem autorização" : formatAuthorizationDay(item.authorizedUntil)}</DetailField>
           <DetailField label="Autorização">{item.isActive ? getAuthorizationLabel(item.authorizationStatus) : "Reboque inativo"}</DetailField>
           <DetailField label="Criado em">{formatReboqueDate(item.createdAt)}</DetailField>
         </div>
       </div>
+      {missing.length > 0 ? <p role="note">Falta completar: {missing.join(", ")}.</p> : null}
       {withoutAuthorization && item.isActive ? <p role="note">Sem data, o reboque não pode retirar veículo. Edite e informe a data em Autorizado até.</p> : null}
       {renewError ? <div role="alert"><Alert title="Não foi possível renovar" tone="danger">{renewError}</Alert></div> : null}
       <div className="pat-ab-detail-actions">

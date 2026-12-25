@@ -91,8 +91,10 @@ if (!connectionString) {
   }
 
   async function cadastrar(org: Org, until: string | null, options: { plate?: string; ativo?: boolean } = {}): Promise<string> {
+    // O caso reutiliza a MESMA placa fictícia (PLACA) para modelar autorizações sucessivas do transportador
+    // — é uma linha de teste, não um cadastro novo; a marca de isenção a mantém fora da trava única parcial.
     const vehicle = await admin.providerVehicle.create({
-      data: { tenant_id: org.tenantId, plate: options.plate ?? PLACA, kind: "RAMPA", is_active: options.ativo ?? true, authorized_until: until ? new Date(until) : null },
+      data: { tenant_id: org.tenantId, plate: options.plate ?? PLACA, kind: "RAMPA", is_active: options.ativo ?? true, authorized_until: until ? new Date(until) : null, plate_duplicate_exempt: true },
     });
     return vehicle.id;
   }
