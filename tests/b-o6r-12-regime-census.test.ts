@@ -170,6 +170,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "B-SERVICO-ABRE-CUSTODIA: porta em memória (findProfileById) da mesma validação de existência/ativo do perfil de custódia",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/service-catalog/service-catalog.repository.ts",
+    regra: "R4",
+    texto: "const profile = await getMemoryJurisdictionRepositoryForTests().findProfileById(service.tenantId, service.custodyProfileId);",
+    motivo: "B-SERVICO-ABRE-CUSTODIA: leitura em memória (lista e detalhe) só hidrata custodyProfileName com o nome do perfil vivo, na organização do próprio serviço; não decide regra",
+    pendencia: null,
+  },
 ];
 
 // O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
