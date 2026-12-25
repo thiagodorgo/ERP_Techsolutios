@@ -141,7 +141,19 @@ async function once(service: Service, source: Source | null, body: unknown) {
 }
 
 const UNIFORM_BODY = JSON.stringify({
-  data: { accepted: true, message: "If the account is eligible, recovery instructions will be sent." },
+  data: {
+    accepted: true,
+    delivery_enabled: true,
+    message: "If the account is eligible, recovery instructions will be sent.",
+  },
+});
+
+const UNIFORM_BODY_DELIVERY_OFF = JSON.stringify({
+  data: {
+    accepted: true,
+    delivery_enabled: false,
+    message: "If the account is eligible, recovery instructions will be sent.",
+  },
 });
 
 test("T-01 · CA-01: pedido só com o e-mail manda 1 link", async () => {
@@ -195,10 +207,12 @@ test("T-02 · CA-02: inexistente, inativo, sentinela, fonte com erro e desligado
   desligado.delivery.available = false;
   const r5 = await once(desligado.service, async () => [pairOf(1)], { email: EMAIL });
 
-  for (const [name, response] of [["inexistente", r1], ["inativo", r2], ["sentinela", r3], ["fonte com erro", r4], ["desligado", r5]] as const) {
+  for (const [name, response] of [["inexistente", r1], ["inativo", r2], ["sentinela", r3], ["fonte com erro", r4]] as const) {
     assert.equal(response.status, 202, `T-02: ${name} responde 202`);
     assert.equal(response.text, UNIFORM_BODY, `T-02: ${name} responde o MESMO corpo do T-01`);
   }
+  assert.equal(r5.status, 202, "T-02: desligado responde 202");
+  assert.equal(r5.text, UNIFORM_BODY_DELIVERY_OFF, "T-02: desligado responde o corpo com a entrega desligada declarada");
   for (const [name, h] of [["inexistente", ausente], ["inativo", inativo], ["sentinela", sentinela], ["fonte com erro", fonte], ["desligado", desligado]] as const) {
     assert.equal(h.delivery.recoveries.length, 0, `T-02: ${name} não envia nada`);
     assert.equal(h.repository.recoveryWrites.length, 0, `T-02: ${name} não grava desafio`);
@@ -234,8 +248,11 @@ test("T-02c: `tenantId` inválido ou e-mail inválido dão 400; com `tenantId` v
   h.repository.addUser(pairOf(1));
   const invalidTenant = await once(h.service, async () => [pairOf(1)], { email: EMAIL, tenantId: "nao-e-uuid" });
   const invalidEmail = await once(h.service, async () => [pairOf(1)], { email: "sem-arroba" });
+  // Tipo errado (número, null) não pode virar "ausente" e abrir o caminho só do e-mail: 400.
+  const wrongTypeNumber = await once(h.service, async () => [pairOf(1)], { email: EMAIL, tenantId: 123 });
+  const wrongTypeNull = await once(h.service, async () => [pairOf(1)], { email: EMAIL, tenantId: null });
 
-  for (const response of [invalidTenant, invalidEmail]) {
+  for (const response of [invalidTenant, invalidEmail, wrongTypeNumber, wrongTypeNull]) {
     assert.equal(response.status, 400);
     assert.equal(JSON.parse(response.text).error.reason, "invalid_request");
     assert.deepEqual(response.sourceCalls, []);
@@ -247,6 +264,17 @@ test("T-02c: `tenantId` inválido ou e-mail inválido dão 400; com `tenantId` v
   assert.equal(withTenant.text, UNIFORM_BODY);
   assert.deepEqual(withTenant.sourceCalls, [], "T-02c: com `tenantId` a fonte de candidatos não é usada");
   assert.deepEqual(h.repository.recoveryWrites, [pairOf(1)]);
+});
+
+test("T-02d: montagem sem `isDeliveryAvailable` responde entrega indisponível, nunca disponível", async () => {
+  // O resolvedor de produção que devolve um serviço SEM o método `isDeliveryAvailable` não pode levar o servidor a
+  // declarar a entrega disponível: sem como conferir, a resposta é fail-closed (indisponível). Vermelho-controle do
+  // ajuste devusu1b: com `: true` este caso responde `delivery_enabled: true` e o corpo UNIFORM_BODY.
+  const semMetodo = {} as unknown as Service;
+  const response = await once(semMetodo, null, { email: EMAIL });
+
+  assert.equal(response.status, 202);
+  assert.equal(response.text, UNIFORM_BODY_DELIVERY_OFF, "T-02d: entrega indisponível quando o método não existe");
 });
 
 test("T-03m · CA-03: família de 2 pares recebe 1 link; 2 identidades com o mesmo e-mail recebem 2", async () => {

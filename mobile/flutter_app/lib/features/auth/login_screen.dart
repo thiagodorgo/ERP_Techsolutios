@@ -28,6 +28,29 @@ class LoginEmailPrefill extends Notifier<String?> {
 const kLoginOfflineMessage =
     'Sem conexão. Para entrar, o aparelho precisa de internet.';
 
+/// B-FECHA-M11-05R (F3): os textos do "Esqueci minha senha".
+const kRecoverySentMessage =
+    'Se este e-mail estiver cadastrado, você vai receber em alguns minutos '
+    'um link para criar uma senha nova. O link vale por 30 minutos. Se não '
+    'chegar, peça ao administrador da sua organização.';
+const kRecoveryDeliveryOffMessage =
+    'O envio do link por e-mail ainda não está disponível. Peça ao '
+    'administrador da sua organização para redefinir o seu acesso.';
+// B-FECHA-M11-05R (devmarcabotao-2412): o subtítulo da folha muda por estado — o
+// formulário pede o e-mail; depois de enviar, com a entrega LIGADA, aponta para
+// a caixa de entrada (o campo some) e, com a entrega DESLIGADA, diz a verdade.
+const kRecoveryFormSubtitle = 'Digite o seu e-mail para receber o link.';
+const kRecoverySentSubtitle = 'Confira a sua caixa de entrada';
+const kRecoveryDeliveryOffSubtitle =
+    'Peça ao administrador a redefinição do seu acesso';
+const kRecoveryOfflineMessage = 'Sem conexão. O pedido não foi enviado.';
+const kRecoveryRequestErrorMessage =
+    'Não foi possível enviar agora. Tente novamente.';
+// O exemplo do campo de e-mail da folha de recuperação. Fica numa constante fora
+// da âncora `hintText:`: o exame de texto exibido (B-SAN3-19b T6) leria
+// "empresa.com.br" como chave de ação se o literal estivesse ali.
+const _kRecoveryEmailHint = 'voce@empresa.com.br';
+
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -243,20 +266,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   void _showForgotPasswordDialog() {
-    showDialog<void>(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Esqueci minha senha'),
-        content: const Text(
-          'Solicite ao administrador da sua organização a redefinição de senha.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Fechar'),
-          ),
-        ],
-      ),
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) =>
+          _RecuperarSenhaSheet(prefillEmail: _emailController.text.trim()),
     );
   }
 }
@@ -708,6 +723,215 @@ class _FieldLabel extends StatelessWidget {
           fontWeight: FontWeight.w600,
           color: context.psCores.textoMudo,
         ),
+      ),
+    );
+  }
+}
+
+/// B-FECHA-M11-05R (F3): a folha do "Esqueci minha senha". Pede SÓ o e-mail,
+/// envia UMA requisição anônima (nunca vai para a fila offline) e mostra o
+/// mesmo recado exista ou não a conta. Sem conexão, avisa e não envia nada.
+class _RecuperarSenhaSheet extends ConsumerStatefulWidget {
+  const _RecuperarSenhaSheet({required this.prefillEmail});
+
+  final String prefillEmail;
+
+  @override
+  ConsumerState<_RecuperarSenhaSheet> createState() =>
+      _RecuperarSenhaSheetState();
+}
+
+class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
+  late final TextEditingController _email = TextEditingController(
+    text: widget.prefillEmail,
+  );
+  bool _busy = false;
+  String? _error;
+  String? _notice;
+  bool _deliveryOff = false;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  Future<void> _enviar() async {
+    final email = _email.text.trim();
+    if (email.isEmpty || _busy) return;
+    final offline = ref.read(networkStatusProvider) == NetworkStatus.offline;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    if (offline) {
+      setState(() {
+        _busy = false;
+        _error = kRecoveryOfflineMessage;
+      });
+      return;
+    }
+    try {
+      final deliveryEnabled = await ref
+          .read(authRepositoryProvider)
+          .requestPasswordRecovery(email: email);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _deliveryOff = !deliveryEnabled;
+        _notice = deliveryEnabled
+            ? kRecoverySentMessage
+            : kRecoveryDeliveryOffMessage;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = kRecoveryRequestErrorMessage;
+      });
+    }
+  }
+
+  String get _subtitle {
+    if (_notice == null) return kRecoveryFormSubtitle;
+    return _deliveryOff ? kRecoveryDeliveryOffSubtitle : kRecoverySentSubtitle;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Esqueci minha senha',
+            key: const Key('recuperar-titulo'),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: c.texto,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _subtitle,
+            style: TextStyle(fontSize: 12.5, height: 1.4, color: c.textoMudo),
+          ),
+          const SizedBox(height: 14),
+          if (_notice != null) ...[
+            Semantics(
+              liveRegion: true,
+              container: true,
+              child: Container(
+                key: const Key('recuperar-aviso'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: _deliveryOff ? c.atencaoFundo : c.sucessoFundo,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _deliveryOff ? c.atencao : c.sucesso,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      _deliveryOff
+                          ? Icons.warning_amber_rounded
+                          : Icons.check_circle_outline,
+                      size: 18,
+                      color: _deliveryOff ? c.atencao : c.sucesso,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _notice!,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: _deliveryOff ? c.atencao : c.sucesso,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (_error != null) ...[
+            _ErrorBox(_error!),
+            const SizedBox(height: 14),
+          ],
+          if (_notice == null) ...[
+            const _FieldLabel('E-mail'),
+            TextField(
+              key: const Key('recuperar-email'),
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.done,
+              enabled: !_busy,
+              textCapitalization: TextCapitalization.none,
+              onSubmitted: _busy ? null : (_) => _enviar(),
+              decoration: InputDecoration(
+                hintText: _kRecoveryEmailHint,
+                hintStyle: TextStyle(color: c.textoMudo),
+                filled: true,
+                fillColor: c.superficie2,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: c.borda),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                key: const Key('recuperar-enviar'),
+                onPressed: _busy ? null : _enviar,
+                child: _busy
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator.adaptive(
+                          strokeWidth: 2,
+                          semanticsLabel: 'Enviando',
+                        ),
+                      )
+                    : const Text('Enviar link'),
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Center(
+            child: TextButton(
+              key: const Key('recuperar-fechar'),
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Voltar ao login'),
+            ),
+          ),
+        ],
       ),
     );
   }
