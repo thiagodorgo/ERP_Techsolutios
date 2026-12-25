@@ -25,6 +25,7 @@ import '../data/work_order_repository.dart';
 import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
 import '../domain/work_order_steps.dart';
+import 'abrir_no_gps_button.dart';
 import 'checkin_confirm_dialog.dart';
 import 'work_order_detail_screen.dart' show WorkOrderConflictResolutionPanel;
 import 'work_order_operational_map_screen.dart';
@@ -59,6 +60,7 @@ class _ExecData {
     this.schemas = const {},
     this.queuedRunIds = const {},
     this.refresh = _Refresh.done,
+    this.collectionDamages = 0,
   });
 
   final WorkOrder wo;
@@ -73,6 +75,9 @@ class _ExecData {
   final Set<String> queuedRunIds;
 
   final _Refresh refresh;
+
+  /// Avarias marcadas na coleta (resumo da rota até o pátio).
+  final int collectionDamages;
 
   bool get checking => refresh == _Refresh.checking;
 
@@ -231,8 +236,18 @@ class _WorkOrderExecuteScreenState
       }
       queued = await clRepo.localRunIdsWithPendingActions(widget.workOrderId);
     }
+    // A mesma escolha de _ExecData.collectionRun (a com serverId primeiro).
+    final coletas = runs.where(
+      (r) => r.kind == MobileChecklistRunKind.collection,
+    );
+    final coleta =
+        coletas.where(_hasServerRunId).firstOrNull ?? coletas.firstOrNull;
+    final damages = towWithChecklist && coleta != null
+        ? (await clRepo.getMarkers(coleta.localId)).length
+        : 0;
     return _ExecData(
       wo: wo,
+      collectionDamages: damages,
       runs: runs,
       evidences: evidences,
       schemas: schemas,
@@ -663,6 +678,19 @@ class _WorkOrderExecuteScreenState
                         ),
                       ),
                     ),
+                    if (data.towLeg == TowLeg.deliveryRoute &&
+                        !wo.status.isFinal) ...[
+                      const SizedBox(height: 8),
+                      _RotaPatioCard(
+                        wo: wo,
+                        avarias: data.collectionDamages,
+                        onChegou: () => _openRun(
+                          data.confirmedDelivery!.checklistId,
+                          wo.localId,
+                          MobileChecklistRunKind.delivery,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     OperationalLocationCard(session: session, workOrder: wo),
                     const SizedBox(height: 8),
@@ -904,6 +932,62 @@ String _lockMessage(_ExecData data) {
 // por fase, a comparação e a trava no lugar de sempre). Maquete:
 // docs/claude-code-handoff/screen-refs/execucao-guincho-3opcoes.reference.html
 // ---------------------------------------------------------------------------
+
+/// F4 — a perna "coleta feita, falta chegar ao pátio": o destino, o GPS, o
+/// resumo do que vai no guincho e o passo seguinte (a vistoria de entrega).
+class _RotaPatioCard extends StatelessWidget {
+  const _RotaPatioCard({
+    required this.wo,
+    required this.avarias,
+    required this.onChegou,
+  });
+
+  final WorkOrder wo;
+  final int avarias;
+  final VoidCallback onChegou;
+
+  @override
+  Widget build(BuildContext context) {
+    final titulo = Theme.of(context).textTheme.titleSmall;
+    final endereco = wo.destinationAddress?.trim() ?? '';
+    final veiculo = wo.attendedVehicleModel?.trim() ?? '';
+    return Card(
+      key: const ValueKey('rota-patio'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('A caminho do pátio', style: titulo),
+            const SizedBox(height: 8),
+            Text(endereco.isEmpty ? 'Pátio sem endereço informado' : endereco),
+            const SizedBox(height: 8),
+            AbrirNoGpsBotao(wo: wo, entrega: true),
+            const SizedBox(height: 12),
+            if (veiculo.isNotEmpty) Text('Veículo: $veiculo'),
+            Text(
+              avarias == 0
+                  ? 'Nenhuma avaria marcada na coleta'
+                  : avarias == 1
+                  ? '1 avaria marcada na coleta'
+                  : '$avarias avarias marcadas na coleta',
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const ValueKey('rota-patio-cheguei'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              onPressed: onChegou,
+              icon: const Icon(Icons.flag_outlined),
+              label: const Text('Cheguei no pátio'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _TowChecklistSection extends StatelessWidget {
   const _TowChecklistSection({
