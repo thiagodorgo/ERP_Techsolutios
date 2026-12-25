@@ -1483,6 +1483,10 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/tow-drivers/tow-driver.service.ts", "-.check", "tx.yard", "yard.findFirst", "yards", "PARAMETRO(tx)", "×1"),
     "D-DONO-2512-CINCO-RESPOSTAS, item 1 (autorização do dono, 2026-12-25, só para esta chave; B-CADASTROS-COMPLETOS F7): a conferência de pátio do guincheiro recebe o tx de quem grava (PATCH com a linha travada) ou abre withTenantRls(prisma, tenantId); o findFirst só lê o id do pátio, filtrado por tenant_id e id. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-cadastros-completos-f7-t13.json.",
   ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyPaidOnTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "D-DONO-2512-T13-PAGOU-DIARIA (autorização do dono, 2026-12-25, só para esta chave; B-PAGOU-PARA-DIARIA F2): a leitura da data de pagamento do sistema antigo saiu de readReviewTx (chave retirada de NOVAS_APOS_CONVERSAO) para esta função única, que recebe o tx de quem já definiu o contexto da organização e repete tenant_id em cada tabela. Provado em tests/b-pagou-para-diaria-legado-db.test.ts (T-08, sob papel NOSUPERUSER NOBYPASSRLS). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-pagou-para-diaria-legado-t13.json.",
+  ],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
@@ -1618,10 +1622,6 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.user", "user.findMany", "users", "PARAMETRO(tx)", "×1"),
     "B-LEG-M03-CONFERENCIA-PERIODO F2: só id e nome de quem conferiu, com tenant explícito; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
-  ],
-  [
-    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M03-CONFERENCIA-PERIODO F2: data de pagamento do cadastro antigo, com tenant_id no processo, no mapa, no vínculo e no registro histórico; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
   [
     k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
