@@ -597,14 +597,17 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
-      // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único, a
+      // B-SEG-FINANCEIRO-PATIO (§4.1, §4.5-4) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui
+      // (404, como o lançamento inexistente); retirada depois espera esta escrita.
+      const scope = await ctx.lockActorYardScope(actor.userId); // patio na exclusao
+      // Ordem global de locks: usuário → advisory de período ANTES de qualquer outro row lock (regra do lar único, a
       // MESMA do `reverse`) — sem isso o delete×reverse cruzaria a ordem de aquisição e poderia travar.
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
 
       // FOR UPDATE do próprio lançamento: o PERDEDOR da corrida acorda AQUI, no row lock. Sumiu/deletado
       // por quem chegou antes → 404 (mesmo erro do controle sequencial), nunca um softDelete cego.
       const locked = await ctx.entries.findByIdForUpdate(actor.tenantId, current.id);
-      if (!locked || locked.deletedAt != null) {
+      if (!locked || locked.deletedAt != null || !canSeeFinancialRow(scope, locked.yardId)) {
         throw entryNotFoundError();
       }
       this.assertMutable(locked);
@@ -675,7 +678,11 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
-      // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
+      // B-SEG-FINANCEIRO-PATIO (§4.1, §4.5-4) — a primeira trava é a da pessoa; o pátio do original é re-conferido
+      // com a releitura presa (concessão retirada antes → 404; retirada depois → espera esta escrita).
+      const scope = await ctx.lockActorYardScope(actor.userId); // patio no estorno
+      if (!canSeeFinancialRow(scope, original.yardId)) throw entryNotFoundError();
+      // Ordem global de locks: usuário → advisory de período ANTES de qualquer outro row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
       // B-GRV-FIN-DEADLOCK — o TÍTULO antes do lançamento e do INSERT: o INSERT prende a conta pela chave estrangeira, e a
       // baixa pede título → conta. Na ordem inversa as duas se travavam (40P01). O título do lançamento nunca muda depois
@@ -910,8 +917,7 @@ export class FinancialEntryService {
         // lançamento → CAS (+ classificação/retry).
         // B-SEG-FINANCEIRO-PATIO (§4.2-2) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui (404, como o
         // título inexistente); retirada depois espera esta escrita.
-        // Sem `yardAccess` o serviço não recorta (mesma convenção das pré-checagens).
-        const scope = this.extras.yardAccess === undefined ? undefined : await ctx.lockActorYardScope(actor.userId);
+        const scope = await ctx.lockActorYardScope(actor.userId); // patio na baixa
         await assertTitlePaymentPeriodInUnit(ctx, competencia);
         // Título, pátio do dinheiro e conta (que serve ao pátio) reconferidos pelo alcance relido, sob a trava do título.
         const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, title.id);
