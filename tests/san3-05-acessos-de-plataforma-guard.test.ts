@@ -1679,6 +1679,10 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.grantAccess", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
     "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): 'dar acesso' grava o alcance na MESMA transação e confere a linha gravada pelo mesmo userAccessScope.count da criação (a LINHA GRAVADA). Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-16), sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.holdMissingCriteria", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-CADASTROS-COMPLETOS F12 (D-DONO-2512-RESPOSTAS-1842, item 1): registra a espera hold_missing_criteria no mesmo tx tenant-scoped da carga, com tenant_id na chave única; o incompleto nunca some calado. Exercitado por b-cad-carga-espera-db.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(
