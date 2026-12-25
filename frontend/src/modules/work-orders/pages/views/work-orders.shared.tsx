@@ -934,8 +934,8 @@ export function YardPendingBlock({ total, pressed, onToggle }: { readonly total:
     <div className="pat-kpi-row pat-kpi-row--4">
       <KpiStatCard
         icon={MapPinOff}
-        iconColor="#B45309"
-        iconBg="#FEF3C7"
+        iconColor={TAG_LATE.fg}
+        iconBg={TAG_LATE.bg}
         value={total ?? "—"}
         label="OS antigas sem pátio"
         hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}

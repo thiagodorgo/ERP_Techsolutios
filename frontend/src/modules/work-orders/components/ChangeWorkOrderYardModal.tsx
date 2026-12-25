@@ -14,7 +14,7 @@ import { WorkOrderYardField } from "./WorkOrderForm";
 // relido e o que foi digitado fica.
 
 const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "var(--surface-muted, #F8FAFC)", border: "1px solid var(--border-subtle)", borderRadius: 9, fontSize: 12.5 };
+const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "var(--surface-panel-muted)", border: "1px solid var(--border-subtle)", borderRadius: 9, fontSize: 12.5 };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 8, position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 
 const CHANGE_MESSAGES: Readonly<Record<string, string>> = {
