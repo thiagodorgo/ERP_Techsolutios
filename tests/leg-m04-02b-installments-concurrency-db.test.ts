@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 import {
   assertApplicationNamePropagated,
@@ -386,6 +387,7 @@ async function seedTenant(h: Harness, tag: string) {
   const user = await h.withTenantRls(h.client, tenant.id, (tx: any) =>
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 02b", email: `m0402b-${mark}@example.com` } }),
   );
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-SEG-FINANCEIRO-PATIO: título sem pátio só para quem vê a organização
   return {
     tenantId: tenant.id,
     userId: user.id,
@@ -413,6 +415,7 @@ async function teardown(h: Harness) {
       await h.client.$executeRawUnsafe("delete from financial_period_closes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from customers where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from suppliers where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       await h.client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from tenants where id=$1::uuid", tenantId);
     }

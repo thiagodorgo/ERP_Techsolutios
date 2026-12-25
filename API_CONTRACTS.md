@@ -1361,7 +1361,7 @@ o acervo e para portas internas fora das duas telas.
 - **Pátio do lançamento.** Todo lançamento novo (`POST /financial-entries`, `/financial-titles/:id/pay` e o lote) carimba UM
   pátio em `yard_id`. Sem `yard_id` no pedido vale o pátio do título e, na falta dele, o único pátio da conta; conta de
   vários pátios → `400 yard_id_required`. Conta que não serve a pátio nenhum segue sem pátio e sem caixa para quem vê a
-  organização inteira; para os demais, `400 yard_id_required`. Título sem pátio se paga com a conta do pátio do usuário. Pátio fora do alcance do usuário, de outra organização ou inexistente →
+  organização inteira; para os demais, `400 yard_id_required`. Título sem pátio só se paga por quem vê a organização inteira. Pátio fora do alcance do usuário, de outra organização ou inexistente →
   `404 yard_not_found`, sempre igual. Pátio visível a que a conta não serve → `422 account_not_linked_to_yard`.
   `POST /financial-titles` e `POST /cheques` aceitam `yard_id` opcional, com a mesma conferência, e a lista e o detalhe do título trazem `yardId`; o cheque vinculado herda o
   pátio do título, e o dinheiro da compensação e da devolução herda o do cheque.
@@ -1373,6 +1373,25 @@ o acervo e para portas internas fora das duas telas.
   inteira. Em `GET /financial-accounts/:id/balance` e `/statement`, `consolidated: true` só quando o usuário vê todos os
   pátios da conta; quem vê parte recebe `consolidated: false`, as linhas dos pátios dele e `null` em abertura, saldos (também
   o de cada linha) e totais. O número parcial nunca sai com cara de saldo da conta.
+- **Cheque e título por pátio (`financial_yard_scope@2026-12-23.b-seg-financeiro-patio`).** Quem não vê a organização inteira só
+  vê, soma e altera cheque e título cujo pátio está entre os dele. Lista, `pagination.total` e `aggregate` já vêm recortados.
+  Cheque ou título de outro pátio, sem pátio, de outra organização ou inexistente têm a MESMA resposta em todas as rotas de
+  `/cheques/:id` e `/financial-titles/:id` (inclusive `pay` e `history`): `404 cheque_not_found` ou `404 title_not_found`, antes
+  de qualquer `403` de lado.
+  - Nascimento do título (`POST /financial-titles`, `/installments`, `/installments/preview` e `POST /:origem/:id/payable`): vale o
+    `yard_id` pedido, depois o único pátio da conta, depois o único pátio do usuário. Sem nenhum, quem vê a organização grava sem
+    pátio e os demais recebem `400 yard_id_required`. `yard_id: null` ESCRITO é despesa geral: só para quem vê a organização.
+  - Nascimento do cheque: conta de vários pátios sem escolha → `400 yard_id_required`, para todos.
+  - Conta fora do alcance do usuário, no título ou no cheque, responde como a inexistente: `400 invalid_account_reference`.
+  - Repetição (`client_action_id`): a mesma chave com outro `yard_id` → `409 client_action_conflict`. Se o título gravado saiu do
+    alcance, a repetição nunca o devolve: `404 yard_not_found` quando o pedido escreve o pátio perdido, `409
+    client_action_conflict` quando não escreve pátio.
+  - `POST /cheques/:id/clear` e `/bounce` aceitam `yard_id` só para o cheque antigo sem pátio: vale o pedido ou o único pátio da
+    conta; conta de vários pátios sem escolha → `400 yard_id_required`. O pátio fica gravado no cheque e no lançamento.
+  - Cheque visível ligado a título que o usuário não vê: compensar e devolver o já compensado → `422 title_yard_pending`, e nada
+    muda. A mensagem diz o que fazer: pedir a quem vê a empresa inteira para definir o pátio do título.
+  - `GET /:origem/:id/payable` com título fora do alcance → `{ data: null }`; `DELETE` → `404 title_not_found`; `POST` segue `409
+    source_already_launched`, porque a origem é visível.
 - **`POST /financial-title-settlement-batches`** — `{ yard_id, client_action_id, occurred_at, direction: "in"|"out", titles: [{
   financial_title_id, parts: [{ amount, payment_method, account_id, financial_category_id?, cheque?: { bank, cheque_number,
   due_date? } }] }] }`. Tudo ou nada: qualquer recusa não grava nada. As partes de cada título somam exatamente o saldo aberto
