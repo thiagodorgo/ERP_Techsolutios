@@ -125,7 +125,10 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'Pré-entrada · OS ${widget.workOrderCode}',
+          // O código já costuma vir como "OS-1234".
+          widget.workOrderCode.startsWith('OS')
+              ? 'Pré-entrada · ${widget.workOrderCode}'
+              : 'Pré-entrada · OS ${widget.workOrderCode}',
           style: textTheme.titleMedium?.copyWith(
             fontWeight: FontWeight.w700,
             color: scheme.onSurface,
@@ -149,27 +152,11 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
         ],
         if (widget.pendingSync) ...[
           const SizedBox(height: 12),
-          Card(
-            key: const Key('tow-intake-enqueued'),
-            color: scheme.tertiaryContainer,
-            child: ListTile(
-              leading: Icon(
-                Icons.cloud_upload_outlined,
-                color: scheme.onTertiaryContainer,
-              ),
-              title: Text(
-                'Pré-entrada na fila',
-                style: TextStyle(color: scheme.onTertiaryContainer),
-              ),
-              subtitle: Text(
-                'Ela será enviada em segundo plano.',
-                style: TextStyle(color: scheme.onTertiaryContainer),
-              ),
-              trailing: const MobilePill(
-                label: 'Na fila',
-                tone: PillTone.warning,
-              ),
-            ),
+          const MobileNoticeBanner(
+            key: Key('tow-intake-enqueued'),
+            icon: Icons.cloud_upload_outlined,
+            message: 'Pré-entrada na fila. Ela será enviada em segundo plano.',
+            tone: PillTone.warning,
           ),
         ],
         if (widget.safeError != null) ...[
@@ -342,7 +329,7 @@ class _SectionTitle extends StatelessWidget {
       child: Text(
         title,
         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: scheme.primary,
+          color: scheme.onSurface,
           fontWeight: FontWeight.w700,
         ),
       ),

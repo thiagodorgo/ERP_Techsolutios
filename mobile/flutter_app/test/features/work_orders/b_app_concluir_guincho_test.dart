@@ -427,14 +427,14 @@ void main() {
     await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
     await abrir(t, inicio: _conclusao, semRede: true);
 
-    expect(find.text('Pré-entrada na fila'), findsOneWidget);
+    expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
     // "Ela será enviada" é a promessa da fila; o que não pode é dizer que já foi.
     expect(find.text('Pré-entrada enviada'), findsNothing);
     expect(find.textContaining('já chegou'), findsNothing);
 
     // Na tela de atendimento, o mesmo estado.
     await abrir(t, semRede: true);
-    expect(find.text('Pré-entrada na fila'), findsOneWidget);
+    expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
     expect(find.text('Pré-entrada enviada'), findsNothing);
 
     // Aceita pelo servidor (a ação fica "synced"), a tela diz enviada.
