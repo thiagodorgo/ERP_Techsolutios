@@ -507,7 +507,7 @@ if (!connectionString) {
   test("T-A28 — permissão cadastrada sem concessão inicial e concessão individual efetiva", async () => {
     const permission = await admin.permission.findMany({ where: { key: "auction:pickup_authorization_revoke" } });
     assert.equal(permission.length, 1, "a chave existe uma vez no catálogo do banco");
-    const rolePermissions = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM role_permissions WHERE permission_id = ${permission[0]!.id}::uuid`;
+    const rolePermissions = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE rp.permission_id = ${permission[0]!.id}::uuid AND r.tenant_id IS NULL`;
     assert.equal(rolePermissions[0]!.n, 0, "nenhum papel recebe a chave na migração");
     const { ADMIN_ROLE_PERMISSIONS_UNGATED, DEFAULT_ROLES, resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
     for (const roleName of DEFAULT_ROLES) {

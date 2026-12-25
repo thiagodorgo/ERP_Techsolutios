@@ -35,6 +35,9 @@ const PLATFORM = ["super_admin"];
 
 const url = process.env.DATABASE_URL;
 const APP = "conferencia-liberacao-svc";
+// Os perfis canônicos só existem em banco provisionado (seed). O job `backend` roda com o banco apenas migrado: ali as
+// provas pela rota não são registradas; elas correm no job `backend-postgres` (RBAC_DB_PARITY=1), como as irmãs.
+const PROVISIONADO = process.env.RBAC_DB_PARITY === "1";
 const ENTRY = new Date("2026-06-10T17:30:00.000Z"); // 14:30 no pátio
 const NOW = new Date("2026-06-20T18:00:00.000Z"); // 15:00 no pátio: 10 diárias desde a entrada
 const MS_PER_DAY = 86_400_000;
@@ -305,6 +308,15 @@ if (!url) {
       return { tenantId: tenantIdActor, userId };
     };
 
+    const roleKeys = await admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`;
+    const byRole: Record<string, Actor> = {};
+    for (const row of roleKeys) byRole[row.key] = await actorFor(row.key, tenantId);
+
+    // Só roles que existem no banco entram na tabela escrita à mão. Conferido ANTES de abrir o servidor: servidor aberto
+    // sem quem o feche segura o processo de teste até o limite do job.
+    const { DEFAULT_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
+    assert.deepEqual(roleKeys.map((row) => row.key).sort(), [...DEFAULT_ROLES.filter((roleKey: string) => roleKey !== "platform_admin")].sort(), "papéis do banco na medição");
+
     const { default: express } = await import("express");
     let current: Actor | undefined;
     const app = express();
@@ -327,14 +339,6 @@ if (!url) {
       return { status: response.status, body: (await response.json()) as Record<string, any> };
     };
 
-    const roleKeys = await admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`;
-    const byRole: Record<string, Actor> = {};
-    for (const row of roleKeys) byRole[row.key] = await actorFor(row.key, tenantId);
-
-    // Só roles que existem no banco entram na tabela escrita à mão.
-    const { DEFAULT_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
-    assert.deepEqual(roleKeys.map((row) => row.key).sort(), [...DEFAULT_ROLES.filter((roleKey: string) => roleKey !== "platform_admin")].sort(), "papéis do banco na medição");
-
     return { server, call, actorFor, byRole, tenantA: tenantId, yardX, px, pxs };
   }
 
@@ -344,7 +348,7 @@ if (!url) {
     ["GET", `/impound-processes/legacy-billed-periods/queue`],
   ] as const;
 
-  test("liberacao, supervisor e gestor de unidade conferem no patio deles", async () => {
+  if (PROVISIONADO) test("liberacao, supervisor e gestor de unidade conferem no patio deles", async () => {
     const world = await startWorld();
     try {
       const roles = ["legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager"] as const;
@@ -371,7 +375,7 @@ if (!url) {
     }
   });
 
-  test("quem nao libera nem recebe nao confere", async () => {
+  if (PROVISIONADO) test("quem nao libera nem recebe nao confere", async () => {
     const world = await startWorld();
     try {
       const all = async () => {
