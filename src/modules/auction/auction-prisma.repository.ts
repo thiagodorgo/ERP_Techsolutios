@@ -876,6 +876,12 @@ export class PrismaAuctionRepository implements AuctionRepository {
       if (strict) throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_withdraw_not_settled", "Auction withdrawal requires all custody debts settled.");
       return { withdrawn: false, lotIds: [], situationChanged: false };
     }
+    // A tentativa SOLD efetiva não altera o status PLANNED do lote. Consulte as tentativas
+    // já existentes na mesma transação e sob a trava do processo, inclusive eventual inadimplência.
+    if (findActiveSoldRound(await this.listAttempts(tenantId, processId)) !== undefined) {
+      if (strict) throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_already_sold", "An effective auction sale cannot be withdrawn.");
+      return { withdrawn: false, lotIds: [], situationChanged: false };
+    }
     const isAuctionSituation = locked.status === "AUCTION_ELIGIBLE" || locked.status === "AUCTION_PREP";
     const lots = await this.client.auctionLot.findMany({
       where: {

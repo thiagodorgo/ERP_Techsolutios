@@ -93,8 +93,8 @@ if (!connectionString) {
   // Uma exigível quitada (kind <> ADJUSTMENT e settled_at preenchido) satisfaz areDebtsSettled.
   async function settleCharge(tenantId: string, processId: string, userId: string): Promise<void> {
     await admin.$executeRawUnsafe(
-      `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, created_by, updated_by)
-       VALUES ($1::uuid, $2::uuid, 'DAILY', 1, 100.00, 100.00, now(), $3::uuid, $3::uuid)`,
+      `INSERT INTO process_charges (tenant_id, process_id, kind, period_seq, ref_date, quantity, unit_amount, total_amount, settled_at, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, 'DAILY', 1, CURRENT_DATE, 1, 100.00, 100.00, now(), $3::uuid, $3::uuid)`,
       tenantId, processId, userId,
     );
   }
@@ -264,6 +264,51 @@ if (!connectionString) {
     const relot = await eventRepo.addLot(tenantId, eventId, processId, userId, null, null);
     assert.equal(relot.created, true, "reinclusão no mesmo leilão volta a criar lote (índice comum)");
     assert.equal(await eventRepo.hasActiveLot(tenantId, processId), true);
+  });
+
+  test("T-10 arremate efetivo de hoje preserva lote; não arrematado de hoje sai", async () => {
+    await ephemeralRole();
+    const tenantId = await createTenant();
+    const userId = await createUser(tenantId);
+    const profileId = await createProfile(tenantId);
+    const eventId = await createEvent(tenantId, userId, "(now() AT TIME ZONE 'America/Sao_Paulo')::date");
+    const soldProcess = await createProcess(tenantId, profileId, "AUCTIONED");
+    const normalProcess = await createProcess(tenantId, profileId, "ACTIVE_CUSTODY");
+    const soldLot = await createLot(tenantId, eventId, soldProcess, userId);
+    const normalLot = await createLot(tenantId, eventId, normalProcess, userId);
+    await admin.$executeRawUnsafe(
+      "INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount) VALUES ($1::uuid, $2::uuid, 1, 'SOLD', 100)",
+      tenantId, soldProcess,
+    );
+    await settleCharge(tenantId, soldProcess, userId);
+    await settleCharge(tenantId, normalProcess, userId);
+    const snapshot = async () => (await admin.$queryRawUnsafe<Array<{ lot: unknown }>>(
+      "SELECT row_to_json(l) AS lot FROM auction_lots l WHERE tenant_id = $1::uuid AND id = $2::uuid", tenantId, soldLot,
+    ))[0].lot;
+    const before = await snapshot();
+    const soldResult = await withdrawAfter(tenantId, soldProcess, userId);
+    assert.equal(soldResult.withdrawn, false);
+    assert.deepEqual(soldResult.lotIds, []);
+    assert.deepEqual(await snapshot(), before, "o lote arrematado deve ficar integralmente intacto");
+    assert.equal(await processStatus(soldProcess), "AUCTIONED");
+    const normalResult = await withdrawAfter(tenantId, normalProcess, userId);
+    assert.equal(normalResult.withdrawn, true);
+    assert.deepEqual(normalResult.lotIds, [normalLot]);
+    assert.ok((await lotRow(normalLot)).withdrawn_at !== null);
+
+    // Uma SOLD superada por NO_PAYMENT não é arremate efetivo e não deve bloquear retirada posterior.
+    const defaultedProcess = await createProcess(tenantId, profileId, "ACTIVE_CUSTODY");
+    const defaultedLot = await createLot(tenantId, eventId, defaultedProcess, userId);
+    await admin.$executeRawUnsafe(
+      "INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount) VALUES ($1::uuid, $2::uuid, 1, 'SOLD', 100)", tenantId, defaultedProcess,
+    );
+    await admin.$executeRawUnsafe(
+      "INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, defaulted_sale_round) VALUES ($1::uuid, $2::uuid, 2, 'NO_PAYMENT', 1)", tenantId, defaultedProcess,
+    );
+    await settleCharge(tenantId, defaultedProcess, userId);
+    const defaultedResult = await withdrawAfter(tenantId, defaultedProcess, userId);
+    assert.equal(defaultedResult.withdrawn, true);
+    assert.deepEqual(defaultedResult.lotIds, [defaultedLot]);
   });
 
   test("T-09 outra organização e outro pátio: 404 e nenhum lote alterado", async () => {

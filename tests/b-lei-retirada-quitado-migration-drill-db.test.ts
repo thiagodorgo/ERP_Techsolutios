@@ -50,13 +50,13 @@ async function indexDefs(db: ReturnType<typeof createPrismaClient>) {
   );
 }
 
-async function seedLot(db: ReturnType<typeof createPrismaClient>, tenantId: string, processId: string, userId: string, suffix: string) {
+async function seedLot(db: ReturnType<typeof createPrismaClient>, tenantId: string, processId: string, userId: string, suffix: string, existingEventId?: string) {
   const eventRows = await db.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
      VALUES ($1::uuid, $2, now() + interval '10 day', 'DRAFT', 1, gen_random_uuid(), $3::uuid, $3::uuid) RETURNING id`,
     tenantId, `Evento ${suffix}`, userId,
   );
-  const eventId = eventRows[0].id;
+  const eventId = existingEventId ?? eventRows[0].id;
   const lotRows = await db.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO auction_lots (tenant_id, event_id, process_id, status, created_by, updated_by)
      VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLANNED', $4::uuid, $4::uuid) RETURNING id`,
@@ -123,7 +123,6 @@ test("B-LEI-RETIRADA-QUITADO T-08: drill da migração 20261225140000 — aplica
 
     // 3. Dois lotes ATIVOS do mesmo processo em eventos distintos → viola o parcial (23505).
     const first = await seedLot(db, tenantId, processId, userId, "a");
-    void first;
     let threw = false;
     try {
       await seedLot(db, tenantId, processId, userId, "b");
@@ -140,16 +139,37 @@ test("B-LEI-RETIRADA-QUITADO T-08: drill da migração 20261225140000 — aplica
       `UPDATE auction_lots SET withdrawn_at = now(), withdraw_reason = 'owner_settled_before_auction'
        WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, tenantId, processId,
     );
-    const again = await seedLot(db, tenantId, processId, userId, "c");
+    const again = await seedLot(db, tenantId, processId, userId, "c", first.eventId);
     assert.ok(again.lotId, "após retirado, o mesmo veículo volta ao mesmo leilão (índice comum, sem único)");
 
-    // 5. Down migration (rodapé transacional manual): restaura o estado antigo.
-    await db.$executeRawUnsafe(`
-      DROP INDEX "auction_lots_tenant_id_event_id_process_id_idx";
-      DROP INDEX "auction_lots_one_active_process_key";
-      CREATE UNIQUE INDEX "auction_lots_tenant_id_event_id_process_id_key" ON "auction_lots"("tenant_id","event_id","process_id");
-      CREATE UNIQUE INDEX "auction_lots_one_active_process_key" ON "auction_lots"("tenant_id","process_id") WHERE "status" = 'PLANNED';
-    `);
+    // 5. Executa exatamente o rodapé documentado, em transação. Com dois lotes do mesmo
+    // veículo/evento, a volta tem de recusar sem alterar índices nem apagar qualquer lote.
+    const footer = sql.slice(sql.indexOf("-- Volta (comentada):"));
+    const downSql = footer.split("\n").filter((line) => /^-- (BEGIN;|COMMIT;|CREATE |DROP )/.test(line))
+      .map((line) => line.slice(3)).join("\n");
+    assert.match(downSql, /^BEGIN;/);
+    assert.match(downSql, /COMMIT;\s*$/);
+    const downStatements = statements(downSql);
+    const rollback = () => db!.$transaction(async (tx) => {
+      for (const statement of downStatements) await tx.$executeRawUnsafe(statement);
+    });
+    await assert.rejects(rollback(), (err: unknown) => {
+      const error = err as { message?: string; meta?: { code?: string } };
+      return error.meta?.code === "23505" || /23505|duplicate key/i.test(error.message ?? "");
+    }, "a volta deve recusar o lote duplicado com violação de unicidade");
+    const stillThere = await db.$queryRawUnsafe<Array<{ id: string }>>(
+      "SELECT id FROM auction_lots WHERE tenant_id = $1::uuid AND id IN ($2::uuid, $3::uuid)",
+      tenantId, first.lotId, again.lotId,
+    );
+    assert.deepEqual(new Set(stillThere.map((row) => row.id)), new Set([first.lotId, again.lotId]));
+    const afterRefusal = new Map((await indexDefs(db)).map((d) => [d.indexname, d.indexdef]));
+    assert.equal(afterRefusal.get("auction_lots_one_active_process_key"), byName.get("auction_lots_one_active_process_key"));
+    assert.equal(afterRefusal.get("auction_lots_tenant_id_event_id_process_id_idx"), byName.get("auction_lots_tenant_id_event_id_process_id_idx"));
+    assert.ok(!afterRefusal.has("auction_lots_tenant_id_event_id_process_id_key"));
+
+    // No drill, a escolha explícita é manter o primeiro. Nada é apagado pela volta.
+    await db.$executeRawUnsafe("DELETE FROM auction_lots WHERE tenant_id = $1::uuid AND id = $2::uuid", tenantId, again.lotId);
+    await rollback();
     defs = await indexDefs(db);
     const down = new Map(defs.map((d) => [d.indexname, d.indexdef]));
     assert.ok(down.has("auction_lots_tenant_id_event_id_process_id_key"), "único antigo restaurado no down");

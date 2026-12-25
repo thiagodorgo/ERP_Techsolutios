@@ -18,7 +18,9 @@ CREATE INDEX "auction_lots_tenant_id_event_id_process_id_idx"
 COMMIT;
 
 -- Volta (comentada):
---   FALHA se já houver dois lotes do mesmo veículo no mesmo leilão (é a razão de o único ter caído).
+--   Exige resolver previamente os lotes repetidos: não podem existir dois lotes do mesmo veículo
+--   no mesmo leilão, nem dois PLANNED do mesmo veículo em leilões distintos, mesmo se retirados.
+--   Quem executa a volta decide qual lote fica; nenhum lote é apagado automaticamente.
 -- BEGIN;
 -- CREATE UNIQUE INDEX "auction_lots_tenant_id_event_id_process_id_key" ON "auction_lots"("tenant_id","event_id","process_id");
 -- DROP INDEX "auction_lots_tenant_id_event_id_process_id_idx";
