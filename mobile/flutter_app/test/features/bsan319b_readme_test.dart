@@ -17,7 +17,7 @@ void main() {
     final readme = File('README.md').readAsStringSync();
     expect(readme, isNot(contains('A new Flutter project')));
     expect(readme, isNot(contains('# flutter_app')));
-    expect(readme, contains('ERP Techsolutions'));
+    expect(readme, contains('Pátio Sul'));
 
     final chaves = <String>{};
     for (final f in Directory('lib').listSync(recursive: true)) {

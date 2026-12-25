@@ -81,19 +81,30 @@ test("T-07/T-23/T-24: snapshot judicial gravado sem quitar; auditoria allowlist;
       // INTERSECTA a expansao do papel manager (que ja contem charging:read), so remove — nunca acrescenta.
       "x-permissions": "impound:read,impound:transition,release:process,charging:read",
     };
-    const judicialBody = () => ({
+    const judicialBody = (documentId?: string) => ({
       court_case_number: "0001234-56.2026.8.26.0100", court_name: "1a Vara Civel", officer_name: "Oficial de Justica",
-      officer_functional_id: "FUNC-123", order_reference: "Oficio 123/2026", exit_at: new Date().toISOString(),
+      officer_functional_id: "FUNC-123", order_reference: "Oficio 123/2026",
+      ...(documentId ? { document_id: documentId } : {}),
+      exit_at: new Date().toISOString(),
     });
-    const post = (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, { method: "POST", headers, body: JSON.stringify(judicialBody()) });
+    const mandado = async (processId: string) => {
+      const row = await admin.attachment.create({
+        data: { tenant_id: tenant.id, entity_type: "custody_document", entity_id: processId, file_url: "local://mandado", status: "stored", metadata: { documentType: "mandado" } },
+        select: { id: true },
+      });
+      return row.id;
+    };
+    const post = (processId: string, documentId?: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, { method: "POST", headers, body: JSON.stringify(judicialBody(documentId)) });
     const chargeLines = (processId: string) => admin.processCharge.findMany({ where: { tenant_id: tenant.id, process_id: processId }, orderBy: { created_at: "asc" } });
 
     const before = await chargeLines(settled.id);
-    const response = await post(settled.id);
+    const settledDoc = await mandado(settled.id);
+    const response = await post(settled.id, settledDoc);
     const text = await response.text();
     assert.equal(response.status, 201, text);
     const body = JSON.parse(text) as { data: Json };
     assert.equal(body.data.kind, "JUDICIAL");
+    assert.equal(body.data.orderDocumentId, settledDoc, "o mandado anexado volta no ato (a tela relê a mesma coisa)");
     assert.equal(body.data.debtOpenAmount, "150.00", "saldo aberto = soma apurada (centavo exato)");
     assert.equal(body.data.debtSnapshot.settledTotal, "150.00", "T-23: settledTotal > 0.00");
     assert.equal(body.data.debtSnapshot.debtsSettled, false, "T-23: débito calculado, NÃO quitado");
@@ -107,6 +118,7 @@ test("T-07/T-23/T-24: snapshot judicial gravado sem quitar; auditoria allowlist;
 
     const exitRow = await admin.processExit.findFirstOrThrow({ where: { tenant_id: tenant.id, process_id: settled.id } });
     assert.equal(exitRow.debt_open_amount?.toFixed(2), "150.00");
+    assert.equal(exitRow.order_document_id, settledDoc, "o mandado fica gravado no ato");
     const snapshot = exitRow.debt_snapshot as Json;
     assert.equal(snapshot.settledTotal, "150.00");
     assert.equal(snapshot.debtsSettled, false);
@@ -121,10 +133,18 @@ test("T-07/T-23/T-24: snapshot judicial gravado sem quitar; auditoria allowlist;
       assert.equal(forbidden in metadata, false, `auditoria NÃO carrega ${forbidden} (M11 morre aqui)`);
     }
 
-    // T-24 — diária não calculada (dailyShortfall>0): 409 charges_missing, zero mutação.
+    // B-SAIDA-JUDICIAL-MANDADO — sem o mandado, 422 e o veículo não sai (M-mandado morre aqui).
     const shortBefore = await admin.impoundProcess.findUniqueOrThrow({ where: { id: shortfall.id } });
     const shortExitsBefore = await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: shortfall.id } });
-    const shortResponse = await post(shortfall.id);
+    const noMandadoResponse = await post(shortfall.id);
+    const noMandadoText = await noMandadoResponse.text();
+    assert.equal(noMandadoResponse.status, 422, noMandadoText);
+    assert.equal((JSON.parse(noMandadoText) as { error: { reason: string } }).error.reason, "judicial_order_document_required");
+    assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: shortfall.id } }), shortExitsBefore, "sem mandado nada é gravado");
+
+    // T-24 — diária não calculada (dailyShortfall>0): com mandado, 409 charges_missing, zero mutação.
+    const shortDoc = await mandado(shortfall.id);
+    const shortResponse = await post(shortfall.id, shortDoc);
     const shortText = await shortResponse.text();
     assert.equal(shortResponse.status, 409, shortText);
     assert.equal((JSON.parse(shortText) as { error: { reason: string } }).error.reason, "charges_missing");

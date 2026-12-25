@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../network/api_contracts.dart';
 import 'sync_models.dart';
 import 'sync_action_store.dart';
 
@@ -8,6 +9,49 @@ abstract class SyncQueueRepository {
   Future<List<SyncAction>> pendingForTenant(String tenantId);
   Future<List<SyncAction>> actionsForTenant(String tenantId);
   Future<void> update(SyncAction action);
+}
+
+const expenseConflictRefActionKey = '_expense_conflict_ref_action';
+const expenseConflictRefValueKey = '_expense_conflict_ref_value';
+
+/// Troca uma ação ainda em conflito por sua continuação numa única gravação.
+/// A comparação impede duas confirmações concorrentes de gerarem dois envios.
+abstract interface class AtomicConflictRekey {
+  Future<bool> rekeyConflict(
+    SyncAction expected,
+    SyncAction replacement,
+    bool Function() allowed,
+  );
+}
+
+bool _validExpenseRekey(SyncAction expected, SyncAction replacement) {
+  if (expected.type != ExpenseSyncActionTypes.itemCreate ||
+      expected.lastErrorCode != 'payload_mismatch' ||
+      replacement.clientActionId.trim().isEmpty) {
+    return false;
+  }
+  if (replacement.clientActionId != expected.clientActionId &&
+      (expected.payload[expenseConflictRefActionKey] !=
+              expected.clientActionId ||
+          expected.payload[expenseConflictRefValueKey] !=
+              expected.payload['result_ref'] ||
+          expected.payload['result_ref'] == null)) {
+    return false;
+  }
+  final payload = Map<String, Object?>.of(expected.payload)
+    ..remove('result_ref')
+    ..remove(expenseConflictRefActionKey)
+    ..remove(expenseConflictRefValueKey);
+  return expected.copyWith(
+        clientActionId: replacement.clientActionId,
+        payload: payload,
+        status: SyncStatus.pending,
+        retryCount: 0,
+        clearLastErrorCode: true,
+        clearLastSafeError: true,
+        clearProcessedAt: true,
+      ) ==
+      replacement;
 }
 
 /// B-SAN3-15b (P11) — a fila que grava um lote de ações na MESMA transação de outra gravação do banco, dentro da cauda
@@ -31,7 +75,10 @@ abstract class ObservableSyncQueue {
 }
 
 class PersistentSyncQueueRepository
-    implements TransactionalSyncQueue, ObservableSyncQueue {
+    implements
+        TransactionalSyncQueue,
+        ObservableSyncQueue,
+        AtomicConflictRekey {
   PersistentSyncQueueRepository(this._store);
 
   final SyncActionStore _store;
@@ -116,6 +163,33 @@ class PersistentSyncQueueRepository
   });
 
   @override
+  Future<bool> rekeyConflict(
+    SyncAction expected,
+    SyncAction replacement,
+    bool Function() allowed,
+  ) => _serialized(() async {
+    final actions = await _store.load();
+    final i = actions.indexWhere(
+      (a) => a.clientActionId == expected.clientActionId,
+    );
+    if (!allowed() ||
+        i < 0 ||
+        actions[i] != expected ||
+        expected.status != SyncStatus.conflict ||
+        !_validExpenseRekey(expected, replacement) ||
+        (replacement.clientActionId != expected.clientActionId &&
+            actions.any(
+              (a) => a.clientActionId == replacement.clientActionId,
+            ))) {
+      return false;
+    }
+    final next = List<SyncAction>.of(actions);
+    next[i] = replacement;
+    await _store.save(next);
+    return true;
+  });
+
+  @override
   bool canCommitWith(Object database) {
     final store = _store;
     return store is TransactionalSyncActionStore &&
@@ -161,7 +235,7 @@ class PersistentSyncQueueRepository
 }
 
 class InMemorySyncQueueRepository
-    implements SyncQueueRepository, ObservableSyncQueue {
+    implements SyncQueueRepository, ObservableSyncQueue, AtomicConflictRekey {
   final Map<String, SyncAction> _actionsById = <String, SyncAction>{};
 
   // Síncrono: quem conta já recalcula quando a mutação devolve o controle.
@@ -204,6 +278,26 @@ class InMemorySyncQueueRepository
     return _actionsById.values
         .where((action) => action.tenantId == tenantId)
         .toList(growable: false);
+  }
+
+  @override
+  Future<bool> rekeyConflict(
+    SyncAction expected,
+    SyncAction replacement,
+    bool Function() allowed,
+  ) async {
+    if (!allowed() ||
+        _actionsById[expected.clientActionId] != expected ||
+        expected.status != SyncStatus.conflict ||
+        !_validExpenseRekey(expected, replacement) ||
+        (replacement.clientActionId != expected.clientActionId &&
+            _actionsById.containsKey(replacement.clientActionId))) {
+      return false;
+    }
+    _actionsById.remove(expected.clientActionId);
+    _actionsById[replacement.clientActionId] = replacement;
+    _changes.add(null);
+    return true;
   }
 
   @override

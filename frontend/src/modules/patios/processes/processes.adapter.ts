@@ -2,6 +2,7 @@ import type {
   ActiveHold,
   ExitAggregateBucket,
   ExitAggregates,
+  ExitDocumentKind,
   ExitMonthlyPoint,
   ProcessExitAct,
   ProcessExitDestinationType,
@@ -10,6 +11,7 @@ import type {
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   ApprovalUndoEntry,
+  CustodyDocumentOption,
   CustodyEventItem,
   CustodyHistoryItem,
   CustodyEventType,
@@ -758,6 +760,7 @@ function adaptListItem(input: unknown): ProcessListItem | null {
 
 const EXIT_KINDS: readonly ProcessExitKind[] = ["OTHER_DESTINATION", "JUDICIAL"];
 const EXIT_DESTINATION_TYPES: readonly ProcessExitDestinationType[] = ["AUTHORITY", "SAME_TENANT_YARD", "REPAIR", "THEFT_REPORT", "OTHER"];
+const EXIT_DOCUMENT_KINDS: readonly ExitDocumentKind[] = ["RELEASE_DOCUMENT", "WRITTEN_ORDER", "POLICE_REPORT"];
 
 function readExitKind(value: string | undefined): ProcessExitKind | null {
   return value && EXIT_KINDS.includes(value as ProcessExitKind) ? (value as ProcessExitKind) : null;
@@ -765,6 +768,10 @@ function readExitKind(value: string | undefined): ProcessExitKind | null {
 
 function readDestinationType(value: string | undefined): ProcessExitDestinationType | null {
   return value && EXIT_DESTINATION_TYPES.includes(value as ProcessExitDestinationType) ? (value as ProcessExitDestinationType) : null;
+}
+
+function readExitDocumentKind(value: string | undefined): ExitDocumentKind | null {
+  return value && (EXIT_DOCUMENT_KINDS as readonly string[]).includes(value) ? (value as ExitDocumentKind) : null;
 }
 
 /** Resumo do ato na linha da fila. Sem tipo ou data válidos → null (a linha não inventa saída). */
@@ -868,8 +875,35 @@ export function adaptProcessExitActResponse(response: unknown): ProcessExitAct |
     courtName: readString(data, ["courtName", "court_name"]) ?? null,
     officerName: readString(data, ["officerName", "officer_name"]) ?? null,
     orderReference: readString(data, ["orderReference", "order_reference"]) ?? null,
+    orderDocumentId: readString(data, ["orderDocumentId", "order_document_id"]) ?? null,
     debtOpenAmount: readString(data, ["debtOpenAmount", "debt_open_amount"]) ?? null,
     termDocumentId: readString(data, ["termDocumentId", "term_document_id"]) ?? null,
+    authorizationDocumentKind: readExitDocumentKind(readString(data, ["authorizationDocumentKind", "authorization_document_kind"])),
+  };
+}
+
+function adaptExitDocument(input: unknown): CustodyDocumentOption | null {
+  const item = readRecord(input);
+  const id = readString(item, ["id"]);
+  if (!item || !id) return null;
+  const documentType = readString(item, ["documentType"]);
+  return {
+    id,
+    documentType: documentType === "oficio" || documentType === "mandado" ? documentType : null,
+    fileName: readString(item, ["fileName"]) ?? null,
+    uploadedAt: readString(item, ["uploadedAt"]) ?? "",
+    uploadedByName: readString(item, ["uploadedByName"]) ?? null,
+  };
+}
+
+/** Os campos de saída da ficha só existem para quem pode: ausência fica ausente, nunca lista vazia nem zero. */
+function adaptExitView(item: Record<string, unknown>, processId: string): Pick<ProcessDetail, "exitDocuments" | "exitAct"> {
+  const documents = readArray(item.exitDocuments);
+  const exit = readRecord(item.exitAct);
+  const act = exit ? adaptProcessExitActResponse({ data: { ...exit, id: processId, processId } }) : null;
+  return {
+    ...(documents ? { exitDocuments: documents.map(adaptExitDocument).filter((entry): entry is CustodyDocumentOption => Boolean(entry)) } : {}),
+    ...(act && exit ? { exitAct: { ...act, document: adaptExitDocument(exit.document), debtHidden: !("debtOpenAmount" in exit) } } : {}),
   };
 }
 
@@ -879,6 +913,7 @@ function adaptDetail(input: unknown): ProcessDetail | null {
   if (!base || !item) return null;
   return {
     ...base,
+    ...adaptExitView(item, base.id),
     vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
     vehicleRenavam: readString(item, ["vehicleRenavam", "vehicle_renavam"]) ?? null,
     vehicleBrand: readString(item, ["vehicleBrand", "vehicle_brand"]) ?? null,

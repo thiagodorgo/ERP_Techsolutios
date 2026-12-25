@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { discoverPostgresSuites } from "../scripts/discover-postgres-suites.mjs";
+import { grantStatements } from "./helpers/migration-grant-statements.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const MIGRATION_NAME = "20261202000000_add_financial_institutions";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
@@ -61,6 +63,14 @@ test("B-LEG-M12-07 M2: catálogo PostgreSQL aplicado preserva a matriz de grants
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const db = createPrismaClient(databaseUrl);
   try {
+    // Os papéis globais do grant não existem no job `backend` (só `prisma migrate deploy`, sem seed); a
+    // re-aplicação do corpo de grant da migração (INSERT ... SELECT FROM roles) precisa deles. Mesma trava
+    // consultiva do provisionamento; idempotente. O DDL da mesma migração não é re-executado.
+    for (const key of ["tenant_admin", "manager", "operator", "field_dispatcher", "technician", "viewer", "auditor", "field_technician"]) {
+      await ensureSharedGlobalRole(db, { key });
+    }
+    await db.$transaction(grantStatements(MIGRATION_NAME).map((statement) => db.$executeRawUnsafe(statement)));
+
     const rows = await db.$queryRawUnsafe<Array<{ role: string; permission: string }>>(
       `SELECT r.key AS role, p.key AS permission FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = ANY($1::text[]) ORDER BY 1,2`,
       [...READ_KEYS],

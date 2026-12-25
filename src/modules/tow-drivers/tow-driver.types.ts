@@ -15,6 +15,7 @@ export type TowDriver = {
   readonly fullName?: string;
   readonly userId?: string;
   readonly usualVehicleId?: string;
+  readonly yardId?: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
   readonly updatedBy?: string;
@@ -54,6 +55,7 @@ export type UpdateTowDriverInput = Partial<
     | "supplierId"
     | "branchId"
     | "usualVehicleId"
+    | "yardId"
     | "isActive"
     | "updatedBy"
   >
@@ -66,6 +68,8 @@ export type LinkUserToTowDriverInput = {
   readonly tenantId: string;
   readonly userId: string;
   readonly supplierId: string;
+  readonly fullName: string;
+  readonly yardId: string;
   readonly usualVehicleId?: string;
   readonly createdBy: string;
 };

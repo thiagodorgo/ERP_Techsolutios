@@ -49,6 +49,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
     owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
 
+  // B-CADASTROS-COMPLETOS F1 (R0) — o registro de critérios de criação é configuração da organização, sem pátio
+  // e sem segredo; a mesma lista para qualquer sessão da organização. A linha de yard-areas era da F10e no plano;
+  // antecipada aqui porque F1 monta a rota e `b-deploy-trava-area.test.ts` exige a classe de toda rota montada.
+  { method: "GET", pattern: "/creation-requirements", area: "criterios-de-criacao", class: "DA_ORGANIZACAO",
+    owner: null, reach: ANY_SIGNED_IN, evidence: null },
+
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
@@ -798,20 +804,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /inventory-items",
-    "POST /inventory-items",
-    "GET /inventory-items/:itemId",
-    "PATCH /inventory-items/:itemId",
     "GET /inventory-items/:itemId/custody-summary",
     "POST /inventory-items/abc-recalculate",
     "GET /inventory-items/consumption-ranking",
-    "GET /stock-movements",
-    "POST /stock-movements",
-    "GET /stock-movements/:movementId",
     "POST /stock-movements/:movementId/reverse",
-    "GET /cycle-counts",
     "POST /cycle-counts",
-    "GET /cycle-counts/:cycleCountId",
     "POST /cycle-counts/:cycleCountId/cancel",
     "POST /cycle-counts/:cycleCountId/close",
     "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
@@ -828,18 +825,33 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /service-quotes/:serviceQuoteId/items/:itemId",
   ]),
   ...area({
-    area: "usuarios", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S1",
+    area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.manage", "users.read"],
-    evidence: null,
+    evidence: "tests/b-usuarios-por-patio-db.test.ts",
   }, [
     "GET /users",
-    "POST /users",
     "GET /users/:userId",
     "PATCH /users/:userId",
-    "POST /users/access-grants",
     "GET /users/:userId/permission-grants",
     "POST /users/:userId/permission-grants",
     "DELETE /users/:userId/permission-grants/:grantId",
+  ]),
+  // B-USUARIOS-POR-PATIO F2 — criar e dar acesso já separam por pátio: o alcance pedido é conferido pela própria rota
+  // (`assertMayGrantCreationScopes` + a conferência da linha gravada no store), então a área deixa de ser FECHADA.
+  ...area({
+    area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.manage"],
+    evidence: "tests/b-usuarios-criar-com-patio-db.test.ts",
+  }, [
+    "POST /users",
+    "POST /users/access-grants",
+  ]),
+  ...area({
+    area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.read"],
+    evidence: "tests/b-usuarios-criar-com-patio-db.test.ts",
+  }, [
+    "GET /users/options",
   ]),
   ...area({
     area: "senhas-sessoes-e-trilha", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S2",
@@ -1362,6 +1374,27 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PUT /parties/legal-entities/branches/:targetId/:partyId",
     "GET /parties/legal-entities/yards/:targetId",
     "PUT /parties/legal-entities/yards/:targetId/:partyId",
+  ]),
+  // Decisão do dono (D-DONO-2212-RODADA-12, item 4): quem é de um pátio vê a QUANTIDADE, que é da empresa inteira (o estoque
+  // não separa por pátio), sem custo nem preço. O serviço recusa preço no cadastro e todo movimento que não seja a entrada
+  // de compra. Ranking por valor, custódia, estorno, curva ABC e as gravações da contagem seguem trancados, acima.
+  ...area({
+    area: "estoque-quantidade", class: "ABERTA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
+    reach: [
+      "cycle_counts:read", "inventory_items:create", "inventory_items:read", "inventory_items:update",
+      "stock_movements:create", "stock_movements:read",
+    ],
+    evidence: "tests/b-seg-orcamento-estoque-patio-db.test.ts",
+  }, [
+    "GET /inventory-items",
+    "POST /inventory-items",
+    "GET /inventory-items/:itemId",
+    "PATCH /inventory-items/:itemId",
+    "GET /stock-movements",
+    "POST /stock-movements",
+    "GET /stock-movements/:movementId",
+    "GET /cycle-counts",
+    "GET /cycle-counts/:cycleCountId",
   ]),
   ...area({
     area: "material-do-tecnico", class: "ABERTA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",

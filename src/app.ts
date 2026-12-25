@@ -6,6 +6,7 @@ import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 
 import { env } from "./config/env.js";
 import { createAccountRouter } from "./modules/account/account.routes.js";
+import { createCreationRequirementsRouter } from "./modules/creation-requirements/creation-requirements.routes.js";
 import {
   attachAuthenticatedActor,
   createAuthRouter,
@@ -208,17 +209,17 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     const tdService = await createDefaultTowDriverService();
     return tdService.getMeInfo(tenantId, userId);
   }, async (tenantId, userId) => {
-    const [{ prisma }, { resolveActorAccessScope }, { RlsUserAccessScopeRepository }] = await Promise.all([
-      import("./database/prisma.js"),
-      import("./modules/core-saas/access-scope/user-access-scope.js"),
-      import("./modules/core-saas/repositories/user-access-scope.repository.js"),
-    ]);
-    const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { tenantId, userId });
+    // Alcance EFETIVO, a mesma conta da trava por área: a tela só oferece o que o servidor deixa fazer.
+    const { resolveActorReach } = await import("./modules/core-saas/access-scope/user-target-reach.js");
+    const scope = await resolveActorReach({ tenantId, actorUserId: userId });
     return { organizationWide: scope.organizationWide };
   }));
   // B-CONFIGURACOES-USUARIO (F1) — a conta da própria pessoa: /me/account e /me/preferences. Logo depois do router de
   // `/me`, atrás do mesmo portão de sessão; pessoa e organização vêm só do token. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createAccountRouter());
+  // B-CADASTROS-COMPLETOS F1 — registro ÚNICO de critérios de criação, lido pela tela (marcar obrigatórios)
+  // e pela cópia da virada; configuração da organização sem segredo nem recorte por pátio. git add src/app.ts.
+  app.use("/api/v1", attachAuthenticatedActor(), createCreationRequirementsRouter());
   // Ω4C PR-11 — Sessões administrativas (listar ativas / revogar / histórico de acessos). Router NOVO
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). O serviço resolve o Prisma lazy.
   app.use("/api/v1", attachAuthenticatedActor(), createSessionAdminRouter());
@@ -276,7 +277,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD do processo sob impound:read/
   // create/update; a FSM sob impound:transition; GET .../verify recomputa a cadeia. assignSpot/recepção/vistoria
   // = superfície HTTP de PR-06.
-  app.use("/api/v1", attachAuthenticatedActor(), createImpoundRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createImpoundRouter(undefined, undefined, undefined, undefined, undefined, undefined, undefined, resolveUserName));
   // Ω5P PR-07 — Motor de diárias (I4) + ledger de encargos. Router NOVO sob /api/v1 (git add src/app.ts, senão CI
   // route_not_found). GET .../charges (ledger) + .../charges/statement (memória de cálculo) sob charging:read;
   // POST .../charges (REMOVAL/ADDITIONAL/ADJUSTMENT manual) sob charging:create. A DIÁRIA é acumulada pelo job

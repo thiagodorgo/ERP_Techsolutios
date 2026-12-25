@@ -16,6 +16,7 @@ import {
   parseRequiredUuid,
   sanitizeJsonRecord,
 } from "./expense-management.validators.js";
+import { databaseErrorCodes, isTransientDbError } from "../../database/transient-db-error.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-03a (Ω6R-DIN-009) — sincronização de despesa ATÔMICA e sem lançamento em dobro.
@@ -383,44 +384,17 @@ export function syncBusyError(): ExpenseManagementError {
   );
 }
 
-/**
- * Lista FECHADA de códigos que o TEMPO resolve (mesma lista e mesma leitura de
- * `src/modules/inventory/inventory-prisma.repository.ts`, duplicada aqui de propósito para não importar o
- * módulo de estoque inteiro — pendência `P-O6R-B03-TRANSIENT-CODES-DUPLICADOS`, que nasce neste bloco).
- *   P2028 transação interativa expirada · P2034 conflito/impasse · P2024 pool esgotado
- *   40P01 deadlock · 40001 serialization_failure · 55P03 lock_not_available
- */
-const TRANSIENT_SYNC_DB_CODES: ReadonlySet<string> = new Set(["P2028", "P2034", "P2024", "40P01", "40001", "55P03"]);
-
-/** Códigos de um erro de banco nas formas medidas no Prisma 7 + adapter-pg (KnownRequestError, DriverAdapterError, P2010). */
-export function syncDatabaseErrorCodes(error: unknown): readonly string[] {
-  if (typeof error !== "object" || error === null) return [];
-
-  const codes: string[] = [];
-  const push = (value: unknown): void => {
-    if (typeof value === "string" && value !== "") codes.push(value);
-  };
-  const record = error as {
-    readonly code?: unknown;
-    readonly meta?: { readonly code?: unknown; readonly driverAdapterError?: { readonly cause?: { readonly code?: unknown; readonly originalCode?: unknown } } };
-    readonly cause?: { readonly code?: unknown; readonly originalCode?: unknown };
-  };
-
-  push(record.code);
-  push(record.meta?.code);
-  push(record.meta?.driverAdapterError?.cause?.code);
-  push(record.meta?.driverAdapterError?.cause?.originalCode);
-  push(record.cause?.code);
-  push(record.cause?.originalCode);
-
-  return codes;
-}
+// B-500-SERVIDOR-CHEIO / P-O6R-B03-TRANSIENT-CODES-DUPLICADOS — a lista fechada e a extração dos códigos
+// de falha transitória de banco agora vivem no helper ÚNICO `databaseErrorCodes`/`isTransientDbError`
+// (src/database/transient-db-error.ts). O nome `syncDatabaseErrorCodes` fica como apelido, para não quebrar
+// os importadores existentes (`expense-receipt.service.ts`): mesmo contrato, mesmos códigos, mesma leitura.
+export const syncDatabaseErrorCodes = databaseErrorCodes;
 
 /** Falha transitória vira 503 `sync_busy`; qualquer outra passa INTACTA (nunca engole erro determinístico). */
 export function mapTransientSyncFailure(error: unknown): unknown {
   if (error instanceof ExpenseManagementError) return error;
 
-  return syncDatabaseErrorCodes(error).some((code) => TRANSIENT_SYNC_DB_CODES.has(code)) ? syncBusyError() : error;
+  return isTransientDbError(error) ? syncBusyError() : error;
 }
 
 const MOBILE_ACTION_RECEIPTS_PKEY = { name: "mobile_action_receipts_pkey", columns: ["tenant_id", "client_action_id"] } as const;

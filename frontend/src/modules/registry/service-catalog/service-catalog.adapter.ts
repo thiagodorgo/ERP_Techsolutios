@@ -27,6 +27,7 @@ export function adaptServiceCatalogResponse(
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
+    hasActiveCustodyLink: readBoolean(payload ?? {}, ["hasActiveCustodyLink"]) ?? false,
     source,
     fallbackReason,
   };
@@ -149,6 +150,8 @@ function adaptServiceItem(input: unknown): ServiceItem | null {
     requiresDestination: readBoolean(item, ["requiresDestination", "requires_destination"]) ?? false,
     estimatedDurationMinutes: readNullableNumber(item, ["estimatedDurationMinutes", "estimated_duration_minutes"]),
     basePrice: readNullableNumber(item, ["basePrice", "base_price"]),
+    custodyProfileId: readNullableString(item, ["custodyProfileId", "custody_profile_id"]),
+    custodyProfileName: readNullableString(item, ["custodyProfileName", "custody_profile_name"]),
     status: readString(item, ["status"]) ?? "active",
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),

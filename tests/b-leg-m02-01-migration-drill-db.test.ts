@@ -28,12 +28,14 @@ if (!process.env.DATABASE_URL) {
            JOIN roles r ON r.id=rp.role_id
            JOIN permissions p ON p.id=rp.permission_id
           WHERE r.key='field_technician'
+            AND r.tenant_id IS NULL
             AND p.key='impound:yard_checklist_create') AS field_grants,
         (SELECT count(*)::int
            FROM role_permissions rp
            JOIN roles r ON r.id=rp.role_id
            JOIN permissions p ON p.id=rp.permission_id
           WHERE r.key='field_technician'
+            AND r.tenant_id IS NULL
             AND p.key IN ('impound:inspect','checklist_runs:create')) AS broad_field_grants
     `)) as Array<{
       axis_column: number;

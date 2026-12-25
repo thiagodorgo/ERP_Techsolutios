@@ -142,7 +142,14 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "POST /auction-events/x/cancel": "FECHADA",
       "GET /auction-events/summary": "SEPARA",
       "GET /auction-events/x": "FECHADA",
-      "POST /users": "FECHADA",
+      "GET /users": "SEPARA",
+      "GET /users/x": "SEPARA",
+      "PATCH /users/x": "SEPARA",
+      "GET /users/x/permission-grants": "SEPARA",
+      "POST /users/x/permission-grants": "SEPARA",
+      "DELETE /users/x/permission-grants/y": "SEPARA",
+      "POST /users": "SEPARA",
+      "POST /users/access-grants": "SEPARA",
       "GET /users/x/access-scope": "SEPARA",
       "GET /commissions/calculations/mine": "DA_ORGANIZACAO",
       "GET /commissions/calculations": "FECHADA",
@@ -177,7 +184,6 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   }
   // Quem, no núcleo de acesso, ainda encosta na leitura crua.
   assert.deepEqual(quemUsa(CRUA, /^src\/(app\.ts|modules\/(core-saas|auth)\/)/).filter((arquivo) => /resolveActorAccessScope|resolveCanonicalUserAccessScopes|AccessScopeRepository/.test(semComentario(arquivo))), [
-    "src/app.ts", // `GET /me`: diz à própria pessoa; não decide sobre ninguém
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única parte dela
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/access-scope/user-target-reach.ts", // só no modo memória, que não guarda perfil no banco

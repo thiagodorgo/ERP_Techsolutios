@@ -217,6 +217,7 @@ ProviderContainer _coordenador(InMemorySyncQueueRepository queue) {
       syncReplayServiceProvider.overrideWithValue(_SemReplayDeDespesa(queue)),
       evidenceBinaryUploadServiceProvider.overrideWithValue(
         EvidenceBinaryUploadService(
+          canUpload: (_) async => true,
           store: InMemoryWorkOrderLocalStore(),
           blobStore: InMemoryEvidenceBlobStore(),
           api: const PendingEvidenceUploadApi(),

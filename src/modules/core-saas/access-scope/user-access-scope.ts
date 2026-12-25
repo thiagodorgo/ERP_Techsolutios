@@ -44,7 +44,10 @@ export async function resolveActorAccessScope(
   reader: UserAccessScopeReader,
   actor: { readonly userId: string; readonly tenantId: string },
 ): Promise<EffectiveUserAccessScope> {
-  const rows = await reader.listByUserForTenant(actor.userId, actor.tenantId);
+  return scopeFromPersistedRows(await reader.listByUserForTenant(actor.userId, actor.tenantId));
+}
+
+export function scopeFromPersistedRows(rows: readonly PersistedUserAccessScope[]): EffectiveUserAccessScope {
   return resolveUserAccessScope(
     rows.map((row) => {
       if (row.scope_type === "ORGANIZATION") return { type: "ORGANIZATION", resourceId: null };
@@ -122,20 +125,26 @@ function sharesYardOrBranch(left: EffectiveUserAccessScope, right: EffectiveUser
   return false;
 }
 
-// Todo recurso do escopo interno está no externo. ORGANIZATION interno só cabe em externo ORGANIZATION.
+// Todo pátio, filial e autoridade do escopo interno está no externo. ORGANIZATION interno só cabe em externo ORGANIZATION.
+// Equipe fica fora da conta (B-USUARIOS-POR-PATIO, D-2): quem é do mesmo pátio não fica protegido por ter uma equipe
+// gravada. Dar equipe continua exigindo que quem dá a tenha (`canGrantUserAccessScopes`).
 export function scopeFitsWithin(inner: EffectiveUserAccessScope, outer: EffectiveUserAccessScope): boolean {
   if (outer.organizationWide) return true;
   if (inner.organizationWide) return false;
   const pairs: ReadonlyArray<readonly [ReadonlySet<string>, ReadonlySet<string>]> = [
     [inner.branchIds, outer.branchIds],
     [inner.yardIds, outer.yardIds],
-    [inner.teamIds, outer.teamIds],
     [inner.authorityIds, outer.authorityIds],
   ];
   for (const [innerIds, outerIds] of pairs) {
     for (const id of innerIds) if (!outerIds.has(id)) return false;
   }
   return true;
+}
+
+// A mesma pessoa, sem olhar maiúsculas: o identificador é UUID, e o banco o compara assim.
+export function isSamePerson(left: string | undefined, right: string | undefined): boolean {
+  return left !== undefined && right !== undefined && left.toLowerCase() === right.toLowerCase();
 }
 
 // Leitura: o próprio sempre vê o próprio; ator ORGANIZATION vê a organização; alvo ORGANIZATION é visível ao
@@ -165,10 +174,25 @@ export function canManageUserTarget(
   return scopeFitsWithin(targetScope, actorScope);
 }
 
+export type UserAccessScopeRequest = { readonly scopeType: UserAccessScopeType; readonly resourceId: string | null };
+
+const scopeRequestKey = (entry: UserAccessScopeRequest): string => `${entry.scopeType}:${entry.resourceId?.toLowerCase() ?? ""}`;
+
+// B-USUARIOS-POR-PATIO — manter não é dar: só conta como concessão o que a pessoa ainda não tem.
+export function scopesNotHeld(requested: readonly UserAccessScopeRequest[], held: readonly UserAccessScopeRequest[]): UserAccessScopeRequest[] {
+  const heldKeys = new Set(held.map(scopeRequestKey));
+  return requested.filter((entry) => !heldKeys.has(scopeRequestKey(entry)));
+}
+
+// Ordem e repetição não mudam o conjunto.
+export function isSameScopeSet(requested: readonly UserAccessScopeRequest[], held: readonly UserAccessScopeRequest[]): boolean {
+  return scopesNotHeld(requested, held).length === 0 && scopesNotHeld(held, requested).length === 0;
+}
+
 // Concessão: o ator só concede o que ele mesmo alcança; organização inteira só a partir de ator ORGANIZATION.
 export function canGrantUserAccessScopes(
   actorScope: EffectiveUserAccessScope,
-  entries: ReadonlyArray<{ readonly scopeType: UserAccessScopeType; readonly resourceId: string | null }>,
+  entries: readonly UserAccessScopeRequest[],
 ): boolean {
   if (actorScope.organizationWide) return true;
   return entries.every((entry) => {

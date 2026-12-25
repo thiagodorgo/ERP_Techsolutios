@@ -471,6 +471,10 @@ model User {
   branch_id                        String?                    @db.Uuid
   name                             String
   email                            String
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — o CPF do cadastro NOVO da pessoa. Nullable:
+  // cadastros antigos e o primeiro administrador do console (provisionamento) nascem sem CPF. Nunca é lido nas
+  // projeções (lista/opções/detalhe/auditoria): só o store grava.
+  document_key                     String?
   status                           String                     @default("active")
   created_at                       DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at                       DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
@@ -2169,6 +2173,7 @@ model Attachment {
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
   authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
+  judicial_order_exits ProcessExit[]   @relation("ProcessExitOrderDocument")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -4686,6 +4691,7 @@ model Yard {
   payment_ledgers      ImpoundPaymentLedger[]
   user_access_scopes UserAccessScope[]
   supplier_access_scopes SupplierAccessScope[]
+  tow_drivers        TowDriver[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
@@ -4696,6 +4702,7 @@ model Yard {
   purchase_orders      PurchaseOrder[]
   authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
   work_orders          WorkOrder[]
+  provider_vehicles    ProviderVehicle[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -5676,10 +5683,13 @@ model ProcessExit {
   authorization_issuer_name   String?
   authorization_issuer_body   String?
   same_person_reason          String?
+  // B-SAIDA-JUDICIAL-MANDADO — o mandado da ordem judicial; NULL = ato antigo ("sem mandado anexado, antes da regra").
+  order_document_id           String? @db.Uuid
 
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   authorization_document Attachment? @relation("ProcessExitAuthorizationDocument", fields: [tenant_id, authorization_document_id], references: [tenant_id, id], onDelete: Restrict, map: "process_exits_authorization_document_fkey")
+  order_document   Attachment? @relation("ProcessExitOrderDocument", fields: [tenant_id, order_document_id], references: [tenant_id, id], onDelete: Restrict, map: "process_exits_order_document_fkey")
   destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
   auction_pickups  AuctionPickup[]
 
@@ -5690,6 +5700,7 @@ model ProcessExit {
   @@index([tenant_id, exit_at])
   @@index([tenant_id, destination_yard_id])
   @@index([tenant_id, authorization_document_id])
+  @@index([tenant_id, order_document_id])
   @@map("process_exits")
 }
 
@@ -8655,6 +8666,7 @@ model ProviderVehicle {
   tenant_id        String    @db.Uuid
   branch_id        String?   @db.Uuid
   supplier_id      String?   @db.Uuid
+  yard_id          String?   @db.Uuid
   plate            String // normalizada (maiúsculas/alfanumérica) — CHECK de formato na migração
   kind             String // PLATAFORMA_HIDRAULICA | RAMPA | LANCA | ASA_DELTA | MUNK | LANCA_CAMINHAO | PLATAFORMA_CAMINHAO | CARRO_MOTOS_SOS
   is_active        Boolean   @default(true)
@@ -8663,10 +8675,13 @@ model ProviderVehicle {
   updated_by       String?   @db.Uuid
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  // Linha legada marcada por trazer placa repetida na virada: fica FORA da trava única parcial (nunca apagada).
+  plate_duplicate_exempt Boolean @default(false)
 
   tenant      Tenant      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch      Branch?     @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier    Supplier?   @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
+  yard        Yard?       @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   tow_drivers TowDriver[]
   carrier_releases ImpoundRelease[] // B-LEG-M01-06a — lado reverso da FK composta do retrato do transportador
 
@@ -8674,6 +8689,7 @@ model ProviderVehicle {
   @@index([tenant_id, plate])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, supplier_id])
+  @@index([tenant_id, yard_id])
   @@index([tenant_id, kind, is_active])
   @@map("provider_vehicles")
 }
@@ -8689,6 +8705,7 @@ model TowDriver {
   full_name        String?
   user_id          String?   @db.Uuid
   usual_vehicle_id String?   @db.Uuid
+  yard_id          String?   @db.Uuid
   is_active        Boolean   @default(true)
   created_by       String?   @db.Uuid
   updated_by       String?   @db.Uuid
@@ -8700,11 +8717,13 @@ model TowDriver {
   supplier      Supplier?        @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   user          User?            @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
   usual_vehicle ProviderVehicle? @relation(fields: [tenant_id, usual_vehicle_id], references: [tenant_id, id], onDelete: Restrict)
+  yard          Yard?            @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, supplier_id])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, user_id])
   @@index([tenant_id, usual_vehicle_id])
+  @@index([tenant_id, yard_id])
   @@map("tow_drivers")
 }

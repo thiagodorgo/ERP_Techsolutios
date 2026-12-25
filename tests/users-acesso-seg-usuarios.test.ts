@@ -79,7 +79,7 @@ test("S6 (memória) — e-mail já usado na MESMA organização → 409 user_ema
     const first = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Fulano", email: "fulano@example.com", roles: ["operator"] },
+      body: { cpf: "10000000108", name: "Fulano", email: "fulano@example.com", roles: ["operator"] },
     });
 
     assert.equal(first.status, 201);
@@ -91,7 +91,7 @@ test("S6 (memória) — e-mail já usado na MESMA organização → 409 user_ema
     const duplicate = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Fulano de novo", email: "  FULANO@Example.com ", roles: ["viewer"] },
+      body: { cpf: "10000000280", name: "Fulano de novo", email: "  FULANO@Example.com ", roles: ["viewer"] },
     });
 
     assert.equal(duplicate.status, 409, "o segundo cadastro com o mesmo e-mail é recusado");
@@ -103,7 +103,7 @@ test("S6 (memória) — e-mail já usado na MESMA organização → 409 user_ema
     const otherOrganization = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantB, seed.adminB),
-      body: { name: "Fulano em B", email: "fulano@example.com", roles: ["operator"] },
+      body: { cpf: "10000000361", name: "Fulano em B", email: "fulano@example.com", roles: ["operator"] },
     });
 
     assert.equal(otherOrganization.status, 201, "o e-mail não decide entre organizações");
@@ -207,12 +207,37 @@ test("S3·m4 (memória, serviço) — nenhuma mudança deixa a organização sem
   );
 });
 
+test("S3·empresa inteira (memória) — último admin não é rebaixado nem desativado", async (t) => {
+  const { CoreSaasRegistry: Registry } = await import("../src/core-saas.js");
+  for (const [acao, mudanca] of [
+    ["rebaixar", { roles: ["manager"] }],
+    ["desativar", { status: "inactive" as const }],
+  ] as const) {
+    await t.test(acao, () => {
+      // O repositório em memória não persiste recortes; o único admin ativo representa a empresa inteira.
+      const core = new Registry();
+      const tenant = core.createTenant({ name: "Organização" });
+      const admin = core.createUser({ tenantId: tenant.id, name: "Admin", email: `${acao}-admin@example.com`, roles: ["tenant_admin"] });
+      const manager = core.createUser({ tenantId: tenant.id, name: "Gestor", email: `${acao}-gestor@example.com`, roles: ["manager"] });
+      const actor = { tenantId: tenant.id, userId: manager.id, roles: ["tenant_admin" as const], permissions: [], explicitPermissions: false };
+      assert.throws(
+        () => core.updateUser({ userId: admin.id, tenantId: tenant.id, ...mudanca }, actor),
+        (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 &&
+          (error as { reason?: string }).reason === "last_tenant_admin",
+      );
+      const depois = core.getUserForTenant(admin.id, tenant.id);
+      assert.equal(depois.status, "active");
+      assert.deepEqual(depois.roles, ["tenant_admin"]);
+    });
+  }
+});
+
 test("S8·m (memória, rota) — user.updated grava antes e depois só com name, status e roles (lista permitida, sem e-mail)", async () => {
   await withApi(async ({ baseUrl, seed, core }) => {
     const created = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Beltrano", email: "beltrano@example.com", roles: ["viewer"] },
+      body: { cpf: "10000000442", name: "Beltrano", email: "beltrano@example.com", roles: ["viewer"] },
     });
 
     assert.equal(created.status, 201);

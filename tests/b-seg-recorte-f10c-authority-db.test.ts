@@ -226,7 +226,7 @@ if (!connectionString) {
   });
 
   test("T-F10c-WIRE-DB/default: o serviço default de produção lê o alcance do banco e a organização inteira cria", async () => {
-    const created = await request(fixture.org, "POST", "", { kind: "ORGAO", name: "Unidade criada pelo default" });
+    const created = await request(fixture.org, "POST", "", { kind: "ORGAO", name: "Unidade criada pelo default", default_yard_id: fixture.yardB });
     assert.equal(created.status, 201, JSON.stringify(created.body));
   });
 

@@ -314,7 +314,7 @@ test("T-PATCH-SEGUE-403 — manager no PATCH (com organization_view nos papéis)
     const post = await requestJson(baseUrl, "/api/v1/users", {
       method: "POST",
       headers,
-      body: { name: "Novo", email: "ov-novo@example.com", roles: [ORG_VIEW] },
+      body: { cpf: "10000000108", name: "Novo", email: "ov-novo@example.com", roles: [ORG_VIEW] },
     });
 
     assert.equal(post.status, 403, JSON.stringify(post.body));
@@ -365,7 +365,7 @@ test("T-SO-ROTA-ESTREITA — nem o administrador dá a visão pela lista de perf
     assert.equal(dar.body.error?.reason, "role_not_assignable");
     assert.deepEqual(papeisDe(core, seed.tenantA, seed.alvo.id), ["field_technician", "support"]);
 
-    const criar = await requestJson(baseUrl, "/api/v1/users", { method: "POST", headers: admin, body: { name: "Novo", email: "ov-criar@example.com", roles: ["field_technician", ORG_VIEW] } });
+    const criar = await requestJson(baseUrl, "/api/v1/users", { method: "POST", headers: admin, body: { cpf: "10000000280", name: "Novo", email: "ov-criar@example.com", roles: ["field_technician", ORG_VIEW] } });
     assert.equal(criar.status, 403, JSON.stringify(criar.body));
     assert.equal(criar.body.error?.reason, "role_not_assignable");
 

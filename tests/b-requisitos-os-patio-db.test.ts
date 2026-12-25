@@ -416,6 +416,13 @@ if (!databaseUrl) {
       repositorio.putRecordMap(m.org, { sourceSystem: "patio_legacy", sourceTable, sourceKey, targetModel, targetId, relationType: "1:1", importBatchId: lote.id });
     await mapa("patios", "4", "Yard", m.p1);
     await mapa("patios", "5", "Yard", m.inativo);
+// B-ORGAO-NASCE-COM-PATIO: setor e delegacia não têm pátio no sistema antigo. Na carga real, eles
+    // JÁ existem no ERP com pátio (posto por pessoa) e o mapa legado os aponta; o reimport preserva
+    // esse pátio. A origem do teste semeia esse caminho real para o setor (st_id 6) e a delegacia (de_id 7).
+    const setor6 = (await m.h.admin.authorityUnit.create({ data: { tenant_id: m.org, kind: "SETOR", name: "Setor sintético", default_yard_id: m.p1 } })).id;
+    const delegacia7 = (await m.h.admin.authorityUnit.create({ data: { tenant_id: m.org, kind: "DELEGACIA", name: "Delegacia sintética", parent_unit_id: setor6, default_yard_id: m.p1 } })).id;
+    await mapa("setores", "6", "AuthorityUnit", setor6);
+    await mapa("delegacias", "7", "AuthorityUnit", delegacia7);
     const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
       .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
       .map((linha) => { const c = linha.split(";"); return { itemId: c[0]!, description: c[3]!, usage: c[5]! }; });
@@ -441,20 +448,54 @@ if (!databaseUrl) {
     } as never);
     const os = async (chave: number) =>
       m.h.admin.workOrder.findFirst({ where: { tenant_id: m.org, code: `LEG-CHM-${chave}` }, select: { yard_id: true, authority_unit: { select: { name: true } } } });
-    const naEspera = () => m.h.admin.legacyImportIssue.count({ where: { tenant_id: m.org, source_table: "atendimento", issue_code: "ORPHAN_PARENT", reason: "Chamado sem pátio resolvido." } });
+    const naEspera = () => m.h.admin.legacyImportIssue.count({ where: { tenant_id: m.org, source_table: "atendimento", issue_code: "ORPHAN_PARENT" } });
 
     const primeira = await carga();
-    assert.deepEqual([primeira.units, primeira.credentials], [4, 3], "a carga entrou: as unidades e as credenciais dos chamados");
+    assert.deepEqual([primeira.units, primeira.credentials], [3, 2],
+      "setor e delegacia (já com pátio no mapa) e a UOP de pátio ativo entram; a UOP 6 de pátio inativo fica segurada");
     assert.equal(primeira.removalCalls, 2);
-    assert.deepEqual(await os(901), { yard_id: m.p1, authority_unit: { name: "Delegacia sintética" } }, "o pátio vem da UOP da mesma credencial, e a unidade não muda");
-    assert.deepEqual((await os(904))?.yard_id, m.inativo, "o encerrado é história: aceita o pátio hoje desativado");
-    assert.deepEqual([await os(902), await os(903), await naEspera()], [null, null, 2], "sem pátio ativo, o chamado aberto espera");
+    assert.deepEqual(await os(901), { yard_id: m.p1, authority_unit: { name: "Delegacia sintética" } }, "o chamado da autoridade com delegacia de pátio ativo nasce");
+    assert.deepEqual(await os(902), { yard_id: m.p1, authority_unit: { name: "Delegacia sintética" } }, "a delegacia com pátio também resolve o chamado aberto");
+    assert.deepEqual([await os(903), await os(904)], [null, null], "a UOP de pátio inativo não nasceu: os chamados dela esperam");
+    // O que ficou segurado não some dos números: a UOP 6 não virou cadastro e a espera está gravada.
+    assert.equal(await m.h.admin.authorityUnit.count({ where: { tenant_id: m.org, kind: "UOP", name: "UOP de pátio desativado" } }), 0, "a unidade de pátio inativo não vira cadastro");
+    assert.equal(await m.h.admin.legacyImportIssue.count({ where: { tenant_id: m.org, source_table: "uop", reason: "Pátio padrão inativo." } }), 1, "a unidade de pátio inativo fica segurada");
+    assert.equal(await naEspera(), 2, "os dois chamados da autoridade sem unidade nascida esperam");
     assert.equal(await m.h.admin.historicalRecord.count({ where: { tenant_id: m.org, source_table: "atendimento" } }), 4, "o original dos quatro está guardado");
 
+    // Reimport: o pátio que a pessoa pôs na delegacia fica; a OS já criada segue como está.
     await m.h.admin.authorityUnit.updateMany({ where: { tenant_id: m.org, name: "Delegacia sintética" }, data: { default_yard_id: m.p2 } });
     const segunda = await carga();
-    assert.equal(segunda.removalCalls, 3);
-    assert.deepEqual([(await os(901))?.yard_id, (await os(902))?.yard_id, await os(903)], [m.p1, m.p2, null], "resolvido, vira OS na passada seguinte");
+    assert.equal(segunda.removalCalls, 2);
+    assert.equal((await m.h.admin.authorityUnit.findFirstOrThrow({ where: { tenant_id: m.org, name: "Delegacia sintética" }, select: { default_yard_id: true } })).default_yard_id, m.p2, "o reimport preserva o pátio posto por pessoa");
+    assert.deepEqual([(await os(901))?.yard_id, (await os(902))?.yard_id, await os(903)], [m.p1, m.p1, null], "OS já criada segue como está");
+  });
+
+  test("T-09b unidade sem pátio fica segurada e não vira cadastro", async () => {
+    const m = await mundo();
+    const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+    const repositorio = new PrismaLegacyImportRepository(m.h.client);
+    const lote = await repositorio.createBatch(m.org, {
+      sourceSnapshot: "sintetico-setor-sem-patio", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    });
+    const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
+      .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
+      .map((linha) => { const c = linha.split(";"); return { itemId: c[0]!, description: c[3]!, usage: c[5]! }; });
+    const carga = () => repositorio.projectM09Foundation!(m.org, {
+      sourceSystem: "patio_legacy", importBatchId: lote.id, inventory, sourceOrganizationMap: {},
+      authorityUnitRows: {
+        sectorRows: [{ st_id: 61, st_descricao: "Setor sem pátio", st_apagado: "N" }],
+        delegaciaRows: [],
+        uopRows: [],
+      },
+      autoridadeRows: [],
+      atendimentoRows: [],
+    } as never);
+
+    const primeira = await carga();
+    assert.equal(primeira.units, 0, "o setor sem pátio não nasce");
+    assert.equal(await m.h.admin.authorityUnit.count({ where: { tenant_id: m.org, kind: "SETOR", name: "Setor sem pátio" } }), 0, "a unidade sem pátio não vira cadastro");
+    assert.equal(await m.h.admin.legacyImportIssue.count({ where: { tenant_id: m.org, source_table: "setores", reason: "Unidade sem pátio no sistema antigo." } }), 1, "a unidade sem pátio fica segurada");
   });
 
   // ---- Corridas: a retirada entre a escolha e a gravação ----

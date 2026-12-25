@@ -112,7 +112,7 @@ test("T-F10c-SVC/read-open: lista, detalhe e descendentes do portal não consult
 test("T-F10c-SVC/org-write: organização inteira cria, altera e desativa; id de outra organização segue 404", async () => {
   const { repository } = await fixture();
   const service = new AuthorityUnitService(repository, reader({ scope_type: "ORGANIZATION" }));
-  const created = await service.create(actor, { kind: "ORGAO", name: "Novo órgão" });
+  const created = await service.create(actor, { kind: "ORGAO", name: "Novo órgão", default_yard_id: randomUUID() });
   assert.equal((await service.update(actor, created.id, { name: "Renomeado" })).name, "Renomeado");
   assert.equal((await service.deactivate(actor, created.id)).isActive, false);
   const outsider = { tenantId: randomUUID(), userId: randomUUID() };
@@ -123,7 +123,7 @@ test("T-F10c-SVC/org-write: organização inteira cria, altera e desativa; id de
 test("T-F10c-COMPOSE/memory: o default em memória traz leitor ORGANIZATION explícito", async () => {
   resetAuthorityUnitRuntimeForTests();
   for (const service of [createMemoryAuthorityUnitService(), await createDefaultAuthorityUnitService()]) {
-    assert.equal((await service.create(actor, { kind: "ORGAO", name: "Pela memória" })).isActive, true);
+    assert.equal((await service.create(actor, { kind: "ORGAO", name: "Pela memória", default_yard_id: randomUUID() })).isActive, true);
   }
   resetAuthorityUnitRuntimeForTests();
 });

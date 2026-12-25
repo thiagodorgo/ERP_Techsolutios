@@ -375,6 +375,7 @@ test("ponta a ponta HTTP: tenant_admin tenta criar/promover platform_admin → 4
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       body: {
+        cpf: "11144477735",
         name: "Escalador HTTP",
         email: "escalador-http@example.com",
         roles: ["platform_admin"],

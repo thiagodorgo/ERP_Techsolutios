@@ -1,3 +1,4 @@
+import type { ExitDocumentEntry } from "../impound/impound.types.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
@@ -352,6 +353,18 @@ export class AttachmentService {
     }
     return metadata;
   }
+  // Saída do veículo: quem a registra escolhe o documento DESTA passagem sem ganhar a leitura de documento pessoal.
+  // Só nome, tipo, data e remetente de ofício/mandado guardado; o conteúdo segue sob a guarda dupla. A permissão e o
+  // recorte de pátio são conferidos por quem chama (leitura da ficha).
+  async listExitDocuments(tenantId: string, processId: string): Promise<readonly ExitDocumentEntry[]> {
+    const rows = await this.repository.listAttachments(tenantId, CUSTODY_DOCUMENT_ENTITY_TYPE, processId);
+    return rows.flatMap((row): ExitDocumentEntry[] => {
+      const documentType = row.metadata?.documentType;
+      if (row.status !== "stored" || (documentType !== "oficio" && documentType !== "mandado")) return [];
+      return [{ id: row.id, documentType, fileName: row.fileName, uploadedAt: row.createdAt, uploadedBy: row.uploadedBy }];
+    });
+  }
+
   private requireDescriptor(entityType: string): AttachmentEntityDescriptor {
     const descriptor = this.resolver.descriptorFor(entityType);
     if (!descriptor) {

@@ -16,6 +16,10 @@ export type ApiErrorSharedAccount = { readonly yardNames: readonly string[]; rea
 // B-GRV-PROCESSO-ENTRADA-REENVIO — processo de custódia que um 409 da abertura aponta. Só identificador, situação e data.
 export type ApiErrorProcess = { readonly id: string; readonly status?: string; readonly openedAt?: string };
 
+// D-DONO-2312-CHAMADO-SERVICO-RECIBO — 409 da segunda ligação "abre custódia"; só o NOME do serviço que já detém
+// a ligação (cadastro da própria organização), nunca outro texto livre.
+export type ApiErrorCustodyLink = { readonly linkedServiceName: string };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -27,6 +31,7 @@ export class ApiError extends Error {
     readonly details?: { readonly itemIndex: number; readonly serviceCatalogId?: string },
     readonly sharedAccount?: ApiErrorSharedAccount,
     readonly processes?: readonly ApiErrorProcess[],
+    readonly custodyLink?: ApiErrorCustodyLink,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -36,12 +41,15 @@ export class ApiError extends Error {
 const SCREEN_REFUSED = "screen_permission_required";
 const OTHER_ORGANIZATION = "screen_organization_mismatch";
 
-function safeMessageFor(status: number, reason?: string): string {
+function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorCustodyLink): string {
   if (status === 403 && reason === SCREEN_REFUSED) return "O seu acesso não inclui esta parte do sistema. Peça ao administrador.";
   if (status === 401 || status === 403) return "Sessão expirada ou sem permissão.";
   if (status === 404) return "Recurso não encontrado.";
   // Recarregar não basta: o navegador pode ter guardado uma organização com a sessão de outra. Entrar de novo refaz as duas.
   if (status === 409 && reason === OTHER_ORGANIZATION) return "Esta tela é de outra organização. Nada foi gravado. Saia do sistema e entre de novo.";
+  if (status === 409 && reason === "custody_profile_already_linked" && custodyLink) {
+    return `Já existe outro serviço ativo que abre custódia nesta organização: ${custodyLink.linkedServiceName}. Desative-o ou defina "Não abre custódia" nele antes de gravar este.`;
+  }
   if (status === 409) return "Conflito de dados. Recarregue e tente novamente.";
   if (status >= 500) return "Falha no servidor. Tente novamente em instantes.";
   return "Não foi possível concluir a operação.";
@@ -53,11 +61,11 @@ function safeMessageFor(status: number, reason?: string): string {
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason), code, reason, field, details, sharedAccount, processes);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -114,6 +122,17 @@ function readSharedAccount(status: number, code: unknown, details: unknown): Api
   return { yardNames: yardNames.map((name) => name.trim().slice(0, SHARED_YARD_NAME_LENGTH_MAX)), outOfReach: hasYardsOutOfReach === true };
 }
 
+const CUSTODY_LINKED_SERVICE_NAME_MAX = 200;
+
+// Leitura fechada: só o 409 "custody_profile_already_linked", só o NOME do serviço que já detém a ligação,
+// cortado. Qualquer outra forma cai fora e a tela mostra o erro de conflito genérico.
+function readCustodyLinkConflict(reason: unknown, details: unknown): ApiErrorCustodyLink | undefined {
+  if (reason !== "custody_profile_already_linked" || !details || typeof details !== "object") return undefined;
+  const linkedServiceName = (details as { existingServiceName?: unknown }).existingServiceName;
+  if (typeof linkedServiceName !== "string" || !linkedServiceName.trim()) return undefined;
+  return { linkedServiceName: linkedServiceName.trim().slice(0, CUSTODY_LINKED_SERVICE_NAME_MAX) };
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -121,6 +140,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   details?: { readonly itemIndex: number; readonly serviceCatalogId?: string };
   sharedAccount?: ApiErrorSharedAccount;
   processes?: readonly ApiErrorProcess[];
+  custodyLink?: ApiErrorCustodyLink;
 }> {
   try {
     const body: unknown = await response.json();
@@ -140,6 +160,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           details: readEntryItemDetails(envelope.details),
           sharedAccount: readSharedAccount(response.status, code, details),
           processes: readErrorProcesses(response.status, reason, details),
+          custodyLink: readCustodyLinkConflict(reason, details),
         };
       }
     }

@@ -116,8 +116,10 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     grantId: string,
     tenantId: string,
     actor: AuthenticatedActor,
+    _reason?: string,
+    userId?: string,
   ): Promise<void> {
-    this.registry.revokeUserPermissionGrant(grantId, tenantId, actor);
+    this.registry.revokeUserPermissionGrant(grantId, tenantId, actor, userId);
   }
 
   async listRoles(): Promise<RoleDefinition[]> {

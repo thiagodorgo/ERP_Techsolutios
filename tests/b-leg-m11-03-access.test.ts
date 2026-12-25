@@ -122,7 +122,7 @@ test("ajuste individual é tenant-scoped, validado e auditado no adaptador de me
     }, actor),
     /Unknown permission/,
   );
-  core.revokeUserPermissionGrant(saved.id, tenantA.id, actor);
+  core.revokeUserPermissionGrant(saved.id, tenantA.id, actor, subject.id);
   assert.ok(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.revokedAt);
   assert.equal(core.getAuditEventsForTenant(tenantA.id).at(-1)?.action, "user_permission_grant.revoked");
 });
@@ -222,7 +222,7 @@ test("T-03A-10R: revogar grant permanente remove intake e preserva o item de con
     reason: "liberação nominal do guincho",
   }, actor);
 
-  core.revokeUserPermissionGrant(saved.id, tenant.id, actor);
+  core.revokeUserPermissionGrant(saved.id, tenant.id, actor, subject.id);
 
   const remaining = core.listUserPermissionGrants(subject.id, tenant.id);
   // O item é preservado (revogação lógica, não DELETE), mas a permissão não vale mais.
@@ -286,9 +286,12 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     permission: { key: "reports:billing" },
   };
   const tx = {
+    $queryRaw: async () => [{ id: subjectUserId }],
     $executeRaw: async () => 1,
     permission: { findUnique: async () => ({ id: row.permission_id }) },
-    user: { findFirst: async () => ({ id: subjectUserId }) },
+    user: { findFirst: async () => ({ id: subjectUserId, branch_id: null }) },
+    userAccessScope: { findMany: async () => [] },
+    userRoleAssignment: { count: async ({ where }: { where: { user_id: string } }) => where.user_id === actorUserId ? 1 : 0 },
     userPermissionGrant: {
       findUnique: async () => null,
       upsert: async () => row,

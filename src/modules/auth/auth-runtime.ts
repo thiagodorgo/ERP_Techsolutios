@@ -1,4 +1,4 @@
-import type { LocalAuthLoginService } from "./services/local-auth-login.service.js";
+import type { AnonymousLockedRunner, LocalAuthLoginService } from "./services/local-auth-login.service.js";
 import type { AuthSessionService } from "./services/auth-session.service.js";
 import type { SharedPasswordPair } from "./services/password-family.js";
 import type { AccountSecurityService } from "./services/account-security.service.js";
@@ -42,7 +42,8 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
     { AuditLogRepository, TenantRepository, UserRepository, UserRoleRepository },
     { LocalAuthLoginService },
     { resolveIdentityIdForPair },
-    { readLoginPasswordPairs },
+    { readLoginPasswordPairs, lockPasswordFamily, passwordFamilyLockKey },
+    { acquireNamedLockExclusive },
   ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../database/rls.js"),
@@ -51,6 +52,7 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
     import("./services/local-auth-login.service.js"),
     import("./services/identity-resolver.js"),
     import("./services/password-family.js"),
+    import("../../database/financial-period-lock.js"),
   ]);
 
   // B-APP-ORG-2S (1.8.3.2 §1; 1.8.3.17 §2.2, C2-04) — a porta da senha compartilhada do LOGIN: a leitura E a escrita
@@ -83,6 +85,7 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
       async (_tenantId, work) => work(),
       (tenantId, userId) => resolveIdentityIdForPair(tx, tenantId, userId),
       {
+        lockFamily: (tenantId, userId) => lockPasswordFamily(tx, tenantId, userId),
         pairsOf: (tenantId, credentialId, email) => readLoginPasswordPairs(tx, tenantId, credentialId, email),
         registerFailureAcrossPairs: (tenantId, pairs) =>
           acrossPairsInTx(tx, tenantId, pairs, async (pair) => {
@@ -98,7 +101,34 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
       },
     );
 
+  // B-SEG-2FA-PASSE — uma transação só para a entrada sem organização: trava as famílias dos candidatos em ordem
+  // crescente de chave e roda conferência, contagem e zeragem dentro dela, cada uma sob o GUC do seu candidato.
+  const runAnonymousLocked: AnonymousLockedRunner = (candidates, work) =>
+    withTenantRls(prisma, candidates[0]!.tenantId, async (tx) => {
+      const keys = new Set<string>();
+      for (const candidate of candidates) {
+        await setTenantRlsContext(tx, candidate.tenantId);
+        keys.add(await passwordFamilyLockKey(tx, candidate.tenantId, candidate.userId));
+      }
+      for (const key of [...keys].sort()) await acquireNamedLockExclusive(tx, key);
+
+      const inTenant = async (tenantId: string) => {
+        await setTenantRlsContext(tx, tenantId);
+        return buildService(tx);
+      };
+
+      return work({
+        verifyCandidate: async (tenantId, email, password, verifyPasswordFn) =>
+          (await inTenant(tenantId)).verifyAnonymousCandidate({ tenant_id: tenantId, email, password }, verifyPasswordFn),
+        registerFailure: async (tenantId, credentialId, email, auditContext) =>
+          (await inTenant(tenantId)).registerAnonymousFailure(tenantId, credentialId, email, auditContext),
+        finalizeSuccess: async (tenantId, credentialId, user, roleCount, auditContext) =>
+          (await inTenant(tenantId)).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
+      });
+    });
+
   const service = {
+    runAnonymousLocked,
     authenticateLocalCredential(input) {
       return withTenantRls(prisma, input.tenant_id, async (tx) =>
         buildService(tx).authenticateLocalCredential(input),
