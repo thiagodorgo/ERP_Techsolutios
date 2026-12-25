@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import 'vehicle_asset_helper.dart';
@@ -339,6 +340,25 @@ class _AddMarkerSheetState extends State<_AddMarkerSheet> {
     );
   }
 
+  Widget _botaoTipo(BuildContext context, String tipo, PillTone tom) {
+    final (fundo, frente) = MobilePill.colorsFor(tom, context.psCores);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          backgroundColor: fundo,
+          foregroundColor: frente,
+          // No escuro e no alto contraste o fundo some: a borda mostra o botão.
+          side: BorderSide(color: frente),
+        ),
+        onPressed: () => _marcar(tipo),
+        child: Text(tipo, textAlign: TextAlign.center),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
@@ -358,7 +378,8 @@ class _AddMarkerSheetState extends State<_AddMarkerSheet> {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           Text(
-            'Lado: ${VehicleAssetHelper.viewLabels[widget.view] ?? widget.view}',
+            '${VehicleAssetHelper.viewLabels[widget.view] ?? widget.view} '
+            'do veículo',
             style: TextStyle(color: c.textoMudo),
           ),
           const SizedBox(height: 12),
@@ -370,17 +391,17 @@ class _AddMarkerSheetState extends State<_AddMarkerSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          for (final tipo in const ['Amassado', 'Risco', 'Quebrado'])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: FilledButton.tonal(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                onPressed: () => _marcar(tipo),
-                child: Text(tipo),
-              ),
-            ),
+          Row(
+            children: [
+              for (final (tipo, tom) in const [
+                ('Amassado', PillTone.danger),
+                ('Risco', PillTone.warning),
+                ('Quebrado', PillTone.purple),
+              ])
+                Expanded(child: _botaoTipo(context, tipo, tom)),
+            ],
+          ),
+          const SizedBox(height: 8),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Voltar'),

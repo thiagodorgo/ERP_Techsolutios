@@ -15,10 +15,18 @@ import '../domain/checklist_models.dart';
 
 /// A lista do que foi marcado, numerada. Com [novas], cada item leva o selo.
 class ListaAvarias extends StatelessWidget {
-  const ListaAvarias({required this.marcadores, this.novas = false, super.key});
+  const ListaAvarias({
+    required this.marcadores,
+    this.novas = false,
+    this.inicio = 0,
+    super.key,
+  });
 
   final List<MobileChecklistMarker> marcadores;
   final bool novas;
+
+  /// Quantas vieram antes, para a numeração continuar.
+  final int inicio;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +43,7 @@ class ListaAvarias extends StatelessWidget {
                   radius: 12,
                   backgroundColor: c.texto,
                   child: Text(
-                    '${i + 1}',
+                    '${inicio + i + 1}',
                     textScaler: TextScaler.noScaling,
                     style: TextStyle(
                       fontSize: 12,
@@ -170,8 +178,8 @@ class EntregaDiferencasCard extends ConsumerWidget {
         if (!fora.contains(campos[d.fieldId]!.type) &&
             (coleta.answers[d.fieldId]?.hasValue ?? false) &&
             (respostas[d.fieldId]?.hasValue ?? false))
-          '${d.label}: ${legivel(campos[d.fieldId]!, d.collectionValue)} → '
-              '${legivel(campos[d.fieldId]!, d.deliveryValue)}',
+          '${d.label}: antes ${legivel(campos[d.fieldId]!, d.collectionValue)}, '
+              'agora ${legivel(campos[d.fieldId]!, d.deliveryValue)}',
     ];
   }
 
@@ -217,7 +225,11 @@ class EntregaDiferencasCard extends ConsumerWidget {
           ],
           if (d.novas.isNotEmpty) ...[
             const _Titulo('Marcadas na entrega'),
-            ListaAvarias(marcadores: d.novas, novas: d.comparouAvarias),
+            ListaAvarias(
+              marcadores: d.novas,
+              novas: d.comparouAvarias,
+              inicio: d.coleta.length,
+            ),
           ],
           if (d.mudancas.isNotEmpty) ...[
             const _Titulo('Respostas que mudaram'),

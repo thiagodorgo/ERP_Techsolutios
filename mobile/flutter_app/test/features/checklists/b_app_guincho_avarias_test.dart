@@ -360,7 +360,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Amassado, lado esquerdo'), findsOneWidget);
-      expect(find.text('Quilometragem: 100 → 120'), findsOneWidget);
+      expect(find.text('Quilometragem: antes 100, agora 120'), findsOneWidget);
 
       // Na parte Avarias o quadro volta, sem a lista repetida no campo.
       await _avancar(tester);
