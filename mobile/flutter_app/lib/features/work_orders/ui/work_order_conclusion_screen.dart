@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
+import '../../../core/network/api_contracts.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/sync/sync_models.dart';
+import '../../../core/sync/sync_providers.dart';
+import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -35,6 +40,32 @@ const _kRetome = 'Retome o atendimento para concluir.';
 const _kSemConexao =
     'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
     'o sinal voltar.';
+
+/// F5 (tela 10) — em que pé está o envio da pré-entrada desta OS, lido da fila
+/// do aparelho: `enviada` só quando o servidor aceitou a ação.
+enum TowSend { naFila, comProblema, enviada }
+
+/// `null` quando não há pré-entrada na fila (ou a fila não pôde ser lida).
+Future<TowSend?> readTowSend(SyncQueueRepository queue, WorkOrder wo) async {
+  try {
+    final acoes = (await queue.actionsForTenant(wo.tenantId)).where(
+      (a) =>
+          a.type == WorkOrderSyncActionTypes.towIntake &&
+          a.payload['local_id'] == wo.localId,
+    );
+    if (acoes.isEmpty) return null;
+    final ultima = acoes.reduce(
+      (a, b) => b.createdAt.isAfter(a.createdAt) ? b : a,
+    );
+    return switch (ultima.status) {
+      SyncStatus.synced => TowSend.enviada,
+      SyncStatus.failed || SyncStatus.conflict => TowSend.comProblema,
+      _ => TowSend.naFila,
+    };
+  } catch (_) {
+    return null;
+  }
+}
 
 /// O que a conclusão mostra, lido do aparelho.
 class _ConclusionData {
@@ -80,6 +111,13 @@ class _WorkOrderConclusionScreenState
   bool _towCompleting = false;
   bool _towEnqueued = false;
   String? _towError;
+  TowSend? _towSend;
+
+  /// Lê a fila ao lado da tela: ela nunca segura a abertura.
+  Future<void> _refreshTowSend(WorkOrder wo) async {
+    final send = await readTowSend(ref.read(syncQueueRepositoryProvider), wo);
+    if (mounted && send != _towSend) setState(() => _towSend = send);
+  }
 
   Future<_ConclusionData> _ensure(
     WorkOrderRepository woRepo,
@@ -113,6 +151,7 @@ class _WorkOrderConclusionScreenState
       _towDraft =
           await woRepo.loadTowIntakeDraft(widget.workOrderId) ??
           const TowIntakeDraft.empty();
+      unawaited(_refreshTowSend(wo));
     } else {
       _towDraft = null;
     }
@@ -208,6 +247,7 @@ class _WorkOrderConclusionScreenState
     try {
       await _repo!.completeTowWorkOrderWithIntake(widget.workOrderId, draft);
       if (mounted) setState(() => _towEnqueued = true);
+      await _refreshTowSend(data.wo);
     } on StateError catch (e) {
       if (mounted) setState(() => _towError = e.message);
     } catch (_) {
@@ -270,6 +310,32 @@ class _WorkOrderConclusionScreenState
     required bool offline,
   }) {
     final draft = _towDraft ?? const TowIntakeDraft.empty();
+    if (_towSend == TowSend.enviada) {
+      return ErpScaffold(
+        title: 'Pré-entrada',
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              key: const Key('tow-intake-sent'),
+              child: ListTile(
+                leading: const Icon(Icons.cloud_done_outlined),
+                title: const Text('Pré-entrada enviada'),
+                subtitle: Text('${data.wo.code} já chegou à organização.'),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              onPressed: () => context.go('/work-orders/${widget.workOrderId}'),
+              child: const Text('Voltar à OS'),
+            ),
+          ],
+        ),
+      );
+    }
     return ErpScaffold(
       title: 'Pré-entrada',
       body: TowIntakeForm(
@@ -281,7 +347,7 @@ class _WorkOrderConclusionScreenState
         },
         onSubmit: () => _concludeTow(data),
         offline: offline,
-        pendingSync: _towEnqueued,
+        pendingSync: _towEnqueued || _towSend == TowSend.naFila,
         busy: _towCompleting,
         safeError: _towError,
       ),
