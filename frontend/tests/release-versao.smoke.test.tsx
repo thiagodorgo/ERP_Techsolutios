@@ -234,6 +234,11 @@ const field = (view: { container: MiniDomNode }, name: string) => byId(view.cont
 const shown = (view: { container: MiniDomNode }, name: string) => String(propsOf(field(view, name)).value ?? "");
 const personRadio = (view: { container: MiniDomNode }, n: number) => all(view.container, (el) => el.localName === "input" && propsOf(el).name === "recipient-party")[n - 1];
 const dialog = (view: { container: MiniDomNode }) => all(view.container, (el) => el.getAttribute("data-mudou-no-servidor") !== null)[0];
+const windowText = (view: { container: MiniDomNode }) => {
+  const box = dialog(view);
+  assert.ok(box, `a janela do que mudou devia estar aberta; na tela: ${text(section(view.container, "quem-retira"))}`);
+  return text(box);
+};
 /** A atualização automática do painel (um giro). */
 async function tick() {
   await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
@@ -250,7 +255,7 @@ test("T-09 trocar quem retira não devolve a nota antiga", async () => {
   server.other({ invoice_recipient: "ATTORNEY" });
   await press(view, SAVE);
   assert.equal(server.release.recipientPartyId, "party-1", "nada gravado antes da confirmação");
-  assert.match(text(dialog(view)), /Quem recebe a nota.*Gravado agora: Procurador/);
+  assert.match(windowText(view), /Quem recebe a nota.*Gravado agora: Procurador/);
   await press(view, OVERWRITE);
   assert.equal(server.release.recipientPartyId, "party-2");
   assert.equal(server.release.invoiceRecipientRole, "ATTORNEY", "a nota do outro fica");
@@ -268,9 +273,9 @@ test("T-10 ficar com o que está gravado não deixa contato de uma pessoa na out
   // Só agora digita: o rascunho nasceu com a liberação da Pessoa Um, e é essa versão que vai.
   await type(field(view, "recipientPhone"), "(81) 92929-2929");
   await press(view, SAVE);
-  assert.equal(server.sentTo("/recipient")[0].expected_version, `${RID}:1`, "a versão do primeiro toque");
   assert.equal(server.release.recipientPartyId, "party-3");
-  assert.match(text(dialog(view)), /Quem retira.*Gravado agora: Pessoa Três.*Você informou: Pessoa Dois/);
+  assert.equal(server.sentTo("/recipient")[0]?.expected_version, `${RID}:1`, "a versão do primeiro toque");
+  assert.match(windowText(view), /Quem retira.*Gravado agora: Pessoa Três.*Você informou: Pessoa Dois/);
   await press(view, KEEP);
   assert.equal(shown(view, "recipientPhone"), "(81) 93333-3333", "o telefone digitado para a Pessoa Dois saiu do campo");
   assert.equal(disabled(button(view.container, SAVE)), true, "não sobrou nada a salvar");
@@ -284,7 +289,7 @@ test("T-10 contato digitado para uma pessoa não se grava em outra: nem a opçã
   await type(field(view, "recipientPhone"), "(81) 91111-1111");
   server.other({ recipient_party_id: "party-3", recipient_relationship: "ATTORNEY" });
   await press(view, SAVE);
-  assert.match(text(dialog(view)), /era da pessoa anterior e não serve para esta/);
+  assert.match(windowText(view), /era da pessoa anterior e não serve para esta/);
   assert.equal(button(view.container, OVERWRITE), undefined);
   await press(view, KEEP);
   assert.equal(server.release.recipientPhone, "(81) 93333-3333");
@@ -306,13 +311,13 @@ test("T-11 leitura atrasada não libera gravação por cima", async () => {
   await type(field(view, "recipientPhone"), "(81) 97777-7777");
   await press(view, SAVE);
   assert.equal(server.release.recipientPhone, "(81) 98888-8888", "o telefone do outro continua");
-  assert.match(text(dialog(view)), /Telefone.*Gravado agora: \(81\) 98888-8888.*Você informou: \(81\) 97777-7777/);
+  assert.match(windowText(view), /Telefone.*Gravado agora: \(81\) 98888-8888.*Você informou: \(81\) 97777-7777/);
 
   // Mudou DE NOVO com a janela aberta: gravar por cima é recusado e a janela mostra o valor novo.
   server.other({ recipient_phone: "(81) 96666-6666" });
   await press(view, OVERWRITE);
   assert.equal(server.release.recipientPhone, "(81) 96666-6666");
-  assert.match(text(dialog(view)), /Gravado agora: \(81\) 96666-6666/);
+  assert.match(windowText(view), /Gravado agora: \(81\) 96666-6666/);
   await press(view, OVERWRITE);
   assert.equal(server.release.recipientPhone, "(81) 97777-7777", "com o valor de agora à vista, grava");
   assert.equal(dialog(view), undefined);
@@ -326,7 +331,7 @@ test("T-11 leitura atrasada não libera gravação por cima", async () => {
   await tick();
   await press(second, SAVE_TRANSPORT);
   assert.equal(other.release.carrierPlate, "NOV0A00", "o reboque do outro continua");
-  assert.match(text(dialog(second)), /Como o veículo sai.*Gravado agora: Transporte por terceiro · NOV0A00.*Você informou: Transporte conveniado/);
+  assert.match(windowText(second), /Como o veículo sai.*Gravado agora: Transporte por terceiro · NOV0A00.*Você informou: Transporte conveniado/);
   await press(second, OVERWRITE);
   assert.equal(other.release.transportMode, "CONVENIADO");
   await second.unmount();
@@ -345,10 +350,10 @@ test("T-11 leitura mais velha que a recusa: gravar por cima não usa a versão d
     return response;
   }) as typeof fetch;
   await press(view, SAVE);
-  assert.doesNotMatch(text(dialog(view)), /Rua do Outro/);
+  assert.doesNotMatch(windowText(view), /Rua do Outro/);
   await press(view, OVERWRITE);
   assert.equal(server.release.recipientPhone, "(81) 98888-8888", "a rua mudou sem ser mostrada: não grava ainda");
-  assert.match(text(dialog(view)), /Rua.*Gravado agora: Rua do Outro/);
+  assert.match(windowText(view), /Rua.*Gravado agora: Rua do Outro/);
   await press(view, OVERWRITE);
   assert.equal(server.release.recipientPhone, "(81) 97777-7777");
   assert.equal(server.release.recipientStreet, "Rua do Outro");
@@ -377,7 +382,7 @@ test("T-12 quem não vê dado pessoal salva duas vezes sem conflito e sem mandar
   assert.match(text(section(view.container, "quem-retira")), /A resposta do servidor não chegou/);
   assert.equal(shown(view, "recipientNumber"), "200", "o digitado continua");
   await press(view, SAVE);
-  const words = text(dialog(view));
+  const words = windowText(view);
   assert.match(words, /Número.*Foi alterado depois que você abriu a tela/);
   assert.doesNotMatch(words, /outra pessoa|alguém|outro usuário/i, "a tela não culpa ninguém");
   assert.doesNotMatch(words, /•|Gravado agora/);
@@ -412,7 +417,7 @@ test("rascunho e versão sobrevivem à releitura; fechar a janela sem escolher n
   server.other({ recipient_phone: "(81) 98888-8888" });
   await press(view, SAVE);
   const box = dialog(view);
-  assert.ok(box);
+  assert.ok(box, "a janela do que mudou devia estar aberta");
   let stopped = false;
   await act(async () => (propsOf(box).onKeyDown as (event: unknown) => void)({ key: "Escape", stopPropagation: () => (stopped = true), preventDefault() {} }));
   await settle();
@@ -432,11 +437,11 @@ test("releitura que falha depois da recusa: a janela só oferece tentar de novo 
   server.other({ recipient_phone: "(81) 98888-8888" });
   server.releaseStatus = 503;
   await press(view, SAVE);
-  assert.match(text(dialog(view)), /Não foi possível ler o que está gravado agora/);
+  assert.match(windowText(view), /Não foi possível ler o que está gravado agora/);
   assert.equal(button(view.container, OVERWRITE), undefined);
   server.releaseStatus = 200;
-  await click(button(dialog(view), "Tentar novamente"), "Tentar novamente");
-  assert.match(text(dialog(view)), /Gravado agora: \(81\) 98888-8888/);
+  await click(button(dialog(view)!, "Tentar novamente"), "Tentar novamente");
+  assert.match(windowText(view), /Gravado agora: \(81\) 98888-8888/);
   assert.equal(shown(view, "recipientPhone"), "(81) 97777-7777");
   await view.unmount();
 });
