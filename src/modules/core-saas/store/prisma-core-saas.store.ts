@@ -294,11 +294,12 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       const initialScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.scopes ?? []);
       await txUsers.createInitialAccessScopes(initialScopeRows); // USR-PATIO:grava-alcance-inicial
       const recordedScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } }); // USR-PATIO:nasce-com-alcance
-      if (recordedScopeCount === 0 && !input.firstManagerScope) throw accessScopeRequiredError();
 
       // Step 2a-bis (B-DEPLOY-ACESSOS-INICIAIS F6): administrador sem alcance vale empresa inteira, e filial dá os pátios
       // dela. Quem é restrito não cria pessoa que alcance mais que ele; a recusa desfaz a criação.
       await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
+      // Só depois da conferência de quem cria: o restrito recebe a recusa de permissão, não a de dado que faltou.
+      if (recordedScopeCount === 0 && !input.firstManagerScope) throw accessScopeRequiredError();
 
       // Step 2b (B-O6R-01 §3.4): identidade global + vínculo explícito + evento 'backfill' na
       // MESMA transação da criação do usuário. O create() do vínculo é seguro aqui porque o
