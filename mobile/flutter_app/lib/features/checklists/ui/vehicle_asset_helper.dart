@@ -1,4 +1,21 @@
+import 'package:flutter/material.dart';
+
+import '../../../shared/theme/ps_cores.dart';
 import '../domain/checklist_models.dart';
+
+/// O desenho do veículo é traço escuro sem fundo: precisa de um claro atrás,
+/// senão some no escuro e no alto contraste.
+class FundoDoDesenho extends StatelessWidget {
+  const FundoDoDesenho({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(8),
+    child: ColoredBox(color: PsCores.claro.superficie, child: child),
+  );
+}
 
 class VehicleAssetHelper {
   VehicleAssetHelper._();

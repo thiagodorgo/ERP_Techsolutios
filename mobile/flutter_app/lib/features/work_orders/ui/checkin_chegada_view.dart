@@ -123,7 +123,7 @@ class CheckinChegadaViewProps {
 (String, PillTone) checkinSituacao(CheckinChegadaViewProps p) =>
     switch (p.fase) {
       CheckinFase.inicio => ('A iniciar', PillTone.neutral),
-      CheckinFase.rota => ('Em rota', PillTone.warning),
+      CheckinFase.rota => ('A caminho', PillTone.warning),
       CheckinFase.local =>
         p.pendingSync
             ? ('No local · na fila', PillTone.warning)
@@ -498,7 +498,7 @@ class CheckinChegadaView extends StatelessWidget {
 
   static const _curtos = [
     'Iniciar',
-    'Em rota',
+    'A caminho',
     'Cheguei',
     'Serviço',
     'Concluir',

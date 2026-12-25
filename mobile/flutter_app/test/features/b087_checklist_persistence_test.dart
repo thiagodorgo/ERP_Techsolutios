@@ -506,7 +506,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Adicionar evidencia'), findsOneWidget);
+      expect(find.text('Tirar foto'), findsOneWidget);
     });
 
     test('17. addAttachment payload nao contem path/base64/token', () async {
@@ -592,7 +592,7 @@ void main() {
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Registrar'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Amassado'));
       await tester.pumpAndSettle();
 
       final actions = await actionStore.load();

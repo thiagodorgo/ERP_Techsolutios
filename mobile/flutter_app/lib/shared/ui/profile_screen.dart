@@ -87,11 +87,11 @@ class ProfileScreen extends ConsumerWidget {
                     children: [
                       CircleAvatar(
                         radius: 34,
-                        backgroundColor: context.psCores.acao,
+                        backgroundColor: context.psCores.superficie2,
                         child: Text(
                           _initials(email),
                           style: TextStyle(
-                            color: context.psCores.sobreAcao,
+                            color: context.psCores.texto,
                             fontWeight: FontWeight.w800,
                             fontSize: 20,
                           ),
@@ -500,7 +500,7 @@ class _ThemeOptionCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: selected ? c.acao : c.borda,
+                    color: selected ? c.texto : c.borda,
                     width: borderWidth,
                   ),
                 ),
@@ -529,12 +529,12 @@ class _ThemeOptionCard extends StatelessWidget {
                             height: 16,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: c.acao,
+                              color: c.texto,
                             ),
                             child: Icon(
                               Icons.check,
                               size: 12,
-                              color: c.sobreAcao,
+                              color: c.superficie,
                             ),
                           ),
                           const SizedBox(width: 4),
@@ -618,7 +618,7 @@ class _ThemeThumbnail extends StatelessWidget {
             margin: const EdgeInsets.symmetric(horizontal: 6),
             height: 4,
             width: 30,
-            color: cores.acao,
+            color: cores.textoMudo,
           ),
           const SizedBox(height: 4),
           Container(
@@ -655,7 +655,11 @@ class _ThemeStatusLine extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.warning_amber_outlined, size: 18, color: c.atencao),
+            Icon(
+              Icons.warning_amber_outlined,
+              size: 18,
+              color: c.textoSobreEstado(c.atencao),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -663,7 +667,7 @@ class _ThemeStatusLine extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: c.peso(FontWeight.w400),
-                  color: c.texto,
+                  color: c.textoSobreEstado(c.atencao),
                 ),
               ),
             ),

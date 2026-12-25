@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../../core/config/server_config.dart';
 import '../../../core/network/api_error.dart';
 import '../data/authority_codec.dart';
 import '../data/authority_repository.dart';
@@ -53,6 +54,9 @@ final authorityAuthStateProvider =
 class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
   @override
   Future<AuthorityAuthState> build() async {
+    if (ref.watch(authorityConfigurationErrorProvider) != null) {
+      return const AuthorityAuthState.unauthenticated();
+    }
     try {
       final session = await ref.read(authoritySessionStorageProvider).read();
       if (session == null) return const AuthorityAuthState.unauthenticated();
@@ -69,6 +73,10 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
   }) async {
     state = const AsyncValue.loading();
     try {
+      final configError = ref.read(authorityConfigurationErrorProvider);
+      if (configError != null) {
+        throw ApiIntegrationUnavailableError(configError);
+      }
       final repository = ref.read(authorityRepositoryProvider);
       final challenge = await repository.requestChallenge();
       final solution = authoritySolveChallenge(

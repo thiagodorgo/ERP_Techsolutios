@@ -147,6 +147,8 @@ export function authorizationUrlValue(filter: ReboqueAuthorizationFilter): strin
 }
 
 const ERROR_TEXT_BY_REASON: Record<string, string> = {
+  provider_vehicle_incomplete: "Confira o fornecedor e o pátio. No cadastro novo, informe também a validade da autorização.",
+  branch_yard_mismatch: "A filial não corresponde ao pátio informado. Escolha uma filial do pátio selecionado.",
   renewal_not_due: "A validade atual já passa de 7 dias; a renovação a encurtaria. Nada a renovar.",
   renewal_without_authorization: "Reboque sem autorização cadastrada. Informe a data em Autorizado até.",
   renewal_vehicle_inactive: "Reboque inativo não pode ser renovado. Reative o reboque antes.",

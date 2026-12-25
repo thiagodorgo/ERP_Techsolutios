@@ -156,7 +156,11 @@ class _PlateDialogState extends State<_PlateDialog> {
                 Icon(
                   widget.gpsOk ? Icons.gps_fixed : Icons.gps_off_outlined,
                   size: 14,
-                  color: widget.gpsOk ? context.psCores.sucesso : cs.error,
+                  color: context.psCores.textoSobreEstado(
+                    widget.gpsOk
+                        ? context.psCores.sucesso
+                        : context.psCores.erro,
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -165,7 +169,11 @@ class _PlateDialogState extends State<_PlateDialog> {
                         ? 'GPS ligado'
                         : 'Ative o GPS para confirmar que chegou ao local',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: widget.gpsOk ? context.psCores.sucesso : cs.error,
+                      color: context.psCores.textoSobreEstado(
+                        widget.gpsOk
+                            ? context.psCores.sucesso
+                            : context.psCores.erro,
+                      ),
                       fontWeight: FontWeight.w600,
                     ),
                   ),

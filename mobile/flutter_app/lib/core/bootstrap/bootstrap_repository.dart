@@ -196,6 +196,7 @@ BootstrapSession _parseMinimal(Map<String, dynamic> j) {
     user: AuthenticatedUser(
       userId: userJson['sub'] as String,
       email: userJson['email'] as String,
+      name: userJson['name'] as String?,
       tenantRole: userJson['tenantRole'] as String,
       tenantRoles: (userJson['tenantRoles'] as List<dynamic>).cast<String>(),
       scope: userJson['scope'] as String? ?? 'tenant',
@@ -379,6 +380,7 @@ BootstrapSession _parseExpanded(Map<String, dynamic> j) {
     user: AuthenticatedUser(
       userId: userJson['id'] as String,
       email: userJson['email'] as String,
+      name: userJson['name'] as String?,
       tenantRole: roles.isNotEmpty ? roles.first : 'tenant_member',
       tenantRoles: roles,
       scope: 'tenant',
@@ -392,7 +394,16 @@ BootstrapSession _parseExpanded(Map<String, dynamic> j) {
     expandedPolicy: expandedPolicy,
     contractMeta: contractMeta,
     syncCursors: syncCursors,
+    mobileAppAllowed: _mobileAppAllowedFrom(j),
   );
+}
+
+/// `access.channel.mobile_app.allowed`; ausente ou de outra forma = `null`.
+bool? _mobileAppAllowedFrom(Map<String, dynamic> j) {
+  if (j['access'] case {'channel': {'mobile_app': {'allowed': final bool v}}}) {
+    return v;
+  }
+  return null;
 }
 
 MobilePolicy _mobilePolicyFromLegacyJson(Map<String, dynamic> j) =>
