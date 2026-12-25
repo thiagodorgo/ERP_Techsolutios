@@ -1,0 +1,257 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import {
+  desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness,
+} from "./helpers/users-seg-desativado-sessao.js";
+
+// -----------------------------------------------------------------------------------------------
+// B-CADASTROS-COMPLETOS (F5, T-09) — viatura com pátio de base, pela ROTA, com sessão real e Postgres
+// sob papel sem superusuário e sem bypass de RLS. A viatura nasce com pátio de base; quem é de um pátio
+// vê as dele e as ainda sem base; quem vê a empresa inteira vê todas. A OS e o abastecimento seguem
+// mostrando a viatura, seja de que pátio for.
+// -----------------------------------------------------------------------------------------------
+
+const connectionString = process.env.DATABASE_URL;
+
+type Json = Record<string, any>;
+
+if (!connectionString) {
+  test("viatura com pátio de base exige DATABASE_URL e banco migrado", { skip: "Executado no backend-postgres do CI." });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+
+  let h: SessaoRealHarness | undefined;
+  let org = "";
+  let outraOrg = "";
+  let patioA = "";
+  let patioB = "";
+  let patioDeFora = "";
+  const viatura: Record<"a" | "b" | "semBase", string> = { a: "", b: "", semBase: "" };
+  let deA: Record<string, string> = {};
+  let deB: Record<string, string> = {};
+  let amplo: Record<string, string> = {};
+  let sequencia = 0;
+
+  const PERMISSOES = [
+    "vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.vehicles",
+    "work_orders:read", "fuel_logs:read", "fuel_logs:create", "screen:fleet.fuel",
+  ];
+
+  const placa = () => `VBY${String(1000 + (sequencia += 1)).slice(-4)}`;
+
+  async function chamar(headers: Record<string, string>, metodo: string, caminho: string, corpo?: Json) {
+    const resposta = await fetch(`${h!.baseUrl}/api/v1${caminho}`, {
+      method: metodo,
+      headers: { ...headers, ...(corpo ? { "content-type": "application/json" } : {}) },
+      body: corpo ? JSON.stringify(corpo) : undefined,
+    });
+    const texto = await resposta.text();
+    return { status: resposta.status, corpo: (texto ? JSON.parse(texto) : {}) as Json };
+  }
+
+  async function pessoa(nome: string, alcance: { tipo: "ORGANIZATION" } | { tipo: "YARD"; patio: string }) {
+    const admin = h!.admin;
+    const novo = await novoUsuario(h!, org, nome, "manager");
+    const role = (await admin.role.findFirst({ where: { tenant_id: org, key: "manager" } }))!;
+    for (const chave of PERMISSOES) {
+      const permission = await ensurePermission(admin, chave);
+      await admin.rolePermission.upsert({
+        where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
+        update: {},
+        create: { role_id: role.id, permission_id: permission.id },
+      });
+    }
+    await admin.userAccessScope.create({
+      data: {
+        tenant_id: org, user_id: novo.userId, scope_type: alcance.tipo, created_by: novo.userId, updated_by: novo.userId,
+        ...(alcance.tipo === "YARD" ? { yard_id: alcance.patio } : {}),
+      },
+    });
+    const sessao = await entrar(h!, { tenantId: org, email: novo.email, password: novo.password });
+    return portador(sessao.accessToken);
+  }
+
+  const semear = async (yard: string | null) =>
+    (await h!.admin.vehicle.create({ data: { tenant_id: org, plate: placa(), model: "Guincho", base_yard_id: yard } })).id;
+
+  const linha = (id: string) => h!.admin.vehicle.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id } } });
+
+  before(async () => {
+    h = await montarSessaoReal(connectionString!);
+    const admin = h.admin;
+    ({ tenantId: org } = await novaOrganizacao(h, "viat-patio"));
+    ({ tenantId: outraOrg } = await novaOrganizacao(h, "viat-outra"));
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
+    const novoPatio = async (tenant_id: string, name: string) => {
+      const filial = await admin.branch.create({ data: { tenant_id, name: `Filial ${name}`, code: `F-${randomUUID().slice(0, 8)}` } });
+      return (await admin.yard.create({ data: { tenant_id, branch_id: filial.id, name, address: "Endereço sintético" } })).id;
+    };
+    patioA = await novoPatio(org, "Pátio A");
+    patioB = await novoPatio(org, "Pátio B");
+    patioDeFora = await novoPatio(outraOrg, "Pátio de fora");
+
+    deA = await pessoa("de-patio-a", { tipo: "YARD", patio: patioA });
+    deB = await pessoa("de-patio-b", { tipo: "YARD", patio: patioB });
+    amplo = await pessoa("amplo", { tipo: "ORGANIZATION" });
+
+    viatura.a = await semear(patioA);
+    viatura.b = await semear(patioB);
+    viatura.semBase = await semear(null);
+  });
+
+  after(async () => {
+    if (!h) return;
+    for (const tabela of ["fuelLog", "workOrder", "vehicle"] as const) {
+      await (h.admin[tabela] as any).deleteMany({ where: { tenant_id: org } });
+    }
+    await desmontarSessaoReal(h);
+  });
+
+  const ids = (corpo: Json): string[] => (corpo.items as Json[]).map((item) => item.id as string).sort();
+
+  test("T-09a: sem pátio de base não nasce, e nada é gravado", async () => {
+    for (const extra of [{}, { base_yard_id: "" }, { base_yard_id: null }]) {
+      const plate = placa();
+      const recusa = await chamar(amplo, "POST", "/vehicles", { plate, model: "Guincho", ...extra });
+      assert.equal(recusa.status, 422, JSON.stringify(recusa.corpo));
+      assert.equal(recusa.corpo.error.reason, "base_yard_required");
+      assert.equal(await h!.admin.vehicle.count({ where: { tenant_id: org, plate } }), 0);
+    }
+    const criada = await chamar(deA, "POST", "/vehicles", { plate: placa(), model: "Guincho", baseYardId: patioA });
+    assert.equal(criada.status, 201, JSON.stringify(criada.corpo));
+    assert.equal(criada.corpo.data.baseYardId, patioA);
+    assert.equal((await linha(criada.corpo.data.id)).base_yard_id, patioA);
+    await h!.admin.vehicle.delete({ where: { tenant_id_id: { tenant_id: org, id: criada.corpo.data.id } } });
+  });
+
+  test("T-09b: pátio de outra organização, inexistente ou fora do alcance responde o mesmo 404 e não grava", async () => {
+    const respostas: string[] = [];
+    for (const yard of [patioDeFora, randomUUID(), patioB]) {
+      const plate = placa();
+      const recusa = await chamar(deA, "POST", "/vehicles", { plate, model: "Guincho", base_yard_id: yard });
+      assert.equal(recusa.status, 404, JSON.stringify(recusa.corpo));
+      assert.equal(recusa.corpo.error.reason, "base_yard_not_found");
+      respostas.push(JSON.stringify({ code: recusa.corpo.error.code, message: recusa.corpo.error.message }));
+      assert.equal(await h!.admin.vehicle.count({ where: { tenant_id: org, plate } }), 0);
+    }
+    assert.equal(new Set(respostas).size, 1);
+    const inexistente = await chamar(amplo, "POST", "/vehicles", { plate: placa(), model: "Guincho", base_yard_id: patioDeFora });
+    assert.equal(inexistente.status, 404);
+  });
+
+  test("T-09c: cada pátio vê as suas na lista, no total, na busca e no detalhe", async () => {
+    const lista = await chamar(deA, "GET", "/vehicles?limit=100");
+    assert.equal(lista.status, 200, JSON.stringify(lista.corpo));
+    assert.deepEqual(ids(lista.corpo), [viatura.a, viatura.semBase].sort());
+    assert.equal(lista.corpo.pagination.total, 2);
+
+    const busca = await chamar(deA, "GET", "/vehicles?limit=100&search=Guincho");
+    assert.deepEqual(ids(busca.corpo), [viatura.a, viatura.semBase].sort());
+    assert.equal(busca.corpo.pagination.total, 2);
+    const placaDeB = (await linha(viatura.b)).plate;
+    assert.deepEqual(ids((await chamar(deA, "GET", `/vehicles?search=${placaDeB}`)).corpo), []);
+
+    assert.equal((await chamar(deA, "GET", `/vehicles/${viatura.a}`)).status, 200);
+    const alheia = await chamar(deA, "GET", `/vehicles/${viatura.b}`);
+    const inexistente = await chamar(deA, "GET", `/vehicles/${randomUUID()}`);
+    assert.equal(alheia.status, 404);
+    assert.deepEqual(
+      [alheia.corpo.error.code, alheia.corpo.error.reason, alheia.corpo.error.message],
+      [inexistente.corpo.error.code, inexistente.corpo.error.reason, inexistente.corpo.error.message],
+    );
+
+    const tudo = await chamar(amplo, "GET", "/vehicles?limit=100");
+    assert.deepEqual(ids(tudo.corpo), [viatura.a, viatura.b, viatura.semBase].sort());
+    assert.equal(tudo.corpo.pagination.total, 3);
+  });
+
+  test("T-09d: viatura ainda sem base aparece para os dois pátios", async () => {
+    for (const quem of [deA, deB]) {
+      assert.ok(ids((await chamar(quem, "GET", "/vehicles?limit=100")).corpo).includes(viatura.semBase));
+      const detalhe = await chamar(quem, "GET", `/vehicles/${viatura.semBase}`);
+      assert.equal(detalhe.status, 200);
+      assert.equal(detalhe.corpo.data.baseYardId, null);
+    }
+  });
+
+  test("T-09e: editar respeita o pátio", async () => {
+    const antes = await linha(viatura.b);
+    const alheia = await chamar(deA, "PATCH", `/vehicles/${viatura.b}`, { model: "Mudado por A" });
+    assert.equal(alheia.status, 404, JSON.stringify(alheia.corpo));
+    const puxada = await chamar(deA, "PATCH", `/vehicles/${viatura.b}`, { base_yard_id: patioA });
+    assert.equal(puxada.status, 404);
+    assert.deepEqual(await linha(viatura.b), antes);
+
+    const semBase = await chamar(deA, "PATCH", `/vehicles/${viatura.a}`, { base_yard_id: "" });
+    assert.equal(semBase.status, 422, JSON.stringify(semBase.corpo));
+    assert.equal(semBase.corpo.error.reason, "base_yard_required");
+    const paraFora = await chamar(deA, "PATCH", `/vehicles/${viatura.a}`, { base_yard_id: patioB });
+    assert.equal(paraFora.status, 404);
+    assert.equal(paraFora.corpo.error.reason, "base_yard_not_found");
+    assert.equal((await linha(viatura.a)).base_yard_id, patioA);
+
+    const antiga = await chamar(deA, "PATCH", `/vehicles/${viatura.semBase}`, { model: "Guincho antigo", base_yard_id: null });
+    assert.equal(antiga.status, 200, JSON.stringify(antiga.corpo));
+    assert.equal((await linha(viatura.semBase)).model, "Guincho antigo");
+    assert.equal((await linha(viatura.semBase)).base_yard_id, null);
+
+    const movida = await chamar(amplo, "PATCH", `/vehicles/${viatura.a}`, { base_yard_id: patioB });
+    assert.equal(movida.status, 200);
+    assert.equal((await chamar(deA, "GET", `/vehicles/${viatura.a}`)).status, 404);
+    assert.equal((await chamar(amplo, "PATCH", `/vehicles/${viatura.a}`, { base_yard_id: patioA })).status, 200);
+  });
+
+  test("T-09f: duas pessoas de pátios diferentes assumem a mesma viatura sem base; só uma grava", async () => {
+    const admin = h!.admin;
+    const id = await semear(null);
+    const esperando = async () => {
+      const [row] = (await admin.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      )) as Array<{ n: number }>;
+      return row!.n;
+    };
+    let pedidos: Promise<Array<{ status: number; corpo: Json }>> | undefined;
+    // A barreira segura a linha até as duas gravações estarem paradas nela.
+    await admin.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM vehicles WHERE id = $1::uuid FOR UPDATE`, id);
+      pedidos = Promise.all([
+        chamar(deA, "PATCH", `/vehicles/${id}`, { base_yard_id: patioA }),
+        chamar(deB, "PATCH", `/vehicles/${id}`, { base_yard_id: patioB }),
+      ]);
+      const limite = Date.now() + 15_000;
+      while ((await esperando()) < 2) {
+        assert.ok(Date.now() < limite, "as duas gravações não chegaram à linha");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }, { timeout: 30_000, maxWait: 10_000 });
+
+    const respostas = await pedidos!;
+    assert.deepEqual(respostas.map((r) => r.status).sort(), [200, 404], JSON.stringify(respostas.map((r) => r.corpo)));
+    const vencedor = respostas[0]!.status === 200 ? patioA : patioB;
+    assert.equal((await linha(id)).base_yard_id, vencedor);
+    await admin.vehicle.delete({ where: { tenant_id_id: { tenant_id: org, id } } });
+  });
+
+  test("T-09g: OS e abastecimento com viatura de outro pátio seguem mostrando a placa", async () => {
+    const placaDeB = (await linha(viatura.b)).plate;
+    const os = await h!.admin.workOrder.create({
+      data: { tenant_id: org, code: `OSV-${randomUUID().slice(0, 8)}`, title: "OS de A com viatura de B", yard_id: patioA, vehicle_id: viatura.b },
+    });
+    const detalhe = await chamar(deA, "GET", `/work-orders/${os.id}`);
+    assert.equal(detalhe.status, 200, JSON.stringify(detalhe.corpo));
+    assert.equal(detalhe.corpo.data.links.vehicle.plate, placaDeB);
+
+    const abastecimento = await chamar(deA, "POST", "/fuel-logs", {
+      vehicle_id: viatura.b, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
+    });
+    assert.equal(abastecimento.status, 201, JSON.stringify(abastecimento.corpo));
+  });
+}

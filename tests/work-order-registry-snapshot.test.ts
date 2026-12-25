@@ -148,7 +148,7 @@ test("[referencia] vehicle_id valido e armazenado e ecoado; invalido retorna 400
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { plate: "ABC1D23", model: "Guincho Pesado" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "Guincho Pesado" },
     });
     const vehicleId = vehicle.body.data.id as string;
 
@@ -261,7 +261,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { plate: "XYZ9K88", model: "Prancha" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "XYZ9K88", model: "Prancha" },
     });
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
@@ -396,7 +396,7 @@ test("[isolamento/validacao] vehicle_id de outra org retorna 400; customer_id ma
     const vehicleB = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB),
-      body: { plate: "BBB2C33", model: "Veiculo da Org B" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "BBB2C33", model: "Veiculo da Org B" },
     });
 
     const crossTenantVehicle = await requestJson(baseUrl, "/api/v1/work-orders", {

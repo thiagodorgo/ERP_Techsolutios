@@ -6,14 +6,22 @@ import type {
   ListVehiclesInput,
   ListVehiclesResult,
   UpdateVehicleInput,
+  VehicleReader,
 } from "./vehicle.types.js";
 import { VehicleError } from "./vehicle.types.js";
+
+/** Conferência na própria gravação: recebe a viatura atual (travada) e a pergunta "este pátio cabe no alcance?". */
+export type VehicleWriteCheck = (current: Vehicle, canUseYard: (yardId: string) => Promise<boolean>) => Promise<void>;
 
 export interface VehicleRepository {
   create(input: CreateVehicleInput): Promise<Vehicle>;
   list(input: ListVehiclesInput): Promise<ListVehiclesResult>;
   findById(tenantId: string, vehicleId: string): Promise<Vehicle | undefined>;
-  update(input: UpdateVehicleInput): Promise<Vehicle | undefined>;
+  update(input: UpdateVehicleInput, check?: VehicleWriteCheck): Promise<Vehicle | undefined>;
+  // Recorte por pátio de base: só as rotas de `/vehicles` usam. `list` e `findById` seguem inteiros para os demais módulos.
+  listVisible(reader: VehicleReader, input: ListVehiclesInput): Promise<ListVehiclesResult>;
+  findVisibleById(reader: VehicleReader, vehicleId: string): Promise<Vehicle | undefined>;
+  canUseYard(reader: VehicleReader, yardId: string): Promise<boolean>;
   reset?(): void;
 }
 
@@ -59,9 +67,23 @@ export class InMemoryVehicleRepository implements VehicleRepository {
     return vehicle?.tenantId === tenantId ? vehicle : undefined;
   }
 
-  async update(input: UpdateVehicleInput): Promise<Vehicle | undefined> {
+  // Em memória não há pátios nem alcance por pátio: a leitura visível é a própria leitura.
+  listVisible(_reader: VehicleReader, input: ListVehiclesInput): Promise<ListVehiclesResult> {
+    return this.list(input);
+  }
+
+  findVisibleById(reader: VehicleReader, vehicleId: string): Promise<Vehicle | undefined> {
+    return this.findById(reader.tenantId, vehicleId);
+  }
+
+  async canUseYard(_reader: VehicleReader, _yardId: string): Promise<boolean> {
+    return true;
+  }
+
+  async update(input: UpdateVehicleInput, check?: VehicleWriteCheck): Promise<Vehicle | undefined> {
     const current = await this.findById(input.tenantId, input.vehicleId);
     if (!current) return undefined;
+    await check?.(current, (yardId) => this.canUseYard({ tenantId: input.tenantId, userId: input.updatedBy ?? "" }, yardId));
 
     const updated: Vehicle = {
       ...current,

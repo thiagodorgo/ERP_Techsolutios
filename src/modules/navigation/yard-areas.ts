@@ -1081,6 +1081,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /commissions/statements/my-summary",
   ]),
   ...area({
+    area: "viaturas-por-patio-de-base", class: "SEPARA", owner: null,
+    reach: ["screen:registry.vehicles", "vehicles:create", "vehicles:read", "vehicles:update"],
+    evidence: "tests/b-cad-vehicle-base-yard-db.test.ts",
+  }, [
+    "GET /vehicles",
+    "POST /vehicles",
+    "GET /vehicles/:vehicleId",
+    "PATCH /vehicles/:vehicleId",
+  ]),
+  ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
@@ -1093,10 +1103,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /vehicles",
-    "POST /vehicles",
-    "GET /vehicles/:vehicleId",
-    "PATCH /vehicles/:vehicleId",
     "GET /fuel-logs",
     "POST /fuel-logs",
     "GET /fuel-logs/:fuelLogId",

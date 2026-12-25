@@ -9,6 +9,8 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useYards } from "../../../patios/yards/useYards";
+import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { VehicleFormModal } from "../components/VehicleFormModal";
 import {
   filterVehicles,
@@ -25,6 +27,8 @@ import { useVehicles } from "../useVehicles";
 // Lista de "Viaturas" (cadastro) — ligada ao endpoint real /api/v1/vehicles.
 // Carrega a janela de trabalho (limit) uma vez; busca/ordenação/paginação são client-side.
 const STABLE_FILTERS: VehiclesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+
+const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
 const STATUS_TABS: readonly { value: VehiclesStatusFilter; label: string }[] = [
   { value: "all", label: "Todas" },
@@ -47,6 +51,11 @@ export function ViaturasPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [onlyMissingYard, setOnlyMissingYard] = useState(false);
+  const yards = useYards(STABLE_YARD_FILTERS);
+  const yardNames = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
+  const missingYardCount = items.filter((vehicle) => !vehicle.baseYardId).length;
+  const rows = useMemo(() => (onlyMissingYard ? items.filter((vehicle) => !vehicle.baseYardId) : items), [items, onlyMissingYard]);
 
   const canCreate = can("vehicles:create");
   const canUpdate = can("vehicles:update");
@@ -93,6 +102,14 @@ export function ViaturasPage() {
   const columns: DenseColumn<Vehicle>[] = [
     { key: "plate", header: "Placa", sortable: true, sortValue: (vehicle) => vehicle.plate, render: (vehicle) => <strong>{vehicle.plate}</strong> },
     { key: "model", header: "Modelo", sortable: true, sortValue: (vehicle) => vehicle.model, render: (vehicle) => vehicle.model },
+    {
+      key: "baseYard",
+      header: "Pátio de base",
+      sortable: true,
+      sortValue: (vehicle) => (vehicle.baseYardId ? yardNames.get(vehicle.baseYardId) : undefined),
+      render: (vehicle) =>
+        vehicle.baseYardId ? (yardNames.get(vehicle.baseYardId) ?? "—") : <Chip tone="warning">Falta completar</Chip>,
+    },
     { key: "type", header: "Tipo", sortable: true, sortValue: (vehicle) => vehicle.type, render: (vehicle) => vehicle.type ?? "—" },
     { key: "year", header: "Ano", sortable: true, align: "right", tabular: true, sortValue: (vehicle) => vehicle.year, render: (vehicle) => formatVehicleYear(vehicle.year) },
     {
@@ -144,7 +161,7 @@ export function ViaturasPage() {
     },
   ];
 
-  const dense = useDenseList<Vehicle>({ items, columns, filter: filterVehicles, defaultSort: { key: "plate", dir: "asc" } });
+  const dense = useDenseList<Vehicle>({ items: rows, columns, filter: filterVehicles, defaultSort: { key: "plate", dir: "asc" } });
 
   return (
     <section className="page-stack work-orders-page">
@@ -189,6 +206,15 @@ export function ViaturasPage() {
             {tab.label}
           </Button>
         ))}
+        <Button
+          type="button"
+          size="sm"
+          variant={onlyMissingYard ? "primary" : "ghost"}
+          aria-pressed={onlyMissingYard}
+          onClick={() => setOnlyMissingYard((current) => !current)}
+        >
+          Falta completar ({missingYardCount})
+        </Button>
         {error ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw size={14} aria-hidden /> Tentar novamente
@@ -210,7 +236,7 @@ export function ViaturasPage() {
         {!loading && !error && dense.total === 0 ? (
           <EmptyState
             title="Nenhuma viatura cadastrada"
-            detail={dense.hasActiveFilters ? "Ajuste a busca ou o filtro de situação para encontrar viaturas." : "Cadastre a primeira viatura para começar a operar."}
+            detail={dense.hasActiveFilters || onlyMissingYard ? "Ajuste a busca ou o filtro de situação para encontrar viaturas." : "Cadastre a primeira viatura para começar a operar."}
           />
         ) : null}
 
