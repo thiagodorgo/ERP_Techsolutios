@@ -2,13 +2,11 @@ import { env } from "../../config/env.js";
 import type { CustomerRepository } from "../customers/customer.repository.js";
 import type { SupplierRepository } from "../suppliers/supplier.repository.js";
 import {
-  assertSupplierDocumentAndContact,
+  assertNewSupplierComplete,
   createSupplierInUnit,
   findVisibleSupplierById,
   findVisibleSuppliersByDocument,
-  supplierScopeAlwaysRequired,
 } from "../suppliers/supplier.service.js";
-import { SupplierError } from "../suppliers/supplier.types.js";
 import {
   FinancialTitleError,
   type PartyBridgeResult,
@@ -152,13 +150,7 @@ export class RepoPartyBridge implements PartyBridge {
       };
       const desired = payload.accessScopes ?? [];
       // Prestador novo nasce completo também por aqui (a mesma regra de POST /suppliers).
-      if (!(await unit.resolveAccess()).isLinkedDriver) {
-        if (desired.length === 0) {
-          throw new SupplierError(422, "SUPPLIER_INVALID", "access_scope_required", "Fornecedor novo precisa de pelo menos um vínculo de pátio ou filial.");
-        }
-        supplierScopeAlwaysRequired(desired);
-        assertSupplierDocumentAndContact(input);
-      }
+      if (!(await unit.resolveAccess()).isLinkedDriver) assertNewSupplierComplete(input, desired);
       return createSupplierInUnit(unit, actor, input, desired);
     });
     return { type, id: created.id, name: created.name, document: created.document, created: true };

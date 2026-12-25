@@ -232,6 +232,18 @@ export function supplierScopeAlwaysRequired(desired: readonly SupplierAccessScop
   if (!desired.some((item) => item.type === "YARD" || item.type === "BRANCH")) throw yardOrBranchRequiredError();
 }
 
+// Prestador criado por outro caminho (cadastro rápido do título) nasce completo, pela mesma regra da rota.
+export function assertNewSupplierComplete(
+  input: Parameters<typeof assertSupplierDocumentAndContact>[0],
+  desired: readonly SupplierAccessScopeItem[],
+): void {
+  if (desired.length === 0) {
+    throw new SupplierError(422, "SUPPLIER_INVALID", "access_scope_required", "Fornecedor novo precisa de pelo menos um vínculo de pátio ou filial.");
+  }
+  supplierScopeAlwaysRequired(desired);
+  assertSupplierDocumentAndContact(input);
+}
+
 // Edição: só conta o que muda. Quem TINHA pátio ou filial não pode ficar sem nenhum (o antigo que nunca teve segue
 // editável). Os vínculos que o autor não gerencia permanecem e contam.
 function assertKeepsYardOrBranch(
