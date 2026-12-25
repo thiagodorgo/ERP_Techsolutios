@@ -41,8 +41,7 @@ if (!connectionString) {
 
   async function boot() {
     const [
-      { PrismaPg },
-      { PrismaClient: Client },
+      { createPrismaClient },
       { default: express },
       { createAuthRouter },
       { createIdentityLinkRouter },
@@ -54,8 +53,7 @@ if (!connectionString) {
       { getAccountSecurityRootSecret },
       crypto,
     ] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
+      import("../src/database/pg-connection.js"),
       import("express"),
       import("../src/modules/auth/routes/auth.routes.js"),
       import("../src/modules/auth/routes/identity-links.routes.js"),
@@ -67,7 +65,7 @@ if (!connectionString) {
       import("../src/config/env.js"),
       import("../src/modules/auth/services/account-security.crypto.js"),
     ]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const admin = createPrismaClient(connectionString!);
     const role = await createEphemeralRole(admin, connectionString!);
     const identityLinks = new IdentityLinkService(
       role.client,
