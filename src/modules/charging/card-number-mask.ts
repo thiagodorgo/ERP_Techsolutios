@@ -46,7 +46,7 @@ function breaksChain(gap: string): boolean {
   return /\p{L}/u.test(gap) || /[*•]{3}/u.test(gap.replace(/ /g, ""));
 }
 
-// `ignorableSplits`: o caractere invisível ora some ("4111‌1111" é um grupo só), ora separa um número do vizinho. O
+// `ignorableSplits`: o caractere invisível ora some ("41" + invisível + "11" é um grupo só), ora separa um número do vizinho. O
 // texto não diz qual é o caso; quando há invisível, as duas leituras valem.
 function readChains(chars: readonly string[], ignorableSplits: boolean): Chain[] {
   const chains: Chain[] = [];
