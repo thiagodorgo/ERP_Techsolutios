@@ -484,7 +484,7 @@
   "PATCH /api/v1/work-orders/:workOrderId/financial-items/:itemId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/work-orders/:workOrderId/mileage": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/work-orders/:workOrderId/status": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "PATCH /api/v1/work-orders/:workOrderId/yard": {"escopo":"PATIO","prova":"src/modules/work-orders/work-order.service.ts#canAccessRequiredYard"},
+  "PATCH /api/v1/work-orders/:workOrderId/yard": {"escopo":"PATIO","prova":"src/modules/work-orders/work-order.service.ts#resolveActorAccessScope"},
   "PATCH /api/v1/yard-areas/:areaId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/yard-spots/:spotId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/yards/:yardId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
