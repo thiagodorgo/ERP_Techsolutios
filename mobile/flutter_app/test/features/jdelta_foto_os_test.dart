@@ -1,3 +1,8 @@
+import 'dart:io';
+import 'package:drift/native.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
@@ -178,6 +183,108 @@ const _sessao = BootstrapSession(
 
 void main() {
   group('B-FOTO-PRESA — a passada seguinte religa a foto presa', () {
+    test(
+      'interrupção após aceite persiste e religa somente foto correta ao reabrir SQLite',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'campo-reaberto-',
+        );
+        final file = File(
+          '${directory.path}${Platform.pathSeparator}app.sqlite',
+        );
+        final firstDb = AppDatabase(NativeDatabase(file));
+        final firstStore = DriftWorkOrderLocalStore(firstDb);
+        final firstRaw = PersistentSyncQueueRepository(
+          DriftSyncActionStore(firstDb),
+        );
+        final firstQueue = UserScopedSyncQueueRepository(
+          queue: firstRaw,
+          currentUserId: () => 'u',
+        );
+        await firstStore.saveWorkOrder(_order('wo-1'));
+        await firstRaw.enqueue(_criacao());
+        await firstRaw.enqueue(_fotoNova());
+        await firstRaw.enqueue(_fotoNova(id: 'foto-outra-os', localId: 'wo-2'));
+        final interrupt = _InterruptQueue(
+          firstQueue,
+          trigger: (a) =>
+              a.clientActionId == 'ev-1' && a.payload['work_order_id'] != null,
+          failure: () => StateError('interrupção após aceite'),
+        );
+        await expectLater(
+          WorkOrderSyncReplayService(
+            queue: interrupt,
+            api: _apiOk(),
+            entityUpdater: buildWorkOrderSyncEntityUpdater(
+              firstStore,
+              queue: firstQueue,
+            ),
+            canRecoverCreation: (a) => a.userId == 'u',
+          ).replayTenant('org'),
+          throwsStateError,
+        );
+        final before = await firstRaw.actionsForTenant('org');
+        expect(
+          before.singleWhere((a) => a.clientActionId == 'create-1').status,
+          SyncStatus.synced,
+        );
+        expect(
+          before
+              .singleWhere((a) => a.clientActionId == 'ev-1')
+              .payload['work_order_id'],
+          isNull,
+        );
+        await firstDb.close();
+
+        final secondDb = AppDatabase(NativeDatabase(file));
+        addTearDown(secondDb.close);
+        final secondStore = DriftWorkOrderLocalStore(secondDb);
+        final secondRaw = PersistentSyncQueueRepository(
+          DriftSyncActionStore(secondDb),
+        );
+        final secondQueue = UserScopedSyncQueueRepository(
+          queue: secondRaw,
+          currentUserId: () => 'u',
+        );
+        final resumed = WorkOrderSyncReplayService(
+          queue: secondQueue,
+          api: _apiOk(),
+          entityUpdater: buildWorkOrderSyncEntityUpdater(
+            secondStore,
+            queue: secondQueue,
+          ),
+          canRecoverCreation: (a) => a.userId == 'u',
+        );
+        await resumed.replayTenant('org');
+        await resumed.replayTenant('org');
+        final actions = await secondRaw.actionsForTenant('org');
+        expect(
+          actions.where((a) => a.clientActionId == 'create-1'),
+          hasLength(1),
+        );
+        expect(
+          actions
+              .singleWhere((a) => a.clientActionId == 'ev-1')
+              .payload['work_order_id'],
+          'srv-wo-1',
+        );
+        expect(
+          actions
+              .singleWhere((a) => a.clientActionId == 'foto-outra-os')
+              .payload['work_order_id'],
+          isNull,
+        );
+        expect(
+          (await secondStore.loadWorkOrders()).single.serverId,
+          'srv-wo-1',
+        );
+        expect(
+          (await secondStore.loadWorkOrders()).single.syncStatus,
+          SyncStatus.synced,
+        );
+      },
+    );
+
     test('recuperação liga o id sem apagar conflito local anterior', () async {
       final raw = InMemorySyncQueueRepository();
       final store = InMemoryWorkOrderLocalStore([
