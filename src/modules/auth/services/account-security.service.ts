@@ -120,6 +120,13 @@ export interface AccountSecurityRepository {
   clearMfaFailures?(tenantId: string, userId: string): Promise<void>;
   countRemainingRecoveryCodes?(tenantId: string, userId: string): Promise<number>;
   readLoginPair?(tenantId: string, userId: string): Promise<SecurityLoginPair | null>;
+  // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator do par: o repositório entregue a `work` roda numa
+  // transação só (`work` lançando, nada fica). Sem ela (dublês sem banco), o serviço usa este repositório.
+  runSecondFactorUnit?<R>(
+    tenantId: string,
+    userId: string,
+    work: (repository: AccountSecurityRepository) => Promise<R>,
+  ): Promise<R>;
   // B-EMAIL-SES — auditoria `critical` da falha de envio (só `purpose`, `failureClass` e `provider`).
   recordEmailDeliveryFailure?(input: {
     tenantId: string;
@@ -360,12 +367,17 @@ export class AccountSecurityService {
     return { secret, otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&digits=6&period=30` };
   }
 
-  async confirmMfaEnrollment(input: {
-    tenantId: string;
-    userId: string;
-    code: string;
-  }): Promise<{ readonly recoveryCodes: readonly string[] }> {
-    const enrollment = await this.repository.findEnrollment(input.tenantId, input.userId);
+  async confirmMfaEnrollment(
+    input: {
+      tenantId: string;
+      userId: string;
+      code: string;
+    },
+    repository: AccountSecurityRepository = this.repository,
+    // Roda depois de o código conferir e antes de ativar; lançando, nada é ativado.
+    beforeActivate?: () => Promise<void>,
+  ): Promise<{ readonly recoveryCodes: readonly string[] }> {
+    const enrollment = await repository.findEnrollment(input.tenantId, input.userId);
     if (!enrollment || enrollment.status !== "pending") {
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
@@ -374,7 +386,8 @@ export class AccountSecurityService {
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
     const recoveryCodes = Array.from({ length: MFA_RECOVERY_CODE_COUNT }, () => createRecoveryCode());
-    const activated = await this.repository.activateEnrollment({
+    await beforeActivate?.();
+    const activated = await repository.activateEnrollment({
       tenantId: input.tenantId,
       userId: input.userId,
       codeHashes: recoveryCodes.map((code) => hashOpaqueValue(formatRecoveryCode(code))),
@@ -384,13 +397,17 @@ export class AccountSecurityService {
     return { recoveryCodes };
   }
 
-  async verifyLoginSecondFactor(input: {
-    tenantId: string;
-    userId: string;
-    permissions: readonly string[];
-    code?: string;
-  }): Promise<Exclude<SecondFactorMethod, "enrollment"> | null> {
-    const enrollment = await this.repository.findEnrollment(input.tenantId, input.userId);
+  async verifyLoginSecondFactor(
+    input: {
+      tenantId: string;
+      userId: string;
+      permissions: readonly string[];
+      code?: string;
+    },
+    // Na unidade travada, o repositório dela.
+    repository: AccountSecurityRepository = this.repository,
+  ): Promise<Exclude<SecondFactorMethod, "enrollment"> | null> {
+    const enrollment = await repository.findEnrollment(input.tenantId, input.userId);
     const requiredByPolicy = requiresMfaForPermissions(input.permissions);
     if (!enrollment || enrollment.status !== "active") {
       if (requiredByPolicy) throw new AccountSecurityError("mfa_enrollment_required", 403);
@@ -399,11 +416,7 @@ export class AccountSecurityService {
     if (!input.code) throw new AccountSecurityError("invalid_mfa_code", 401);
     const normalizedRecovery = formatRecoveryCode(input.code);
     if (/^[A-F0-9]{20}$/.test(normalizedRecovery)) {
-      const consumed = await this.repository.consumeRecoveryCode(
-        input.tenantId,
-        input.userId,
-        hashOpaqueValue(normalizedRecovery),
-      );
+      const consumed = await repository.consumeRecoveryCode(input.tenantId, input.userId, hashOpaqueValue(normalizedRecovery));
       if (consumed) return "recovery_code";
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
@@ -412,7 +425,7 @@ export class AccountSecurityService {
     if (!verification.valid || verification.step === undefined) {
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
-    if (!(await this.repository.consumeTotpStep(input.tenantId, input.userId, verification.step))) {
+    if (!(await repository.consumeTotpStep(input.tenantId, input.userId, verification.step))) {
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
     return "totp";
@@ -480,41 +493,44 @@ export class AccountSecurityService {
     readonly recoveryCodesRemaining: number;
   }> {
     const challenge = await this.inspectLoginChallenge(token, "verify");
-    const enrollment = await this.repository.findEnrollment(challenge.tenantId, challenge.userId);
-    if (enrollment?.lockedUntil && enrollment.lockedUntil > this.clock()) {
-      throw new AccountSecurityError("second_factor_locked", 423);
-    }
-    try {
-      const method = await this.verifyLoginSecondFactor({
-        tenantId: challenge.tenantId,
-        userId: challenge.userId,
-        permissions: [],
-        code,
-      });
-      if (!method || !this.repository.consumeLoginChallenge) {
-        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    // B-SEG-2FA-PASSE (F3) — o erro de código DEVOLVE (o contador precisa confirmar antes de virar exceção); passe
+    // fechado e bloqueio LANÇAM sem ter gravado nada; passe que não se consome desfaz o código gasto.
+    const outcome = await this.inSecondFactorUnit(challenge, async (repository) => {
+      await assertChallengeStillOpen(repository, challenge, token);
+      const enrollment = await repository.findEnrollment(challenge.tenantId, challenge.userId);
+      if (enrollment?.lockedUntil && enrollment.lockedUntil > this.clock()) {
+        throw new AccountSecurityError("second_factor_locked", 423);
       }
-      if (!(await this.repository.consumeLoginChallenge(challenge.tenantId, challenge.id))) {
-        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
-      }
-      await this.repository.clearMfaFailures?.(challenge.tenantId, challenge.userId);
-      const recoveryCodesRemaining = this.repository.countRemainingRecoveryCodes
-        ? await this.repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
-        : 0;
-      return { challenge, method, recoveryCodesRemaining };
-    } catch (error) {
-      if (error instanceof AccountSecurityError && error.reason === "invalid_mfa_code") {
-        const failure = await this.repository.registerMfaFailure?.(
-          challenge.tenantId,
-          challenge.userId,
-          this.clock(),
+      let method: Exclude<SecondFactorMethod, "enrollment"> | null;
+      try {
+        method = await this.verifyLoginSecondFactor(
+          { tenantId: challenge.tenantId, userId: challenge.userId, permissions: [], code },
+          repository,
         );
-        if (failure && failure.failedAttempts >= MFA_MAX_FAILED_ATTEMPTS) {
-          throw new AccountSecurityError("second_factor_locked", 423);
-        }
+      } catch (error) {
+        if (!(error instanceof AccountSecurityError) || error.reason !== "invalid_mfa_code") throw error;
+        const failure = await repository.registerMfaFailure?.(challenge.tenantId, challenge.userId, this.clock());
+        const locked = failure && failure.failedAttempts >= MFA_MAX_FAILED_ATTEMPTS;
+        return { error: locked ? new AccountSecurityError("second_factor_locked", 423) : error };
       }
-      throw error;
-    }
+      if (!method) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+      await consumeChallengeAndClearFailures(repository, challenge);
+      const recoveryCodesRemaining = repository.countRemainingRecoveryCodes
+        ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
+        : 0;
+      return { method, recoveryCodesRemaining };
+    });
+    if ("error" in outcome) throw outcome.error;
+    return { challenge, ...outcome };
+  }
+
+  private inSecondFactorUnit<R>(
+    challenge: StoredMfaLoginChallenge,
+    work: (repository: AccountSecurityRepository) => Promise<R>,
+  ): Promise<R> {
+    return this.repository.runSecondFactorUnit
+      ? this.repository.runSecondFactorUnit(challenge.tenantId, challenge.userId, work)
+      : work(this.repository);
   }
 
   async startChallengeEnrollment(token: string): Promise<{
@@ -537,12 +553,15 @@ export class AccountSecurityService {
     readonly recoveryCodes: readonly string[];
   }> {
     const challenge = await this.inspectLoginChallenge(token, "enroll");
-    const result = await this.confirmMfaEnrollment({ tenantId: challenge.tenantId, userId: challenge.userId, code });
-    if (!this.repository.consumeLoginChallenge
-      || !(await this.repository.consumeLoginChallenge(challenge.tenantId, challenge.id))) {
-      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
-    }
-    await this.repository.clearMfaFailures?.(challenge.tenantId, challenge.userId);
+    // B-SEG-2FA-PASSE (F3) — ativar, criar os códigos e consumir o passe na MESMA unidade: com 401, nada fica ativo.
+    const result = await this.inSecondFactorUnit(challenge, async (repository) => {
+      await assertChallengeStillOpen(repository, challenge, token);
+      return this.confirmMfaEnrollment(
+        { tenantId: challenge.tenantId, userId: challenge.userId, code },
+        repository,
+        () => consumeChallengeAndClearFailures(repository, challenge),
+      );
+    });
     return { challenge, recoveryCodes: result.recoveryCodes };
   }
 
@@ -581,6 +600,26 @@ export class AccountSecurityService {
     if (!result) throw new AccountSecurityError("invalid_or_expired_token", 400);
     return result;
   }
+}
+
+async function assertChallengeStillOpen(
+  repository: AccountSecurityRepository,
+  challenge: StoredMfaLoginChallenge,
+  token: string,
+): Promise<void> {
+  if (!(await repository.findLoginChallenge?.(challenge.tenantId, hashOpaqueValue(token)))) {
+    throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+  }
+}
+
+async function consumeChallengeAndClearFailures(
+  repository: AccountSecurityRepository,
+  challenge: StoredMfaLoginChallenge,
+): Promise<void> {
+  if (!(await repository.consumeLoginChallenge?.(challenge.tenantId, challenge.id))) {
+    throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+  }
+  await repository.clearMfaFailures?.(challenge.tenantId, challenge.userId);
 }
 
 export function requiresMfaForPermissions(permissions: readonly string[]): boolean {

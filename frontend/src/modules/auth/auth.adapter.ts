@@ -105,6 +105,7 @@ type SecondFactorErrorBody = {
   readonly challenge_token?: string;
   readonly challenge_expires_in?: number;
   readonly methods?: readonly ("totp" | "recovery_code")[];
+  readonly challenge_origin?: string;
 };
 
 export class SecondFactorChallengeError extends Error {
@@ -115,7 +116,7 @@ export class SecondFactorChallengeError extends Error {
 }
 
 export class SecondFactorVerificationError extends Error {
-  constructor(readonly failure: "invalid_code" | "expired" | "locked" | "rate_limited" | "unavailable") {
+  constructor(readonly failure: "invalid_code" | "wrong_password" | "temporary_password_expired" | "expired" | "locked" | "rate_limited" | "unavailable") {
     super(secondFactorMessage(failure));
     this.name = "SecondFactorVerificationError";
   }
@@ -129,11 +130,14 @@ export function readSecondFactorChallenge(error?: SecondFactorErrorBody): Second
     purpose: error.code === "MFA_REQUIRED" ? "verify" : "enroll",
     expiresIn: error.challenge_expires_in,
     methods: error.methods ?? [],
+    origin: error.challenge_origin === "tenant_switch" ? "tenant_switch" : "login",
   };
 }
 
 function secondFactorMessage(failure: SecondFactorVerificationError["failure"]): string {
   if (failure === "invalid_code") return "O código informado não confere.";
+  if (failure === "wrong_password") return "A senha não confere.";
+  if (failure === "temporary_password_expired") return "Sua senha provisória venceu. Peça uma nova ao administrador da sua organização.";
   if (failure === "expired") return "O tempo para confirmar acabou. Entre de novo.";
   if (failure === "locked") return "Muitas tentativas. Tente de novo em 15 minutos.";
   if (failure === "rate_limited") return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
@@ -155,6 +159,8 @@ async function readSecondFactorFailure(response: Response): Promise<never> {
   if (response.status === 423) throw new SecondFactorVerificationError("locked");
   if (response.status === 429) throw new SecondFactorVerificationError("rate_limited");
   if (code === "invalid_or_expired_challenge") throw new SecondFactorVerificationError("expired");
+  if (reason === "invalid_credentials") throw new SecondFactorVerificationError("wrong_password");
+  if (reason === "temporary_password_expired") throw new SecondFactorVerificationError("temporary_password_expired");
   if (code === "invalid_mfa_code" || reason === "invalid_mfa_code") throw new SecondFactorVerificationError("invalid_code");
   throw new SecondFactorVerificationError("unavailable");
 }
@@ -165,11 +171,15 @@ export async function verifySecondFactorWithJwt(challengeToken: string, code: st
   return mapLoginResponse((await response.json()) as LoginApiResponse);
 }
 
-export async function startForcedEnrollment(challengeToken: string): Promise<SecondFactorEnrollment> {
-  const response = await secondFactorRequest("/auth/mfa/challenge/enroll", { challengeToken });
+export async function startForcedEnrollment(challengeToken: string, password?: string): Promise<SecondFactorEnrollment> {
+  // B-SEG-2FA-PASSE (F1) — o cadastro vindo da TROCA DE PÁTIO envia a senha atual junto; o caminho do login
+  // (senha acabada de provar) segue sem ela.
+  const body: Record<string, string> = { challengeToken };
+  if (password) body.password = password;
+  const response = await secondFactorRequest("/auth/mfa/challenge/enroll", body);
   if (!response.ok) return readSecondFactorFailure(response);
-  const body = await response.json() as { data: { secret: string; otpauth_uri: string } };
-  return { secret: body.data.secret, otpauthUri: body.data.otpauth_uri };
+  const payload = await response.json() as { data: { secret: string; otpauth_uri: string } };
+  return { secret: payload.data.secret, otpauthUri: payload.data.otpauth_uri };
 }
 
 export async function confirmForcedEnrollment(challengeToken: string, code: string): Promise<{ session: AuthSession; recoveryCodes: string[] }> {

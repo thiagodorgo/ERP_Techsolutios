@@ -21,6 +21,7 @@ import { isPlatformAdmin } from "../navigation/types";
 import { useAuth } from "../providers/AuthProvider";
 import type { LoginNotice } from "./ChangePasswordPage";
 import { SecondFactorEnrollmentStep } from "./login/SecondFactorEnrollmentStep";
+import { SecondFactorPasswordStep } from "./login/SecondFactorPasswordStep";
 import { SecondFactorStep } from "./login/SecondFactorStep";
 
 // Login web · alvo: docs/claude-code-handoff/Login.dc.html (card único centrado).
@@ -165,6 +166,22 @@ export function LoginPage() {
     setError("");
   }
 
+  // B-SEG-2FA-PASSE (F1) — a tela que não existia (lev2fa §1.6): o passe `enroll` vindo da TROCA DE PÁTIO
+  // chega aqui sem cadastro iniciado; com a senha ATUAL o cadastro forçado começa (o servidor exige a senha
+  // só nessa origem; o `login` segue iniciando o cadastro direto, no `catch`).
+  async function startEnrollmentFromSwitch(currentPassword: string) {
+    if (!challenge) return;
+    setLoading(true);
+    setError("");
+    try {
+      setEnrollment(await startForcedEnrollment(challenge.challengeToken, currentPassword));
+    } catch (currentError) {
+      setError(currentError instanceof Error ? currentError.message : "Não foi possível iniciar o cadastro.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <main className="ps-login">
       {/* B-MARCA-LOGIN-SIDEBAR (fatia L) — alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html, nas 3 cores.
@@ -198,6 +215,8 @@ export function LoginPage() {
                 window.location.assign(isPlatformAdmin(completedSession.user) ? "/platform/tenants" : "/select-context");
               }}
             />
+          ) : challenge?.purpose === "enroll" && challenge.origin === "tenant_switch" ? (
+            <SecondFactorPasswordStep busy={loading} error={error} onContinue={startEnrollmentFromSwitch} onBack={resetSecondFactor} />
           ) : (
           <>
           <h1 className="ps-login__titulo">{recovering ? "Recuperar acesso" : "Entrar"}</h1>

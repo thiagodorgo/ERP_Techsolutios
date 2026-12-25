@@ -1,10 +1,12 @@
 import type { Prisma } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { assertRowsBelongToTenant, setIdentityRlsContext, setTenantRlsContext } from "../../../database/rls.js";
 import { IdentityLinkRepository } from "../repositories/identity-link.repository.js";
 import { normalizeCredentialEmail } from "../repositories/local-auth-credential.repository.js";
 import { listLoginCandidatesViaFunction, readSqlState, type LoginCandidateRow } from "../repositories/login-candidates.repository.js";
 import type { AuthenticatedActor } from "../types/auth.types.js";
+import { resolveIdentityIdForPair } from "./identity-resolver.js";
 
 // B-APP-ORG-2S (Emenda 1.8.3 §2.2, P3 do dono: um login e uma senha em todos os pátios) — a FAMÍLIA da
 // senha: os pares que guardam a mesma senha. São os vínculos da MESMA identidade que não chegaram por
@@ -33,6 +35,20 @@ function byPair(a: FamilyLink, b: FamilyLink): number {
 export function passwordFamilyOf<T extends FamilyLink>(links: readonly T[], own: T): readonly T[] {
   if (own.attached_via === "religacao") return [own];
   return links.filter((link) => link.attached_via !== "religacao").sort(byPair);
+}
+
+// B-SEG-2FA-PASSE — UMA trava nomeada por família de senha (chave = identidade; sem vínculo que forme família, o
+// próprio par). Todo caminho que confere ou grava a senha da família a toma NA TRANSAÇÃO, ANTES de travar a linha
+// da credencial: sem ela, duas entradas em pátios diferentes travam as linhas em ordem cruzada (impasse) e
+// pedidos paralelos conferem a senha antes de a falha anterior ser contada. Depois dela, quem chega relê
+// `locked_until` e `failed_attempts`. Pré-condição: o GUC de organização do par já está posto.
+export async function passwordFamilyLockKey(tx: Prisma.TransactionClient, tenantId: string, userId: string): Promise<string> {
+  const identityId = await resolveIdentityIdForPair(tx, tenantId, userId, true);
+  return identityId ? `password_family:identity:${identityId}` : `password_family:pair:${tenantId}:${userId}`;
+}
+
+export async function lockPasswordFamily(tx: Prisma.TransactionClient, tenantId: string, userId: string): Promise<void> {
+  await acquireNamedLockExclusive(tx, await passwordFamilyLockKey(tx, tenantId, userId));
 }
 
 // Um par da família com a credencial dele (o id da credencial só circula dentro do servidor).
