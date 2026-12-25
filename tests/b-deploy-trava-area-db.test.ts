@@ -249,7 +249,8 @@ if (!connectionString) {
 
   test("T-23 cada área trancada recusa quem é restrito e aceita a empresa inteira", async (t) => {
     const fechadas = areas.YARD_AREAS.filter((linha) => linha.class === "FECHADA");
-    assert.ok(fechadas.length >= 150, `rotas trancadas: ${fechadas.length}`);
+    // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA e restam 148.
+    assert.ok(fechadas.length >= 148, `rotas trancadas: ${fechadas.length}`);
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
