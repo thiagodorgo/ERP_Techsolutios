@@ -84,7 +84,7 @@ export function PatiosPage() {
     });
     return () => { alive = false; };
   }, [activeContext, canCreate, canUpdate, context, session?.accessToken]);
-  const reachesAll = wholeCompany?.tenantId === activeContext?.tenantId && wholeCompany?.token === session?.accessToken && wholeCompany.value;
+  const reachesAll = Boolean(wholeCompany && activeContext && session?.accessToken && wholeCompany.tenantId === activeContext.tenantId && wholeCompany.token === session.accessToken && wholeCompany.value);
 
   // B-LEG-M01-10 (N2/V8) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique). Falha da
   // consulta (o serviço devolve `source: "fallback"`) é ERRO declarado: o bloco mostra "—" e a lista filtrada mostra
