@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -6,40 +8,59 @@ import '../../core/auth/role_labels.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/bootstrap/bootstrap_session.dart';
 import '../../core/config/app_config.dart';
+import '../../core/navigation/navigation_launcher.dart';
 import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
-import '../../core/permissions/mobile_gates.dart';
 import '../../core/permissions/permission_resolver.dart';
 import '../../core/sync/sync_models.dart';
-import '../../features/checklists/ui/checklist_navigation.dart';
 import '../../features/expenses/data/expense_repository.dart';
-import '../../features/expenses/domain/expense_models.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../theme/ps_cores.dart';
-import 'erp_components.dart';
+import '../theme/ps_medidas.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
+import 'ps_componentes.dart';
 
+/// COMUM-APP-VISUAL-2412 — a nova tela Início (tInicio).
+///
+/// A pessoa abre e vê o que fazer agora: o cartão dela, a próxima OS em
+/// destaque com a ação de agora e o GPS, "Seu dia" em três números, os atalhos
+/// e "Depois desta". Todo dado vem do que o app já tem; nada fingido. CORREÇÃO
+/// DO DONO (24/12): a linha dos horários de "Seu dia" saiu — ficam só os três
+/// blocos.
 class HomeScreen extends ConsumerWidget {
-  const HomeScreen({this.session, this.modoDev = kIsDevMode, super.key});
+  const HomeScreen({
+    this.session,
+    this.modoDev = kIsDevMode,
+    this.clock = DateTime.now,
+    super.key,
+  });
 
   final BootstrapSession? session;
 
-  /// As duas entradas de Diagnóstico (o ícone do cabeçalho e o atalho) só aparecem no modo de desenvolvimento
-  /// (resposta 2.2 do dono, B-MOBILE-GATE-CHAVE). O padrão é a constante de compilação; o teste injeta o valor.
+  /// As entradas de Diagnóstico (o ícone do cabeçalho e o atalho) só aparecem
+  /// no modo de desenvolvimento.
   final bool modoDev;
+
+  /// Relógio injetável para os testes (o "OS hoje" depende do dia real).
+  final DateTime Function() clock;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final fixedSession = session;
     if (fixedSession != null) {
-      return _HomeContent(session: fixedSession, modoDev: modoDev);
+      return _HomeContent(
+        session: fixedSession,
+        modoDev: modoDev,
+        clock: clock,
+      );
     }
 
     final asyncSession = ref.watch(bootstrapNotifierProvider);
     return asyncSession.when(
-      data: (value) => _HomeContent(session: value, modoDev: modoDev),
+      data: (value) =>
+          _HomeContent(session: value, modoDev: modoDev, clock: clock),
       loading: () =>
           const Scaffold(body: Center(child: CircularProgressIndicator())),
       error: (error, _) => _BootstrapErrorView(
@@ -60,22 +81,31 @@ String _greetingFor(DateTime now) {
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
-Color _accentForTone(String tone, PsCores c) => switch (tone) {
-  'danger' => c.erro,
-  'warning' => c.atencao,
-  'success' => c.sucesso,
-  'info' => c.informacao,
-  _ => c.textoMudo,
-};
-
 String _hhmm(DateTime dt) =>
     '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
+/// A OS que já saiu da prancheta: o mesmo conjunto do grupo "Em campo" da lista
+/// (`_WoGroup.field`), para o bloco "Andamento" bater com a lista que ele abre.
+bool _emCampo(WorkOrderStatus s) => switch (s) {
+  WorkOrderStatus.enRoute ||
+  WorkOrderStatus.arrived ||
+  WorkOrderStatus.inService ||
+  WorkOrderStatus.paused ||
+  WorkOrderStatus.pendingApproval ||
+  WorkOrderStatus.exception => true,
+  _ => false,
+};
+
 class _HomeContent extends ConsumerStatefulWidget {
-  const _HomeContent({required this.session, required this.modoDev});
+  const _HomeContent({
+    required this.session,
+    required this.modoDev,
+    required this.clock,
+  });
 
   final BootstrapSession session;
   final bool modoDev;
+  final DateTime Function() clock;
 
   @override
   ConsumerState<_HomeContent> createState() => _HomeContentState();
@@ -93,6 +123,18 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
 
   void _onRepoChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _abrirGps(WorkOrder order) async {
+    final destino = NavigationDestination.coletaDe(order);
+    if (!destino.temDestino) return;
+    final resultado = await ref.read(navigationLauncherProvider).open(destino);
+    if (!mounted) return;
+    if (resultado == NavigationLaunchResult.noApp) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível abrir o GPS.')),
+      );
+    }
   }
 
   @override
@@ -115,32 +157,46 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
 
     final session = widget.session;
     final resolver = const PermissionResolver();
-    final perms = session.permissions;
-    final canCreatePc = resolver.has(perms, 'expense_report:create');
-    final canVistoriarPatio = MobileGates.vistoriaPatio.permite(session);
+    final canCreatePc = resolver.has(
+      session.permissions,
+      'expense_report:create',
+    );
     final modoDev = widget.modoDev;
-    // B-SAN3-17 (P1): o aviso de localização, só para quem envia e ainda não
-    // decidiu (ou precisa confirmar de novo).
 
-    final today = DateTime.now();
+    final now = widget.clock();
+    final online =
+        networkStatus == NetworkStatus.online ||
+        networkStatus == NetworkStatus.unknown;
+
     final allTenantOrders = woRepository.workOrders
         .where((o) => o.tenantId == session.activeTenant.tenantId)
         .toList();
-    final openOrders = allTenantOrders.where((o) => !o.status.isFinal).toList();
-    // B-SAN3-13 (E1, "Só as abertas") — "OS hoje" conta as ABERTAS agendadas hoje; e o tile que contava as
-    // concluídas (sempre 0 depois de cada sync, já que a OS concluída e sincronizada sai do aparelho) passa a contar
-    // o que o técnico ainda tem a ENVIAR: OS com `syncStatus` diferente de sincronizado.
-    final todayOrders = openOrders
-        .where((o) => o.scheduledAt != null && _sameDay(o.scheduledAt!, today))
+    final abertas = allTenantOrders.where((o) => !o.status.isFinal).toList()
+      ..sort((a, b) {
+        final ta = a.scheduledAt;
+        final tb = b.scheduledAt;
+        if (ta == null && tb == null) return a.code.compareTo(b.code);
+        if (ta == null) return 1;
+        if (tb == null) return -1;
+        final c = ta.compareTo(tb);
+        return c != 0 ? c : a.code.compareTo(b.code);
+      });
+    final hoje = abertas
+        .where((o) => o.scheduledAt != null && _sameDay(o.scheduledAt!, now))
         .toList();
-    final toSyncCount = allTenantOrders
+    final andamento = abertas.where((o) => _emCampo(o.status)).toList();
+    final aEnviar = allTenantOrders
         .where((o) => o.syncStatus != SyncStatus.synced)
-        .length;
-    final pendingReports = expenseRepository.reports
-        .where((r) => r.status == ExpenseReportStatus.syncPending)
-        .length;
+        .toList();
 
-    final listOrders = (todayOrders.isNotEmpty ? todayOrders : openOrders)
+    final proxima = abertas.isEmpty
+        ? null
+        : (abertas.firstWhere(
+            (o) => _emCampo(o.status),
+            orElse: () => abertas.first,
+          ));
+    final depoisDesta = abertas
+        .where((o) => o.localId != proxima?.localId)
         .take(5)
         .toList();
 
@@ -149,7 +205,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       body: Column(
         children: [
           MobileNavyHeader(
-            greeting: '${_greetingFor(today)}!',
+            greeting: '${_greetingFor(now)}!',
             subtitle:
                 '${roleLabel(session.user.tenantRole)} · ${session.activeTenant.displayName}',
             actions: [
@@ -166,171 +222,177 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
               future: _loadFuture,
               builder: (context, snapshot) {
                 return Transform.translate(
-                  offset: const Offset(0, -22),
+                  offset: const Offset(0, -8),
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                    padding: const EdgeInsets.fromLTRB(
+                      PsMedidas.margemTela,
+                      0,
+                      PsMedidas.margemTela,
+                      20,
+                    ),
                     children: [
                       _UserCard(
-                        session: session,
-                        pendingSync: pendingReports,
+                        funcao: roleLabel(session.user.tenantRole),
+                        online: online,
+                        pendentesEnvio: aEnviar.length,
                         lastPulledAt: woRepository.lastPulledAt,
-                        online:
-                            networkStatus == NetworkStatus.online ||
-                            networkStatus == NetworkStatus.unknown,
                       ),
-                      const SizedBox(height: 14),
-
-                      if (networkStatus != NetworkStatus.online &&
-                          networkStatus != NetworkStatus.unknown) ...[
-                        NetworkStatusBanner(status: networkStatus),
+                      const SizedBox(height: 12),
+                      if (!online) ...[
+                        const PsOfflineBanner(),
                         const SizedBox(height: 10),
                       ],
-                      if (woRepository.isPulling)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 10),
-                          child: LinearProgressIndicator(),
-                        ),
+                      if (woRepository.isPulling && allTenantOrders.isEmpty)
+                        const PsSkeleton(rows: 3),
                       if ((woRepository.lastPullError != null ||
                               woRepository.lastPullIncomplete) &&
                           !woRepository.isPulling) ...[
                         _WoPullErrorBanner(
                           message:
                               woRepository.lastPullError ??
-                              'Não foi possível baixar todas as suas OS agora. '
-                                  'Os dados podem estar desatualizados.',
+                              'Não foi possível baixar todas as suas OS agora.',
                           onRetry: () => woRepository.refresh(),
                         ),
                         const SizedBox(height: 10),
                       ],
-
-                      const MobileSectionLabel('Resumo de hoje'),
+                      if (woRepository.isPulling && allTenantOrders.isNotEmpty)
+                        const LinearProgressIndicator(),
+                      if (proxima != null && !woRepository.isPulling)
+                        _NextOsCard(
+                          order: proxima,
+                          onAcao: () => context.go(
+                            '/work-orders/${proxima.localId}/execute',
+                          ),
+                          onGps: () => _abrirGps(proxima),
+                        ),
+                      if (proxima == null &&
+                          !woRepository.isPulling &&
+                          allTenantOrders.isEmpty)
+                        PsEmptyState(
+                          icon: Icons.check_circle_outline,
+                          title: 'Nenhuma OS para você agora',
+                          message:
+                              'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
+                          action: PsSecondaryButton(
+                            label: 'Atualizar',
+                            icon: Icons.sync,
+                            onPressed: () => woRepository.refresh(),
+                          ),
+                        ),
+                      const PsSectionTitle(
+                        'Seu dia',
+                        padding: EdgeInsets.only(
+                          top: 12,
+                          bottom: 8,
+                          left: 4,
+                          right: 4,
+                        ),
+                      ),
                       Row(
                         children: [
                           Expanded(
                             child: MobileStatTile(
-                              value: '${todayOrders.length}',
+                              value: '${hoje.length}',
                               label: 'OS hoje',
+                              color: context.psCores.texto,
+                              onTap: () =>
+                                  context.go('/work-orders?grupo=hoje'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: MobileStatTile(
+                              value: '${andamento.length}',
+                              label: 'Andamento',
                               color: context.psCores.link,
+                              onTap: () =>
+                                  context.go('/work-orders?grupo=em-campo'),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: MobileStatTile(
-                              value: '$toSyncCount',
-                              label: 'A sincronizar',
-                              color: context.psCores.sucesso,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: MobileStatTile(
-                              value: '${openOrders.length}',
-                              label: 'Pendentes',
+                              value: '${aEnviar.length}',
+                              label: 'A enviar',
                               color: context.psCores.atencao,
+                              onTap: () =>
+                                  context.go('/work-orders?grupo=a-enviar'),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 18),
-
-                      const MobileSectionLabel('Atalhos opcionais'),
-                      Row(
-                        children: [
-                          if (canCreatePc) ...[
-                            Expanded(
-                              child: MobileActionTile(
-                                icon: Icons.receipt_long_outlined,
-                                label: 'Despesas',
-                                onTap: () => context.go('/expenses'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(
-                            child: MobileActionTile(
-                              icon: Icons.sync_outlined,
-                              label: 'Sincronizar',
-                              onTap: () => context.go('/sync'),
-                            ),
+                      if (canCreatePc || modoDev) ...[
+                        const PsSectionTitle(
+                          'Atalhos',
+                          padding: EdgeInsets.only(
+                            top: 12,
+                            bottom: 8,
+                            left: 4,
+                            right: 4,
                           ),
-                          if (canVistoriarPatio) ...[
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: MobileActionTile(
-                                icon: Icons.fact_check_outlined,
-                                label: 'Vistoria de pátio',
-                                onTap: () =>
-                                    context.go(yardProcessesLocation()),
-                              ),
-                            ),
-                          ],
-                          if (modoDev) ...[
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: MobileActionTile(
-                                icon: Icons.shield_outlined,
-                                label: 'Diagnóstico',
-                                onTap: () => context.go('/diagnostics'),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
+                        ),
+                        Row(
                           children: [
-                            Text(
-                              'Minhas OS',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: context.psCores.texto,
+                            if (canCreatePc) ...[
+                              Expanded(
+                                child: _HomeShortcut(
+                                  key: const Key('home-despesas'),
+                                  icon: Icons.receipt_long_outlined,
+                                  label: 'Despesas',
+                                  onTap: () => context.go('/expenses'),
+                                ),
                               ),
-                            ),
-                            const Spacer(),
-                            if (allTenantOrders.isNotEmpty)
-                              GestureDetector(
-                                onTap: () => context.go('/work-orders'),
-                                child: Text(
-                                  'Ver todas',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: context.psCores.link,
-                                  ),
+                              if (modoDev) const SizedBox(width: 10),
+                            ],
+                            if (modoDev)
+                              Expanded(
+                                child: _HomeShortcut(
+                                  key: const Key('home-diagnostico'),
+                                  icon: Icons.shield_outlined,
+                                  label: 'Diagnóstico',
+                                  onTap: () => context.go('/diagnostics'),
                                 ),
                               ),
                           ],
                         ),
+                      ],
+                      PsSectionTitle(
+                        'Depois desta',
+                        padding: const EdgeInsets.only(
+                          top: 8,
+                          bottom: 4,
+                          left: 4,
+                          right: 4,
+                        ),
+                        trailing: GestureDetector(
+                          onTap: () => context.go('/work-orders'),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 14,
+                              horizontal: 4,
+                            ),
+                            child: Text(
+                              'Ver todas',
+                              style: TextStyle(
+                                fontSize: PsMedidas.letra14,
+                                fontWeight: FontWeight.w700,
+                                color: context.psCores.link,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-
-                      if (listOrders.isEmpty && !woRepository.isPulling)
-                        const _EmptyOsCard()
+                      if (depoisDesta.isEmpty)
+                        PsEmptyState(
+                          icon: Icons.inbox_outlined,
+                          title: 'Nada além da próxima',
+                          message:
+                              'As outras OS aparecem aqui quando chegarem.',
+                        )
                       else
-                        for (final order in listOrders)
-                          MobileOsCard(
-                            code: order.code,
-                            title: order.title,
-                            customerLine: order.customerName,
-                            accentColor: _accentForTone(
-                              order.priority.statusTone,
-                              context.psCores,
-                            ),
-                            priorityLabel: order.priority.label,
-                            priorityTone: pillToneFromStatus(
-                              order.priority.statusTone,
-                            ),
-                            statusLabel: order.status.label,
-                            statusTone: pillToneFromStatus(
-                              order.status.statusTone,
-                            ),
-                            address: order.serviceAddress,
-                            time: order.scheduledAt != null
-                                ? _hhmm(order.scheduledAt!)
-                                : null,
+                        for (final order in depoisDesta)
+                          _DepoisCard(
+                            order: order,
                             onTap: () =>
                                 context.go('/work-orders/${order.localId}'),
                           ),
@@ -346,188 +408,150 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
   }
 }
 
+class _HomeShortcut extends StatelessWidget {
+  const _HomeShortcut({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    return PsCard(
+      onTap: onTap,
+      semanticsLabel: label,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 38),
+        child: Row(
+          children: [
+            Icon(icon, color: c.textoMudo, size: 22),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: PsMedidas.letra16,
+                  fontWeight: FontWeight.w700,
+                  color: c.texto,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
-// Cartão do usuário (avatar, nome, papel, status online + linha de sync)
+// Cartão da pessoa
 // ---------------------------------------------------------------------------
 
 class _UserCard extends StatelessWidget {
   const _UserCard({
-    required this.session,
-    required this.pendingSync,
-    required this.lastPulledAt,
+    required this.funcao,
     required this.online,
+    required this.pendentesEnvio,
+    required this.lastPulledAt,
   });
 
-  final BootstrapSession session;
-  final int pendingSync;
-  final DateTime? lastPulledAt;
+  final String funcao;
   final bool online;
+  final int pendentesEnvio;
+  final DateTime? lastPulledAt;
 
-  String get _initials {
-    final email = session.user.email;
-    return email.isNotEmpty ? email[0].toUpperCase() : 'U';
-  }
+  String get _linhaSync => pendentesEnvio == 0
+      ? 'Tudo enviado'
+      : pendentesEnvio == 1
+      ? '1 a enviar'
+      : '$pendentesEnvio a enviar';
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.psCores.superficie,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: context.psCores.borda),
-        boxShadow: context.psCores.sombra,
-      ),
-      padding: const EdgeInsets.all(14),
+    final c = context.psCores;
+    return PsCard(
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: context.psCores.cabecalho,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  _initials,
-                  style: TextStyle(
-                    color: context.psCores.textoMudo,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      session.user.email.split('@').first,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: context.psCores.texto,
-                      ),
-                    ),
-                    Text(
-                      '${roleLabel(session.user.tenantRole)} · ${session.activeTenant.displayName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.psCores.textoMudo,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _OnlineDot(online: online),
-            ],
-          ),
           Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Divider(height: 1, color: context.psCores.borda),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: _SyncStat(
-                  icon: Icons.sync_outlined,
-                  value: pendingSync == 0
-                      ? 'Tudo sincronizado'
-                      : '$pendingSync ${pendingSync == 1 ? 'pendente' : 'pendentes'}',
-                  label: pendingSync == 0 ? 'nada na fila' : 'a sincronizar',
-                ),
-              ),
-              Container(width: 1, height: 30, color: context.psCores.borda),
-              Expanded(
-                child: _SyncStat(
-                  icon: Icons.check_circle_outline,
-                  value: lastPulledAt != null ? _hhmm(lastPulledAt!) : '—',
-                  label: 'último sync',
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _OnlineDot extends StatelessWidget {
-  const _OnlineDot({required this.online});
-
-  final bool online;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = online ? context.psCores.sucesso : context.psCores.textoMudo;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          online ? 'Online' : 'Offline',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SyncStat extends StatelessWidget {
-  const _SyncStat({
-    required this.icon,
-    required this.value,
-    required this.label,
-  });
-
-  final IconData icon;
-  final String value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: context.psCores.textoMudo),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
               children: [
-                Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: context.psCores.texto,
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: c.acao,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(Icons.person_outline, color: c.sobreAcao),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        funcao,
+                        style: TextStyle(
+                          fontSize: PsMedidas.letra16,
+                          fontWeight: FontWeight.w700,
+                          color: c.texto,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: context.psCores.textoMudo,
+                PsSituationLabel(
+                  online ? 'Online' : 'Sem internet',
+                  tone: online ? PillTone.done : PillTone.scheduled,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.only(top: 10),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: c.borda)),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  pendentesEnvio == 0 ? Icons.check_circle_outline : Icons.sync,
+                  size: 16,
+                  color: pendentesEnvio == 0 ? c.sucesso : c.atencao,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _linhaSync,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: PsMedidas.letra13,
+                      fontWeight: FontWeight.w700,
+                      color: c.texto,
+                    ),
                   ),
                 ),
+                if (lastPulledAt != null)
+                  Text(
+                    'Atualizado às ${_hhmm(lastPulledAt!)}',
+                    style: TextStyle(
+                      fontSize: PsMedidas.letra12,
+                      color: c.textoMudo,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -537,40 +561,138 @@ class _SyncStat extends StatelessWidget {
   }
 }
 
-class _EmptyOsCard extends StatelessWidget {
-  const _EmptyOsCard();
+// ---------------------------------------------------------------------------
+// Próxima OS em destaque
+// ---------------------------------------------------------------------------
+
+class _NextOsCard extends StatelessWidget {
+  const _NextOsCard({
+    required this.order,
+    required this.onAcao,
+    required this.onGps,
+  });
+
+  final WorkOrder order;
+  final VoidCallback onAcao;
+  final VoidCallback onGps;
+
+  ({String rotulo, IconData icone}) get _acao => switch (order.status) {
+    WorkOrderStatus.scheduled ||
+    WorkOrderStatus.dispatched ||
+    WorkOrderStatus.arrived => (
+      rotulo: 'Iniciar',
+      icone: Icons.navigation_outlined,
+    ),
+    _ => (rotulo: 'Continuar', icone: Icons.play_arrow_outlined),
+  };
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-      decoration: BoxDecoration(
-        color: context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.psCores.borda),
-      ),
+    final c = context.psCores;
+    final emAndamento = _emCampo(order.status);
+    final acao = _acao;
+    final letraGrande = MediaQuery.textScalerOf(context).scale(16) > 16 * 1.1;
+    final iconesCabem = MediaQuery.textScalerOf(context).scale(16) < 16 * 1.8;
+    final alturaBotaoGrande = math.max(
+      PsMedidas.botaoPrincipal,
+      MediaQuery.textScalerOf(context).scale(PsMedidas.letra16) * 1.5 + 20,
+    );
+    final botaoAcao = PsPrimaryButton(
+      label: acao.rotulo,
+      icon: iconesCabem ? acao.icone : null,
+      onPressed: onAcao,
+    );
+    final botaoGps = PsSecondaryButton(
+      label: 'GPS',
+      icon: iconesCabem ? Icons.navigation_outlined : null,
+      onPressed: onGps,
+    );
+    return PsCard(
+      destacado: true,
+      padding: const EdgeInsets.all(14),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Icons.inbox_outlined,
-            size: 34,
-            color: context.psCores.textoMudo,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  emAndamento
+                      ? 'Em andamento'
+                      : (order.scheduledAt != null
+                            ? 'Próxima, às ${_hhmm(order.scheduledAt!)}'
+                            : 'Próxima'),
+                  style: TextStyle(
+                    fontSize: PsMedidas.letra14,
+                    fontWeight: FontWeight.w700,
+                    color: c.textoMudo,
+                  ),
+                ),
+              ),
+              PsSituationLabel(
+                order.status.label,
+                tone: pillToneFromStatus(order.status.statusTone),
+              ),
+            ],
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Text(
-            'Nenhuma OS atribuída',
+            order.title,
             style: TextStyle(
+              fontSize: PsMedidas.letra22,
               fontWeight: FontWeight.w800,
-              color: context.psCores.texto,
+              height: 1.2,
+              color: c.texto,
             ),
           ),
-          SizedBox(height: 4),
+          const SizedBox(height: 2),
           Text(
-            'Suas ordens de serviço aparecem aqui quando forem atribuídas.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            '${order.customerName} · ${order.code}',
+            style: TextStyle(fontSize: PsMedidas.letra14, color: c.textoMudo),
           ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Icon(Icons.location_on_outlined, size: 16, color: c.textoMudo),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  order.serviceAddress,
+                  style: TextStyle(
+                    fontSize: PsMedidas.letra14,
+                    color: c.textoMudo,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (letraGrande)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: alturaBotaoGrande),
+                  child: botaoAcao,
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: alturaBotaoGrande),
+                  child: botaoGps,
+                ),
+              ],
+            )
+          else
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 17, child: botaoAcao),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 8, child: botaoGps),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -578,7 +700,45 @@ class _EmptyOsCard extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Banners de estado do pull de OS (variantes específicas da Home)
+// "Depois desta" — os cartões seguintes
+// ---------------------------------------------------------------------------
+
+class _DepoisCard extends StatelessWidget {
+  const _DepoisCard({required this.order, required this.onTap});
+
+  final WorkOrder order;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    return MobileOsCard(
+      code: order.code,
+      title: order.title,
+      customerLine: order.customerName,
+      accentColor: switch (order.priority.statusTone) {
+        'danger' => c.erro,
+        'warning' => c.atencao,
+        'success' => c.sucesso,
+        _ => c.borda,
+      },
+      priorityLabel:
+          order.priority == WorkOrderPriority.high ||
+              order.priority == WorkOrderPriority.critical
+          ? order.priority.label
+          : null,
+      priorityTone: pillToneFromStatus(order.priority.statusTone),
+      statusLabel: order.status.label,
+      statusTone: pillToneFromStatus(order.status.statusTone),
+      address: order.serviceAddress,
+      time: order.scheduledAt != null ? _hhmm(order.scheduledAt!) : null,
+      onTap: onTap,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Banners e erro
 // ---------------------------------------------------------------------------
 
 class _WoPullErrorBanner extends StatelessWidget {
@@ -603,7 +763,10 @@ class _WoPullErrorBanner extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
+              style: TextStyle(
+                fontSize: PsMedidas.letra12,
+                color: context.psCores.erro,
+              ),
             ),
           ),
           TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
@@ -612,10 +775,6 @@ class _WoPullErrorBanner extends StatelessWidget {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Bootstrap error view (mostrado quando bootstrapSessionProvider falha)
-// ---------------------------------------------------------------------------
 
 class _BootstrapErrorView extends StatelessWidget {
   const _BootstrapErrorView({required this.error, required this.onRetry});

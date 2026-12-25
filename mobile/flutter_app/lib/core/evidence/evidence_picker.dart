@@ -86,7 +86,7 @@ Future<EvidenceCaptureSource?> showEvidenceSourcePicker(BuildContext context) =>
           children: [
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined),
-              title: const Text('Camera'),
+              title: const Text('Câmera'),
               onTap: () => Navigator.of(ctx).pop(EvidenceCaptureSource.camera),
             ),
             ListTile(

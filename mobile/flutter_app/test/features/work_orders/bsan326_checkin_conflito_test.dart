@@ -366,7 +366,12 @@ void main() {
           findsNothing,
         );
 
-        await t.tap(find.byKey(const Key('work-order-checkin-redo')));
+        // O caminho de etapas (B-GUI-FID1) desce o cartão do conflito; rola o
+        // botão para a vista antes de tocar (como em M7).
+        final redo = find.byKey(const Key('work-order-checkin-redo'));
+        await t.ensureVisible(redo);
+        await t.pumpAndSettle();
+        await t.tap(redo);
         await t.pumpAndSettle();
         expect(find.byKey(const Key('plate-input')), findsOneWidget);
         expect(

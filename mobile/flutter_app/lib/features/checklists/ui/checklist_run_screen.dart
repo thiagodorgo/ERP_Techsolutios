@@ -1,4 +1,6 @@
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_medidas.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -9,10 +11,14 @@ import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/api_error.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import '../../work_orders/data/work_order_repository.dart';
+import '../../work_orders/domain/work_order_models.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import '../domain/signature_image.dart';
+import 'checklist_partes.dart';
+import 'entrega_diferencas_card.dart';
 import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -37,6 +43,16 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
   final Map<String, TextEditingController> _controllers = {};
   bool _completing = false;
 
+  /// F2 — a parte aberta (coleta e entrega). Trocar de parte não mexe nas
+  /// respostas: elas ficam neste mesmo `State`.
+  int _parte = 0;
+
+  /// A parte Avarias já foi aberta: antes disso a entrega não afirma nada.
+  bool _viuAvarias = false;
+
+  /// Se o modelo da coleta tem mapa, buscado uma vez só por tela.
+  final Map<String, Future<bool>> _mapaDaColeta = {};
+
   ChecklistRepository? _lastRepo;
   Future<_RunData>? _runFuture;
 
@@ -52,6 +68,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     if (_lastRepo != repo) {
       _lastRepo = repo;
       _answers = {};
+      _viuAvarias = false;
+      _mapaDaColeta.clear();
       _runFuture = _doLoad(repo);
     }
     return _runFuture!;
@@ -114,7 +132,24 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       correction: correction,
       blockedNotice: blockedNotice,
       awaitingSend: awaitingSend,
+      workOrder: _atendida(),
     );
+  }
+
+  /// A OS já carregada no aparelho, só para mostrar o veículo. Sem ela o cartão
+  /// simplesmente não aparece.
+  WorkOrder? _atendida() {
+    if (!mounted) return null;
+    try {
+      return ref.read(workOrderRepositoryProvider).findById(widget.workOrderId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _irPara(int parte) {
+    FocusScope.of(context).unfocus();
+    setState(() => _parte = parte);
   }
 
   /// B-LEG-M02-10c — resolver o conflito e reenviar sem perda: o trabalho que
@@ -296,25 +331,170 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   .length;
         final vehicleType = _vehicleTypeFromAnswers(schema);
 
-        return ErpScaffold(
+        // As partes, o título e o botão da fase valem só para OS de guincho.
+        final veiculo = data.workOrder;
+        final guincho =
+            vistoriaUsaPartes(widget.kind) &&
+            veiculo?.serviceType == WorkOrderServiceType.tow;
+        final grupos = guincho
+            ? agruparPartes(fields)
+            : const <GrupoVistoria>[];
+        // Modelo com uma parte só fica como a lista de sempre: um contador
+        // "1 de 1" e um botão preso embaixo só tirariam espaço do campo.
+        final emPartes = grupos.length > 1;
+        final parte = emPartes ? _parte.clamp(0, grupos.length - 1) : 0;
+        final ultima = !emPartes || parte == grupos.length - 1;
+        final visiveis = emPartes ? grupos[parte].campos : fields;
+
+        final concluir = FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(PsMedidas.botaoPrincipal),
+          ),
+          onPressed: _canComplete(schema) && !_completing
+              ? () => _doComplete(repo, runId, schema)
+              : null,
+          child: Text(
+            _completing
+                ? 'Concluindo...'
+                : !guincho
+                ? 'Concluir checklist'
+                : widget.kind == MobileChecklistRunKind.delivery
+                ? 'Concluir a entrega'
+                : 'Concluir a coleta',
+          ),
+        );
+
+        Widget cartaoDoCampo(MobileChecklistField field) => _FieldCard(
+          field: field,
+          answer: _answers[field.id],
+          ctrl: _ctrl(field.id),
+          checklistId: widget.checklistId,
+          runId: runId,
+          kind: widget.kind,
+          // Na entrega do guincho a lista vem no quadro da comparação.
+          listarAvarias:
+              guincho && widget.kind != MobileChecklistRunKind.delivery,
+          vehicleType: vehicleType,
+          onAnswer: (answer) => _onAnswer(repo, runId, answer),
+          pickAndAttach: (fieldId, source) =>
+              _doPickAndAttach(repo, runId, fieldId, source),
+          attachSignature: (fieldId, bytes) =>
+              _attachSignature(repo, runId, fieldId, bytes),
+        );
+
+        final faltando = [
+          for (final grupo in grupos)
+            for (final f in grupo.campos)
+              if (f.required && !(_answers[f.id]?.hasValue ?? false))
+                '${f.label} (${grupo.parte.rotulo})',
+        ];
+        final falta = ultima && faltando.isNotEmpty
+            ? 'Falta preencher: ${faltando.join(', ')}'
+            : null;
+
+        // Guincho: título pela fase, OS e cliente no topo.
+        final titulo = !guincho
+            ? schema.title
+            : widget.kind == MobileChecklistRunKind.delivery
+            ? 'Checklist de entrega'
+            : 'Checklist de coleta';
+        final obrigatorios = totalRequired > 0
+            ? 'Obrigatórios: $answeredRequired/$totalRequired'
+            : null;
+        final identificacao = [
+          if (veiculo != null) veiculo.code.trim(),
+          if (veiculo != null) veiculo.customerName.trim(),
+        ].where((t) => t.isNotEmpty).join(' · ');
+        if (grupos.isNotEmpty && grupos[parte].parte == ParteVistoria.avarias) {
+          _viuAvarias = true;
+        }
+        final mostraDiferencas =
+            guincho &&
+            widget.kind == MobileChecklistRunKind.delivery &&
+            (!emPartes ||
+                parte == 0 ||
+                grupos[parte].parte == ParteVistoria.avarias);
+        final itens = <Widget>[
+          if (emPartes)
+            VistoriaParteIndicador(
+              atual: parte,
+              total: grupos.length,
+              rotulo: grupos[parte].parte.rotulo,
+            ),
+          if (mostraDiferencas)
+            EntregaDiferencasCard(
+              workOrderId: widget.workOrderId,
+              runId: runId,
+              schema: schema,
+              respostas: _answers,
+              avariasVistas: _viuAvarias,
+              mapaDaColeta: _mapaDaColeta,
+            ),
+          if (grupos.isNotEmpty &&
+              grupos[parte].parte == ParteVistoria.veiculo &&
+              veiculo != null &&
+              VistoriaVeiculoCard.temDados(
+                veiculo.attendedVehiclePlateMasked,
+                veiculo.attendedVehicleModel,
+                veiculo.attendedVehicleColor,
+              ))
+            VistoriaVeiculoCard(
+              placa: veiculo.attendedVehiclePlateMasked,
+              modelo: veiculo.attendedVehicleModel,
+              cor: veiculo.attendedVehicleColor,
+            ),
+          for (final field in visiveis) cartaoDoCampo(field),
+          if (!emPartes) ...[
+            Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
+            if (falta != null) Text(falta),
+          ],
+        ];
+
+        final tela = ErpScaffold(
           showAppBar: false,
           body: Column(
             children: [
               MobileScreenHeader(
-                title: schema.title,
-                subtitle: totalRequired > 0
-                    ? 'Obrigatórios: $answeredRequired/$totalRequired'
-                    : null,
+                title: titulo,
+                subtitle: guincho
+                    ? (identificacao.isEmpty ? null : identificacao)
+                    : obrigatorios,
                 onBack: () => Navigator.of(context).maybePop(),
-                trailing: MobilePill(
-                  label: widget.kind.label,
-                  tone: PillTone.info,
-                ),
+                // Na coleta e na entrega a fase já está no título.
+                trailing: guincho
+                    ? null
+                    : MobilePill(label: widget.kind.label, tone: PillTone.info),
               ),
+              if (guincho)
+                Container(
+                  color: context.psCores.superficie,
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  child: MobileShortSteps(
+                    labels: passosDoGuincho,
+                    current: passoDoGuinchoNaVistoria(
+                      veiculo!.status,
+                      widget.kind,
+                    ),
+                  ),
+                ),
               if (totalRequired > 0)
                 LinearProgressIndicator(
                   value: answeredRequired / totalRequired,
                   semanticsLabel: 'Progresso dos campos obrigatórios',
+                ),
+              if (guincho && obrigatorios != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      obrigatorios,
+                      style: TextStyle(
+                        fontSize: PsMedidas.letra13,
+                        color: context.psCores.textoMudo,
+                      ),
+                    ),
+                  ),
                 ),
               // B-LEG-M02-10c — estados da correção e do offline (pátio):
               // motivo/versões em PT-BR, aviso honesto de conflito e a marca
@@ -400,45 +580,42 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 ),
               Expanded(
                 child: ListView.separated(
+                  // Cada parte começa do topo, com os seus próprios cartões.
+                  key: ValueKey('vistoria-parte-$parte'),
                   padding: const EdgeInsets.all(16),
-                  itemCount: fields.length + 1,
+                  itemCount: itens.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    if (i == fields.length) {
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: FilledButton(
-                          onPressed: _canComplete(schema) && !_completing
-                              ? () => _doComplete(repo, runId, schema)
-                              : null,
-                          child: Text(
-                            _completing
-                                ? 'Concluindo...'
-                                : 'Concluir checklist',
-                          ),
-                        ),
-                      );
-                    }
-                    final field = fields[i];
-                    return _FieldCard(
-                      field: field,
-                      answer: _answers[field.id],
-                      ctrl: _ctrl(field.id),
-                      checklistId: widget.checklistId,
-                      runId: runId,
-                      kind: widget.kind,
-                      vehicleType: vehicleType,
-                      onAnswer: (answer) => _onAnswer(repo, runId, answer),
-                      pickAndAttach: (fieldId, source) =>
-                          _doPickAndAttach(repo, runId, fieldId, source),
-                      attachSignature: (fieldId, bytes) =>
-                          _attachSignature(repo, runId, fieldId, bytes),
-                    );
-                  },
+                  itemBuilder: (_, i) => itens[i],
                 ),
               ),
+              if (emPartes)
+                VistoriaRodape(
+                  falta: falta,
+                  botao: ultima
+                      ? concluir
+                      : FilledButton.icon(
+                          key: const Key('vistoria-avancar'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(
+                              PsMedidas.botaoPrincipal,
+                            ),
+                          ),
+                          onPressed: () => _irPara(parte + 1),
+                          icon: Icon(grupos[parte + 1].parte.icone),
+                          label: Text(grupos[parte + 1].parte.acao),
+                        ),
+                ),
             ],
           ),
+        );
+
+        // "Voltar" (do aparelho ou do topo) volta uma parte antes de sair.
+        return PopScope(
+          canPop: parte == 0,
+          onPopInvokedWithResult: (saiu, _) {
+            if (!saiu) _irPara(parte - 1);
+          },
+          child: tela,
         );
       },
     );
@@ -458,6 +635,7 @@ class _RunData {
     this.correction,
     this.blockedNotice,
     this.awaitingSend = false,
+    this.workOrder,
   });
 
   final MobileChecklistSchema schema;
@@ -473,6 +651,9 @@ class _RunData {
   final YardCorrectionInfo? correction;
   final String? blockedNotice;
   final bool awaitingSend;
+
+  /// F2 — a OS atendida, quando já está no aparelho.
+  final WorkOrder? workOrder;
 }
 
 /// B-LEG-M02-10c — a vistoria corrigida (Q6=A: a gestão reabre, o campo
@@ -555,6 +736,7 @@ class _FieldCard extends StatelessWidget {
     required this.checklistId,
     required this.runId,
     required this.kind,
+    required this.listarAvarias,
     required this.onAnswer,
     required this.pickAndAttach,
     required this.attachSignature,
@@ -568,6 +750,7 @@ class _FieldCard extends StatelessWidget {
   final String checklistId;
   final String runId;
   final MobileChecklistRunKind kind;
+  final bool listarAvarias;
   final String? vehicleType;
   final void Function(MobileChecklistAnswer) onAnswer;
   final Future<MobileChecklistAttachmentMetadata?> Function(
@@ -718,8 +901,10 @@ class _FieldCard extends StatelessWidget {
           ),
         ),
       ),
-      MobileChecklistFieldType.damageMap => OutlinedButton.icon(
-        onPressed: () {
+      MobileChecklistFieldType.damageMap => _AvariasCampo(
+        runId: runId,
+        listar: listarAvarias,
+        onMarcar: () {
           final vt = vehicleType ?? 'sedan';
           // componentId = id do campo de mapa de danos: o backend exige
           // component_id no marker_create (senão o marcador é rejeitado).
@@ -728,8 +913,6 @@ class _FieldCard extends StatelessWidget {
             '?runId=$runId&vehicleType=$vt&componentId=${field.id}',
           );
         },
-        icon: const Icon(Icons.car_repair_outlined),
-        label: const Text('Abrir mapa de danos'),
       ),
       MobileChecklistFieldType.acknowledgement => OutlinedButton.icon(
         onPressed: () => context.push(
@@ -784,6 +967,44 @@ class _FieldCard extends StatelessWidget {
                 ),
               );
             },
+          ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// damageMap — o botão e o que já foi marcado
+// ---------------------------------------------------------------------------
+
+class _AvariasCampo extends ConsumerWidget {
+  const _AvariasCampo({
+    required this.runId,
+    required this.listar,
+    required this.onMarcar,
+  });
+
+  final String runId;
+  final bool listar;
+  final VoidCallback onMarcar;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Observa o repositório: marcar no mapa redesenha a lista na volta.
+    final repo = ref.watch(checklistRepositoryProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: onMarcar,
+          icon: const Icon(Icons.car_repair_outlined),
+          label: const Text('Marcar avaria'),
+        ),
+        if (listar)
+          FutureBuilder<List<MobileChecklistMarker>>(
+            future: repo.getMarkers(runId),
+            builder: (context, snapshot) =>
+                ListaAvarias(marcadores: snapshot.data ?? const []),
           ),
       ],
     );
@@ -884,12 +1105,14 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                     SizedBox(
                       width: 56,
                       height: 42,
-                      child: Image.asset(
-                        VehicleAssetHelper.assetPath(vehicleType, view),
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => Icon(
-                          Icons.directions_car_outlined,
-                          color: context.psCores.textoMudo,
+                      child: FundoDoDesenho(
+                        child: Image.asset(
+                          VehicleAssetHelper.assetPath(vehicleType, view),
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.directions_car_outlined,
+                            color: context.psCores.textoMudo,
+                          ),
                         ),
                       ),
                     ),
@@ -915,19 +1138,21 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
         const SizedBox(height: 12),
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: Image.asset(
-            VehicleAssetHelper.assetPath(vehicleType, _activeView),
-            width: double.infinity,
-            height: 140,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => Container(
+          child: FundoDoDesenho(
+            child: Image.asset(
+              VehicleAssetHelper.assetPath(vehicleType, _activeView),
+              width: double.infinity,
               height: 140,
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: Center(
-                child: Icon(
-                  Icons.directions_car_outlined,
-                  size: 48,
-                  color: Theme.of(context).colorScheme.outline,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => Container(
+                height: 140,
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: Center(
+                  child: Icon(
+                    Icons.directions_car_outlined,
+                    size: 48,
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
                 ),
               ),
             ),
@@ -1000,8 +1225,8 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
             _adding
                 ? 'Registrando...'
                 : hasAtt
-                ? 'Substituir evidencia'
-                : 'Adicionar evidencia',
+                ? 'Tirar outra foto'
+                : 'Tirar foto',
           ),
         ),
         if (hasAtt) ...[
@@ -1015,11 +1240,11 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
               ),
               const SizedBox(width: 4),
               Text(
-                'Evidencia registrada',
+                'Foto registrada',
                 style: TextStyle(color: context.psCores.sucesso, fontSize: 13),
               ),
               const SizedBox(width: 8),
-              const Chip(label: Text('Pendente sync')),
+              const Chip(label: Text('Aguardando envio')),
             ],
           ),
         ],
@@ -1354,7 +1579,7 @@ class _PhotoRow extends StatelessWidget {
             children: [
               Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
-                hasAttachment ? 'Evidencia registrada' : 'Sem evidencia',
+                hasAttachment ? 'Foto registrada' : 'Sem foto',
                 style: TextStyle(
                   color: hasAttachment
                       ? context.psCores.sucesso

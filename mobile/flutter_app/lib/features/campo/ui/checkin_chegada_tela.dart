@@ -69,7 +69,7 @@ class CheckinChegadaTela extends StatelessWidget {
   CampoSelo get _selo => switch (etapa) {
     CheckinEtapa.iniciar => const CampoSelo('A iniciar', CampoTom.neutro),
     CheckinEtapa.noEndereco => const CampoSelo('No local', CampoTom.informacao),
-    _ => const CampoSelo('Em rota', CampoTom.atencao),
+    _ => const CampoSelo('A caminho', CampoTom.atencao),
   };
 
   Widget? _cartaoEtapa() {
