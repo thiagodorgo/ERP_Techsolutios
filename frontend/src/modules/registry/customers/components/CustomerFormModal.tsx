@@ -21,12 +21,12 @@ const FIELD_ID: Record<string, string> = {
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gridTemplateColumns: "repeat(auto-fit, minmax(max(200px, 22%), 1fr))",
   gap: "var(--space-12)",
 };
 
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+const half: CSSProperties = { gridColumn: "span 2" };
 
 export function CustomerFormModal({
   customer,
@@ -102,7 +102,7 @@ export function CustomerFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar cliente" : "Novo cliente"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar cliente" : "Novo cliente"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -111,15 +111,15 @@ export function CustomerFormModal({
         ) : null}
 
         <div style={gridStyle}>
-          <div style={fullWidth}>
+          <div style={half}>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" />
           </div>
           <Field id={FIELD_ID.document} label="Documento (CPF/CNPJ)" required value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" />
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" helper="Informe telefone ou e-mail." />
-          <div style={fullWidth}>
+          <div style={half}>
             <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" />
           </div>
-          <div style={fullWidth}>
+          <div style={half}>
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} />
           </div>
           <Field id={FIELD_ID.city} label="Cidade" value={city} onChange={setCity} error={fieldErrors.city} />
@@ -135,8 +135,8 @@ export function CustomerFormModal({
             <textarea
               id={FIELD_ID.notes}
               className="ui-input"
-              style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
-              rows={3}
+              style={{ minHeight: 56, padding: "var(--space-10)", resize: "vertical" }}
+              rows={2}
               value={notes}
               maxLength={2000}
               onChange={(event) => setNotes(event.target.value)}
@@ -151,14 +151,14 @@ export function CustomerFormModal({
           </label>
         </div>
 
-        <footer style={footerStyle}>
+        <div className="exit-process-footer" data-rodape-modal="">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar cliente"}
           </Button>
-        </footer>
+        </div>
       </form>
     </Modal>
   );
