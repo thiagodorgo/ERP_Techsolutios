@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_sync.dart';
@@ -20,11 +23,163 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 void main() {
+  test('metadado aceito limpa erro antigo antes de autorizar foto', () async {
+    final queue = InMemorySyncQueueRepository();
+    final action = SyncAction(
+      clientActionId: 'foto',
+      tenantId: _tenantId,
+      userId: 'pessoa-a',
+      type: EvidenceSyncActionTypes.workOrderPhoto,
+      payload: const {
+        'work_order_id': 'os-remota',
+        'local_evidence_id': 'foto',
+        'kind': 'photo',
+        'file_name': 'foto.jpg',
+        'content_type': 'image/jpeg',
+        'size_bytes': 3,
+      },
+      status: SyncStatus.pending,
+      createdAt: DateTime.utc(2026),
+      lastErrorCode: 'NETWORK_ERROR',
+      lastSafeError: 'Falha de conexão.',
+    );
+    await queue.enqueue(action);
+    await EvidenceSyncReplayService(
+      queue: queue,
+      api: const _FakeEvidenceSyncApi(EvidenceSyncItemStatus.accepted),
+    ).replayTenant(_tenantId);
+    final saved = (await queue.actionsForTenant(_tenantId)).single;
+    expect(saved.status, SyncStatus.synced);
+    expect(saved.payload['evidence_id'], 'evidence:tenant-a:foto');
+    expect(saved.lastErrorCode, isNull);
+    expect(saved.lastSafeError, isNull);
+  });
+  test('troca de sessão durante leitura de blob não altera a foto', () async {
+    final store = InMemoryWorkOrderLocalStore();
+    final evidence = _evidence(serverId: 'srv-foto');
+    await store.saveEvidence(evidence);
+    final blobs = _HeldMissingBlob();
+    final api = _FakeEvidenceUploadApi();
+    var allowed = true;
+    final upload = EvidenceBinaryUploadService(
+      store: store,
+      blobStore: blobs,
+      api: api,
+      canUpload: (_) async => allowed,
+    ).uploadTenant(_tenantId);
+    await blobs.entered.future;
+    allowed = false;
+    blobs.release.complete();
+    final result = await upload;
+    expect(result.failed, isEmpty);
+    expect(api.requests, isEmpty);
+    expect(
+      (await store.findEvidence(evidence.localId))!.uploadStatus,
+      SyncStatus.pending,
+    );
+    expect(
+      (await store.findEvidence(evidence.localId))!.uploadErrorCode,
+      isNull,
+    );
+  });
+
+  test('upload de foto só usa a sessão dona do recibo de metadados', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = DriftWorkOrderLocalStore(db);
+    final blobs = InMemoryEvidenceBlobStore();
+    final bytes = Uint8List.fromList([4, 2, 0]);
+    final blob = await blobs.save(bytes, contentType: 'image/jpeg');
+    final evidence = _evidence(
+      serverId: 'evidence:tenant-a:woevid-local-104',
+      sizeBytes: bytes.length,
+      checksum: sha256.convert(bytes).toString(),
+      localBlobRef: blob,
+    );
+    await store.saveEvidence(evidence);
+    final queue = InMemorySyncQueueRepository();
+    await queue.enqueue(
+      SyncAction(
+        clientActionId: evidence.localId,
+        tenantId: _tenantId,
+        userId: 'pessoa-a',
+        type: EvidenceSyncActionTypes.workOrderPhoto,
+        payload: {
+          'local_evidence_id': evidence.localId,
+          'evidence_id': evidence.serverId,
+        },
+        status: SyncStatus.synced,
+        createdAt: DateTime.utc(2026),
+      ),
+    );
+    final apiB = _FakeEvidenceUploadApi(conflict: true);
+    final b = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        syncQueueRepositoryProvider.overrideWithValue(queue),
+        currentSyncUserIdProvider.overrideWithValue('pessoa-b'),
+        sessionKeyProvider.overrideWithValue('sessao-b'),
+        bootstrapSessionProvider.overrideWith((_) async => _session),
+        evidenceBlobStoreProvider.overrideWithValue(blobs),
+        evidenceUploadApiProvider.overrideWithValue(apiB),
+      ],
+    );
+    addTearDown(b.dispose);
+    await b.read(bootstrapSessionProvider.future);
+    await b.read(evidenceBinaryUploadServiceProvider).uploadTenant(_tenantId);
+    expect(apiB.requests, isEmpty, reason: 'outra pessoa não envia a foto');
+    expect(
+      (await store.findEvidence(evidence.localId))!.uploadStatus,
+      SyncStatus.pending,
+    );
+    expect(await blobs.load(blob), bytes);
+
+    final apiA = _FakeEvidenceUploadApi();
+    final a = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        syncQueueRepositoryProvider.overrideWithValue(queue),
+        currentSyncUserIdProvider.overrideWithValue('pessoa-a'),
+        sessionKeyProvider.overrideWithValue('sessao-a'),
+        bootstrapSessionProvider.overrideWith((_) async => _session),
+        evidenceBlobStoreProvider.overrideWithValue(blobs),
+        evidenceUploadApiProvider.overrideWithValue(apiA),
+      ],
+    );
+    addTearDown(a.dispose);
+    await a.read(bootstrapSessionProvider.future);
+    final original = (await queue.actionsForTenant(_tenantId)).single;
+    for (final notConfirmed in [
+      original.copyWith(userId: 'pessoa-b'),
+      original.copyWith(status: SyncStatus.pending),
+      original.copyWith(type: EvidenceSyncActionTypes.fieldPhoto),
+      original.copyWith(payload: {'evidence_id': 'outro-recibo'}),
+    ]) {
+      await queue.update(notConfirmed);
+      await a.read(evidenceBinaryUploadServiceProvider).uploadTenant(_tenantId);
+      expect(apiA.requests, isEmpty);
+      expect(
+        (await store.findEvidence(evidence.localId))!.uploadStatus,
+        SyncStatus.pending,
+      );
+      expect(await blobs.load(blob), bytes);
+    }
+    await queue.update(original);
+    await a.read(evidenceBinaryUploadServiceProvider).uploadTenant(_tenantId);
+    await a.read(evidenceBinaryUploadServiceProvider).uploadTenant(_tenantId);
+    expect(apiA.requests, hasLength(1));
+    expect(
+      (await store.findEvidence(evidence.localId))!.uploadStatus,
+      SyncStatus.synced,
+    );
+  });
   test('B-104.1 picker carrega bytes sem expor path/base64 no resultado', () {
     final bytes = Uint8List.fromList([1, 2, 3, 4]);
     final result = EvidencePickerResult(
@@ -184,6 +339,7 @@ void main() {
       final api = _FakeEvidenceUploadApi();
 
       final result = await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
         store: store,
         blobStore: blobStore,
         api: api,
@@ -218,6 +374,7 @@ void main() {
       await store.saveEvidence(evidence);
 
       final result = await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
         store: store,
         blobStore: blobStore,
         api: _FakeEvidenceUploadApi(conflict: true),
@@ -318,6 +475,23 @@ class _FakeEvidenceSyncApi implements EvidenceSyncBatchApi {
           : const [],
     );
   }
+}
+
+class _HeldMissingBlob implements EvidenceBlobStore {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  @override
+  Future<Uint8List?> load(String localBlobRef) async {
+    entered.complete();
+    await release.future;
+    return null;
+  }
+
+  @override
+  Future<void> delete(String localBlobRef) async {}
+  @override
+  Future<String> save(Uint8List bytes, {required String contentType}) async =>
+      'unused';
 }
 
 class _FakeEvidenceUploadApi implements EvidenceUploadApi {

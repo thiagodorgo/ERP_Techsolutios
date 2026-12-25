@@ -135,13 +135,24 @@ class EvidenceBinaryUploadService {
     required WorkOrderLocalStore store,
     required EvidenceBlobStore blobStore,
     required EvidenceUploadApi api,
+    required Future<bool> Function(WorkOrderEvidence item) canUpload,
   }) : _store = store,
        _blobStore = blobStore,
-       _api = api;
+       _api = api,
+       _canUpload = canUpload;
 
   final WorkOrderLocalStore _store;
   final EvidenceBlobStore _blobStore;
   final EvidenceUploadApi _api;
+  final Future<bool> Function(WorkOrderEvidence item) _canUpload;
+
+  Future<bool> _authorized(WorkOrderEvidence item) async {
+    try {
+      return await _canUpload(item);
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<EvidenceBinaryUploadResult> uploadTenant(String tenantId) async {
     final uploaded = <WorkOrderEvidence>[];
@@ -157,12 +168,14 @@ class EvidenceBinaryUploadService {
     );
 
     for (final item in evidence) {
+      if (!await _authorized(item)) continue;
       final blobRef = item.localBlobRef;
       final serverId = item.serverId;
       final checksum = item.checksum;
       if (blobRef == null || serverId == null || checksum == null) continue;
 
       final bytes = await _blobStore.load(blobRef);
+      if (!await _authorized(item)) break;
       if (bytes == null) {
         final next = item.copyWith(
           uploadStatus: SyncStatus.failed,
@@ -185,6 +198,7 @@ class EvidenceBinaryUploadService {
       }
 
       try {
+        if (!await _authorized(item)) break;
         final response = await _api.upload(
           EvidenceUploadRequest(
             evidenceId: serverId,
@@ -196,6 +210,7 @@ class EvidenceBinaryUploadService {
             bytes: bytes,
           ),
         );
+        if (!await _authorized(item)) break;
         if (_isStoredStatus(response.status)) {
           final next = item.copyWith(
             uploadStatus: SyncStatus.synced,
@@ -220,6 +235,7 @@ class EvidenceBinaryUploadService {
       } on ApiSessionChangedError { break; // sessão trocou: foto
         // dart format on
       } on ApiConflictError {
+        if (!await _authorized(item)) break;
         final next = item.copyWith(
           uploadStatus: SyncStatus.conflict,
           uploadErrorCode: 'UPLOAD_CONFLICT',
@@ -227,6 +243,7 @@ class EvidenceBinaryUploadService {
         await _store.saveEvidence(next);
         conflicts.add(next);
       } on ApiError catch (error) {
+        if (!await _authorized(item)) break;
         final next = item.copyWith(
           uploadStatus: SyncStatus.failed,
           uploadErrorCode: _uploadErrorCode(error),
@@ -234,6 +251,7 @@ class EvidenceBinaryUploadService {
         await _store.saveEvidence(next);
         failed.add(next);
       } catch (_) {
+        if (!await _authorized(item)) break;
         final next = item.copyWith(
           uploadStatus: SyncStatus.failed,
           uploadErrorCode: 'UPLOAD_FAILED',

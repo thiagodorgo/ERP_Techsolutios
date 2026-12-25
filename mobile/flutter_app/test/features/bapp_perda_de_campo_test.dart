@@ -325,6 +325,7 @@ void main() {
 
       // servidor recusa guardar → blob continua no aparelho.
       final rejected = await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
         store: store,
         blobStore: blobStore,
         api: const _RejectingUploadApi(),
@@ -342,6 +343,7 @@ void main() {
       // servidor confirma guardar → blob apaga; envio seguinte não repete (nunca duplica).
       final uploadApi = _CountingUploadApi();
       final done = await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
         store: store,
         blobStore: blobStore,
         api: uploadApi,
@@ -351,6 +353,7 @@ void main() {
       expect(await blobStore.load(ev.localBlobRef!), isNull);
 
       await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
         store: store,
         blobStore: blobStore,
         api: uploadApi,

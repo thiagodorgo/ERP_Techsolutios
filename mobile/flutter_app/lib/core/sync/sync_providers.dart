@@ -1,3 +1,4 @@
+import '../bootstrap/bootstrap_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -18,6 +19,7 @@ import '../location/location_consent_providers.dart';
 import '../location/location_consent_store.dart';
 import '../network/api_contracts.dart';
 import '../../features/work_orders/data/work_order_local_store.dart';
+import '../../features/work_orders/domain/work_order_models.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/expenses/data/expense_sync_entity_updater.dart';
@@ -468,10 +470,40 @@ final expenseReceiptSyncServiceProvider = Provider<ExpenseReceiptSyncService>(
 );
 
 final evidenceBinaryUploadServiceProvider =
-    Provider<EvidenceBinaryUploadService>(
-      (ref) => EvidenceBinaryUploadService(
+    Provider<EvidenceBinaryUploadService>((ref) {
+      final owner = ref.watch(currentSyncUserIdProvider);
+      final sessionKey = ref.watch(sessionKeyProvider);
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      bool sameSession(WorkOrderEvidence item) =>
+          ref.mounted &&
+          owner != null &&
+          sessionKey != null &&
+          ref.read(currentSyncUserIdProvider) == owner &&
+          ref.read(sessionKeyProvider) == sessionKey &&
+          ref
+                  .read(bootstrapSessionProvider)
+                  .asData
+                  ?.value
+                  .activeTenant
+                  .tenantId ==
+              item.tenantId;
+      return EvidenceBinaryUploadService(
         store: DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider)),
         blobStore: ref.watch(evidenceBlobStoreProvider),
         api: ref.watch(evidenceUploadApiProvider),
-      ),
-    );
+        canUpload: (item) async {
+          if (!sameSession(item)) return false;
+          final actions = await queue.actionsForTenant(item.tenantId);
+          if (!sameSession(item)) return false;
+          return actions.any(
+            (action) =>
+                action.type == EvidenceSyncActionTypes.workOrderPhoto &&
+                action.clientActionId == item.localId &&
+                action.status == SyncStatus.synced &&
+                action.lastErrorCode == null &&
+                action.payload['evidence_id'] == item.serverId &&
+                isOwnedBy(action, owner),
+          );
+        },
+      );
+    });
