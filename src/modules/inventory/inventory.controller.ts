@@ -23,15 +23,17 @@ export class InventoryController {
 
   async listItems(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const result = await service.listItems(actor, request.query as Record<string, unknown>);
 
     return {
-      body: toInventoryItemListDto(result),
+      body: toInventoryItemListDto(result, costsVisible),
     };
   }
 
   async createItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const item = await service.createItem(actor, request.body ?? {});
 
     await recordRequestAuditBestEffort(request, {
@@ -48,22 +50,24 @@ export class InventoryController {
 
     return {
       status: 201,
-      data: toInventoryItemDto(item),
+      data: toInventoryItemDto(item, costsVisible),
     };
   }
 
   async getItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const item = await service.getItem(actor, readRouteParam(request.params.itemId));
 
     return {
-      data: toInventoryItemDto(item),
+      data: toInventoryItemDto(item, costsVisible),
     };
   }
 
   async updateItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
+    const costsVisible = await service.resolveCostsVisible(actor);
     const item = await service.updateItem(actor, readRouteParam(request.params.itemId), body);
 
     const deactivating = body.is_active === false || body.isActive === false;
@@ -81,7 +85,7 @@ export class InventoryController {
     });
 
     return {
-      data: toInventoryItemDto(item),
+      data: toInventoryItemDto(item, costsVisible),
     };
   }
 
@@ -134,15 +138,17 @@ export class InventoryController {
 
   async listMovements(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const result = await service.listMovements(actor, request.query as Record<string, unknown>);
 
     return {
-      body: toStockMovementListDto(result),
+      body: toStockMovementListDto(result, costsVisible),
     };
   }
 
   async createMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const outcome = await service.createMovement(actor, request.body ?? {});
 
     if (outcome.kind === "transfer") {
@@ -167,7 +173,7 @@ export class InventoryController {
 
       return {
         status: 201,
-        data: toStockTransferDto(outcome.transfer),
+        data: toStockTransferDto(outcome.transfer, costsVisible),
       };
     }
 
@@ -189,12 +195,13 @@ export class InventoryController {
 
     return {
       status: 201,
-      data: toStockMovementDto(movement),
+      data: toStockMovementDto(movement, costsVisible),
     };
   }
 
   async reverseMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const movements = await service.reverseMovement(
       actor,
       readRouteParam(request.params.movementId),
@@ -215,16 +222,17 @@ export class InventoryController {
 
     return {
       status: 201,
-      data: toStockReverseDto(movements),
+      data: toStockReverseDto(movements, costsVisible),
     };
   }
 
   async getMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const movement = await service.getMovement(actor, readRouteParam(request.params.movementId));
 
     return {
-      data: toStockMovementDto(movement),
+      data: toStockMovementDto(movement, costsVisible),
     };
   }
 

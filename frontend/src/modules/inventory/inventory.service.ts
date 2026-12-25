@@ -1,5 +1,5 @@
 import { isMockMode } from "../../config/env";
-import { apiRequest } from "../../services/api/client";
+import { ApiError, apiRequest } from "../../services/api/client";
 import {
   adaptAbcRecalculateResponse,
   adaptCustodySummaryResponse,
@@ -34,7 +34,7 @@ const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
 export async function listInventoryItemsFromApi(context: InventoryApiContext, params: Partial<InventoryItemsFilters> = {}): Promise<InventoryItemsData> {
   if (isMockMode()) {
-    return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
+    return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock", costsVisible: false };
   }
 
   try {
@@ -46,6 +46,7 @@ export async function listInventoryItemsFromApi(context: InventoryApiContext, pa
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os itens de estoque.",
+      costsVisible: false,
     };
   }
 }
@@ -91,13 +92,15 @@ export async function recalculateAbc(context: InventoryApiContext): Promise<AbcR
 // B-LEG-M13-08 (fatia 08b) — ranking de consumo (GET /inventory-items/consumption-ranking): os itens que mais
 // saíram/consumiram nos últimos 12 meses com quantidade, valor e classe ABC calculados NO SERVIDOR (o frontend
 // só formata — dinheiro nunca é recalculado aqui). Indisponível (rota fora do ar/resposta inválida) → null: a
-// tela degrada honestamente; modo mock → lista vazia (D-007: nunca fabricar linhas).
-export async function listConsumptionRankingFromApi(context: InventoryApiContext): Promise<ConsumptionRankingItem[] | null> {
+// tela degrada honestamente; modo mock → lista vazia (D-007: nunca fabricar linhas). 403 → "negado": a ordem já revela
+// o valor, e só quem vê a empresa inteira entra; a tela diz isso em vez de "indisponível".
+export async function listConsumptionRankingFromApi(context: InventoryApiContext): Promise<ConsumptionRankingItem[] | "negado" | null> {
   if (isMockMode()) return [];
   try {
     const response = await apiRequest<unknown>("/inventory-items/consumption-ranking", context);
     return adaptConsumptionRankingResponse(response);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return "negado";
     return null;
   }
 }

@@ -51,6 +51,13 @@ export type InventoryActorContext = {
 };
 
 /**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolve se o ator ENXERGA custo/preço do estoque.
+ * `true` = alcance de organização inteira (lê a empresa toda); `false` = restrito por pátio/filial (custo
+ * vira `null` na resposta e custo enviado em create/update é recusado).
+ */
+export type ResolveCostsVisible = (actor: InventoryActorContext) => Promise<boolean>;
+
+/**
  * Catalog item. The BALANCE IS NEVER A FIELD HERE (R7.1): saldo is derived from
  * the movement ledger (Σ quantidade_sinalizada) and surfaced only through
  * `InventoryItemWithSaldo`. `avgCost` is the moving average maintained on
@@ -208,14 +215,14 @@ export type UpdateInventoryItemInput = Partial<
     | "isActive"
     | "isFuel"
     | "itemType"
-    | "purchasePrice"
-    | "salePrice"
     | "description"
     | "updatedBy"
   >
 > & {
   readonly tenantId: string;
   readonly itemId: string;
+  readonly purchasePrice?: number | null;
+  readonly salePrice?: number | null;
 };
 
 export type ListStockMovementsInput = {
@@ -558,5 +565,41 @@ export function stockBaixaReversedError(): InventoryError {
     "STOCK_MOVEMENT_CONFLICT",
     "stock_baixa_reversed",
     "A baixa desta origem já foi estornada — re-baixar exige uma nova entidade (efeito one-shot, ledger imutável).",
+  );
+}
+
+/**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — usuário restrito enviando `purchase_price`, `sale_price`
+ * ou custo em create/update de item. A recusa vem ANTES de qualquer gravação (C-04): nada é persistido.
+ */
+export function costFieldsForbidden(): InventoryError {
+  return new InventoryError(
+    403,
+    "FORBIDDEN",
+    "cost_fields_forbidden",
+    "Só quem vê a empresa inteira informa custo ou preço.",
+  );
+}
+
+/**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — 403 `organization_scope_required`: o ranking por valor (a própria
+ * ordem já revela o valor) e os movimentos que não são entrada de compra.
+ */
+export function organizationScopeRequired(): InventoryError {
+  return new InventoryError(
+    403,
+    "FORBIDDEN",
+    "organization_scope_required",
+    "Só quem vê a empresa inteira pode fazer isto no estoque.",
+  );
+}
+
+/** O alcance da pessoa não pôde ser lido: a rota responde 503 e nada é mostrado nem gravado. */
+export function accessScopeUnavailable(): InventoryError {
+  return new InventoryError(
+    503,
+    "STOCK_UNAVAILABLE",
+    "access_scope_unavailable",
+    "Não foi possível conferir o seu acesso agora. Nada foi alterado; tente de novo.",
   );
 }

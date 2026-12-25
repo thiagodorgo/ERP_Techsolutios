@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-orcamento-estoque-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "O custo do estoque depende do alcance gravado no banco, lido com sessão real sob papel sem superusuário e sem bypass de RLS."
+}

@@ -54,9 +54,10 @@ export function toCycleCountListDto(result: ListCycleCountsResult) {
 }
 
 /** R7.6 — the close response: the closed session with its entries + the variance total. */
-export function toVarianceReportDto(report: CycleCountVarianceReport) {
+export function toVarianceReportDto(report: CycleCountVarianceReport, costsVisible: boolean) {
+  const money = (value: number): number | null => (costsVisible ? value : null); // custo
   return {
     ...toCycleCountDto(report.cycleCount),
-    totalVarianceValue: report.totalVarianceValue,
+    totalVarianceValue: money(report.totalVarianceValue),
   };
 }

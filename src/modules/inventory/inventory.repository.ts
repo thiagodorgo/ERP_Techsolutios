@@ -223,6 +223,8 @@ export class InMemoryInventoryRepository implements InventoryRepository {
     const updated: InventoryItem = {
       ...current,
       ...definedFields(input),
+      purchasePrice: input.purchasePrice === null ? undefined : input.purchasePrice ?? current.purchasePrice,
+      salePrice: input.salePrice === null ? undefined : input.salePrice ?? current.salePrice,
       id: current.id,
       tenantId: current.tenantId,
       updatedAt: new Date(),

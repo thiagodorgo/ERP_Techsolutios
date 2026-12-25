@@ -5,6 +5,7 @@ import type {
   CustodySummary,
   InventoryAbcClass,
   InventoryItem,
+  InventoryItemCreatePayload,
   InventoryItemDraft,
   InventoryItemFieldError,
   InventoryItemType,
@@ -193,12 +194,18 @@ export function adaptInventoryItemsResponse(response: unknown, source: Inventory
     ? response
     : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? readArray(payload?.data) ?? [];
   const items = itemsSource.map((item) => adaptInventoryItem(item)).filter((item): item is InventoryItem => Boolean(item));
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — o topo da lista carrega o sinal do ator (a lista vazia ainda o guarda).
+  const costsVisible =
+    readBoolean(dataRecord ?? {}, ["costsVisible", "costs_visible"]) ??
+    readBoolean(payload ?? {}, ["costsVisible", "costs_visible"]) ??
+    false;
 
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
     source,
     fallbackReason,
+    costsVisible,
   };
 }
 
@@ -251,7 +258,7 @@ function adaptInventoryItem(input: unknown): InventoryItem | null {
     minQuantity,
     maxQuantity: readNullableNumber(item, ["maxQuantity", "max_quantity"]),
     abcClass: isAbcClass(abcRaw) ? abcRaw : null,
-    avgCost: readNumber(item, ["avgCost", "avg_cost"]) ?? 0,
+    avgCost: readNullableNumber(item, ["avgCost", "avg_cost"]),
     leadTimeDays: readNullableNumber(item, ["leadTimeDays", "lead_time_days"]),
     safetyStock: readNullableNumber(item, ["safetyStock", "safety_stock"]),
     // F7b — ponto de pedido computado no servidor; needsReorder deriva de saldo ≤ ponto.
@@ -267,6 +274,8 @@ function adaptInventoryItem(input: unknown): InventoryItem | null {
     salePrice: readNullableNumber(item, ["salePrice", "sale_price"]),
     description: readNullableString(item, ["description", "descricao"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
+    // Sem confirmação explícita, nunca conceder ações de custo.
+    costsVisible: readBoolean(item, ["costsVisible", "costs_visible"]) ?? false,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
@@ -447,6 +456,34 @@ export function validateInventoryItem(input: InventoryItemDraft): InventoryItemF
   }
 
   return errors;
+}
+
+// ── B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — monta o payload de create/update do item ────────────
+// Quem NÃO vê a organização inteira (`costsVisible === false`) não envia `purchasePrice`/`salePrice`:
+// o campo fica AUSENTE (nunca `null`), para que editar só o nome não vire 403 `cost_fields_forbidden`.
+export function buildInventoryItemPayload(draft: InventoryItemDraft, costsVisible: boolean): InventoryItemCreatePayload {
+  // Ω4C PR-08 — EQUIPAMENTO oculta/limpa Compra/Venda; PRODUTO aceita preços (null limpa).
+  const isProduct = (draft.itemType ?? "product") === "product";
+  const prices = costsVisible
+    ? {
+        purchasePrice: isProduct ? (draft.purchasePrice ?? null) : null,
+        salePrice: isProduct ? (draft.salePrice ?? null) : null,
+      }
+    : {};
+
+  return {
+    sku: draft.sku,
+    name: draft.name,
+    unit: draft.unit,
+    minQuantity: draft.minQuantity,
+    maxQuantity: draft.maxQuantity,
+    leadTimeDays: draft.leadTimeDays,
+    safetyStock: draft.safetyStock,
+    itemType: draft.itemType,
+    isFuel: draft.isFuel,
+    ...prices,
+    description: draft.description ?? null,
+  };
 }
 
 // ── Ω4C PR-08 — validação dos sub-modais de custódia (espelha o backend) ──────────────────────

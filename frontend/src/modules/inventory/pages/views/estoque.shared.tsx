@@ -109,6 +109,10 @@ export type EstoqueViewModel = {
   /** Liga/desliga o filtro da lista pelo SKU da linha do ranking (toggle — o contêiner decide). */
   readonly onFiltrarRanking: (sku: string) => void;
   // ── Extensões opcionais: o contrato T-08B-03 não as usa; o contêiner real alimenta. ──
+  /** O servidor recusou o ranking a quem não vê a empresa inteira. */
+  readonly rankingNegado?: boolean;
+  /** Ausente = segue `podeEditar`. */
+  readonly podeRecalcularAbc?: boolean;
   readonly movimentosCarregando?: boolean;
   readonly itensTotal?: number;
   readonly movimentosTotal?: number;
@@ -260,6 +264,8 @@ export function RankingConsumo({ model, variante = "lista" }: { readonly model: 
           <p style={mutedStyle}>Carregando ranking…</p>
           <Skeleton lines={3} />
         </>
+      ) : model.rankingNegado ? (
+        <EmptyState title="Acesso não permitido" detail="O ranking mostra valores do estoque. Só quem vê a empresa inteira pode abrir." />
       ) : ranking == null ? (
         <EmptyState
           title="Ranking de consumo indisponível"
@@ -703,7 +709,7 @@ export function EstoqueItens({ model, variante = "tabela" }: { readonly model: E
           <Button type="button" size="sm" variant={model.needsReorderOnly ? "primary" : "ghost"} aria-pressed={model.needsReorderOnly} onClick={model.onToggleNeedsReorder}>
             <ShoppingCart size={14} aria-hidden /> Precisa repor
           </Button>
-          {model.podeEditar ? (
+          {model.podeRecalcularAbc ?? model.podeEditar ? (
             <Button type="button" size="sm" variant="secondary" onClick={model.onRecalcularAbc}>
               <Layers size={14} aria-hidden /> Recalcular ABC
             </Button>
