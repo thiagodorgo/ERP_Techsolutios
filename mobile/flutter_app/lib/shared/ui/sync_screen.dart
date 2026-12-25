@@ -715,9 +715,12 @@ class _UnsentPhotos extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final store = ref.watch(workOrderLocalStoreProvider);
+    // A leitura fica dentro do futuro: armazenamento indisponível vira aviso,
+    // nunca derruba a Sincronização.
     return FutureBuilder(
-      future: store.loadAllEvidence(),
+      future: () async {
+        return ref.read(workOrderLocalStoreProvider).loadAllEvidence();
+      }(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return const Text('Não foi possível conferir as fotos guardadas.');
