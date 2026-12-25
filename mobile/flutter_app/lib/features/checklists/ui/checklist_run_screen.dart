@@ -18,6 +18,7 @@ import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import '../domain/signature_image.dart';
 import 'checklist_partes.dart';
+import 'entrega_diferencas_card.dart';
 import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -339,7 +340,15 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           onPressed: _canComplete(schema) && !_completing
               ? () => _doComplete(repo, runId, schema)
               : null,
-          child: Text(_completing ? 'Concluindo...' : 'Concluir checklist'),
+          child: Text(
+            _completing
+                ? 'Concluindo...'
+                : switch (widget.kind) {
+                    MobileChecklistRunKind.collection => 'Concluir a coleta',
+                    MobileChecklistRunKind.delivery => 'Concluir a entrega',
+                    _ => 'Concluir checklist',
+                  },
+          ),
         );
 
         Widget cartaoDoCampo(MobileChecklistField field) => _FieldCard(
@@ -368,12 +377,38 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
             : null;
 
         final veiculo = data.workOrder;
+        // Coleta e entrega: título pela fase, OS e cliente no topo.
+        final daFase = vistoriaUsaPartes(widget.kind);
+        final titulo = switch (widget.kind) {
+          MobileChecklistRunKind.collection => 'Checklist de coleta',
+          MobileChecklistRunKind.delivery => 'Checklist de entrega',
+          _ => schema.title,
+        };
+        final obrigatorios = totalRequired > 0
+            ? 'Obrigatórios: $answeredRequired/$totalRequired'
+            : null;
+        final identificacao = [
+          if (veiculo != null) veiculo.code.trim(),
+          if (veiculo != null) veiculo.customerName.trim(),
+        ].where((t) => t.isNotEmpty).join(' · ');
+        final mostraDiferencas =
+            widget.kind == MobileChecklistRunKind.delivery &&
+            (!emPartes ||
+                parte == 0 ||
+                grupos[parte].parte == ParteVistoria.avarias);
         final itens = <Widget>[
           if (emPartes)
             VistoriaParteIndicador(
               atual: parte,
               total: grupos.length,
               rotulo: grupos[parte].parte.rotulo,
+            ),
+          if (mostraDiferencas)
+            EntregaDiferencasCard(
+              workOrderId: widget.workOrderId,
+              runId: runId,
+              schema: schema,
+              respostas: _answers,
             ),
           if (grupos.isNotEmpty &&
               grupos[parte].parte == ParteVistoria.veiculo &&
@@ -400,20 +435,46 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           body: Column(
             children: [
               MobileScreenHeader(
-                title: schema.title,
-                subtitle: totalRequired > 0
-                    ? 'Obrigatórios: $answeredRequired/$totalRequired'
-                    : null,
+                title: titulo,
+                subtitle: daFase
+                    ? (identificacao.isEmpty ? null : identificacao)
+                    : obrigatorios,
                 onBack: () => Navigator.of(context).maybePop(),
-                trailing: MobilePill(
-                  label: widget.kind.label,
-                  tone: PillTone.info,
-                ),
+                // Na coleta e na entrega a fase já está no título.
+                trailing: daFase
+                    ? null
+                    : MobilePill(label: widget.kind.label, tone: PillTone.info),
               ),
+              if (daFase && veiculo?.serviceType == WorkOrderServiceType.tow)
+                Container(
+                  color: context.psCores.superficie,
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  child: MobileShortSteps(
+                    labels: passosDoGuincho,
+                    current: passoDoGuinchoNaVistoria(
+                      veiculo!.status,
+                      widget.kind,
+                    ),
+                  ),
+                ),
               if (totalRequired > 0)
                 LinearProgressIndicator(
                   value: answeredRequired / totalRequired,
                   semanticsLabel: 'Progresso dos campos obrigatórios',
+                ),
+              if (daFase && obrigatorios != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      obrigatorios,
+                      style: TextStyle(
+                        fontSize: PsMedidas.letra13,
+                        color: context.psCores.textoMudo,
+                      ),
+                    ),
+                  ),
                 ),
               // B-LEG-M02-10c — estados da correção e do offline (pátio):
               // motivo/versões em PT-BR, aviso honesto de conflito e a marca
@@ -818,8 +879,11 @@ class _FieldCard extends StatelessWidget {
           ),
         ),
       ),
-      MobileChecklistFieldType.damageMap => OutlinedButton.icon(
-        onPressed: () {
+      MobileChecklistFieldType.damageMap => _AvariasCampo(
+        runId: runId,
+        // Na entrega a lista vem no quadro da comparação, no alto.
+        listar: kind != MobileChecklistRunKind.delivery,
+        onMarcar: () {
           final vt = vehicleType ?? 'sedan';
           // componentId = id do campo de mapa de danos: o backend exige
           // component_id no marker_create (senão o marcador é rejeitado).
@@ -828,8 +892,6 @@ class _FieldCard extends StatelessWidget {
             '?runId=$runId&vehicleType=$vt&componentId=${field.id}',
           );
         },
-        icon: const Icon(Icons.car_repair_outlined),
-        label: const Text('Abrir mapa de danos'),
       ),
       MobileChecklistFieldType.acknowledgement => OutlinedButton.icon(
         onPressed: () => context.push(
@@ -884,6 +946,44 @@ class _FieldCard extends StatelessWidget {
                 ),
               );
             },
+          ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// damageMap — o botão e o que já foi marcado
+// ---------------------------------------------------------------------------
+
+class _AvariasCampo extends ConsumerWidget {
+  const _AvariasCampo({
+    required this.runId,
+    required this.listar,
+    required this.onMarcar,
+  });
+
+  final String runId;
+  final bool listar;
+  final VoidCallback onMarcar;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Observa o repositório: marcar no mapa redesenha a lista na volta.
+    final repo = ref.watch(checklistRepositoryProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: onMarcar,
+          icon: const Icon(Icons.car_repair_outlined),
+          label: const Text('Marcar avaria'),
+        ),
+        if (listar)
+          FutureBuilder<List<MobileChecklistMarker>>(
+            future: repo.getMarkers(runId),
+            builder: (context, snapshot) =>
+                ListaAvarias(marcadores: snapshot.data ?? const []),
           ),
       ],
     );
@@ -1100,8 +1200,8 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
             _adding
                 ? 'Registrando...'
                 : hasAtt
-                ? 'Substituir evidencia'
-                : 'Adicionar evidencia',
+                ? 'Tirar outra foto'
+                : 'Tirar foto',
           ),
         ),
         if (hasAtt) ...[
@@ -1115,11 +1215,11 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
               ),
               const SizedBox(width: 4),
               Text(
-                'Evidencia registrada',
+                'Foto registrada',
                 style: TextStyle(color: context.psCores.sucesso, fontSize: 13),
               ),
               const SizedBox(width: 8),
-              const Chip(label: Text('Pendente sync')),
+              const Chip(label: Text('Aguardando envio')),
             ],
           ),
         ],
@@ -1454,7 +1554,7 @@ class _PhotoRow extends StatelessWidget {
             children: [
               Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
-                hasAttachment ? 'Evidencia registrada' : 'Sem evidencia',
+                hasAttachment ? 'Foto registrada' : 'Sem foto',
                 style: TextStyle(
                   color: hasAttachment
                       ? context.psCores.sucesso

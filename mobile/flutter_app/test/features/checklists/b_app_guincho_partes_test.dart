@@ -225,7 +225,7 @@ Future<void> _avancar(WidgetTester tester) async {
 }
 
 FilledButton _concluir(WidgetTester tester) => tester.widget<FilledButton>(
-  find.widgetWithText(FilledButton, 'Concluir checklist'),
+  find.widgetWithText(FilledButton, 'Concluir a coleta'),
 );
 
 void main() {
@@ -280,12 +280,12 @@ void main() {
           expect(find.text('1 de 4 · Veículo'), findsOneWidget);
           expect(find.text('Quilometragem'), findsOneWidget);
           expect(find.text('Foto da frente'), findsNothing);
-          expect(find.text('Concluir checklist'), findsNothing);
+          expect(find.textContaining('Concluir a '), findsNothing);
           expect(find.text('Marcar avarias'), findsOneWidget);
 
           await _avancar(tester);
           expect(find.text('2 de 4 · Avarias'), findsOneWidget);
-          expect(find.text('Abrir mapa de danos'), findsOneWidget);
+          expect(find.text('Marcar avaria'), findsOneWidget);
           expect(find.text('Tirar as fotos'), findsOneWidget);
 
           await _avancar(tester);
@@ -295,7 +295,14 @@ void main() {
           await _avancar(tester);
           expect(find.text('4 de 4 · Assinatura'), findsOneWidget);
           expect(find.byKey(const Key('vistoria-avancar')), findsNothing);
-          expect(find.text('Concluir checklist'), findsOneWidget);
+          expect(
+            find.text(
+              kind == MobileChecklistRunKind.delivery
+                  ? 'Concluir a entrega'
+                  : 'Concluir a coleta',
+            ),
+            findsOneWidget,
+          );
         },
       );
     }
@@ -475,7 +482,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(
           tester
-              .getSize(find.widgetWithText(FilledButton, 'Concluir checklist'))
+              .getSize(find.widgetWithText(FilledButton, 'Concluir a coleta'))
               .height,
           greaterThanOrEqualTo(48),
         );

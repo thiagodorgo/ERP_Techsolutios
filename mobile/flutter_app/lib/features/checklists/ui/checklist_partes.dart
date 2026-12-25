@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
+import '../../work_orders/domain/work_order_models.dart';
+import '../../work_orders/domain/work_order_steps.dart';
 import '../domain/checklist_models.dart';
 
 /// B-APP-GUINCHO-ENXUTO F2 — a vistoria de coleta e de entrega em 4 partes.
@@ -63,6 +65,27 @@ List<GrupoVistoria> agruparPartes(List<MobileChecklistField> campos) => [
           if (parteDoCampo(c.type) == parte) c,
       ]),
 ];
+
+/// Os quatro passos do guincho no alto da vistoria.
+const passosDoGuincho = ['Coleta', 'Rota', 'Entrega', 'Conclusão'];
+
+/// Qual dos quatro está aceso: a regra dos passos da OS
+/// ([buildWorkOrderSteps]), encurtada. `4` é tudo feito.
+int passoDoGuinchoNaVistoria(
+  WorkOrderStatus situacao,
+  MobileChecklistRunKind kind,
+) {
+  final passos = buildWorkOrderSteps(
+    WorkOrderServiceType.tow,
+    situacao.isFinal ? situacao : WorkOrderStatus.inService,
+    towLeg: kind == MobileChecklistRunKind.delivery
+        ? TowLeg.delivery
+        : TowLeg.collection,
+  );
+  final ativo = passos.indexWhere((p) => p.isActive);
+  // Início, Rota coleta, Coleta | Rota entrega | Entrega | Conclusão.
+  return ativo < 0 ? 4 : const [0, 0, 0, 1, 2, 3][ativo];
+}
 
 /// "2 de 4 · Avarias" e as barrinhas do andamento.
 class VistoriaParteIndicador extends StatelessWidget {
