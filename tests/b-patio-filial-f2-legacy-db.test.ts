@@ -410,6 +410,7 @@ if (!connectionString) {
               regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days, regime_release_requirements: [],
               regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
               regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
+              regime_daily_cap: profile.daily_cap, origin_authority: "Órgão de teste",
               vehicle_unidentified: true, unidentified_reason: "teste", status: "CLOSED",
             } as never });
             await seed.legacyRecordMap.create({ data: {
