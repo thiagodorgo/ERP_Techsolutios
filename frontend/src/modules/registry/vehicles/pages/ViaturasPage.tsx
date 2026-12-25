@@ -55,7 +55,9 @@ export function ViaturasPage() {
   const yards = useYards(STABLE_YARD_FILTERS);
   const yardNames = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
   const missingYardCount = items.filter((vehicle) => !vehicle.baseYardId).length;
-  const rows = useMemo(() => (onlyMissingYard ? items.filter((vehicle) => !vehicle.baseYardId) : items), [items, onlyMissingYard]);
+  // Filtro e selo existem só para a viatura anterior à regra: sem nenhuma, nada disso aparece.
+  const filterMissingYard = onlyMissingYard && missingYardCount > 0;
+  const rows = useMemo(() => (filterMissingYard ? items.filter((vehicle) => !vehicle.baseYardId) : items), [items, filterMissingYard]);
 
   const canCreate = can("vehicles:create");
   const canUpdate = can("vehicles:update");
@@ -206,15 +208,17 @@ export function ViaturasPage() {
             {tab.label}
           </Button>
         ))}
-        <Button
-          type="button"
-          size="sm"
-          variant={onlyMissingYard ? "primary" : "ghost"}
-          aria-pressed={onlyMissingYard}
-          onClick={() => setOnlyMissingYard((current) => !current)}
-        >
-          Falta completar ({missingYardCount})
-        </Button>
+        {missingYardCount > 0 ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={filterMissingYard ? "primary" : "ghost"}
+            aria-pressed={filterMissingYard}
+            onClick={() => setOnlyMissingYard((current) => !current)}
+          >
+            Falta completar ({missingYardCount})
+          </Button>
+        ) : null}
         {error ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw size={14} aria-hidden /> Tentar novamente
@@ -236,7 +240,7 @@ export function ViaturasPage() {
         {!loading && !error && dense.total === 0 ? (
           <EmptyState
             title="Nenhuma viatura cadastrada"
-            detail={dense.hasActiveFilters || onlyMissingYard ? "Ajuste a busca ou o filtro de situação para encontrar viaturas." : "Cadastre a primeira viatura para começar a operar."}
+            detail={dense.hasActiveFilters ? "Ajuste a busca ou o filtro de situação para encontrar viaturas." : "Cadastre a primeira viatura para começar a operar."}
           />
         ) : null}
 
