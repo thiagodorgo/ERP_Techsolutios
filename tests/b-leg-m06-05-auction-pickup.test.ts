@@ -71,7 +71,7 @@ async function setup(options: { status?: ImpoundStatus; frozen?: boolean; sold?:
   const placed = impound.processes.get(base.id)!;
   impound.seedProcessForTests({ ...placed, status: options.status ?? "AUCTION_CLOSED", frozenAt: options.frozen === false ? undefined : new Date(now.getTime() - 86_400_000) });
   if (options.sold !== false) {
-    getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", createdAt: now, updatedAt: now });
+    getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: randomUUID(), createdAt: now, updatedAt: now });
   }
   const actor: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: WRITE_PERMISSIONS };
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });

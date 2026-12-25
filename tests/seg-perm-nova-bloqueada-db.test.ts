@@ -1,8 +1,9 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
@@ -97,6 +98,17 @@ if (!connectionString) {
     tenantId === null ? `SELECT id FROM roles WHERE key='${key}' AND tenant_id IS NULL` : `SELECT id FROM roles WHERE key='${key}' AND tenant_id='${tenantId}'`;
 
   test("B-SEG-PERM-NOVA-BLOQUEADA -db: 403 de admin, portão de fonte e 404 entre organizações", async (t) => {
+    // A própria suíte provisiona o RBAC global que usa: o job `backend` só roda `prisma migrate deploy`
+    // (sem seed), então os papéis globais (super_admin/tenant_admin/finance) e os grants do catálogo não
+    // existem no banco do job. Mesmo padrão de `bapporg2s_concessao-db` — provision-rbac é idempotente e
+    // lockado (trava 20260863), então rodar aqui não colide com outra suíte.
+    const ROOT = path.resolve(path.dirname(THIS_FILE), "..");
+    execFileSync(process.execPath, ["--import", "tsx", path.join(ROOT, "scripts", "provision-rbac.ts")], {
+      cwd: ROOT,
+      env: { ...process.env },
+      stdio: "pipe",
+      timeout: 900_000,
+    });
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
     const { createPersistentAuthorizationResolver } = await import(

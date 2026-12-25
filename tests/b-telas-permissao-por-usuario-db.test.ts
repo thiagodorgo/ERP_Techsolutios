@@ -324,6 +324,7 @@ if (!connectionString) {
       h.tenantId,
       actorOf(h.tenantId, h.userId),
       "Restaurado: engano do operador ao conceder.",
+      h.userId,
     );
 
     const row = await h.admin.userPermissionGrant.findUnique({ where: { id: grant.id } });
@@ -351,6 +352,7 @@ if (!connectionString) {
       h.tenantId,
       actorOf(h.tenantId, h.userId),
       "Restaurado para a varredura de allowlist.",
+      h.userId,
     );
 
     const audits = await h.admin.auditLog.findMany({
@@ -385,7 +387,7 @@ if (!connectionString) {
     const crossTenantActor = actorOf(h.tenantId, h.otherTenantUserId);
 
     await assert.rejects(
-      () => h.coreSaas.revokeUserPermissionGrant(randomUUID(), h.tenantId, actorOf(h.tenantId, h.userId), "motivo"),
+      () => h.coreSaas.revokeUserPermissionGrant(randomUUID(), h.tenantId, actorOf(h.tenantId, h.userId), "motivo", h.userId),
       (error: unknown) =>
         error instanceof Error &&
         "reason" in error && (error as { reason?: unknown }).reason === "grant_not_found",
@@ -394,7 +396,7 @@ if (!connectionString) {
 
     await assert.rejects(
       // Ator resolve o grant no próprio tenant do ator, mas o grant pertence a OUTRO tenant: 404 uniforme.
-      () => h.coreSaas.revokeUserPermissionGrant(randomUUID(), h.tenantId, crossTenantActor, "motivo"),
+      () => h.coreSaas.revokeUserPermissionGrant(randomUUID(), h.tenantId, crossTenantActor, "motivo", h.otherTenantUserId),
       (error: unknown) =>
         error instanceof Error &&
         "reason" in error && (error as { reason?: unknown }).reason === "grant_not_found",

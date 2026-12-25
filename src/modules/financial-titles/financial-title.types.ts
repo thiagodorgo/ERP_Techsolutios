@@ -176,6 +176,8 @@ export type CreateFinancialTitleForSourceInput = {
   readonly issueDate?: Date;
   readonly dueDate: Date;
   readonly description?: string;
+  /** B-SEG-FINANCEIRO-PATIO — o pátio pedido: ausente, o sistema decide; `null`, despesa geral da organização. */
+  readonly yardId?: string | null;
 };
 
 // PATCH — editáveis nesta fatia: party_name/document/category/description/amount/due_date/account_id.
@@ -271,6 +273,8 @@ export type ListFinancialTitleInput = {
   readonly search?: string;
   readonly dueCivilFrom?: string;
   readonly dueCivilTo?: string;
+  // B-SEG-FINANCEIRO-PATIO — recorte da lista: ausente = organização inteira; `[]` = nada.
+  readonly yardIds?: readonly string[];
   readonly limit: number;
   readonly offset: number;
 };
@@ -314,6 +318,7 @@ export type QuickPartyPayload = {
   readonly zipCode?: string;
   readonly notes?: string;
   readonly category?: string; // fornecedor
+  readonly accessScopes?: readonly { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[]; // fornecedor
 };
 
 // Resultado da ponte: a pessoa vinculada ao título. created=true → cadastro novo; false → reuso por documento.

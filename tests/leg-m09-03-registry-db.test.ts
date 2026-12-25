@@ -115,6 +115,10 @@ if (!process.env.DATABASE_URL) {
     const supplier = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador ${suffix}`, created_by: orgUser.id, updated_by: orgUser.id } });
     const supplierB = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador B ${suffix}`, created_by: orgUser.id, updated_by: orgUser.id } });
 
+    // Cadastros 2412: o reboque agora exige fornecedor + pátio + validade; um pátio sintético por tenant.
+    const libBranch = await admin.branch.create({ data: { tenant_id: tenant.id, name: `Filial reg ${suffix}`, code: `REG-${suffix}` } });
+    const libYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: libBranch.id, name: `Pátio reg ${suffix}`, address: "Endereço sintético" } });
+
     const pvPermissions = ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update"] as const;
     const tdPermissions = ["tow_drivers:read", "tow_drivers:create", "tow_drivers:update"] as const;
     const org: ProviderVehicleActorContext = { tenantId: tenant.id, userId: orgUser.id, roles: ["manager"], permissions: pvPermissions };
@@ -138,6 +142,7 @@ if (!process.env.DATABASE_URL) {
       foreignTenantId: foreignTenant.id,
       supplierId: supplier.id,
       supplierBId: supplierB.id,
+      yardId: libYard.id,
       orgUser,
       restrictedUser,
       inactiveUser,
@@ -158,7 +163,7 @@ if (!process.env.DATABASE_URL) {
     const w = await world();
 
     // POST real: placa normalizada no banco ("abc-1d23" → "ABC1D23").
-    const v = await w.pvSvc.create(w.org, { plate: "abc-1d23", kind: "LANCA", supplier_id: w.supplierId });
+    const v = await w.pvSvc.create(w.org, { plate: "abc-1d23", kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     assert.equal(v.plate, "ABC1D23");
     assert.equal(v.kind, "LANCA");
     assert.equal(v.isActive, true);
@@ -175,37 +180,41 @@ if (!process.env.DATABASE_URL) {
     assert.equal(PROVIDER_VEHICLE_KINDS.length, 8);
     for (let i = 0; i < PROVIDER_VEHICLE_KINDS.length; i += 1) {
       const kind = PROVIDER_VEHICLE_KINDS[i]!;
-      const created = await w.pvSvc.create(w.org, { plate: w.plate(`K${i}`), kind, supplier_id: w.supplierBId });
+      const created = await w.pvSvc.create(w.org, { plate: w.plate(`K${i}`), kind, supplier_id: w.supplierBId, yard_id: w.yardId, authorized_until: "2099-12-31" });
       assert.equal(created.kind, kind);
       assert.equal((await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: created.id } }))?.kind, kind);
     }
     await assert.rejects(() => w.pvSvc.create(w.org, { plate: w.plate("X1"), kind: "JET_SKI" }), isPvErr(400));
     await assert.rejects(() => w.pvSvc.create(w.org, { plate: "AB-12", kind: "RAMPA" }), isPvErr(400));
 
-    // Placa ATIVA duplicada do MESMO prestador → 409; prestador DIFERENTE → OK (escopo por prestador).
-    await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "RAMPA", supplier_id: w.supplierId });
+    // Placa ATIVA duplicada → 409 por ORGANIZAÇÃO (o prestador não importa mais).
+    await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await assert.rejects(
-      () => w.pvSvc.create(w.org, { plate: w.plate("DU").toLowerCase(), kind: "LANCA", supplier_id: w.supplierId }),
+      () => w.pvSvc.create(w.org, { plate: w.plate("DU").toLowerCase(), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" }),
       isPvErr(409, "duplicate_plate"),
     );
     assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("DU") } }), 1);
-    const outroPrestador = await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "LANCA", supplier_id: w.supplierBId });
-    assert.ok(outroPrestador.id);
+    await assert.rejects(
+      () => w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "LANCA", supplier_id: w.supplierBId, yard_id: w.yardId, authorized_until: "2099-12-31" }),
+      isPvErr(409, "duplicate_plate"),
+    );
 
-    // Duplicata histórica preservada: inativa + nova ativa com a mesma placa → OK, as duas linhas ficam.
-    const old = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "RAMPA", supplier_id: w.supplierId });
+    // Placa única por organização (incluindo INATIVA): inativa + nova ativa com a mesma placa → 409 inactive_plate_duplicate.
+    const old = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await w.pvSvc.update(w.org, old.id, { is_active: false });
-    const nova = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId });
-    assert.equal(nova.isActive, true);
-    assert.notEqual(nova.id, old.id);
-    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("OL") } }), 2);
+    await assert.rejects(
+      () => w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" }),
+      isPvErr(409, "inactive_plate_duplicate"),
+    );
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("OL") } }), 1);
 
     // B-LEG-M09-03a (D345.4): PEND-2 — casos de update com pré-checagem de placa ATIVA duplicada.
 
-    // (i) reativar por PATCH (is_active: true) viatura inativa cuja placa já está ATIVA no mesmo prestador → 409.
-    const vInactive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "RAMPA", supplier_id: w.supplierId });
-    await w.pvSvc.update(w.org, vInactive.id, { is_active: false });
-    const vActive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "LANCA", supplier_id: w.supplierId });
+    // (i) reativar por PATCH (is_active: true) viatura inativa cuja placa está ATIVA em outra do legado isento → 409.
+    const rxPlate = w.plate("RX");
+    await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: rxPlate, kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, is_active: false, plate_duplicate_exempt: true } });
+    await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: rxPlate, kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, is_active: true, plate_duplicate_exempt: true } });
+    const vInactive = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, plate: rxPlate, is_active: false } });
     await assert.rejects(
       () => w.pvSvc.update(w.org, vInactive.id, { is_active: true }),
       isPvErr(409, "duplicate_plate"),
@@ -213,11 +222,11 @@ if (!process.env.DATABASE_URL) {
     // Estado gravado não muda.
     const vInactiveAfter = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: vInactive.id } });
     assert.equal(vInactiveAfter?.is_active, false);
-    assert.equal(vInactiveAfter?.plate, w.plate("RX"));
+    assert.equal(vInactiveAfter?.plate, rxPlate);
 
     // (ii) trocar a placa por PATCH para uma placa ATIVA do mesmo prestador → 409.
-    const vSwap = await w.pvSvc.create(w.org, { plate: w.plate("SW"), kind: "RAMPA", supplier_id: w.supplierId });
-    const vTarget = await w.pvSvc.create(w.org, { plate: w.plate("TG"), kind: "MUNK", supplier_id: w.supplierId });
+    const vSwap = await w.pvSvc.create(w.org, { plate: w.plate("SW"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
+    const vTarget = await w.pvSvc.create(w.org, { plate: w.plate("TG"), kind: "MUNK", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await assert.rejects(
       () => w.pvSvc.update(w.org, vSwap.id, { plate: w.plate("TG") }),
       isPvErr(409, "duplicate_plate"),
@@ -226,20 +235,16 @@ if (!process.env.DATABASE_URL) {
     const vSwapAfter = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: vSwap.id } });
     assert.equal(vSwapAfter?.plate, w.plate("SW"));
 
-    // (iii) trocar o prestador por PATCH para um prestador que já tem a mesma placa ATIVA → 409.
-    const vSP1 = await w.pvSvc.create(w.org, { plate: w.plate("SP"), kind: "RAMPA", supplier_id: w.supplierId });
-    const vSP2 = await w.pvSvc.create(w.org, { plate: w.plate("SP"), kind: "LANCA", supplier_id: w.supplierBId });
-    await assert.rejects(
-      () => w.pvSvc.update(w.org, vSP1.id, { supplier_id: w.supplierBId }),
-      isPvErr(409, "duplicate_plate"),
-    );
-    // Estado gravado não muda.
+    // (iii) placa é única por ORGANIZAÇÃO, não por prestador: trocar o prestador de uma placa única não conflita.
+    const vSP1 = await w.pvSvc.create(w.org, { plate: w.plate("SP"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
+    const vSP1Swapped = await w.pvSvc.update(w.org, vSP1.id, { supplier_id: w.supplierBId });
+    assert.equal(vSP1Swapped.supplierId, w.supplierBId);
     const vSP1After = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: vSP1.id } });
-    assert.equal(vSP1After?.supplier_id, w.supplierId);
+    assert.equal(vSP1After?.supplier_id, w.supplierBId);
 
     // Recorte do pai: ator ORGANIZATION vê tudo; restrito sem vínculo não vê nada (lista vazia, detalhe 404).
     const orgList = await w.pvSvc.list(w.org, {});
-    assert.equal(orgList.total, 19);
+    assert.equal(orgList.total, 16);
     assert.ok(orgList.items.every((item) => item.tenantId === w.tenantId));
     const restrictedList = await w.pvSvc.list(w.restricted, {});
     assert.equal(restrictedList.total, 0);
@@ -250,7 +255,7 @@ if (!process.env.DATABASE_URL) {
     const w = await world();
 
     // POST real SEM user_id (motorista terceirizado sem conta).
-    const d = await w.tdSvc.create(w.orgTd, { full_name: "Motorista sintético", supplier_id: w.supplierId });
+    const d = await w.tdSvc.create(w.orgTd, { full_name: "Motorista sintético", supplier_id: w.supplierId, yard_id: w.yardId });
     assert.equal(d.userId, undefined);
     assert.equal((await admin.towDriver.findFirst({ where: { tenant_id: w.tenantId, id: d.id } }))?.user_id, null);
 
@@ -261,7 +266,7 @@ if (!process.env.DATABASE_URL) {
 
     // Inativo: não selecionado como vínculo (getMeInfo vazio = sem login) e histórico permanece.
     const linkedUser = await w.userRow();
-    const linked = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: linkedUser.id, supplier_id: w.supplierId });
+    const linked = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: linkedUser.id, supplier_id: w.supplierId, full_name: "Motorista vinculado", yard_id: w.yardId });
     assert.equal((await w.tdSvc.getMeInfo(w.tenantId, linkedUser.id))?.id, linked.id);
     await w.tdSvc.update(w.orgTd, linked.id, { is_active: false });
     assert.equal(await w.tdSvc.getMeInfo(w.tenantId, linkedUser.id), undefined);
@@ -283,22 +288,22 @@ if (!process.env.DATABASE_URL) {
     const targetUser = await w.userRow();
 
     // Cria vínculo e replay retorna o MESMO (resource_state: mesmo id, nenhuma linha nova).
-    const d1 = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierId });
+    const d1 = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierId, full_name: "Motorista T03", yard_id: w.yardId });
     assert.equal(d1.userId, targetUser.id);
     assert.equal(d1.isActive, true);
-    const d2 = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierId });
+    const d2 = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierId, full_name: "Motorista T03", yard_id: w.yardId });
     assert.equal(d2.id, d1.id);
     // Segundo from-user do MESMO usuário não duplica (unique parcial tow_drivers_user_active_key).
     assert.equal(await admin.towDriver.count({ where: { tenant_id: w.tenantId, user_id: targetUser.id, is_active: true } }), 1);
     // Mesmo usuário com prestador DIFERENTE → 409 (nunca um segundo vínculo ativo).
     await assert.rejects(
-      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierBId }),
+      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierBId, full_name: "Motorista T03", yard_id: w.yardId }),
       isTdErr(409, "user_already_linked"),
     );
 
     // Usuário de OUTRO tenant recusado: 404 no serviço e a FK (tenant_id, user_id) recusa INSERT direto.
     await assert.rejects(
-      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: w.foreignUser.id, supplier_id: w.supplierId }),
+      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: w.foreignUser.id, supplier_id: w.supplierId, full_name: "Motorista Externo", yard_id: w.yardId }),
       isTdErr(404, "user_not_found"),
     );
     await assert.rejects(
@@ -313,7 +318,7 @@ if (!process.env.DATABASE_URL) {
 
     // Usuário INATIVO recusado (400) sem persistir nada.
     await assert.rejects(
-      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: w.inactiveUser.id, supplier_id: w.supplierId }),
+      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: w.inactiveUser.id, supplier_id: w.supplierId, full_name: "Motorista Inativo", yard_id: w.yardId }),
       isTdErr(400, "user_inactive"),
     );
     assert.equal(await admin.towDriver.count({ where: { tenant_id: w.tenantId, user_id: w.inactiveUser.id } }), 0);
@@ -324,7 +329,7 @@ if (!process.env.DATABASE_URL) {
       JSON.stringify(await admin.towDriver.findMany({ where: { tenant_id: w.tenantId }, orderBy: [{ created_at: "asc" }, { id: "asc" }] }));
     const antes = await snapshot();
     await assert.rejects(
-      () => w.tdSvcFalhaPosCreate.linkUserToDriver(w.orgTd, { user_id: injectUser.id, supplier_id: w.supplierId }),
+      () => w.tdSvcFalhaPosCreate.linkUserToDriver(w.orgTd, { user_id: injectUser.id, supplier_id: w.supplierId, full_name: "Motorista Injetado", yard_id: w.yardId }),
       /falha-injetada-pos-create/,
     );
     assert.equal(await snapshot(), antes);
@@ -363,6 +368,7 @@ if (!process.env.DATABASE_URL) {
 
     const s1 = await admin.supplier.create({ data: { tenant_id: tenantA.id, name: "S1 " + tag, created_by: adminA.id, updated_by: adminA.id } });
     const s2 = await admin.supplier.create({ data: { tenant_id: tenantA.id, name: "S2 " + tag, created_by: adminA.id, updated_by: adminA.id } });
+    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Pátio Rota " + tag, address: "Endereço sintético" } });
 
     const v1 = await admin.providerVehicle.create({ data: { tenant_id: tenantA.id, plate: "RT" + tag.toUpperCase().slice(0,4) + "1", kind: "RAMPA", supplier_id: s1.id, created_by: adminA.id, updated_by: adminA.id } });
     const v2 = await admin.providerVehicle.create({ data: { tenant_id: tenantA.id, plate: "RT" + tag.toUpperCase().slice(0,4) + "2", kind: "RAMPA", supplier_id: s2.id, created_by: adminA.id, updated_by: adminA.id } });
@@ -404,32 +410,32 @@ if (!process.env.DATABASE_URL) {
 
     try {
       const cid1 = ruuid();
-      const r1 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser.id, supplier_id: s1.id, client_action_id: cid1 });
+      const r1 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser.id, supplier_id: s1.id, full_name: "Motorista Rota", yard_id: yardA.id, client_action_id: cid1 });
       assert.equal(r1.status, 201, "ativo -> 201; obtido " + r1.status + ": " + r1.text.slice(0, 200));
 
-      const r1b = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser.id, supplier_id: s1.id, client_action_id: cid1 });
+      const r1b = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser.id, supplier_id: s1.id, full_name: "Motorista Rota", yard_id: yardA.id, client_action_id: cid1 });
       assert.equal(r1b.status, 201, "replay -> 201");
       assert.equal(r1b.json.data.id, r1.json.data.id, "replay mesmo id");
 
       assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: inactiveUser.id } }), 0);
-      const r2 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: inactiveUser.id, supplier_id: s1.id, client_action_id: ruuid() });
+      const r2 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: inactiveUser.id, supplier_id: s1.id, full_name: "Motorista Rota", yard_id: yardA.id, client_action_id: ruuid() });
       assert.equal(r2.status, 400, "inativo -> 400");
       assert.ok(r2.text.includes("user_inactive"), "body contem user_inactive");
       assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: inactiveUser.id } }), 0);
 
       assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: foreignUser.id } }), 0);
-      const r3 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: foreignUser.id, supplier_id: s1.id, client_action_id: ruuid() });
+      const r3 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: foreignUser.id, supplier_id: s1.id, full_name: "Motorista Rota", yard_id: yardA.id, client_action_id: ruuid() });
       assert.equal(r3.status, 404, "cross-tenant -> 404");
       assert.ok(r3.text.includes("user_not_found"), "body contem user_not_found");
       assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: foreignUser.id } }), 0);
 
       const fakeId = ruuid();
-      const r4 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: fakeId, supplier_id: s1.id, client_action_id: ruuid() });
+      const r4 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: fakeId, supplier_id: s1.id, full_name: "Motorista Rota", yard_id: yardA.id, client_action_id: ruuid() });
       assert.equal(r4.status, 404, "inexistente -> 404");
       assert.ok(r4.text.includes("user_not_found"));
 
       const activeUser2 = await mkUser(tenantA.id);
-      const r5 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser2.id, supplier_id: s1.id, usual_vehicle_id: v2.id, client_action_id: ruuid() });
+      const r5 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser2.id, supplier_id: s1.id, full_name: "Motorista Rota 2", yard_id: yardA.id, usual_vehicle_id: v2.id, client_action_id: ruuid() });
       assert.equal(r5.status, 400, "supplier_mismatch -> 400");
       assert.ok(r5.text.includes("supplier_mismatch"));
       assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: activeUser2.id } }), 0);

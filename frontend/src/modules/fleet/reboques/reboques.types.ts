@@ -48,6 +48,8 @@ export type ReboqueItem = {
   readonly plate: string;
   readonly kind: string;
   readonly supplierId: string | null;
+  /** Presente no DTO único e na lista: pátio de lotação (null em cadastro antigo incompleto). */
+  readonly yardId?: string | null;
   readonly isActive: boolean;
   /** Presente no DTO único; ausente no DTO de lista. */
   readonly authorizedUntil?: string | null;
@@ -88,17 +90,27 @@ export type ReboquesApiContext = {
   readonly permissions?: string[];
 };
 
-// Criação — payload camelCase conforme o contrato do backend (`plate, kind, isActive,
-// authorizedUntil, supplierId`). Sem `branchId`, sem `tenant_id`, sem `yard_id`.
+// Criação — payload camelCase conforme o contrato do backend. Reboque novo nasce COMPLETO:
+// fornecedor, pátio e validade são obrigatórios (linha 14 da tabela do dono). Sem `branchId`, sem `tenant_id`.
 export type ReboqueCreatePayload = {
   readonly plate: string;
   readonly kind: string;
   readonly isActive: boolean;
-  readonly authorizedUntil: string | null;
-  readonly supplierId: string | null;
+  readonly authorizedUntil: string;
+  readonly supplierId: string;
+  readonly yardId: string;
 };
 
 // Edição: só vão os campos que a pessoa mudou (um campo ausente nunca mexe no que outra pessoa gravou).
-export type ReboqueUpdatePayload = Partial<ReboqueCreatePayload> & { readonly renewAuthorization?: true };
+// `authorizedUntil` pode ser null na edição para RETIRAR a autorização (comportamento anterior, mantido).
+export type ReboqueUpdatePayload = {
+  readonly plate?: string;
+  readonly kind?: string;
+  readonly isActive?: boolean;
+  readonly authorizedUntil?: string | null;
+  readonly supplierId?: string | null;
+  readonly yardId?: string;
+  readonly renewAuthorization?: true;
+};
 
 export type ReboqueAuthorizationTotals = Readonly<Record<ReboqueAuthorizationFilter, number | null>>;

@@ -391,6 +391,8 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (input.withoutCostCenter === true && title.costCenterId !== undefined) return false;
     if (input.financialCategoryId !== undefined && title.financialCategoryId !== input.financialCategoryId) return false;
     if (input.accountId !== undefined && title.accountId !== input.accountId) return false;
+    // B-SEG-FINANCEIRO-PATIO — recorte de pátio; título sem pátio fica de fora.
+    if (input.yardIds !== undefined && (title.yardId === undefined || !input.yardIds.includes(title.yardId))) return false;
     // B-LEG-M04-02b (§3.6) — filtros novos da lista.
     if (input.launchId !== undefined && title.launchId !== input.launchId) return false;
     if (input.originCategoryId !== undefined && title.originCategoryId !== input.originCategoryId) return false;

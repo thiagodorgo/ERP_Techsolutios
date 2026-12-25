@@ -171,66 +171,6 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
   let getBaseUrl: any;
   const tenantIds: string[] = [];
 
-  // Porta do arnês para o T-D4d (SOMENTE teste/arnês, nada em src/). O UPDATE do contador é
-  // atômico (uma sentença `failed_attempts = failed_attempts + 1`); a corrida que o CI viu
-  // (9 !== 10) não é perda de update SQL — é 1 das 10 requisições batendo na checagem de
-  // bloqueio do topo de verifyLoginChallenge (`enrollment.lockedUntil > clock()`) depois de a
-  // 5ª falha commitar `locked_until`, e caindo em `second_factor_locked` SEM incrementar.
-  // Cada requisição errada faz exatamente 2 chamadas a `findEnrollment` (a do topo e a de
-  // verifyLoginSecondFactor) antes de `registerMfaFailure`. Amarrar o incremento atrás das
-  // 2×10 leituras garante que as 10 requisições passem pelo topo com `locked_until` nulo e
-  // cheguem todas ao incremento, sem reduzir a concorrência nem a asserção `=== 10`.
-  let mfaGateArmed = false;
-  let mfaGateReads = 0;
-  let mfaGateThreshold = 0;
-  let mfaGateRelease: (() => void) | null = null;
-  let mfaGate: Promise<void> = Promise.resolve();
-
-  function armMfaCounterGate(threshold: number): void {
-    mfaGateArmed = true;
-    mfaGateReads = 0;
-    mfaGateThreshold = threshold;
-    mfaGate = new Promise<void>((resolve) => {
-      mfaGateRelease = resolve;
-    });
-  }
-
-  function disarmMfaCounterGate(): void {
-    mfaGateArmed = false;
-    mfaGateRelease = null;
-    mfaGate = Promise.resolve();
-  }
-
-  function gateRepository(base: any): any {
-    return new Proxy(base, {
-      get(target: any, prop: PropertyKey, receiver: any) {
-        if (!mfaGateArmed) {
-          return Reflect.get(target, prop, receiver);
-        }
-        if (prop === "findEnrollment") {
-          const original = Reflect.get(target, prop, receiver);
-          return async (...args: unknown[]) => {
-            const result = await original.apply(target, args);
-            mfaGateReads += 1;
-            if (mfaGateReads >= mfaGateThreshold && mfaGateRelease) {
-              mfaGateRelease();
-              mfaGateRelease = null;
-            }
-            return result;
-          };
-        }
-        if (prop === "registerMfaFailure") {
-          const original = Reflect.get(target, prop, receiver);
-          return async (...args: unknown[]) => {
-            await mfaGate;
-            return original.apply(target, args);
-          };
-        }
-        return Reflect.get(target, prop, receiver);
-      },
-    });
-  }
-
   async function freshPair(tag: string): Promise<Pair> {
     const suffix = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const org = await createOrgWithUser(admin, {
@@ -348,7 +288,7 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
     assert.equal(papel[0].b, false, "o papel do fluxo sob julgamento não pode ter BYPASSRLS");
 
     const rootSecret = getAccountSecurityRootSecret();
-    repository = gateRepository(new PrismaAccountSecurityRepository(role.client));
+    repository = new PrismaAccountSecurityRepository(role.client);
     security = new AccountSecurityService(
       repository,
       { isAvailable: () => false, deliverInvitation: async () => {}, deliverPasswordRecovery: async () => {} },
@@ -493,31 +433,36 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
     assert.equal(row.locked_until, null);
   });
 
-  it("T-D4d dez erros concorrentes somam todos sem perder nenhum", async () => {
+  it("T-D4d dez erros concorrentes: só cinco conferem, o sexto em diante é recusado sem conferir", async () => {
     const pair = await freshPair("d");
     const issued = await issue(pair);
     const wrong = wrongCode(pair.secret, FIXED_NOW);
-    // 2 chamadas a findEnrollment por requisição (topo + verifyLoginSecondFactor) × 10 = 20.
-    armMfaCounterGate(20);
-    try {
-      const results = await Promise.all(
-        Array.from({ length: 10 }, () =>
-          security.verifyLoginChallenge(issued.challengeToken, wrong).then(
-            () => "ok" as const,
-            (error: unknown) => error,
-          ),
+    // B-SEG-2FA-PASSE (F3) — o novo contrato: a conferência roda sob a trava por par. Das 10 tentativas
+    // paralelas, as 4 primeiras conferem e erram (401), a 5ª arma a trava (423) e as 5 restantes são
+    // recusadas em 423 SEM conferir o código — o contador fica em 5, nunca em 10.
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        security.verifyLoginChallenge(issued.challengeToken, wrong).then(
+          () => "ok" as const,
+          (error: unknown) => error,
         ),
-      );
-      for (const result of results) {
-        assert.ok(result instanceof AccountSecurityError, "nenhum erro errado pode passar");
-      }
-      const row = await enrollmentOf(pair);
-      assert.equal(row.failed_attempts, 10, "10 falhas concorrentes => 10 incrementos, nenhum perdido");
-      assert.ok(row.locked_until instanceof Date);
-      assert.ok(Math.abs(row.locked_until.getTime() - (FIXED_NOW.getTime() + LOCKOUT_MS)) < 2000);
-    } finally {
-      disarmMfaCounterGate();
+      ),
+    );
+    for (const result of results) {
+      assert.ok(result instanceof AccountSecurityError, "nenhum erro errado pode passar");
     }
+    const lockedCount = results.filter(
+      (result) => result instanceof AccountSecurityError && result.reason === "second_factor_locked",
+    ).length;
+    const invalidCount = results.filter(
+      (result) => result instanceof AccountSecurityError && result.reason === "invalid_mfa_code",
+    ).length;
+    assert.equal(invalidCount, 4, "apenas as 4 primeiras conferem e erram");
+    assert.equal(lockedCount, 6, "a 5ª arma a trava e as demais são recusadas sem conferir");
+    const row = await enrollmentOf(pair);
+    assert.equal(row.failed_attempts, 5, "a trava limita em 5: nenhum incremento além do quinto");
+    assert.ok(row.locked_until instanceof Date);
+    assert.ok(Math.abs(row.locked_until.getTime() - (FIXED_NOW.getTime() + LOCKOUT_MS)) < 2000);
   });
 
   it("T-D4e dois acertos concorrentes com o mesmo passe criam exatamente uma sessão", async () => {
@@ -530,9 +475,10 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
     ]);
     assert.deepEqual([a.status, b.status].sort((x, y) => x - y), [200, 401]);
     const loser = a.status === 200 ? b : a;
-    // A corrida morre na guarda de replay do TOTP (consumeTotpStep), não no consumo do passe:
-    // o perdedor recebe invalid_mfa_code, e o vencedor cria a ÚNICA sessão.
-    assert.equal(loser.body.error.code, "invalid_mfa_code");
+    // B-SEG-2FA-PASSE (F3) — o perdedor entra na unidade depois de o passe ter sido consumido: passe fechado não
+    // gasta código nem conta falha. O vencedor cria a ÚNICA sessão.
+    assert.equal(loser.body.error.code, "invalid_or_expired_challenge");
+    assert.equal((await enrollmentOf(pair)).failed_attempts, 0, "passe fechado não conta falha");
     const rows = await admin.authSession.findMany({
       where: { tenant_id: pair.org.tenantId, user_id: pair.org.userId },
       orderBy: { created_at: "asc" },

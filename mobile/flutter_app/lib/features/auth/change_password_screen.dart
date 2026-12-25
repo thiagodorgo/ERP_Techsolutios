@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/auth_repository.dart';
 import '../../core/network/connectivity_repository.dart';
+import '../../shared/brand/patiosul_brand.dart';
 import '../../shared/theme/ps_cores.dart';
 
 // B-USERS-ACESSO-SEG (T2) — troca da senha provisória no app de campo, OPÇÃO A
@@ -381,14 +382,11 @@ class _BrandCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
+          Image.asset(
+            patiosulIconeAsset,
             width: 44,
             height: 44,
-            decoration: BoxDecoration(
-              color: context.psCores.sucessoFundo,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(Icons.eco, color: context.psCores.sucesso, size: 24),
+            fit: BoxFit.contain,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -396,7 +394,7 @@ class _BrandCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'TechSolutions ERP',
+                  patiosulNome,
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
@@ -470,7 +468,11 @@ class _Banner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 18, color: context.psCores.erro),
+              Icon(
+                icon,
+                size: 18,
+                color: context.psCores.textoSobreEstado(context.psCores.erro),
+              ),
               const SizedBox(width: 8),
             ],
             Expanded(
@@ -478,7 +480,7 @@ class _Banner extends StatelessWidget {
                 text,
                 style: TextStyle(
                   fontSize: 12.5,
-                  color: context.psCores.erro,
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
                   height: 1.35,
                 ),
               ),

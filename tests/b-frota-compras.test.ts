@@ -55,6 +55,14 @@ function supplierService() {
 const isSupplierErr = (status: number, reason?: string) => (error: unknown) =>
   error instanceof SupplierError && error.statusCode === status && (reason === undefined || error.reason === reason);
 
+// CA-F12-4 (cadastros 2412): a ROTA de criação de prestador exige documento + contato + ≥1 vínculo para
+// QUALQUER autor. Estes testes de oficina não testam essa regra, então semeiam um corpo completo.
+function completeSupplier(actor: { readonly tenantId: string }, extra: Record<string, unknown>): Record<string, unknown> {
+  const branch = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(actor.tenantId, "BRANCH", branch);
+  return { document: "123", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: branch }], ...extra };
+}
+
 test("[CA-01] T-01 fornecedor expõe oficina (padrão falso), especialidades e categoria livre compatível", async () => {
   const svc = supplierService();
   const tenantId = randomUUID();
@@ -62,7 +70,7 @@ test("[CA-01] T-01 fornecedor expõe oficina (padrão falso), especialidades e c
   const manager = supplierActor(tenantId, true);
 
   // Padrão: não é oficina, sem especialidades; a categoria livre continua aceita (E-CRIT-01, sem enum/CHECK).
-  const common = await svc.create(plain, { name: "Auto Peças Silva", category: "qualquer texto livre" });
+  const common = await svc.create(plain, completeSupplier(plain, { name: "Auto Peças Silva", category: "qualquer texto livre" }));
   assert.equal(common.isWorkshop, false);
   assert.deepEqual(common.workshopSpecialties, []);
   assert.equal(common.category, "qualquer texto livre");
@@ -71,11 +79,11 @@ test("[CA-01] T-01 fornecedor expõe oficina (padrão falso), especialidades e c
   assert.deepEqual(dto.workshopSpecialties, []);
 
   // Oficina com especialidades: aparadas e sem duplicata (comparação sem diferença de caixa).
-  const workshop = await svc.create(manager, {
+  const workshop = await svc.create(manager, completeSupplier(manager, {
     name: "Oficina Central",
     isWorkshop: true,
     workshopSpecialties: ["Mecânica", " Elétrica ", "mecânica"],
-  });
+  }));
   assert.equal(workshop.isWorkshop, true);
   assert.deepEqual(workshop.workshopSpecialties, ["Mecânica", "Elétrica"]);
   const listed = toSupplierListDto(await svc.list(manager, { limit: 100 }));
@@ -142,7 +150,7 @@ test("[CA-08] T-08a suppliers:workshop nasce bloqueada: no catálogo, em nenhum 
   }
   assert.equal((await svc.list(manager, { limit: 100 })).total, 0, "403 não grava nada");
 
-  const target = await svc.create(manager, { name: "Oficina X", isWorkshop: true, workshopSpecialties: ["Freios"] });
+  const target = await svc.create(manager, completeSupplier(manager, { name: "Oficina X", isWorkshop: true, workshopSpecialties: ["Freios"] }));
   await assert.rejects(() => svc.update(plain, target.id, { isWorkshop: false }), isSupplierErr(403, "workshop_permission_required"));
   await assert.rejects(
     () => svc.update(plain, target.id, { name: "Renomeada", workshopSpecialties: [] }),
@@ -182,8 +190,8 @@ test("[CA-02] T-02m vínculo manutenção-fornecedor resolve só no tenant do at
   const tenantB = randomUUID();
   const actorA = supplierActor(tenantA, true);
   const actorB = supplierActor(tenantB, true);
-  const own = await svc.create(actorA, { name: "Oficina A", isWorkshop: true });
-  const foreign = await svc.create(actorB, { name: "Oficina B", isWorkshop: true });
+  const own = await svc.create(actorA, completeSupplier(actorA, { name: "Oficina A", isWorkshop: true }));
+  const foreign = await svc.create(actorB, completeSupplier(actorB, { name: "Oficina B", isWorkshop: true }));
 
   // O MESMO resolvedor de produção, sobre o serviço de fornecedores em memória.
   const { repository, service } = maintenanceService(createSupplierReferenceResolver(async () => svc));
@@ -253,8 +261,8 @@ async function quoteWorld() {
   };
   const suppliers = createMemorySupplierService();
   const supplierAdmin = await actor(["manager"], [...BASE_SUPPLIER_PERMISSIONS]);
-  const supplierA = await suppliers.create(supplierAdmin as unknown as SupplierActorContext, { name: "Distribuidora Alfa" });
-  const supplierB = await suppliers.create(supplierAdmin as unknown as SupplierActorContext, { name: "Distribuidora Beta" });
+  const supplierA = await suppliers.create(supplierAdmin as unknown as SupplierActorContext, completeSupplier(supplierAdmin as unknown as { readonly tenantId: string }, { name: "Distribuidora Alfa" }));
+  const supplierB = await suppliers.create(supplierAdmin as unknown as SupplierActorContext, completeSupplier(supplierAdmin as unknown as { readonly tenantId: string }, { name: "Distribuidora Beta" }));
   const quotes = mods.service.createMemoryPurchaseQuoteService();
   return { ...mods, tenantId, actor, quotes, supplierA, supplierB };
 }
@@ -552,7 +560,7 @@ test("[CA-04b] pedido cria pendência e só finance ou tenant_admin decide pelas
     await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] } as never);
     getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, actor.userId, { type: "ORGANIZATION", resourceId: null });
   }
-  const supplier = await createMemorySupplierService().create(requester as never, { name: "Fornecedor C1" });
+  const supplier = await createMemorySupplierService().create(requester as never, completeSupplier({ tenantId }, { name: "Fornecedor C1" }));
   const orders = module.createMemoryPurchaseOrderService();
   const created = await orders.create(requester as never, {
     supplier_id: supplier.id,

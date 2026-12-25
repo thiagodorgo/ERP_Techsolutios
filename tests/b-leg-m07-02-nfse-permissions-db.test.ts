@@ -63,6 +63,7 @@ if (!connectionString) {
          JOIN roles r ON r.id = rp.role_id
          JOIN permissions p ON p.id = rp.permission_id
         WHERE p.key IN ('fiscal_documents:issue', 'screen:patios:processo:nfse')
+          AND r.tenant_id IS NULL
         ORDER BY p.key, r.key`,
     )) as Array<{ permission: string; role: string }>;
     const byPermission = (permission: string) => grants.filter((row) => row.permission === permission).map((row) => row.role);

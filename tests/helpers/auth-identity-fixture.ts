@@ -637,6 +637,8 @@ export async function cleanupIdentityFixture(
     await adminClient.authIdentity.deleteMany({ where: { id: { in: identityIds } } });
   }
 
+  // A pessoa nasce com alcance gravado; sem apagar estas linhas, o usuário não sai.
+  await adminClient.userAccessScope.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await adminClient.userRoleAssignment.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await adminClient.role.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await adminClient.userCreationLog.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });

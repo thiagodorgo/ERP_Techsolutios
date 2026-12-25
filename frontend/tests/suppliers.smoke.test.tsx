@@ -110,10 +110,40 @@ test("fornecedores esconde 'Novo fornecedor' sem permissao de criacao", async ()
   assert.doesNotMatch(html, /Novo fornecedor/);
 });
 
+// O modal usa useYards/useBranches (seletor de vínculo), que pedem os providers — renderiza dentro
+// da MESMA árvore de renderFornecedores. Em renderToString o useEffect não roda, então a lista de
+// pátios/filiais não busca nada: o seletor renderiza vazio (honesto) e os vínculos pré-marcados do
+// detalhe aparecem como checkbox marcado.
+async function renderSupplierModal(supplier: Record<string, unknown> | null): Promise<string> {
+  process.env.VITE_USE_MOCKS = "true";
+  browser.clear();
+  const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
+
+  const permissions = ["suppliers:read", "suppliers:create", "suppliers:update"];
+  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  seedContext(permissions);
+
+  return renderToString(
+    <MemoryRouter>
+      <AuthProvider>
+        <TenantProvider>
+          <PermissionProvider>
+            <SupplierFormModal supplier={supplier as never} context={{}} onClose={() => undefined} onSaved={() => undefined} />
+          </PermissionProvider>
+        </TenantProvider>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
 // Diferente do `code` de Filiais, o NOME do fornecedor é chave natural do 409 mas o backend
 // aceita renomear — na edição TODOS os campos permanecem editáveis (nenhum input desabilitado).
 test("modal de edicao mantem o nome (e todos os campos) editaveis", async () => {
-  const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
   const supplier = {
     id: "sup-1",
     name: "Auto Peças Silva",
@@ -125,20 +155,22 @@ test("modal de edicao mantem o nome (e todos os campos) editaveis", async () => 
     notes: null,
     status: "active",
     isActive: true,
+    accessScopes: [{ type: "YARD", resourceId: "yard-1" }],
     createdAt: "2026-06-01T00:00:00.000Z",
   };
-  const html = renderToString(<SupplierFormModal supplier={supplier} context={{}} onClose={() => undefined} onSaved={() => undefined} />);
+  const html = await renderSupplierModal(supplier);
 
   assert.match(html, /Editar fornecedor/);
   const disabledInputs = (html.match(/<input[^>]*disabled[^>]*>/g) ?? []).length;
   assert.equal(disabledInputs, 0);
   // Toggle de situação existe na edição (desativar/reativar pelo modal).
   assert.match(html, /Fornecedor ativo/);
+  // Seletor de vínculo obrigatório (pátio/filial) aparece na edição.
+  assert.match(html, /Pátios e filiais/);
 });
 
 test("modal de criacao exibe os campos do contrato e nao mostra toggle de situacao", async () => {
-  const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
-  const html = renderToString(<SupplierFormModal supplier={null} context={{}} onClose={() => undefined} onSaved={() => undefined} />);
+  const html = await renderSupplierModal(null);
 
   assert.match(html, /Novo fornecedor/);
   assert.match(html, /CNPJ\/CPF/);
@@ -147,6 +179,8 @@ test("modal de criacao exibe os campos do contrato e nao mostra toggle de situac
   assert.match(html, /Telefone/);
   assert.match(html, /Endereço/);
   assert.match(html, /Observações/);
+  // Vínculo (pátio/filial) é obrigatório no cadastro (CA-F12-4).
+  assert.match(html, /Pátios e filiais/);
   // Criação nasce ativa no backend — o toggle de situação só existe na edição.
   assert.doesNotMatch(html, /Fornecedor ativo/);
 });

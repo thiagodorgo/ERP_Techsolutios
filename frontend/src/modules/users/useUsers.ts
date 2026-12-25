@@ -59,6 +59,7 @@ export function useUsers(filters: UsersFilters) {
     items: state.data.items,
     pagination: state.data.pagination,
     source: state.data.source,
+    viewer: state.data.viewer,
     loading,
     isRefreshing,
     error: state.error,

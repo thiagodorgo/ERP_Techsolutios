@@ -47,6 +47,7 @@ void main() {
     final api = _FakeEvidenceUploadApi(status: 'stored');
 
     final result = await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: fixture.store,
       blobStore: fixture.blobStore,
       api: api,
@@ -76,6 +77,7 @@ void main() {
     final fixture = await _fixture(Uint8List.fromList([4, 5, 6]));
 
     final result = await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: fixture.store,
       blobStore: fixture.blobStore,
       api: _FakeEvidenceUploadApi(status: 'rejected'),
@@ -92,6 +94,7 @@ void main() {
     final fixture = await _fixture(Uint8List.fromList([7, 8, 9]));
 
     await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: fixture.store,
       blobStore: fixture.blobStore,
       api: _FakeEvidenceUploadApi(status: 'scan_failed'),
@@ -107,6 +110,7 @@ void main() {
     final fixture = await _fixture(Uint8List.fromList([10, 11, 12]));
 
     await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: fixture.store,
       blobStore: fixture.blobStore,
       api: _FakeEvidenceUploadApi(status: 'pending_review'),
@@ -122,6 +126,7 @@ void main() {
     final fixture = await _fixture(Uint8List.fromList([13, 14, 15]));
 
     await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: fixture.store,
       blobStore: fixture.blobStore,
       api: _FakeEvidenceUploadApi(error: const ApiNetworkError()),
@@ -136,6 +141,7 @@ void main() {
   test('B-108.7 scanner HTTP errors usam codigos seguros', () async {
     final rejected = await _fixture(Uint8List.fromList([16, 17, 18]));
     await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: rejected.store,
       blobStore: rejected.blobStore,
       api: _FakeEvidenceUploadApi(error: const ApiServerError(statusCode: 422)),
@@ -143,6 +149,7 @@ void main() {
 
     final scanFailed = await _fixture(Uint8List.fromList([19, 20, 21]));
     await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
       store: scanFailed.store,
       blobStore: scanFailed.blobStore,
       api: _FakeEvidenceUploadApi(error: const ApiServerError(statusCode: 503)),

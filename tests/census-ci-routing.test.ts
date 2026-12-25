@@ -24,7 +24,10 @@ test("CI: seleção-base permanece coberta e suíte nova -db entra sem editar YA
   ]);
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.doesNotMatch(workflow, /\bSUITES=/);
-  assert.match(workflow, /timeout 3600 node scripts\/run-postgres-tests\.mjs --destination postgres/);
+  // A divisão em 4 fatias (chore/ci-em-partes) trocou o timeout único de 3600 s do job inteiro
+  // por um timeout POR FATIA; a propriedade que fica guardada é: a suíte postgres continua a rodar
+  // via run-postgres-tests.mjs --destination postgres --part, com timeout numérico (nunca sem limite).
+  assert.match(workflow, /timeout \d+ node scripts\/run-postgres-tests\.mjs --destination postgres --part/);
   assert.match(workflow, /set -o pipefail/);
 });
 

@@ -2,7 +2,8 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
-import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
+import { useUserYardOptions } from "../useUserYardOptions";
 import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
 import { listBranchesFromApi } from "../../registry/branches/branches.service";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
@@ -26,10 +27,17 @@ import { UserAccessScopeField } from "./UserAccessScopeField";
 const FIELD_ID: Record<string, string> = {
   name: "user-field-name",
   email: "user-field-email",
+  cpf: "user-field-cpf",
   roles: "user-field-roles",
   status: "user-field-status",
   scope: "user-field-scope",
 };
+
+// B-USUARIOS-POR-PATIO F2 — máscara do CPF no cadastro novo: digita, e o campo vira 000.000.000-00 (máx. 11 dígitos).
+function cpfInput(value: string): string {
+  const digits = normalizeDigits(value).slice(0, 11);
+  return formatDocumentBr(digits);
+}
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
@@ -39,7 +47,7 @@ const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // `padding: 0 var(--space-14, 0.875rem)` (28 px), e os 4 rótulos somam bem mais que isso. A quebra
 // autorizada pelo plano (§3.5, "permitir quebra se necessário, sem token novo") vem do `flexWrap`: o
 // grupo da esquerda fica na 1ª linha e "Cancelar"/"Salvar alterações" na 2ª, ainda à direita.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 // B-APP-ORG-2S (S3, Emenda 1.8.3.4 + D-DONO-2111-BOTAO-38):
 // "Redefinir senha" no modo de edição, à esquerda do rodapé, com 38 px (altura padrão de `.ui-button`).
 const resetPasswordStyle: CSSProperties = { minHeight: 38 };
@@ -72,6 +80,8 @@ export function UserFormModal({
   onClose,
   onSaved,
   onRequestAccessGrant,
+  assignableRoles,
+  wholeCompany,
 }: {
   readonly user: User | null;
   readonly context: UsersApiContext;
@@ -80,10 +90,15 @@ export function UserFormModal({
   readonly onSaved: (saved?: User, temporaryPassword?: string) => void;
   // B-APP-ORG-2S (S3): depois da recusa `email_in_group`, o operador pode dar acesso ao login que já existe no grupo.
   readonly onRequestAccessGrant?: (draft: { readonly email: string; readonly name: string }) => void;
+  // B-USUARIOS-POR-PATIO F2 — os perfis que o ator PODE dar (viewer.assignableRoles). Ausente, mostra todos (retrocompat.).
+  readonly assignableRoles?: readonly string[] | null;
+  // B-USUARIOS-POR-PATIO F2 — quem não vê a empresa inteira não redefine senha nem 2º fator (fica para a S2).
+  readonly wholeCompany?: boolean;
 }) {
   const isEdit = Boolean(user);
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
+  const [cpf, setCpf] = useState("");
   const [roles, setRoles] = useState<string[]>(user?.roles.filter((role) => role !== "organization_view") ?? []);
   const [status, setStatus] = useState<UserWritableStatus>(user?.status === "inactive" ? "inactive" : "active");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<UserField, string>>>({});
@@ -100,22 +115,26 @@ export function UserFormModal({
   const [accessScopeLoadState, setAccessScopeLoadState] = useState<UserAccessScopeLoadState>(isEdit ? "loading" : "loaded");
   const [accessScopeEntries, setAccessScopeEntries] = useState<readonly UserAccessScopeEntry[]>([]);
   const [scopeOptionLists, setScopeOptionLists] = useState<Partial<Record<UserAccessScopeType, UserAccessScopeOptionList>>>({});
-  // EM-J2-R3 — carga preguiçosa: o campo de escopo só é ABERTO (e só então lê GET + listas) quando o operador
-  // expande a seção no modo de edição. Montar a tela ou exibir botões nunca chama o servidor; o `scopeOpen` só
-  // passa a travar o salvar depois que a seção foi aberta (antes, o formulário salva nome/perfis/situação como
-  // antes do recurso existir — não há escrita de escopo sem o campo ter sido aberto).
-  const [scopeOpen, setScopeOpen] = useState(false);
+  // EM-J2-R3 — carga preguiçosa na EDIÇÃO: o campo de escopo só é ABERTO (e só então lê GET + listas) quando o
+  // operador expande a seção. Na CRIAÇÃO (B-USUARIOS-POR-PATIO F2) ele já nasce aberto: sem "onde a pessoa trabalha"
+  // a pessoa não nasce, então as listas (pátios/filiais/órgãos) carregam junto com o formulário.
+  const [scopeOpen, setScopeOpen] = useState(!isEdit);
   const scopeRequested = useRef(false);
+  // B-USUARIOS-POR-PATIO F2 — a lista de pátios é lida POR INTEIRO, página a página, com busca (D-6). O hook roda
+  // independente da carga das demais listas; a fonte dela compõe o `scopeOptionLists.YARD` na hora de renderizar.
+  const yardOptions = useUserYardOptions(context, scopeOpen);
 
   // Opções = papéis canônicos + eventuais papéis já atribuídos ao usuário fora da lista padrão
   // (para não descartá-los silenciosamente ao editar).
   const roleOptions = useMemo(() => {
-    const options = [...USER_ROLE_OPTIONS];
+    const allowed = assignableRoles && assignableRoles.length > 0 ? new Set(assignableRoles) : null;
+    const options = [...USER_ROLE_OPTIONS].filter((option) => !allowed || allowed.has(option.value));
+    // Papel que a pessoa já tem, fora da lista padrão (ou fora do que o ator pode dar), não é descartado silenciosamente.
     for (const role of (user?.roles ?? []).filter((value) => value !== "organization_view")) {
       if (!options.some((option) => option.value === role)) options.push({ value: role, label: userRoleLabel(role) });
     }
     return options;
-  }, [user]);
+  }, [user, assignableRoles]);
 
   function toggleRole(role: string) {
     setRoles((current) => (current.includes(role) ? current.filter((value) => value !== role) : [...current, role]));
@@ -127,17 +146,18 @@ export function UserFormModal({
   // novo. Só a leitura do escopo decide a máquina de estados: "loaded" com o desembrulho, "error" se rejeitar. As
   // listas de opção nunca rejeitam (cada serviço degrada para fallback), então o aviso de fonte falha fica no campo.
   useEffect(() => {
-    if (!isEdit || !user || !scopeOpen) return;
+    if (!scopeOpen) return;
+    if (isEdit && !user) return;
     if (scopeRequested.current) return;
     scopeRequested.current = true;
     let cancelled = false;
+    let settled = false;
     setAccessScopeLoadState("loading");
     void (async () => {
       try {
-        const [scopes, branches, yards, teams, profiles] = await Promise.all([
-          getUserAccessScope(context, user.id),
+        const [scopes, branches, teams, profiles] = await Promise.all([
+          isEdit && user ? getUserAccessScope(context, user.id) : Promise.resolve([] as readonly UserAccessScopeEntry[]),
           listBranchesFromApi(context),
-          listYardsFromApi(context),
           listTeamsFromApi(context),
           listProfilesFromApi(context),
         ]);
@@ -145,18 +165,21 @@ export function UserFormModal({
         setAccessScopeEntries(scopes);
         setScopeOptionLists({
           BRANCH: toScopeOptionList(branches),
-          YARD: toScopeOptionList(yards),
           // Departamento é rótulo administrativo, nunca recorte de acesso (o servidor recusa com 422).
           TEAM: toScopeOptionList({ ...teams, items: teams.items.filter((team) => !isAdministrativeTeam(team)) }),
           AUTHORITY: toScopeOptionList(profiles),
         });
+        settled = true;
         setAccessScopeLoadState("loaded");
       } catch {
+        settled = true;
         if (!cancelled) setAccessScopeLoadState("error");
       }
     })();
     return () => {
       cancelled = true;
+      // Carga interrompida (efeito remontado ou contexto novo) volta a poder ser pedida; senão o campo fica carregando.
+      if (!settled) scopeRequested.current = false;
     };
   }, [isEdit, user, context, scopeOpen]);
 
@@ -165,7 +188,7 @@ export function UserFormModal({
     setServerError(null);
     setEmailInGroup(null);
 
-    const draft = { name: name.trim(), email: email.trim(), roles };
+    const draft = { name: name.trim(), email: email.trim(), cpf: normalizeDigits(cpf), roles };
     const errors = validateUser(draft, { isEdit });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<UserField, string>>);
@@ -174,10 +197,9 @@ export function UserFormModal({
     }
     setFieldErrors({});
 
-    // EM-J2-R3 — o portão do salvar só vale DEPOIS que a seção de escopo foi aberta (scopeOpen): fora de "loaded"
-    // (leitura pendente/falha) o PUT { scopes: [] } devastador não pode disparar. Se a seção nunca foi aberta, não
-    // há escrita de escopo e o formulário salva nome/perfis/situação como antes do recurso existir.
-    if (isEdit && scopeOpen && !canPersistUserAccessScope(accessScopeLoadState)) return;
+    // B-USUARIOS-POR-PATIO F2 — sem o campo de escopo carregado, nem criar (a pessoa nasceria sem "onde trabalha") nem
+    // o PUT { scopes: [] } devastador pode disparar. Na criação a seção nasce aberta; na edição, só trava quando aberta.
+    if (scopeOpen && !canPersistUserAccessScope(accessScopeLoadState)) return;
 
     setSaving(true);
     try {
@@ -199,7 +221,18 @@ export function UserFormModal({
         }
         onSaved(updated ?? undefined);
       } else {
-        const created = await createUser(context, { name: draft.name, email: draft.email, roles: draft.roles, status });
+        // Na criação só vale empresa inteira, filial e pátio (equipe/órgão ficam para a edição).
+        const creationScopes = accessScopeEntries.filter(
+          (entry) => entry.scopeType === "ORGANIZATION" || entry.scopeType === "BRANCH" || entry.scopeType === "YARD",
+        );
+        const created = await createUser(context, {
+          name: draft.name,
+          email: draft.email,
+          cpf: draft.cpf,
+          roles: draft.roles,
+          status,
+          scopes: creationScopes,
+        });
         onSaved(created.user ?? undefined, created.temporaryPassword ?? undefined);
       }
     } catch (error) {
@@ -225,7 +258,7 @@ export function UserFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar usuário" : "Novo usuário"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar usuário" : "Novo usuário"} size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -255,6 +288,20 @@ export function UserFormModal({
             disabled={isEdit}
             helper={isEdit ? "O e-mail não pode ser alterado." : undefined}
           />
+
+          {!isEdit ? (
+            <Field
+              id={FIELD_ID.cpf}
+              label="CPF"
+              required
+              value={cpf}
+              onChange={(value) => setCpf(cpfInput(value))}
+              error={fieldErrors.cpf}
+              maxLength={14}
+              autoComplete="off"
+              helper="Somente os 11 dígitos."
+            />
+          ) : null}
 
           <fieldset
             style={{ ...fieldsetStyle, ...fullWidth }}
@@ -301,28 +348,30 @@ export function UserFormModal({
             ) : null}
           </div>
 
-          {isEdit && user ? (
-            scopeOpen ? (
-              <UserAccessScopeField
-                id={FIELD_ID.scope}
-                loadState={accessScopeLoadState}
-                value={accessScopeEntries}
-                optionLists={scopeOptionLists}
-                onChange={(entries) => setAccessScopeEntries(entries)}
-                error={fieldErrors.scope}
-              />
-            ) : (
-              <div style={fullWidth}>
-                <Button type="button" variant="secondary" onClick={() => setScopeOpen(true)} disabled={saving}>
-                  Ajustar escopo de acesso
-                </Button>
-              </div>
-            )
+          {scopeOpen ? (
+            <UserAccessScopeField
+              id={FIELD_ID.scope}
+              loadState={accessScopeLoadState}
+              value={accessScopeEntries}
+              optionLists={{
+                ...scopeOptionLists,
+                YARD: { source: yardOptions.source, items: yardOptions.yards, fallbackReason: yardOptions.error ?? undefined },
+              }}
+              onChange={(entries) => setAccessScopeEntries(entries)}
+              error={fieldErrors.scope}
+              wholeCompany={wholeCompany}
+            />
+          ) : isEdit && user ? (
+            <div style={fullWidth}>
+              <Button type="button" variant="secondary" onClick={() => setScopeOpen(true)} disabled={saving}>
+                Ajustar escopo de acesso
+              </Button>
+            </div>
           ) : null}
         </div>
 
         <footer style={footerStyle}>
-          {isEdit && user ? (
+          {isEdit && user && wholeCompany !== false ? (
             <>
               <Button
                 type="button"

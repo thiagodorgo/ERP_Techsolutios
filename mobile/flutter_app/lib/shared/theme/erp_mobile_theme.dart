@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'ps_cores.dart';
 
@@ -32,10 +33,10 @@ class ErpMobileTheme {
     final hc = c.altoContraste;
     final scheme = ColorScheme(
       brightness: brightness,
-      primary: c.acao,
-      onPrimary: c.sobreAcao,
-      primaryContainer: c.acao,
-      onPrimaryContainer: c.sobreAcao,
+      primary: c.texto,
+      onPrimary: c.superficie,
+      primaryContainer: c.superficie2,
+      onPrimaryContainer: c.texto,
       secondary: c.link,
       onSecondary: c.superficie,
       secondaryContainer: c.superficie2,
@@ -45,7 +46,7 @@ class ErpMobileTheme {
       error: c.erro,
       onError: brightness == Brightness.light ? c.superficie : c.sobreAcao,
       errorContainer: c.erroFundo,
-      onErrorContainer: c.erro,
+      onErrorContainer: c.textoSobreEstado(c.erro),
       surface: c.superficie,
       onSurface: c.texto,
       onSurfaceVariant: c.textoMudo,
@@ -55,15 +56,15 @@ class ErpMobileTheme {
       surfaceContainer: c.superficie,
       surfaceContainerHigh: c.superficie2,
       surfaceContainerHighest: c.superficie2,
-      outline: c.borda,
-      outlineVariant: c.borda,
+      outline: c.textoMudo,
+      outlineVariant: c.textoMudo,
       inverseSurface: c.cabecalho,
       onInverseSurface: c.sobreCabecalho,
-      inversePrimary: c.acao,
+      inversePrimary: c.link,
     );
 
     final radius10 = BorderRadius.circular(10);
-    final focusSide = BorderSide(color: c.acao, width: hc ? 3 : 2);
+    final focusSide = BorderSide(color: c.texto, width: hc ? 3 : 2);
     TextStyle w(FontWeight weight) => TextStyle(fontWeight: c.peso(weight));
 
     WidgetStateProperty<BorderSide?> outlinedSide(Color color) =>
@@ -87,6 +88,13 @@ class ErpMobileTheme {
       splashFactory: hc ? NoSplash.splashFactory : null,
       appBarTheme: AppBarTheme(
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: c.cabecalho,
+          statusBarIconBrightness: brightness == Brightness.light
+              ? Brightness.dark
+              : Brightness.light,
+          statusBarBrightness: brightness,
+        ),
         backgroundColor: c.cabecalho,
         foregroundColor: c.sobreCabecalho,
         surfaceTintColor: c.cabecalho,
@@ -118,6 +126,12 @@ class ErpMobileTheme {
           foregroundColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.disabled) ? c.textoMudo : c.sobreAcao,
           ),
+          // B-MARCA-CONTRASTE (#1172): sem animação de duração do Material 3, a
+          // cor do rótulo anima (200 ms) entre o desabilitado (`textoMudo`) e o
+          // habilitado (`sobreAcao`), e a captura da tela congela o rótulo
+          // cinza sobre amarelo. Zero deixa a cor final imediata (mesma filosofia
+          // do `themeAnimationDuration: Duration.zero` do app).
+          animationDuration: Duration.zero,
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: radius10),
@@ -184,14 +198,17 @@ class ErpMobileTheme {
         errorStyle: TextStyle(color: c.erro),
         prefixIconColor: c.textoMudo,
         suffixIconColor: c.textoMudo,
-        border: OutlineInputBorder(borderRadius: radius10, borderSide: c.lado),
+        border: OutlineInputBorder(
+          borderRadius: radius10,
+          borderSide: BorderSide(color: c.textoMudo, width: c.larguraBorda),
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: radius10,
-          borderSide: c.lado,
+          borderSide: BorderSide(color: c.textoMudo, width: c.larguraBorda),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: radius10,
-          borderSide: BorderSide(color: hc ? c.acao : c.texto, width: 2),
+          borderSide: BorderSide(color: c.texto, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: radius10,
@@ -205,13 +222,13 @@ class ErpMobileTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: c.cabecalho,
         surfaceTintColor: c.cabecalho,
-        indicatorColor: c.acao,
+        indicatorColor: c.altoContraste ? c.texto : c.superficie2,
         elevation: 0,
         iconTheme: WidgetStateProperty.resolveWith(
           (s) => IconThemeData(
             size: 24,
             color: s.contains(WidgetState.selected)
-                ? c.sobreAcao
+                ? (c.altoContraste ? c.sobreAcao : c.texto)
                 : c.sobreCabecalho,
           ),
         ),
@@ -227,20 +244,20 @@ class ErpMobileTheme {
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: c.cabecalho,
-        selectedItemColor: c.acao,
+        selectedItemColor: c.sobreCabecalho,
         unselectedItemColor: c.sobreCabecalho,
         elevation: 0,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: c.superficie2,
-        selectedColor: c.acao,
+        selectedColor: c.superficie2,
         labelStyle: TextStyle(
           color: c.texto,
           fontWeight: c.peso(FontWeight.w600),
         ),
-        secondaryLabelStyle: TextStyle(color: c.sobreAcao),
+        secondaryLabelStyle: TextStyle(color: c.texto),
         side: c.lado,
-        checkmarkColor: c.sobreAcao,
+        checkmarkColor: c.texto,
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: c.link,
@@ -249,9 +266,9 @@ class ErpMobileTheme {
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.acao : c.superficie,
+          (s) => s.contains(WidgetState.selected) ? c.texto : c.superficie,
         ),
-        checkColor: WidgetStatePropertyAll(c.sobreAcao),
+        checkColor: WidgetStatePropertyAll(c.superficie),
         side: BorderSide(color: c.texto, width: hc ? 2 : 1.5),
       ),
       radioTheme: RadioThemeData(
@@ -261,17 +278,17 @@ class ErpMobileTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.sobreAcao : c.textoMudo,
+          (s) => s.contains(WidgetState.selected) ? c.superficie : c.textoMudo,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.acao : c.superficie2,
+          (s) => s.contains(WidgetState.selected) ? c.texto : c.superficie2,
         ),
-        trackOutlineColor: WidgetStatePropertyAll(c.borda),
+        trackOutlineColor: WidgetStatePropertyAll(c.textoMudo),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: c.cabecalho,
         contentTextStyle: TextStyle(color: c.sobreCabecalho),
-        actionTextColor: c.acao,
+        actionTextColor: c.sobreCabecalho,
         shape: hc
             ? RoundedRectangleBorder(
                 side: c.lado,

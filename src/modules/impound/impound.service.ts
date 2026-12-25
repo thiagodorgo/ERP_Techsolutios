@@ -88,7 +88,8 @@ import {
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
-import { CLOSED_DESTINATIONS, exitAuthorizationRequired, isExitDebtsUnsettled, parseExitAuthorization } from "./impound-exit-authorization.js";
+import { CLOSED_DESTINATIONS, exitAuthorizationRequired, isExitDebtChanged,
+  isExitDebtsUnsettled, parseExitAuthorization } from "./impound-exit-authorization.js";
 import {
   closeLegacyDailiesByDefault,
   legacyConferencePendingError,
@@ -103,6 +104,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundActorContext,
+  ExitDocumentEntry,
   ImpoundOpenAction,
   ImpoundProcess,
   ImpoundProcessDetail,
@@ -1918,11 +1920,13 @@ export class ImpoundService {
         exitAt: draft.exitAt,
         reason: draft.reason,
         authorization,
+        confirmedDebtAmount: draft.confirmedDebtAmount,
         actorId: actor.userId,
         recordedAt: now,
       });
     } catch (error) {
-      if (isExitDebtsUnsettled(error)) await this.postRefusedExitDebt(refused); // REFUSED_DEBT_BECOMES_PAYABLE
+      // Valor mudou na hora: o mesmo lançamento que a recusa por débito faz, para o extrato mostrar o valor novo.
+      if (isExitDebtsUnsettled(error) || isExitDebtChanged(error)) await this.postRefusedExitDebt(refused); // REFUSED_DEBT_BECOMES_PAYABLE
       throw error;
     }
   }
@@ -1974,7 +1978,32 @@ export class ImpoundService {
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile };
+    return { process: named, legalRestrictions, operationalProfile, ...(await this.exitView(actor, process)) };
+  }
+
+  // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio
+  // já foi conferido por `getWithScope`.
+  private async exitView(actor: ImpoundActorContext, process: ImpoundProcess): Promise<Pick<ImpoundProcessDetail, "exitDocuments" | "exitAct">> {
+    const can = (permission: string) => (actor.permissions as readonly string[]).includes(permission);
+    const canOther = can("impound:transition") && can("release:approve");
+    const canJudicial = can("impound:transition") && can("release:process");
+    if (process.status === "ACTIVE_CUSTODY" || process.status === "JUDICIAL_HOLD") {
+      return canOther || canJudicial ? { exitDocuments: await this.listExitDocuments(actor.tenantId, process.id) } : {};
+    }
+    if (process.status !== "RELEASED_BY_COURT" && process.status !== "TRANSFERRED_OUT") return {};
+    if (!canOther && !canJudicial && !can("impound:read_judicial_removals")) return {};
+    const exit = await this.repository.findExitSummary(actor.tenantId, process.id);
+    if (!exit) return {};
+    const visible = exit.kind === "JUDICIAL" ? canJudicial || can("impound:read_judicial_removals") : canOther;
+    if (!visible) return {};
+    const documentId = exit.orderDocumentId ?? exit.authorizationDocumentId;
+    const document = documentId ? (await this.listExitDocuments(actor.tenantId, process.id)).find((item) => item.id === documentId) : undefined;
+    return { exitAct: { ...exit, document } };
+  }
+
+  private async listExitDocuments(tenantId: string, processId: string): Promise<readonly ExitDocumentEntry[]> {
+    const { createDefaultAttachmentService } = await import("../attachments/attachment.service.js");
+    return (await createDefaultAttachmentService()).listExitDocuments(tenantId, processId);
   }
 
   async listLegalRestrictions(actor: ImpoundActorContext, processId: string): Promise<readonly ProcessLegalRestriction[]> {

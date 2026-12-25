@@ -120,6 +120,7 @@ test("legacy x-permissions do not elevate permissions when JWT is present", asyn
         ]),
       },
       body: {
+        cpf: "11144477735",
         name: "Must Not Create",
         email: "must-not-create@example.com",
         roles: ["viewer"],
@@ -164,7 +165,7 @@ test("success response shape is preserved between legacy headers and JWT", async
 
     assert.equal(legacyResponse.status, 200);
     assert.equal(jwtResponse.status, 200);
-    assert.deepEqual(Object.keys(jwtResponse.body).sort(), ["data", "legacyAccounts"]);
+    assert.deepEqual(Object.keys(jwtResponse.body).sort(), ["data", "legacyAccounts", "viewer"]);
     assert.deepEqual(Object.keys(jwtResponse.body).sort(), Object.keys(legacyResponse.body).sort());
     assert.deepEqual(Object.keys(jwtResponse.body.data[0]).sort(), Object.keys(legacyResponse.body.data[0]).sort());
   });

@@ -85,6 +85,8 @@ const ORCAMENTOS: NavItem = { label: "Orçamentos", path: "/operations/quotes", 
 
 const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon: Truck };
 const REBOQUES: NavItem = { label: "Reboques", path: "/cadastros/reboques", icon: Truck };
+// B-CADASTROS-COMPLETOS (F9) — Guincheiros (motoristas terceirizados). Gate real = tow_drivers:read (rota + esconde-fino).
+const GUINCHEIROS: NavItem = { label: "Guincheiros", path: "/cadastros/guincheiros", icon: IdCard };
 const ABASTECIMENTO: NavItem = { label: "Abastecimento", path: "/fleet/fuel", icon: Fuel };
 const MANUTENCAO: NavItem = { label: "Manutenção", path: "/fleet/maintenance", icon: Wrench };
 const PEDIDOS_COMPRA: NavItem = { label: "Pedidos de compra", path: "/fleet/purchase-orders", icon: ShoppingCart };
@@ -188,13 +190,13 @@ const G_VISAO_GERAL_GRUPO: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD
 const G_OPERACAO_FULL: NavGroup = { label: "OPERAÇÃO", items: [OS, DESPACHOS, MAPA, ORCAMENTOS, APROVACOES, CHECKLISTS] };
 const G_FROTA_FULL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
+  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
 };
 // FROTA operacional (dispatcher/operador de campo): SEM "Extrato do Profissional" — a folha do profissional
 // é sensível e o operador não tem professional_statements:read (D-Ω4C-EXTRATO-RBAC). O backend é a autoridade.
 const G_FROTA_OPERACIONAL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
@@ -225,7 +227,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
   vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
-  frota: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
@@ -318,6 +320,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
   "/cadastros/reboques",
+  "/cadastros/guincheiros",
   "/cadastros/equipes",
   "/cadastros/profissionais",
   "/cadastros/servicos",
@@ -466,6 +469,11 @@ export function canAccessLeiloes(permissions: readonly string[], backendRoles?: 
   return temLeitura && (!perfilLegado || temTela);
 }
 
+/** B-CADASTROS-COMPLETOS (F9) — predicado único do Guincheiros: mesma chave da rota (`tow_drivers:read`). */
+export function canAccessGuincheiros(permissions: readonly string[]): boolean {
+  return permissions.includes("tow_drivers:read");
+}
+
 /** B-LEG-M12-08b-b — leitura de uma das coleções E chave nominal da tela. */
 export function canAccessFinancialClassifications(permissions: readonly string[]): boolean {
   const hasRead = permissions.includes("cost_centers:read") || permissions.includes("financial_categories:read");
@@ -549,6 +557,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessStockCustody(permissions)) {
     hidden.add(ESTOQUE_CUSTODIA.path);
+  }
+  if (permissions && !canAccessGuincheiros(permissions)) {
+    hidden.add(GUINCHEIROS.path);
   }
   // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
   // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).

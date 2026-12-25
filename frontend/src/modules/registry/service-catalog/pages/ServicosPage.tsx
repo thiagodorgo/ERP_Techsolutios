@@ -40,7 +40,7 @@ export function ServicosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useServiceCatalog(STABLE_FILTERS);
+  const { items, pagination, hasActiveCustodyLink, loading, error, refresh } = useServiceCatalog(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -94,6 +94,13 @@ export function ServicosPage() {
   const columns: DenseColumn<ServiceItem>[] = [
     { key: "name", header: "Nome", sortable: true, sortValue: (service) => service.name, render: (service) => <strong>{service.name}</strong> },
     { key: "category", header: "Categoria", sortable: true, sortValue: (service) => service.category, render: (service) => service.category ?? "—" },
+    {
+      key: "custody",
+      header: "Abre custódia",
+      sortable: true,
+      sortValue: (service) => service.custodyProfileName ?? "",
+      render: (service) => (service.custodyProfileName ? service.custodyProfileName : "Não abre custódia"),
+    },
     {
       key: "duration",
       header: "Duração",
@@ -184,6 +191,12 @@ export function ServicosPage() {
       {error ? (
         <Alert title="Não foi possível carregar os serviços" tone="warning">
           {error}
+        </Alert>
+      ) : null}
+
+      {!loading && !error && !hasActiveCustodyLink ? (
+        <Alert title="Nenhum serviço abre custódia" tone="warning">
+          O portal do órgão não abre chamados até um serviço abrir custódia.
         </Alert>
       ) : null}
 

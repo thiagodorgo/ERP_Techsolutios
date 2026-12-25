@@ -20,6 +20,8 @@ import '../../../core/sync/sync_action_factory.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
+import '../../../core/sync/sync_stalled_resolver.dart';
+import '../../../core/sync/sync_user_scope.dart';
 import '../../../core/telemetry/telemetry_providers.dart';
 import '../../checklists/data/checklist_local_store.dart';
 import '../../checklists/data/checklist_repository.dart';
@@ -262,6 +264,10 @@ class WorkOrderRepository extends ChangeNotifier {
     // tem lugar no aparelho: sai já no `load()`, sob a trava.
     if (!_allowSeedOrders) {
       await _serial(_purgeFabricatedOrders);
+      // Fatia A — criação de OS descartada ANTES desta correção: se a OS ainda
+      // está no aparelho, a ação volta à fila ("Enviar de novo") com a mesma
+      // `client_action_id` (uma OS só no servidor).
+      await _serial(() => _resurrectDiscardedWorkOrderCreations());
     }
 
     final stored = await _localStore.loadWorkOrders();
@@ -434,6 +440,95 @@ class WorkOrderRepository extends ChangeNotifier {
     }
     final refreshed = await _localStore.loadWorkOrders();
     _orders = refreshed.where((o) => o.tenantId == tenantId).toList();
+  }
+
+  /// Recupera descarte histórico do dono atual ou sem dono (que continua
+  /// legado até ser assumido). Se a linha foi purgada, recria apenas os dados
+  /// presentes na ação, antes de reabrir a chave. Dados insuficientes: intacta.
+  Future<void> _resurrectDiscardedWorkOrderCreations() async {
+    final tenantId = _session.activeTenant.tenantId;
+    final rows = <String, WorkOrder>{
+      for (final row in await _localStore.loadWorkOrders()) row.localId: row,
+    };
+    for (final action in await _syncQueue.actionsForTenant(tenantId)) {
+      if (action.type != WorkOrderSyncActionTypes.create ||
+          action.status != SyncStatus.synced ||
+          action.lastErrorCode != syncDiscardedErrorCode ||
+          (_normalized(action.userId) != null &&
+              !isOwnedBy(action, _session.user.userId))) {
+        continue;
+      }
+      final rawId = action.payload['local_id'];
+      if (rawId is! String || _normalized(rawId) != rawId) continue;
+      final localId = rawId.trim();
+      final existing = rows[localId];
+      if (existing != null && existing.tenantId != tenantId) continue;
+      if (existing == null) {
+        final restored = _workOrderFromDiscardedAction(action, localId);
+        if (restored == null) continue;
+        await _localStore.saveWorkOrder(restored);
+        rows[localId] = restored;
+      }
+      await _syncQueue.update(
+        action.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          clearProcessedAt: true,
+        ),
+      );
+    }
+  }
+
+  WorkOrder? _workOrderFromDiscardedAction(SyncAction action, String localId) {
+    String? field(String key) {
+      final value = action.payload[key];
+      return value is String && value.trim().isNotEmpty ? value : null;
+    }
+
+    final code = field('code');
+    final title = field('title');
+    final customer = field('customer_name');
+    final address = field('service_address');
+    final priorityName = field('priority');
+    final createdRaw = field('created_at');
+    final created = createdRaw == null ? null : DateTime.tryParse(createdRaw);
+    if (code == null ||
+        title == null ||
+        customer == null ||
+        address == null ||
+        priorityName == null ||
+        created == null) {
+      return null;
+    }
+    WorkOrderPriority? priority;
+    for (final candidate in WorkOrderPriority.values) {
+      if (candidate.name == priorityName) priority = candidate;
+    }
+    if (priority == null) return null;
+    final rawScheduled = action.payload['scheduled_at'];
+    if (rawScheduled != null && rawScheduled is! String) return null;
+    final scheduled = rawScheduled == null
+        ? null
+        : DateTime.tryParse(rawScheduled as String);
+    if (rawScheduled != null && scheduled == null) return null;
+    final rawChecklist = action.payload['checklist_id'];
+    if (rawChecklist != null && rawChecklist is! String) return null;
+    return WorkOrder(
+      localId: localId,
+      tenantId: action.tenantId,
+      code: code,
+      title: title,
+      customerName: customer,
+      serviceAddress: address,
+      status: WorkOrderStatus.scheduled,
+      priority: priority,
+      syncStatus: SyncStatus.pending,
+      createdAt: created,
+      scheduledAt: scheduled,
+      checklistId: rawChecklist as String?,
+    );
   }
 
   Future<WorkOrder?> _reloadRow(String localId) async {
@@ -1108,6 +1203,9 @@ class WorkOrderRepository extends ChangeNotifier {
       clientActionId: evidenceLocalId,
       payload: {
         'local_evidence_id': evidenceLocalId,
+        // `local_id` aponta a OS enquanto ela ainda não tem id real: o aceite da
+        // criação injeta `work_order_id` e a foto sobe pelo id devolvido (Fatia B).
+        'local_id': workOrderLocalId,
         if (wo.serverId != null && wo.serverId!.trim().isNotEmpty)
           'work_order_id': wo.serverId!.trim(),
         'kind': 'photo',

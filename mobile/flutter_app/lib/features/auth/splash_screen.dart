@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../shared/brand/patiosul_brand.dart';
 import '../../shared/theme/ps_cores.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -34,12 +35,40 @@ class _SplashScreenState extends State<SplashScreen> {
               child: Column(
                 children: [
                   const Spacer(),
+                  // Marca (selo + nome + sub), como a abertura da maquete
+                  // app-acesso-temas.html (sem versão de compilação).
+                  Image.asset(
+                    patiosulIconeAsset,
+                    width: 96,
+                    height: 96,
+                    fit: BoxFit.contain,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    patiosulNome,
+                    style: TextStyle(
+                      color: context.psCores.sobreCabecalho,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Operação em campo',
+                    style: TextStyle(
+                      color: context.psCores.sobreCabecalho,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const Spacer(),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),
                     child: LinearProgressIndicator(
                       minHeight: 4,
-                      backgroundColor: context.psCores.cabecalhoBorda,
-                      valueColor: AlwaysStoppedAnimation(context.psCores.acao),
+                      backgroundColor: context.psCores.superficie2,
+                      valueColor: AlwaysStoppedAnimation(
+                        context.psCores.sobreCabecalho,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -51,7 +80,7 @@ class _SplashScreenState extends State<SplashScreen> {
                         height: 14,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: context.psCores.acao,
+                          color: context.psCores.sobreCabecalho,
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -64,14 +93,6 @@ class _SplashScreenState extends State<SplashScreen> {
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'TechSolutions ERP · Operação de campo',
-                    style: TextStyle(
-                      color: context.psCores.sobreCabecalho,
-                      fontSize: 11,
-                    ),
                   ),
                 ],
               ),

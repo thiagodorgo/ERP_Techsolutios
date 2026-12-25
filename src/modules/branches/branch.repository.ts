@@ -49,6 +49,7 @@ export class InMemoryBranchRepository implements BranchRepository {
       .filter((branch) => input.kind === undefined || branch.kind === input.kind)
       .filter((branch) => input.parentBranchId === undefined || branch.parentBranchId === input.parentBranchId)
       .filter((branch) => input.yardId === undefined || branch.yardId === input.yardId)
+      .filter((branch) => input.scope === undefined || input.scope.organizationWide || this.isInReadScope(branch, input.scope.branchIds))
       .filter((branch) => matchesSearch(branch, input.search));
 
     return {
@@ -126,6 +127,20 @@ export class InMemoryBranchRepository implements BranchRepository {
 
   private hasCode(tenantId: string, code: string): boolean {
     return [...this.branches.values()].some((branch) => branch.tenantId === tenantId && branch.code === code);
+  }
+
+  /** Leitura: o registro está no alcance ou pende de uma filial alcançada (setor/unidade). */
+  private isInReadScope(branch: Branch, branchIds: readonly string[]): boolean {
+    if (branchIds.includes(branch.id)) return true;
+    const owning = this.owningFilialId(branch);
+    return owning !== undefined && branchIds.includes(owning);
+  }
+
+  private owningFilialId(branch: Branch): string | undefined {
+    if (branch.kind === "FILIAL") return branch.id;
+    if (branch.kind === "SETOR") return branch.parentBranchId;
+    const sector = branch.parentBranchId ? this.branches.get(branch.parentBranchId) : undefined;
+    return sector?.parentBranchId;
   }
 
   private sorted(): Branch[] {

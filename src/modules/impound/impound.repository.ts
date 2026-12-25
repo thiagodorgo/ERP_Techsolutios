@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
+import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import {
   acceptedExitDocumentTypes,
+  assertConfirmedDebt,
+  judicialDebtSnapshot,
   exitChargesMissing,
   exitDebtSnapshot,
   exitDebtsUnsettled,
   exitNoChargesPosted,
+  judicialOrderDocumentRequired,
   leavesOwing,
   policeReportIsSeizure,
   releaseDocumentRequired,
@@ -57,6 +61,7 @@ import type {
   EntryCatalogRef,
   EntryChargeDraft,
   EntryPricingContext,
+  ImpoundProcessExitSummary,
   ImpoundProcess,
   ImpoundHold,
   ImpoundOpenAction,
@@ -391,6 +396,7 @@ export interface ImpoundRepository {
   countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>>;
   // B-LEG-M08-03b — resumo escopado (tenant + filial/pátio/perfil) para o insights; scope undefined = org inteira.
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
+  findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
   listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
@@ -961,6 +967,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
 
+  async findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined> {
+    const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === tenantId && candidate.processId === processId);
+    if (!exit) return undefined;
+    return {
+      kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason,
+      courtCaseNumber: exit.courtCaseNumber, courtName: exit.courtName, officerName: exit.officerName, orderReference: exit.orderReference,
+      orderDocumentId: exit.orderDocumentId, authorizationDocumentId: exit.authorization?.documentId, debtOpenAmount: exit.debtOpenAmount,
+      termIssued: exit.kind === "JUDICIAL",
+    };
+  }
+
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = this.processes.get(processId);
     return process?.tenantId === tenantId ? process : undefined;
@@ -1465,7 +1482,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   /** Documentos que sustentam um ato de saída: não se apagam. */
   exitDocumentsInUse(tenantId: string): ReadonlySet<string> {
-    return new Set([...this.processExits.values()].flatMap((exit) => (exit.tenantId === tenantId && exit.authorization ? [exit.authorization.documentId] : [])));
+    return new Set([...this.processExits.values()].flatMap((exit) => {
+      if (exit.tenantId !== tenantId) return [];
+      const ids: string[] = [];
+      if (exit.authorization) ids.push(exit.authorization.documentId);
+      if (exit.orderDocumentId) ids.push(exit.orderDocumentId); // JUDICIAL_KEEPS_ITS_MANDADO
+      return ids;
+    }));
   }
 
   private async confirmExitAuthorization(input: OtherDestinationExitInput, process: ImpoundProcess): Promise<ExitAuthorization> {
@@ -1483,6 +1506,27 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { ...authorization, samePersonReason: checkedLegacy ? authorization.samePersonReason : undefined };
   }
 
+  // B-SAIDA-JUDICIAL-MANDADO — mesmo mandado que o Prisma: guardado, desta passagem, do tipo mandado, antes de gravar.
+  private async confirmJudicialOrderDocument(input: JudicialExitInput): Promise<void> {
+    const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+    const approvals = await getMemoryReleaseRepositoryForTests().readApproval({
+      tenantId: input.tenantId, processId: input.processId, documentType: "mandado", userId: input.actorId,
+    });
+    if (!approvals.documents.some((document) => document.id === input.orderDocumentId)) throw judicialOrderDocumentRequired();
+  }
+
+  // Mesmo saldo do Prisma, lido na hora de gravar (a memória não tem trava: a leitura fica colada na escrita).
+  private async readJudicialDebt(input: JudicialExitInput): Promise<{ readonly amount: string; readonly snapshot: JudicialExitInput["debtSnapshot"] }> {
+    const { computeReleaseChargeState, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
+    const charges = getMemoryChargeRepositoryForTests();
+    const context = await charges.loadAccrualContext(input.tenantId, input.processId);
+    const lines = await charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    return {
+      amount: centsToMoney(publicDueCents(lines)), // JUDICIAL_DEBT_AFTER_LOCK
+      snapshot: context && !context.legacyHold ? judicialDebtSnapshot(computeReleaseChargeState(context, lines, input.recordedAt)) : input.debtSnapshot,
+    };
+  }
+
   private async settleExitDebt(input: OtherDestinationExitInput, exitId: string): Promise<{ readonly debt: ExitDebt; readonly towIncreaseCents: number }> {
     const { createDefaultChargeService, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
     const charges = await createDefaultChargeService();
@@ -1496,6 +1540,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (debt.nothingPosted && !mayOwe) throw exitNoChargesPosted();
     const towDue = !mayOwe && tow.deltaCents > 0;
     if ((!debt.isSettled || towDue) && !mayOwe) throw exitDebtsUnsettled();
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
     return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
   }
 
@@ -1545,6 +1590,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     assertJudicialExitOrigin(process.status);
+    await this.confirmJudicialOrderDocument(input); // JUDICIAL_NEEDS_MANDADO
+    const debt = await this.readJudicialDebt(input);
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.amount);
     const exit: ProcessExit = {
       id: randomUUID(),
       tenantId: input.tenantId,
@@ -1559,8 +1607,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       courtName: input.courtName,
       officerName: input.officerName,
       orderReference: input.orderReference,
-      debtOpenAmount: input.debtOpenAmount,
-      debtSnapshot: input.debtSnapshot,
+      orderDocumentId: input.orderDocumentId,
+      debtOpenAmount: debt.amount,
+      debtSnapshot: debt.snapshot,
       createdBy: input.actorId,
       createdAt: input.recordedAt,
     };
@@ -1575,7 +1624,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }
     }
 
-    const patched: ImpoundProcess = { ...process, status: "RELEASED_BY_COURT", frozenAt: process.frozenAt ?? input.exitAt };
+    const patched: ImpoundProcess = { ...process, status: "RELEASED_BY_COURT", frozenAt: process.frozenAt ?? input.recordedAt }; // T35
     const appended = this.appendInternal(patched, {
       type: "STATUS_CHANGE",
       payload: { from: process.status, to: "RELEASED_BY_COURT", reason: null },
@@ -1599,7 +1648,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       officerName: input.officerName,
       officerFunctionalId: input.officerFunctionalId,
       orderReference: input.orderReference,
-      debtOpenAmount: input.debtOpenAmount,
+      debtOpenAmount: debt.amount,
     };
     const documentRepository = getMemoryImpoundDocumentRepositoryForTests();
     const term = await documentRepository.createDocument({

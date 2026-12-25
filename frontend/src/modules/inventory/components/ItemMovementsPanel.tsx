@@ -77,6 +77,7 @@ export function ItemMovementsPanel({
   readonly onOpenExit: () => void;
   readonly onOpenUnlink: () => void;
 }) {
+  // Pessoa de um pátio (`item.costsVisible` falso) só registra a entrada; o servidor recusa o resto.
   const rows: MovementLedgerRow[] = buildMovementLedgerRows(movements);
 
   function custodyRefLabel(row: MovementLedgerRow): string {
@@ -102,15 +103,19 @@ export function ItemMovementsPanel({
           <button type="button" aria-label="Registrar entrada de estoque" style={colorButtonStyle("#EA580C")} onClick={onOpenEntry}>
             <Plus size={14} aria-hidden /> Entrada
           </button>
-          <button type="button" aria-label="Vincular estoque a uma custódia" style={colorButtonStyle("#2563EB")} onClick={onOpenLink}>
-            <ArrowLeftRight size={14} aria-hidden /> Vincular
-          </button>
-          <button type="button" aria-label="Registrar saída de estoque" style={colorButtonStyle("#DC2626")} onClick={onOpenExit}>
-            <LogOut size={14} aria-hidden /> Saída
-          </button>
-          <button type="button" aria-label="Desvincular estoque de uma custódia" style={colorButtonStyle("#059669")} onClick={onOpenUnlink}>
-            <Unlink size={14} aria-hidden /> Desvincular
-          </button>
+          {item.costsVisible ? (
+            <>
+              <button type="button" aria-label="Vincular estoque a uma custódia" style={colorButtonStyle("#2563EB")} onClick={onOpenLink}>
+                <ArrowLeftRight size={14} aria-hidden /> Vincular
+              </button>
+              <button type="button" aria-label="Registrar saída de estoque" style={colorButtonStyle("#DC2626")} onClick={onOpenExit}>
+                <LogOut size={14} aria-hidden /> Saída
+              </button>
+              <button type="button" aria-label="Desvincular estoque de uma custódia" style={colorButtonStyle("#059669")} onClick={onOpenUnlink}>
+                <Unlink size={14} aria-hidden /> Desvincular
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
 
@@ -165,7 +170,7 @@ export function ItemMovementsPanel({
               <span style={{ textAlign: "right" }}>
                 {row.reversed ? (
                   <Chip tone="default">Estornado</Chip>
-                ) : canCreateMovement && !row.isReversal ? (
+                ) : canCreateMovement && item.costsVisible && !row.isReversal ? (
                   <Button
                     type="button"
                     size="sm"

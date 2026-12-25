@@ -144,9 +144,13 @@ async function submit(root: MiniDomElement) {
 }
 const roleCheckbox = (root: MiniDomElement) => elements(root, (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
 
+// CPF sintético válido: obrigatório no cadastro novo e no "dar acesso" (D-DONO-2312).
+const CPF = "11144477735";
+
 async function fillCreateForm(root: MiniDomElement, name: string, email: string) {
   await type(input(root, "user-field-name"), name);
   await type(input(root, "user-field-email"), email);
+  await type(input(root, "user-field-cpf"), CPF);
   await act(async () => (propsOf(roleCheckbox(root)).onChange as () => void)());
 }
 
@@ -201,6 +205,7 @@ test("W2: o diálogo envia só { email, name } para /users/access-grants e mostr
   assert.equal(input(view.container, "access-grant-email").getAttribute("value") ?? propsOf(input(view.container, "access-grant-email")).value, "carlos@grupo.example");
   assert.equal(propsOf(input(view.container, "access-grant-email")).readOnly, true, "W2: o e-mail é o da tentativa, só leitura");
   await type(input(view.container, "access-grant-name"), "Carlos (Pátio Y)");
+  await type(input(view.container, "access-grant-cpf"), CPF);
   let submitting: Promise<void> = Promise.resolve();
   await act(async () => {
     submitting = (propsOf(elements(view.container, (el) => el.localName === "form")[0]).onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} });
@@ -214,7 +219,7 @@ test("W2: o diálogo envia só { email, name } para /users/access-grants e mostr
 
   assert.equal(writes().length, 1);
   assert.equal(writes()[0].url, "/api/v1/users/access-grants");
-  assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), { email: "carlos@grupo.example", name: "Carlos (Pátio Y)" }, "W2-corpo: sem perfil, sem organização, sem senha");
+  assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), { email: "carlos@grupo.example", name: "Carlos (Pátio Y)", cpf: CPF, scopes: [] }, "W2-corpo: sem perfil, sem organização, sem senha e sem alcance marcado");
   assert.equal(granted.length, 1);
   assert.equal(granted[0]?.name, "Carlos (Pátio Y)");
   await view.unmount();
@@ -234,6 +239,7 @@ test("W3: cada recusa da concessão tem a frase fixa; nome vazio não chama o se
   for (const [reply, phrase] of cases) {
     serve(on("POST", "/api/v1/users/access-grants", reply));
     const view = await mount(React.createElement(AccessGrantDialog, { email: "carlos@grupo.example", initialName: "Carlos", context: CONTEXT, onClose: () => {}, onGranted: () => assert.fail("não concedeu") }));
+    await type(input(view.container, "access-grant-cpf"), CPF);
     await submit(view.container);
     const alert = elements(view.container, (el) => el.getAttribute("role") === "alert")[0];
     assert.ok(alert, `W3-erro ${reply.reason}`);
@@ -433,11 +439,15 @@ test("W7: religação, inativo, permissão, falha e resposta sem provisória: fr
 // W-BTN — o gatilho (Emenda 1.8.3.4): "Redefinir senha" no diálogo "Editar usuário", nunca no "Novo usuário"
 // =====================================================================================================================
 test("W-BTN: no modo de edição o botão aparece e abre o fluxo; no modo de criação ele não aparece", async () => {
-  serve(on("POST", `/api/v1/auth/users/${TECH.id}/reset-password`, { body: { data: { user_id: TECH.id, temporary_password: PROVISORIA, must_change_password: true, revoked_sessions: 1, affected_patios: 2 } } }));
+  const resetRoute = on("POST", `/api/v1/auth/users/${TECH.id}/reset-password`, { body: { data: { user_id: TECH.id, temporary_password: PROVISORIA, must_change_password: true, revoked_sessions: 1, affected_patios: 2 } } });
+  serve(resetRoute);
   const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
   assert.equal(hasButton(create.container, /Redefinir senha/), false, "W-BTN-criação: sem o botão");
   await create.unmount();
 
+  // B-USUARIOS-POR-PATIO F2 — a criação já carrega as listas do "Onde a pessoa trabalha" ao abrir; zera o contador
+  // para medir SÓ a edição (que continua preguiçosa: mostrar o botão não acorda o servidor).
+  serve(resetRoute);
   const edit = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => assert.fail("o formulário não fecha"), onSaved: () => assert.fail("não salvou") }));
   const trigger = button(edit.container, /^Redefinir senha$/);
   assert.equal(trigger.getAttribute("aria-label"), "Redefinir a senha de Carlos Guincheiro", "W-BTN-rótulo");
@@ -513,6 +523,7 @@ test("página: a recusa email_in_group leva ao diálogo de dar acesso, que chama
   await submit(view.container);
   await click(button(view.container, /^Dar acesso a este login neste pátio$/));
   assert.match(text(view.container), /O login que já existe no grupo passa a ter acesso a este pátio/);
+  await type(input(view.container, "access-grant-cpf"), CPF);
   await submit(view.container);
 
   const posted = writes().map((call) => call.url);

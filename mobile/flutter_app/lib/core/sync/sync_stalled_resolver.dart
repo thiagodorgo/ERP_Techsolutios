@@ -10,8 +10,12 @@ const syncDiscardedSafeError =
 bool isStalledAction(SyncAction action) =>
     action.status == SyncStatus.failed && action.retryCount >= kSyncMaxRetry;
 
+/// A criação de OS que o servidor não confirmou NUNCA pode ser descartada: sem a
+/// ação `work_order.create` na fila, a leitura seguinte tira a OS do aparelho e o
+/// trabalho feito em campo some. Mesma regra da despesa: só "Tentar de novo".
 bool canDiscardSyncAction(String type) =>
-    !ExpenseSyncActionTypes.supported.contains(type);
+    !ExpenseSyncActionTypes.supported.contains(type) &&
+    type != WorkOrderSyncActionTypes.create;
 
 enum StalledChoice { retry, discard }
 

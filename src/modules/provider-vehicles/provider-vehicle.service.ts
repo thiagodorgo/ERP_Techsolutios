@@ -17,6 +17,7 @@ import {
   assertAuthorizationUntilInRange,
   authorizationOutOfRangeError,
   hasAuthorizedUntilField,
+  optionalString,
   parseAuthorizationFilter,
   parseAuthorizedUntilChange,
   parseKind,
@@ -65,16 +66,38 @@ export class ProviderVehicleService {
   }
 
   async create(actor: ProviderVehicleActorContext, body: RawRecord): Promise<ProviderVehicle> {
+    const plate = parsePlate(body.plate);
+    const kind = parseKind(body.kind);
+    const supplierId = parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId");
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const authorizedUntil = parseOptionalAuthorizedUntil(body.authorized_until ?? body.authorizedUntil);
+
+    // Linha 14 da tabela do dono: prestador, pátio e validade explícita são obrigatórios no cadastro.
+    const missing: string[] = [];
+    if (!supplierId) missing.push("fornecedor");
+    if (!yardId) missing.push("pátio");
+    if (!authorizedUntil) missing.push("validade");
+    if (missing.length > 0) {
+      throw new ProviderVehicleError(
+        422,
+        "PROVIDER_VEHICLE_UNPROCESSABLE",
+        "provider_vehicle_incomplete",
+        `Reboque incompleto. Informe: ${missing.join(", ")}.`,
+      );
+    }
+
     return this.repository.create({
       tenantId: actor.tenantId,
-      plate: parsePlate(body.plate),
-      kind: parseKind(body.kind),
-      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      plate,
+      kind,
+      supplierId: supplierId as string,
+      yardId: yardId as string,
       branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
-      authorizedUntil: parseOptionalAuthorizedUntil(body.authorized_until ?? body.authorizedUntil),
+      authorizedUntil: authorizedUntil as Date,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
+      actorUserId: actor.userId,
     });
   }
 
@@ -92,6 +115,19 @@ export class ProviderVehicleService {
       throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with authorizedUntil.");
     }
     const existing = await this.get(actor, parseRequiredUuid(vehicleId, "vehicleId"));
+    // Fornecedor e pátio já informados não podem ser retirados (nulo/vazio era ignorado com 200). O antigo que nunca
+    // teve segue editável.
+    const missing: string[] = [];
+    if (existing.supplierId && isCleared(body, "supplier_id", "supplierId")) missing.push("fornecedor");
+    if (existing.yardId && isCleared(body, "yard_id", "yardId")) missing.push("pátio");
+    if (missing.length > 0) {
+      throw new ProviderVehicleError(
+        422,
+        "PROVIDER_VEHICLE_UNPROCESSABLE",
+        "provider_vehicle_incomplete",
+        `Não é possível retirar do reboque: ${missing.join(", ")}. Escolha outro.`,
+      );
+    }
 
     // Renovar: lê a validade atual e só grava se ela ainda for essa (comparação no próprio UPDATE).
     let authorizedUntil: Date | null | undefined;
@@ -130,10 +166,14 @@ export class ProviderVehicleService {
       branchId: body.branch_id !== undefined || body.branchId !== undefined
         ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
         : undefined,
+      yardId: body.yard_id !== undefined || body.yardId !== undefined
+        ? parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")
+        : undefined,
       authorizedUntil,
       expectedAuthorizedUntil,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
+      actorUserId: actor.userId,
     };
 
     const updated = await this.repository.update(input);
@@ -147,6 +187,11 @@ export class ProviderVehicleService {
   }
 }
 
+
+function isCleared(body: RawRecord, snake: string, camel: string): boolean {
+  if (body[snake] === undefined && body[camel] === undefined) return false;
+  return !optionalString(body[snake] ?? body[camel]);
+}
 
 export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {
   return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now);

@@ -70,6 +70,16 @@ if (!process.env.DATABASE_URL) {
     const tenant = await admin.tenant.create({ data: { name: `Reboques F3a ${suffix}`, slug: `f3a-${suffix.toLowerCase()}` } });
     const foreignTenant = await admin.tenant.create({ data: { name: `Reboques F3a externo ${suffix}`, slug: `f3a-ext-${suffix.toLowerCase()}` } });
     tenantIds.push(tenant.id, foreignTenant.id);
+    // CA-F12-4/linha 14 (cadastros 2412): prestador, pátio e validade explícita são obrigatórios na CRIAÇÃO
+    // de reboque. Estas corridas de validade não testam essa regra, então semeiam um prestador e um pátio.
+    const seedCadastros = async (tenantId: string, tag: string) => {
+      const branchId = (await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial", code: `F3A-${tag}` } })).id;
+      const yardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `Pátio ${tag}`, address: "Endereço sintético" } })).id;
+      const supplierId = (await admin.supplier.create({ data: { tenant_id: tenantId, name: `Prestador ${tag}`, status: "active" } })).id;
+      return { yardId, supplierId };
+    };
+    const cadastros = await seedCadastros(tenant.id, suffix);
+    const foreignCadastros = await seedCadastros(foreignTenant.id, `ext-${suffix.toLowerCase()}`);
     const makeUser = async (tenantId: string) => {
       const user = await admin.user.create({ data: { tenant_id: tenantId, name: "Usuário sintético", email: `f3a-${randomUUID()}@example.invalid`, status: "active" } });
       await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
@@ -94,6 +104,10 @@ if (!process.env.DATABASE_URL) {
       service,
       plate,
       tenantId: tenant.id,
+      yardId: cadastros.yardId,
+      supplierId: cadastros.supplierId,
+      foreignYardId: foreignCadastros.yardId,
+      foreignSupplierId: foreignCadastros.supplierId,
       storedUntil,
       setClock: (value: Date) => {
         clock = value;
@@ -107,7 +121,7 @@ if (!process.env.DATABASE_URL) {
   // ------------------------------------------------------------------------------------------------
   test("T-17 · CA-15: apagar a data tira a autorização e campo ausente não mexe", async () => {
     const w = await world();
-    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2027-03-01" });
+    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2027-03-01" });
     assert.equal((await w.storedUntil(vehicle.id))?.toISOString(), "2027-03-02T02:59:59.999Z");
 
     // Ausente: o banco fica como estava.
@@ -126,7 +140,7 @@ if (!process.env.DATABASE_URL) {
 
     // null, vazio e só espaços: o banco guarda nulo; a resposta, o detalhe e a lista dizem NONE.
     for (const blank of [null, "", "   "]) {
-      const fresh = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2027-03-01" });
+      const fresh = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2027-03-01" });
       const cleared = await w.service.update(w.ctx, fresh.id, { authorizedUntil: blank });
       assert.equal(authorizationStatusOf(cleared.authorizedUntil, w.now()), "NONE", `valor ${JSON.stringify(blank)}`);
       assert.equal(await w.storedUntil(fresh.id), null, `valor ${JSON.stringify(blank)}: o banco guarda nulo`);
@@ -235,7 +249,7 @@ if (!process.env.DATABASE_URL) {
 
   test("ER-CRITREB-2212 · F3a: Renovar concorrente com a retirada da data → 409 e a data fica retirada", async () => {
     const w = await world();
-    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
     const outcome = await renewWhileHolding(w, vehicle.id, (tx) =>
       tx.$executeRaw`UPDATE provider_vehicles SET authorized_until = NULL WHERE id = ${vehicle.id}::uuid`,
     );
@@ -250,7 +264,7 @@ if (!process.env.DATABASE_URL) {
 
   test("ER-CRITREB-2212 · F3a: Renovar concorrente com uma data maior recém-posta → 409 e a data maior fica", async () => {
     const w = await world();
-    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
     const bigger = new Date("2027-06-01T23:59:59.999-03:00");
     const outcome = await renewWhileHolding(w, vehicle.id, (tx) =>
       tx.$executeRaw`UPDATE provider_vehicles SET authorized_until = ${bigger} WHERE id = ${vehicle.id}::uuid`,
@@ -264,7 +278,7 @@ if (!process.env.DATABASE_URL) {
 
   test("ER-CRITREB-2212 · F3a: o UPDATE concorrente em OUTRO campo não derruba a renovação (a comparação é da validade)", async () => {
     const w = await world();
-    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
     const outcome = await renewWhileHolding(w, vehicle.id, (tx) =>
       tx.$executeRaw`UPDATE provider_vehicles SET updated_by = NULL WHERE id = ${vehicle.id}::uuid`,
     );
@@ -276,19 +290,19 @@ if (!process.env.DATABASE_URL) {
     const w = await world();
 
     // retirada confirmada → a renovação lê NONE → 422 sem autorização
-    const cleared = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const cleared = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
     await w.service.update(w.ctx, cleared.id, { authorizedUntil: null });
     await assert.rejects(() => w.service.update(w.ctx, cleared.id, { renewAuthorization: true }), isErr(422, "renewal_without_authorization"));
     assert.equal(await w.storedUntil(cleared.id), null);
 
     // data maior confirmada → a renovação lê a data maior → 422 not_due, e a data fica
-    const longer = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const longer = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
     await w.service.update(w.ctx, longer.id, { authorizedUntil: "2027-06-01" });
     await assert.rejects(() => w.service.update(w.ctx, longer.id, { renewAuthorization: true }), isErr(422, "renewal_not_due"));
     assert.equal((await w.storedUntil(longer.id))?.toISOString(), "2027-06-02T02:59:59.999Z");
 
     // a renovação confirmada primeiro e a retirada depois: vence a última escrita, sem erro
-    const renewedFirst = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const renewedFirst = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
     await w.service.update(w.ctx, renewedFirst.id, { renewAuthorization: true });
     assert.equal((await w.storedUntil(renewedFirst.id))?.toISOString(), "2027-01-04T02:59:59.999Z");
     await w.service.update(w.ctx, renewedFirst.id, { authorizedUntil: null });
@@ -297,8 +311,8 @@ if (!process.env.DATABASE_URL) {
 
   test("ER-CRITREB-2212 · F3a: renovação normal grava hoje + 7 no fim do dia no Postgres e não mexe em outra organização", async () => {
     const w = await world();
-    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
-    const foreignVehicle = await w.service.create(w.foreign, { plate: w.plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+    const vehicle = await w.service.create(w.ctx, { plate: w.plate(), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorizedUntil: "2026-12-28" });
+    const foreignVehicle = await w.service.create(w.foreign, { plate: w.plate(), kind: "RAMPA", supplier_id: w.foreignSupplierId, yard_id: w.foreignYardId, authorizedUntil: "2026-12-28" });
     const renewed = await w.service.update(w.ctx, vehicle.id, { renewAuthorization: true });
     assert.equal(renewed.authorizedUntil?.toISOString(), "2027-01-04T02:59:59.999Z");
     assert.equal((await w.storedUntil(vehicle.id))?.toISOString(), "2027-01-04T02:59:59.999Z");

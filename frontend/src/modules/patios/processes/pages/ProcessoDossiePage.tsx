@@ -86,6 +86,10 @@ export function ProcessoDossiePage() {
   // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
   // (o servidor decide de novo, numa transação só).
   const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
+  // B-SAIDA-SEM-AUTORIZACAO — vaga só se toca enquanto o veículo continua sob a guarda: depois de sair (ou encerrado/
+  // anulado) "Alocar vaga"/"Mover vaga"/"Liberar vaga" não valem mais. O servidor recusaria; a tela esconde o gesto.
+  const spotClosedStatuses: readonly ImpoundStatus[] = ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];
+  const canTouchSpot = canAllocate && process !== null && !spotClosedStatuses.includes(process.status);
   // B-LEG-M01-04 (04b) — checks da liberação e contagem de ofícios, para o que falta liberar e os indicadores.
   const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
   // "Agora" das contas de dias e de restrição ativa: o instante da última leitura bem-sucedida da ficha.
@@ -100,12 +104,17 @@ export function ProcessoDossiePage() {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
+  const [exitDismissed, setExitDismissed] = useState<string | null>(null);
   const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
   const [reception, setReception] = useState<ReceptionWindow | null>(null);
   const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
   const inspection = inspectionReading.view;
+
+  // O ato gravado (lido do servidor) vale mais que a resposta da sessão: traz o documento e sobrevive a reabrir a ficha.
+  const persistedExit = process && exitDismissed !== process.id ? process.exitAct ?? null : null;
+  const shownExit = persistedExit ?? exitAct;
 
   useEffect(() => {
     if (!process?.vehicleTypeId) {
@@ -127,8 +136,8 @@ export function ProcessoDossiePage() {
     actionHandled.current = true;
     const action = searchParams.get("acao");
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
-    if (action === "mover-vaga" && canAllocate) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
-  }, [process, loading, searchParams, canUpdate, canAllocate, currentSpot]);
+    if (action === "mover-vaga" && canTouchSpot) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
+  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -194,7 +203,7 @@ export function ProcessoDossiePage() {
                 <Pencil size={15} aria-hidden /> Corrigir dados
               </Button>
             ) : null}
-            {canAllocate ? (
+            {canTouchSpot ? (
               currentSpot ? (
                 <>
                   <Button type="button" variant="secondary" onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
@@ -455,7 +464,7 @@ export function ProcessoDossiePage() {
         <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
       ) : null}
 
-      {exitAct ? <ProcessExitDetail act={exitAct} currency={statement?.currency ?? "BRL"} onClose={() => setExitAct(null)} /> : null}
+      {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} /> : null}
 
       {view}
 
@@ -465,15 +474,18 @@ export function ProcessoDossiePage() {
           context={context}
           canOther={exitGestures.other}
           canJudicial={exitGestures.judicial}
+          canAttach={can("impound:create")}
+          canReadDebt={can("charging:read") && can("screen:impound_charges")}
+          onRefreshStatement={() => reloadStatement()}
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}
           onClose={() => setExitModalOpen(false)}
-          onDone={(act) => {
+          onDone={async (act) => {
             setExitModalOpen(false);
             setExitAct(act);
-            void reload();
-            void reloadStatement();
+            await reload();
+            await reloadStatement();
           }}
         />
       ) : null}

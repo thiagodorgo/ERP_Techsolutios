@@ -140,6 +140,10 @@ export type ExitQueue = "other_destinations" | "judicial";
 
 /** O ato de saída devolvido pelo POST (toProcessExitDto). Os campos judiciais só vêm no ato judicial. */
 export type ProcessExitAct = {
+  /** Documento que sustentou a saída, quando a ficha o devolve. */
+  readonly document?: CustodyDocumentOption | null;
+  /** A leitura não trouxe o débito (quem lê não vê cobrança): a linha some, nunca vira zero. */
+  readonly debtHidden?: boolean;
   readonly id: string;
   readonly processId: string;
   readonly kind: ProcessExitKind;
@@ -154,9 +158,25 @@ export type ProcessExitAct = {
   readonly courtName: string | null;
   readonly officerName: string | null;
   readonly orderReference: string | null;
+  /** B-SAIDA-JUDICIAL-MANDADO — id do mandado anexado, como o servidor devolveu; null = ato antigo "sem mandado". */
+  readonly orderDocumentId: string | null;
   /** Débito em aberto na saída, como o SERVIDOR o devolveu (texto decimal). A tela não calcula nem altera. */
   readonly debtOpenAmount: string | null;
   readonly termDocumentId: string | null;
+  /** O que o documento que autoriza a saída é (só na saída para outro destino). */
+  readonly authorizationDocumentKind: ExitDocumentKind | null;
+};
+
+/** O que o documento que autoriza a saída é, declarado por quem registra. Boa parte do servidor: "boletim só lem furto". */
+export type ExitDocumentKind = "RELEASE_DOCUMENT" | "WRITTEN_ORDER" | "POLICE_REPORT";
+
+/** Documento guardado do veículo (ofício/mandado) oferecido para escolher na saída; o tipo vem do metadado do anexo. */
+export type CustodyDocumentOption = {
+  readonly id: string;
+  readonly documentType: "oficio" | "mandado" | null;
+  readonly fileName: string | null;
+  readonly uploadedAt: string;
+  readonly uploadedByName: string | null;
 };
 
 export type OtherDestinationExitInput = {
@@ -167,6 +187,15 @@ export type OtherDestinationExitInput = {
   /** ISO 8601. */
   readonly exitAt: string;
   readonly reason: string;
+  /** Documento guardado do veículo + o que ele é + número + quem mandou/delegacia. O servidor confere o resto. */
+  readonly documentId: string;
+  readonly documentKind: ExitDocumentKind;
+  readonly authorityReference: string;
+  readonly issuerName?: string;
+  readonly issuerBody?: string;
+  readonly samePersonReason?: string;
+  /** Débito que a tela mostrou antes de confirmar; o servidor recusa se o apurado for outro. */
+  readonly confirmedDebtAmount?: string;
 };
 
 export type JudicialExitInput = {
@@ -175,12 +204,20 @@ export type JudicialExitInput = {
   readonly officerName: string;
   readonly officerFunctionalId: string;
   readonly orderReference: string;
+  /** B-SAIDA-JUDICIAL-MANDADO — id do mandado guardado desta passagem. */
+  readonly documentId: string;
   /** ISO 8601. */
   readonly exitAt: string;
+  /** Débito que a tela mostrou antes de confirmar; o servidor recusa se o apurado for outro. */
+  readonly confirmedDebtAmount?: string;
 };
 
 // Detalhe completo (GET /impound-processes/:id — impound.dto.ts toImpoundProcessDto).
 export type ProcessDetail = ProcessListItem & {
+  /** Documentos desta passagem para quem registra a saída; ausente = sem acesso (nunca "nenhum documento"). */
+  readonly exitDocuments?: readonly CustodyDocumentOption[];
+  /** Ato de saída gravado, só para quem já o vê. */
+  readonly exitAct?: ProcessExitAct;
   readonly vehicleChassis: string | null;
   readonly vehicleRenavam: string | null;
   readonly vehicleBrand: string | null;

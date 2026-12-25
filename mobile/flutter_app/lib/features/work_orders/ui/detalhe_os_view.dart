@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../domain/work_order_models.dart';
+import '../domain/work_order_steps.dart';
 import 'abrir_no_gps_button.dart';
 
 /// B-GUI-FID1 — o que a vista do detalhe da OS recebe pronto da tela
@@ -143,7 +145,7 @@ class DetalheOsViewProps {
 /// como no desenho aprovado).
 String detalheOsSituacao(WorkOrderStatus s) => switch (s) {
   WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => 'A iniciar',
-  WorkOrderStatus.enRoute => 'Em rota',
+  WorkOrderStatus.enRoute => 'A caminho',
   WorkOrderStatus.arrived => 'No local',
   WorkOrderStatus.inService => 'Em atendimento',
   WorkOrderStatus.paused => 'Pausada',
@@ -156,7 +158,9 @@ String detalheOsSituacao(WorkOrderStatus s) => switch (s) {
 };
 
 PillTone detalheOsSituacaoTom(WorkOrderStatus s) => switch (s) {
-  WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => PillTone.neutral,
+  WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => PillTone.scheduled,
+  WorkOrderStatus.enRoute => PillTone.purple,
+  WorkOrderStatus.arrived || WorkOrderStatus.inService => PillTone.local,
   WorkOrderStatus.completed || WorkOrderStatus.approved => PillTone.done,
   WorkOrderStatus.rejected ||
   WorkOrderStatus.exception ||
@@ -375,6 +379,74 @@ class DetalheOsHeader extends StatelessWidget {
         label: detalheOsSituacao(wo.status).toUpperCase(),
         tone: detalheOsSituacaoTom(wo.status),
       ),
+    );
+  }
+}
+
+/// O caminho da OS no topo (tDetalhe `.eta`): um passo por etapa do serviço
+/// (guincho 6 / prestador 4), com o passo já passado cheio, o atual em
+/// destaque e os demais apagados. Etapa = `buildWorkOrderSteps` (a regra que o
+/// app já usa hoje).
+class DetalheOsEtapas extends StatelessWidget {
+  const DetalheOsEtapas({required this.props, super.key});
+
+  final DetalheOsViewProps props;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    final steps = buildWorkOrderSteps(props.wo.serviceType, props.wo.status);
+    return Container(
+      key: const Key('detalhe-os-etapas'),
+      color: c.superficie,
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < steps.length; i++) ...[
+            if (i > 0) const SizedBox(width: 4),
+            Expanded(child: _DetalheOsEtapa(step: steps[i])),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DetalheOsEtapa extends StatelessWidget {
+  const _DetalheOsEtapa({required this.step});
+
+  final WorkOrderStepInfo step;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    final cheio = step.isDone || step.isActive;
+    return Column(
+      children: [
+        Container(
+          height: 6,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: cheio ? c.acao : c.superficie2,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(
+          step.label,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: PsMedidas.letra13,
+            fontWeight: step.isActive
+                ? FontWeight.w700
+                : c.peso(FontWeight.w500),
+            color: step.isActive ? c.texto : c.textoMudo,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -847,14 +919,14 @@ class DetalheOsPrazoCard extends StatelessWidget {
       PillTone.done => (
         MobilePill.colorsFor(PillTone.done, c).$1,
         c.sucesso,
-        c.sucesso,
+        c.textoSobreEstado(c.sucesso),
       ),
       PillTone.danger => (
         MobilePill.colorsFor(PillTone.danger, c).$1,
         c.erro,
-        c.erro,
+        c.textoSobreEstado(c.erro),
       ),
-      _ => (c.atencaoFundo, c.atencao, c.atencao),
+      _ => (c.atencaoFundo, c.atencao, c.textoSobreEstado(c.atencao)),
     };
 
 /// O cartão "Contato": o cliente e o telefone. Sem botão de ligar: o app ainda
@@ -875,15 +947,12 @@ class DetalheOsContatoCard extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 21,
-            backgroundColor: MobilePill.colorsFor(
-              PillTone.info,
-              context.psCores,
-            ).$1,
+            backgroundColor: context.psCores.superficie2,
             child: Text(
               detalheOsIniciais(wo.customerName),
               style: TextStyle(
                 fontWeight: FontWeight.w800,
-                color: context.psCores.link,
+                color: context.psCores.texto,
               ),
             ),
           ),
@@ -1259,22 +1328,24 @@ class _DetalheOsViewState extends State<DetalheOsView> {
               padding: EdgeInsets.zero,
               children: [
                 DetalheOsHero(props: p),
+                DetalheOsEtapas(props: p),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       DetalheOsAvisos(props: p),
-                      if (vehicle != null) ...[
-                        const DetalheOsSecao('Veículo'),
-                        DetalheOsVeiculoCard(vehicle: vehicle),
-                      ],
-                      const DetalheOsSecao('Local e agendamento'),
+                      // "Onde e quando": endereço, prazo e contato.
+                      const DetalheOsSecao('Onde e quando'),
                       DetalheOsLocalCard(props: p),
                       if (prazo != null) DetalheOsPrazoCard(prazo: prazo),
                       if (p.phone != null) ...[
                         const DetalheOsSecao('Contato'),
                         DetalheOsContatoCard(props: p),
+                      ],
+                      if (vehicle != null) ...[
+                        const DetalheOsSecao('Veículo'),
+                        DetalheOsVeiculoCard(vehicle: vehicle),
                       ],
                       const DetalheOsSecao('Mais desta OS'),
                       DetalheOsMais(

@@ -97,6 +97,14 @@ function installFetch() {
 
     if (method === "GET" && path === "/teams") return json(200, { data: toTeamListDto({ items: own, total: own.length, limit: 100, offset: 0 }) });
     if (method === "GET" && path === "/users") return json(200, { data: USERS[tenant ?? ""] ?? [], items: USERS[tenant ?? ""] ?? [], pagination: { limit: 200, offset: 0, total: 2 } });
+    // B-USUARIOS-POR-PATIO F2 — o seletor de líder trocou a fonte para GET /users/options (só id, nome, situação, tem equipe).
+    if (method === "GET" && path === "/users/options") {
+      const options = (USERS[tenant ?? ""] ?? []).map((raw) => {
+        const user = raw as { id: string; name: string; status?: string; teams?: unknown[] };
+        return { id: user.id, name: user.name, active: user.status !== "inactive", hasTeam: (user.teams?.length ?? 0) > 0 };
+      });
+      return json(200, { data: options });
+    }
     if (method === "GET" && path.endsWith("/access-scope")) return json(200, { data: { scopes: [] } });
     if (method === "GET" && /^\/(branches|yards|impound|patios|authority)/.test(path)) return json(200, { data: { items: [], pagination: { limit: 20, offset: 0, total: 0 } } });
     if ((method === "POST" || method === "PATCH") && writeReason) return apiError(409, writeReason);
@@ -556,6 +564,9 @@ test("T-05 · CA-05: detalhe do usuário separa departamento e escopo não ofere
 
     await press(buttonByText(page.container, "Editar usuário"), "editar usuário");
     await press(buttonByText(page.container, "Ajustar escopo de acesso"), "abrir o escopo");
+    // B-USUARIOS-POR-PATIO F2 — filial/órgão/UOP ficam atrás de "Mais opções".
+    const more = elements(page.container, (el) => el.localName === "button" && text(el).trim().startsWith("Mais opções"))[0];
+    await press(more, "abrir Mais opções");
     const uop = byId(page.container, "user-field-scope-team");
     assert.ok(uop, `lista UOP do escopo: ${text(page.container).slice(-300)}`);
     assert.deepEqual(options(uop), ["Não definido", "Guincho Zona Sul", "Ronda Noturna"], "departamento fica fora do escopo de acesso");

@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'router.dart';
 import '../core/auth/auth_notifier.dart';
+import '../core/bootstrap/app_entry_provider.dart';
 import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/network/connectivity_bridge.dart';
 import '../core/location/location_gate.dart';
@@ -12,6 +14,7 @@ import '../core/sync/auto_sync_coordinator.dart';
 import '../core/telemetry/telemetry_capture_service.dart';
 import '../core/telemetry/telemetry_providers.dart';
 import '../core/theme/theme_mode_notifier.dart';
+import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/erp_mobile_theme.dart';
 
 class ErpMobileApp extends ConsumerStatefulWidget {
@@ -65,6 +68,8 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   Future<void> _resumeAfterGateCheck() async {
+    // B-APP-SO-CAMPO: quem usa o sistema pela web não tem localização capturada.
+    if (ref.read(appWebOnlyProvider)) return;
     await ref.read(locationGateProvider.notifier).recheck();
     final tenantId = _activeTenantId();
     if (!_isAuthenticated() ||
@@ -116,6 +121,9 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     // (antes so era montado ao abrir Sync/Perfil). `.notifier` evita rebuild do
     // app a cada mudanca de estado do sync. O coordinator ja ignora sessao nula.
     ref.watch(autoSyncCoordinatorProvider.notifier);
+    ref.listen<bool>(appWebOnlyProvider, (_, webOnly) {
+      if (webOnly) ref.read(telemetryCaptureServiceProvider).stop();
+    });
     final router = ref.watch(appRouterProvider);
     // B-APP-TEMAS: o tema pessoal de quem está logado (Claro enquanto lê,
     // nunca o de outra pessoa). Não consulta o tema do sistema.
@@ -132,13 +140,17 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     };
 
     return MaterialApp.router(
-      title: 'ERP Techsolutions',
+      title: patiosulNome,
       theme: theme,
       themeMode: ThemeMode.light,
       // A troca não anima: nenhuma cor intermediária fora da tabela, e o alto
       // contraste não tem animação decorativa.
       themeAnimationDuration: Duration.zero,
       routerConfig: router,
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: theme.appBarTheme.systemOverlayStyle!,
+        child: child!,
+      ),
     );
   }
 }

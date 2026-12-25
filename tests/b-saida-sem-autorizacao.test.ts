@@ -8,6 +8,8 @@ process.env.LOG_LEVEL = "silent";
 import { getMemoryAttachmentRepositoryForTests } from "../src/modules/attachments/attachment.service.js";
 import { createDefaultChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { CLOSED_DESTINATIONS, leavesOwing, parseExitAuthorization, sameNumber } from "../src/modules/impound/impound-exit-authorization.js";
+import { ImpoundExitService } from "../src/modules/impound/impound.exit.service.js";
+import { judicialMandado } from "./helpers/exit-authorization.js";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import {
   IMPOUND_EXIT_DESTINATION_TYPES,
@@ -187,4 +189,62 @@ test("saida em memoria: a vaga nao troca o patio, e os motivos de hoje vem antes
   assert.equal(await said(w.service.assignSpot(w.actor, towing, { spot_id: there.spots[0]! })), "saiu", "em remoção, corrige o pátio");
   const gone = vehicle(w, { yardId: there.id, status: "TRANSFERRED_OUT" });
   assert.equal(await said(w.service.assignSpot(w.actor, gone, { spot_id: there.spots[1]! })), "409 process_left_yard");
+});
+
+// Saída judicial: o saldo gravado no ato e no termo é o lido na hora de gravar, não o da conferência que veio antes.
+test("saida em memoria: lancamento confirmado entre a leitura e a saida judicial entra no ato e no termo", async () => {
+  const w = world(["impound:read", "impound:transition", "release:process"]);
+  const processId = vehicle(w);
+  await charge(w, processId, false);
+  const charges = await createDefaultChargeService();
+  const service = new ImpoundExitService(
+    w.repo,
+    (tenantId, id, now) => charges.getReleaseChargeState(tenantId, id, now),
+    async (tenantId, id) => {
+      const read = await charges.getPublicSummary(tenantId, id);
+      await charge(w, processId, false); // alguém confirma outra cobrança logo depois desta leitura
+      return read;
+    },
+    (tenantId, id, now, actorId) => charges.accrueProcess(tenantId, id, now, actorId),
+  );
+  const process = (await w.repo.findProcessById(w.actor.tenantId, processId))!;
+  const result = await service.exitByCourtOrder(w.actor, process, {
+    court_case_number: "0001", court_name: "Vara", officer_name: "Oficial", officer_functional_id: "F-1", order_reference: "Ordem 1",
+    ...(await judicialMandado(w.actor, processId)), exit_at: new Date().toISOString(),
+  });
+  assert.equal(result.exit.debtOpenAmount, "300.00", "o ato leva a cobrança confirmada no meio do caminho");
+  const { getMemoryImpoundDocumentRepositoryForTests } = await import("../src/modules/impound/impound.document.service.js");
+  const term = await getMemoryImpoundDocumentRepositoryForTests().listDocumentsForProcess(w.actor.tenantId, processId);
+  assert.equal((term.find((doc) => doc.documentType === "JUDICIAL_RELEASE_TERM")!.payload as { debtOpenAmount: string }).debtOpenAmount, "300.00", "o termo diz o mesmo valor");
+});
+
+// O que a pessoa confirma é o que fica gravado: valor diferente do conferido não grava saída nenhuma.
+test("saida em memoria: valor conferido diferente do apurado nao grava a saida e o extrato mostra o novo", async () => {
+  const w = world();
+  const { tenantId } = w.actor;
+  const processId = vehicle(w);
+  const serviceCatalogId = randomUUID();
+  const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela", currency: "BRL", version: 1, status: "published" });
+  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: table.id, serviceCatalogId, name: "Guincho", unitPrice: 260, currency: "BRL", origin: "test", status: "active" });
+  await w.ledger.createRemovalCharge({
+    tenantId, processId, clientActionId: randomUUID(), serviceCatalogId, description: "Guincho", quantity: "1.00", unitAmount: "200.00", totalAmount: "200.00", currency: "BRL", occurredAt: new Date(),
+  } as never);
+  await w.ledger.settleProcess({ tenantId, processId, estornos: [], occurredAt: new Date() });
+  const body = { ...(await authorizedExit(w.actor, processId)), document_kind: "WRITTEN_ORDER" };
+  assert.equal(await said(exit(w, processId, { ...body, confirmed_debt_amount: "abc" })), "400 confirmed_debt_amount_invalid");
+  assert.equal(await said(exit(w, processId, { ...body, confirmed_debt_amount: "0.00" })), "409 exit_debt_changed");
+  assert.equal((await w.repo.findProcessById(tenantId, processId))!.status, "ACTIVE_CUSTODY");
+  assert.equal(await due(w, processId), 6_000, "o extrato mostra o valor novo");
+  assert.equal((await exit(w, processId, { ...body, confirmed_debt_amount: "60" })).exit.debtOpenAmount, "60.00");
+
+  const j = world(["impound:read", "impound:transition", "release:process"]);
+  const judicialId = vehicle(j);
+  await charge(j, judicialId, false);
+  const judicial = async (confirmed: string) => said(j.service.exitByCourtOrder(j.actor, judicialId, {
+    court_case_number: "0001", court_name: "Vara", officer_name: "Oficial", officer_functional_id: "F-1", order_reference: "Ordem 1",
+    ...(await judicialMandado(j.actor, judicialId)), exit_at: new Date().toISOString(), confirmed_debt_amount: confirmed,
+  }));
+  assert.equal(await judicial("100.00"), "409 exit_debt_changed");
+  assert.equal((await j.repo.findProcessById(j.actor.tenantId, judicialId))!.status, "ACTIVE_CUSTODY");
+  assert.equal(await judicial("150.00"), "saiu");
 });

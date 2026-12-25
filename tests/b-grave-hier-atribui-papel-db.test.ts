@@ -162,6 +162,7 @@ if (!connectionString) {
       // `concessao`: `users.manage` por concessão individual. `perfil`: pelas linhas do próprio papel, com a tela.
       const atorCom = async (tenantId: string, roles: readonly string[], origem: "concessao" | "perfil") => {
         const user = await pessoa(tenantId, roles);
+        await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
         if (origem === "concessao") {
           await admin.userPermissionGrant.create({
             data: {
@@ -272,7 +273,7 @@ if (!connectionString) {
           await recusa(
             `criação: ${pedido}`,
             [tenantId],
-            () => chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: [pedido] }),
+            () => chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: [pedido] }),
             MENSAGEM_SEM_POSICAO,
           );
         }
@@ -290,7 +291,7 @@ if (!connectionString) {
         const x = await patio("destino");
         const y = await patio("origem");
         await mesmoGrupo(x.tenantId, y);
-        const pedido = { name: "Pessoa do grupo", email: y.email };
+        const pedido = { name: "Pessoa do grupo", cpf: "11144477735", email: y.email };
 
         for (const roles of [["support"], ["field_technician"], ["operator"]]) {
           const actor = await atorCom(x.tenantId, roles, "concessao");
@@ -310,7 +311,10 @@ if (!connectionString) {
         );
 
         const gestor = await atorCom(x.tenantId, ["legacy_unit_manager"], "perfil");
-        const concedido = await chamar("POST", "/access-grants", gestor.headers, pedido);
+        const concedido = await chamar("POST", "/access-grants", gestor.headers, {
+          ...pedido,
+          scopes: [{ scope_type: "ORGANIZATION" }],
+        });
         assert.equal(concedido.status, 201, JSON.stringify(concedido.body));
         assert.deepEqual(await papeisDe(x.tenantId, concedido.body.data.user.id), ["field_technician"]);
       });
@@ -327,7 +331,7 @@ if (!connectionString) {
               chamar("PATCH", `/${outro.id}`, gestor.headers, { roles: ["viewer", pedido] }),
             );
             await recusa(`${gestorRole} cria ${pedido}`, [tenantId], () =>
-              chamar("POST", "", gestor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: [pedido] }),
+              chamar("POST", "", gestor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: [pedido] }),
             );
           }
 
@@ -336,9 +340,10 @@ if (!connectionString) {
           assert.deepEqual(await papeisDe(tenantId, outro.id), ["legacy_yard_operator"]);
 
           const criado = await chamar("POST", "", gestor.headers, {
-            name: "Operador novo",
+            cpf: "11144477735", name: "Operador novo",
             email: `op-${next()}@example.test`,
             roles: ["legacy_yard_operator"],
+            scopes: [{ scope_type: "ORGANIZATION" }],
           });
           assert.equal(criado.status, 201, JSON.stringify(criado.body));
         }
@@ -352,7 +357,7 @@ if (!connectionString) {
         await recusa(
           "complemento cria",
           [tenantId],
-          () => chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: ["legacy_consultation"] }),
+          () => chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: ["legacy_consultation"] }),
           MENSAGEM_SEM_POSICAO,
         );
         await recusa(
@@ -381,9 +386,10 @@ if (!connectionString) {
           const outro = await pessoa(x.tenantId, ["viewer"]);
 
           const criado = await chamar("POST", "", actor.headers, {
-            name: "Consulta",
+            cpf: "11144477735", name: "Consulta",
             email: `c-${next()}@example.test`,
             roles: ["legacy_consultation"],
+            scopes: [{ scope_type: "ORGANIZATION" }],
           });
           assert.equal(criado.status, 201, `${caso}: ${JSON.stringify(criado.body)}`);
 
@@ -391,13 +397,17 @@ if (!connectionString) {
           assert.equal(promovido.status, 200, `${caso}: ${JSON.stringify(promovido.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["legacy_yard_operator", "viewer"]);
 
-          const concedido = await chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", email: y.email });
+          const concedido = await chamar("POST", "/access-grants", actor.headers, {
+            cpf: "11144477735", name: "Pessoa do grupo",
+            email: y.email,
+            scopes: [{ scope_type: "ORGANIZATION" }],
+          });
           assert.equal(concedido.status, 201, `${caso}: ${JSON.stringify(concedido.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, concedido.body.data.user.id), ["field_technician"]);
 
           for (const pedido of ["manager", "legacy_complement_manage_users"]) {
             await recusa(`${caso} cria ${pedido}`, [x.tenantId, y.tenantId], () =>
-              chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: [pedido] }),
+              chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: [pedido] }),
             );
           }
 
@@ -435,7 +445,7 @@ if (!connectionString) {
           await recusa(
             `${caso} cria`,
             patios,
-            () => chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: ["support"] }),
+            () => chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: ["support"] }),
             MENSAGEM_SEM_POSICAO,
           );
           await recusa(
@@ -447,7 +457,7 @@ if (!connectionString) {
           await recusa(
             `${caso} dá acesso`,
             patios,
-            () => chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", email: y.email }),
+            () => chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", cpf: "11144477735", email: y.email }),
             MENSAGEM_SEM_POSICAO,
           );
 
@@ -466,6 +476,7 @@ if (!connectionString) {
       if (server) await closeServer(server);
       if (tenantIds.length > 0) {
         await admin.userPermissionGrant.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       }
       if (groupIds.length > 0) {
         await admin.economicGroupMember.deleteMany({ where: { group_id: { in: groupIds } } });

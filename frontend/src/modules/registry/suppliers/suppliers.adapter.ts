@@ -59,7 +59,8 @@ export function validateSupplier(input: SupplierCreatePayload): SupplierFieldErr
   else if (name.length > NAME_MAX) errors.push({ field: "name", message: `Nome deve ter no máximo ${NAME_MAX} caracteres.` });
 
   const document = (input.document ?? "").trim();
-  if (document && (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX)) {
+  if (!document) errors.push({ field: "document", message: "Documento é obrigatório." });
+  else if (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX) {
     errors.push({ field: "document", message: `Documento deve ter entre ${DOCUMENT_MIN} e ${DOCUMENT_MAX} caracteres.` });
   }
 
@@ -67,8 +68,15 @@ export function validateSupplier(input: SupplierCreatePayload): SupplierFieldErr
   if (email && !EMAIL_PATTERN.test(email)) errors.push({ field: "email", message: "E-mail inválido." });
 
   const phone = (input.phone ?? "").trim();
-  if (phone && (phone.length < PHONE_MIN || phone.length > PHONE_MAX)) {
+  if (!email && !phone) {
+    errors.push({ field: "phone", message: "Informe um contato (telefone ou e-mail)." });
+  } else if (phone && (phone.length < PHONE_MIN || phone.length > PHONE_MAX)) {
     errors.push({ field: "phone", message: `Telefone deve ter entre ${PHONE_MIN} e ${PHONE_MAX} caracteres.` });
+  }
+
+  // Vínculo só de órgão não basta: precisa de ao menos um pátio ou uma filial.
+  if (!(input.accessScopes ?? []).some((scope) => scope.type !== "AUTHORITY")) {
+    errors.push({ field: "accessScopes", message: "Vincule ao menos um pátio ou filial." });
   }
 
   const category = (input.category ?? "").trim();
@@ -118,6 +126,25 @@ export function getSupplierStatusTone(isActive: boolean) {
   return isActive ? ("success" as const) : ("default" as const);
 }
 
+// CA-F12-4 (linha 18) — o que falta num cadastro incompleto: documento, contato e ao menos um vínculo
+// (pátio/filial). Lista vazia = cadastro completo. Nada some: só rotula o que precisa ser preenchido.
+export function supplierMissingFields(supplier: Pick<SupplierItem, "document" | "email" | "phone" | "accessScopes">): string[] {
+  const missing: string[] = [];
+  if (!supplier.document?.trim()) missing.push("documento");
+  if (!supplier.email?.trim() && !supplier.phone?.trim()) missing.push("contato (telefone ou e-mail)");
+  if ((supplier.accessScopes ?? []).length === 0) missing.push("vínculo (pátio ou filial)");
+  return missing;
+}
+
+// A LISTA (DTO de listagem) não expõe os vínculos (accessScopes só vem no detalhe); rotula o que a
+// lista enxerga — documento e contato. Sem os dois, "Falta completar" é honesto (D-007: nada fabricado).
+export function supplierMissingListFields(supplier: Pick<SupplierItem, "document" | "email" | "phone">): string[] {
+  const missing: string[] = [];
+  if (!supplier.document?.trim()) missing.push("documento");
+  if (!supplier.email?.trim() && !supplier.phone?.trim()) missing.push("contato (telefone ou e-mail)");
+  return missing;
+}
+
 // Contato em uma célula (e-mail · telefone) — densidade honesta sem coluna extra.
 export function formatSupplierContact(supplier: Pick<SupplierItem, "email" | "phone">): string {
   const email = supplier.email?.trim();
@@ -161,8 +188,29 @@ function adaptSupplier(input: unknown): SupplierItem | null {
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     isWorkshop: readBoolean(item, ["isWorkshop", "is_workshop"]) ?? false,
     workshopSpecialties: readStringList(item, ["workshopSpecialties", "workshop_specialties"]),
+    accessScopes: readAccessScopes(item, ["accessScopes", "access_scopes"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+function readAccessScopes(input: Record<string, unknown>, keys: readonly string[]): { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[] | undefined {
+  for (const key of keys) {
+    const value = input[key];
+    if (Array.isArray(value)) {
+      const items = value.filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null && !Array.isArray(entry))
+        .map((entry) => {
+          const type = readString(entry, ["type"]);
+          const resourceId = readString(entry, ["resourceId", "resource_id"]);
+          if (type === "BRANCH" || type === "YARD" || type === "AUTHORITY") {
+            return resourceId ? { type, resourceId } : null;
+          }
+          return null;
+        })
+        .filter((entry): entry is { type: "BRANCH" | "YARD" | "AUTHORITY"; resourceId: string } => entry !== null);
+      return items.length > 0 ? items : undefined;
+    }
+  }
+  return undefined;
 }
 
 function adaptPagination(

@@ -65,6 +65,8 @@ export type ListBranchInput = {
   readonly kind?: BranchKind;
   readonly parentBranchId?: string;
   readonly yardId?: string;
+  /** Recorte de leitura (PP-SEG-FILIAL-RECURSO): só filiais alcançadas + o que pende delas. Ausente/org-wide = sem recorte. */
+  readonly scope?: { readonly organizationWide: boolean; readonly branchIds: readonly string[] };
   readonly limit: number;
   readonly offset: number;
 };

@@ -18,6 +18,8 @@ export type SupplierItem = {
   // B-FROTA-COMPRAS (a): oficina ligada ao cadastro. A categoria segue texto livre.
   readonly isWorkshop: boolean;
   readonly workshopSpecialties: readonly string[];
+  // Vínculos ativos (detalhe) — o formulário usa para pré-marcar os pátios/filiais da edição.
+  readonly accessScopes?: readonly SupplierAccessScopeItem[];
   readonly createdAt: string;
 };
 
@@ -39,6 +41,12 @@ export type SuppliersData = {
 // Situação de cadastro (isActive) — mesmo vocabulário da dense-list ("all"/"active"/"inactive").
 export type SupplierActiveFilter = "all" | "active" | "inactive";
 
+// Vínculo explícito do prestador (BRANCH|YARD|AUTHORITY) — mesmo contrato do backend.
+export type SupplierAccessScopeItem = {
+  readonly type: "BRANCH" | "YARD" | "AUTHORITY";
+  readonly resourceId: string;
+};
+
 export type SuppliersFilters = {
   readonly search: string;
   readonly isActive: SupplierActiveFilter;
@@ -54,7 +62,7 @@ export type SuppliersApiContext = {
   readonly permissions?: string[];
 };
 
-// Criação — apenas o nome é obrigatório; demais campos opcionais.
+// Criação — nome, documento, um contato e pelo menos um vínculo (pátio/filial) são obrigatórios.
 export type SupplierCreatePayload = {
   readonly name: string;
   readonly document?: string;
@@ -63,6 +71,7 @@ export type SupplierCreatePayload = {
   readonly address?: string;
   readonly category?: string;
   readonly notes?: string;
+  readonly accessScopes?: readonly SupplierAccessScopeItem[];
   // Só vão no corpo quando o usuário tem `suppliers:workshop` (o backend recusa sem a chave).
   readonly isWorkshop?: boolean;
   readonly workshopSpecialties?: readonly string[];

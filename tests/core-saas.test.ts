@@ -826,6 +826,7 @@ test("nega role valida sem permissao suficiente", async () => {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
       body: {
+        cpf: "10000000108",
         name: "Usuario Bloqueado",
         email: "bloqueado@example.com",
         roles: ["viewer"],
@@ -884,6 +885,7 @@ test("registra auditoria minima em operacoes protegidas", async () => {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
       body: {
+        cpf: "10000000280",
         name: "Novo Usuario",
         email: "novo@example.com",
         roles: ["viewer"],
@@ -908,6 +910,7 @@ test("ignora tenantId do body ao criar usuario tenant-scoped", async () => {
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
       body: {
         tenantId: seed.tenantB.id,
+        cpf: "10000000361",
         name: "Usuario Tenant Seguro",
         email: "tenant-seguro@example.com",
         roles: ["viewer"],
@@ -931,6 +934,7 @@ test("bloqueia supervisor e operador em RBAC avancado", async () => {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.viewerA, "operator"),
       body: {
+        cpf: "10000000442",
         name: "Usuario Indevido",
         email: "indevido@example.com",
         roles: ["viewer"],

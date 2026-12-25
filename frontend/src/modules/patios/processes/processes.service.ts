@@ -35,6 +35,7 @@ import type {
   EntryChargePreviewParams,
   ExitAggregates,
   ExitQueue,
+  CustodyDocumentOption,
   JudicialExitInput,
   OtherDestinationExitInput,
   ProcessExitAct,
@@ -634,14 +635,16 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   repair_uses_release_flow: "Para reparo, use a saída para reparo da liberação, com autorização e data de volta.",
   yard_transfer_unavailable: "O veículo continua neste pátio. Para mudar de pátio, chame o Gestor de unidade.",
   release_document_required: "Anexe ao veículo o ofício ou o mandado que autoriza a saída.",
+  judicial_order_document_required: "Anexe o mandado da ordem judicial deste veículo, guardado e não apagado.",
   authority_reference_required: "Informe o número do documento que autoriza a saída.",
   exit_document_kind_mismatch: "O documento não combina com o destino: furto exige boletim, e boletim só vale para furto.",
   order_issuer_required: "Informe quem mandou liberar e o órgão.",
   police_report_station_required: "Informe a delegacia do boletim.",
   police_report_is_seizure_number: "Este número é o da apreensão do veículo. Informe o número do boletim do furto.",
   release_second_person_required: "Quem conferiu o sistema antigo precisa de outra pessoa para autorizar, ou de um motivo escrito.",
-  exit_debts_unsettled: "Há valor a pagar. Ele já está no extrato do veículo; receba no caixa e repita a saída.",
+  exit_debts_unsettled: "Há valor a pagar. Confira o extrato do veículo; receba no caixa e repita a saída.",
   exit_no_charges_posted: "O veículo ainda não tem nenhuma cobrança lançada. Lance a cobrança e repita a saída.",
+  exit_debt_changed: "O valor do débito mudou depois da sua conferência. Confira o valor novo e confirme outra vez.",
 };
 
 export function processExitErrorMessage(reason: string | null, status: number): string {
@@ -683,7 +686,7 @@ export async function getExitAggregates(
   }
 }
 
-/** POST /impound-processes/:id/exits (impound:transition). Uma transação no servidor; erro = nada muda. */
+/** POST /impound-processes/:id/exits (impound:transition + release:approve). Uma transação no servidor; erro = nada muda. */
 export async function registerOtherDestinationExit(
   context: ProcessesApiContext,
   processId: string,
@@ -694,10 +697,17 @@ export async function registerOtherDestinationExit(
     destination_type: input.destinationType,
     exit_at: input.exitAt,
     reason: input.reason,
+    document_id: input.documentId,
+    document_kind: input.documentKind,
+    authority_reference: input.authorityReference.trim(),
   };
   if (input.destinationRef?.trim()) body.destination_ref = input.destinationRef.trim();
   if (input.destinationYardId) body.destination_yard_id = input.destinationYardId;
   if (input.destinationSpotId) body.destination_spot_id = input.destinationSpotId;
+  if (input.issuerName?.trim()) body.issuer_name = input.issuerName.trim();
+  if (input.issuerBody?.trim()) body.issuer_body = input.issuerBody.trim();
+  if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
+  if (input.confirmedDebtAmount) body.confirmed_debt_amount = input.confirmedDebtAmount;
   try {
     const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
     const act = adaptProcessExitActResponse(response);
@@ -706,6 +716,35 @@ export async function registerOtherDestinationExit(
   } catch (error) {
     throw exitError(error);
   }
+}
+
+/**
+ * Documentos desta passagem para escolher na saída: vêm da leitura da própria ficha (mesma permissão e mesmo recorte de
+ * pátio). `null` = quem está na tela não tem acesso — nunca é o mesmo que "nenhum documento".
+ */
+export async function listCustodyDocuments(context: ProcessesApiContext, processId: string): Promise<readonly CustodyDocumentOption[] | null> {
+  if (isMockMode() || !processId) return [];
+  const detail = await getProcess(context, processId);
+  return detail?.exitDocuments ?? null;
+}
+
+function readAttachmentsList(response: unknown): ReadonlyArray<Record<string, unknown>> {
+  if (Array.isArray(response)) return response as Array<Record<string, unknown>>;
+  if (response && typeof response === "object") {
+    const record = response as Record<string, unknown>;
+    if (Array.isArray(record.items)) return record.items as Array<Record<string, unknown>>;
+    const data = record.data;
+    if (Array.isArray(data)) return data as Array<Record<string, unknown>>;
+    if (data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).items)) {
+      return (data as Record<string, unknown>).items as Array<Record<string, unknown>>;
+    }
+  }
+  return [];
+}
+
+function readCustodyDocumentType(row: Record<string, unknown>): CustodyDocumentOption["documentType"] {
+  const value = row.documentType ?? row.document_type;
+  return value === "oficio" || value === "mandado" ? value : null;
 }
 
 /** POST /impound-processes/:id/judicial-exit (impound:transition + release:process). O débito fica em aberto. */
@@ -717,7 +756,9 @@ export async function registerJudicialExit(context: ProcessesApiContext, process
     officer_name: input.officerName.trim(),
     officer_functional_id: input.officerFunctionalId.trim(),
     order_reference: input.orderReference.trim(),
+    document_id: input.documentId.trim(),
     exit_at: input.exitAt,
+    ...(input.confirmedDebtAmount ? { confirmed_debt_amount: input.confirmedDebtAmount } : {}),
   };
   try {
     const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/judicial-exit`, { ...context, method: "POST", body });

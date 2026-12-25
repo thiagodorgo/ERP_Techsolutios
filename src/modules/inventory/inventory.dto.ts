@@ -23,7 +23,8 @@ type InventoryItemDtoInput = InventoryItemWithSaldo & {
  * `needsReorder` are the DERIVED reorder-point signals (R7.5 — never stored;
  * reorderPoint is null when leadTimeDays is unknown).
  */
-export function toInventoryItemDto(item: InventoryItemDtoInput) {
+export function toInventoryItemDto(item: InventoryItemDtoInput, costsVisible: boolean) {
+  const money = (value: number): number | null => (costsVisible ? value : null); // custo
   return {
     id: item.id,
     sku: item.sku,
@@ -32,7 +33,7 @@ export function toInventoryItemDto(item: InventoryItemDtoInput) {
     minQuantity: item.minQuantity,
     maxQuantity: item.maxQuantity ?? null,
     abcClass: item.abcClass ?? null,
-    avgCost: item.avgCost,
+    avgCost: money(item.avgCost),
     leadTimeDays: item.leadTimeDays ?? null,
     safetyStock: item.safetyStock ?? null,
     saldo: item.saldo,
@@ -43,17 +44,21 @@ export function toInventoryItemDto(item: InventoryItemDtoInput) {
     // Ω4C PR-08 — AutEM item fields (labels PT-BR na fronteira; enum-app em inglês).
     isFuel: item.isFuel,
     itemType: item.itemType,
-    purchasePrice: item.purchasePrice ?? null,
-    salePrice: item.salePrice ?? null,
+    purchasePrice: item.purchasePrice == null ? null : money(item.purchasePrice),
+    salePrice: item.salePrice == null ? null : money(item.salePrice),
     description: item.description ?? null,
     createdBy: item.createdBy ?? null,
     updatedBy: item.updatedBy ?? null,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal para a tela: quem NÃO vê a organização inteira
+    // recebe custo/preço null E este false (o formulário esconde e não envia Compra/Venda).
+    costsVisible,
   };
 }
 
-export function toInventoryItemListDto(result: ListInventoryItemsResult) {
+export function toInventoryItemListDto(result: ListInventoryItemsResult, costsVisible: boolean) {
+  const money = (value: number): number | null => (costsVisible ? value : null); // custo
   return {
     items: result.items.map((item) => ({
       id: item.id,
@@ -63,7 +68,7 @@ export function toInventoryItemListDto(result: ListInventoryItemsResult) {
       minQuantity: item.minQuantity,
       maxQuantity: item.maxQuantity ?? null,
       abcClass: item.abcClass ?? null,
-      avgCost: item.avgCost,
+      avgCost: money(item.avgCost),
       leadTimeDays: item.leadTimeDays ?? null,
       safetyStock: item.safetyStock ?? null,
       saldo: item.saldo,
@@ -73,16 +78,20 @@ export function toInventoryItemListDto(result: ListInventoryItemsResult) {
       isActive: item.isActive,
       isFuel: item.isFuel,
       itemType: item.itemType,
-      purchasePrice: item.purchasePrice ?? null,
-      salePrice: item.salePrice ?? null,
+      purchasePrice: item.purchasePrice == null ? null : money(item.purchasePrice),
+      salePrice: item.salePrice == null ? null : money(item.salePrice),
       description: item.description ?? null,
       createdAt: item.createdAt.toISOString(),
+      costsVisible,
     })),
     pagination: {
       limit: result.limit,
       offset: result.offset,
       total: result.total,
     },
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal no topo da lista (o formulário de NOVO item
+    // também precisa saber se pode mostrar Compra/Venda; a lista vazia não tem item para inferir).
+    costsVisible,
   };
 }
 
@@ -100,13 +109,14 @@ export function toAbcRecalculateDto(summary: AbcSummary, recalculatedAt: Date) {
  * default), the transfer pair (`transferGroupId`) and the reversal link (`reversesMovementId`). Custody
  * profile/vehicle are IDs only here — the LABEL (name/plate) comes from the custody-summary (avoids N+1).
  */
-export function toStockMovementDto(movement: StockMovement) {
+export function toStockMovementDto(movement: StockMovement, costsVisible: boolean) {
+  const money = (value: number): number | null => (costsVisible ? value : null); // custo
   return {
     id: movement.id,
     itemId: movement.itemId,
     type: movement.type,
     quantidadeSinalizada: movement.quantidadeSinalizada,
-    unitCost: movement.unitCost ?? null,
+    unitCost: movement.unitCost == null ? null : money(movement.unitCost),
     workOrderId: movement.workOrderId ?? null,
     vehicleId: movement.vehicleId ?? null,
     reason: movement.reason ?? null,
@@ -124,9 +134,9 @@ export function toStockMovementDto(movement: StockMovement) {
   };
 }
 
-export function toStockMovementListDto(result: ListStockMovementsResult) {
+export function toStockMovementListDto(result: ListStockMovementsResult, costsVisible: boolean) {
   return {
-    items: result.items.map(toStockMovementDto),
+    items: result.items.map((movement) => toStockMovementDto(movement, costsVisible)),
     pagination: {
       limit: result.limit,
       offset: result.offset,
@@ -136,17 +146,17 @@ export function toStockMovementListDto(result: ListStockMovementsResult) {
 }
 
 /** Ω4C PR-08 — the sibling pair of a LINK/UNLINK transfer (both legs share `transferGroupId`). */
-export function toStockTransferDto(transfer: StockTransferResult) {
+export function toStockTransferDto(transfer: StockTransferResult, costsVisible: boolean) {
   return {
     transferGroupId: transfer.from.transferGroupId ?? null,
-    movements: [toStockMovementDto(transfer.from), toStockMovementDto(transfer.to)],
+    movements: [toStockMovementDto(transfer.from, costsVisible), toStockMovementDto(transfer.to, costsVisible)],
   };
 }
 
 /** Ω4C PR-08 — the compensating movement(s) posted by an estorno (1 for a single row, 2 for a transfer). */
-export function toStockReverseDto(movements: readonly StockMovement[]) {
+export function toStockReverseDto(movements: readonly StockMovement[], costsVisible: boolean) {
   return {
-    movements: movements.map(toStockMovementDto),
+    movements: movements.map((movement) => toStockMovementDto(movement, costsVisible)),
   };
 }
 

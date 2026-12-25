@@ -95,15 +95,20 @@ if (!connectionString) {
     const orderRow = async (id: string) =>
       JSON.stringify(await admin.maintenanceOrder.findUnique({ where: { id } }));
     const orderCount = async () => admin.maintenanceOrder.count({ where: { tenant_id: tenant.id } });
-    return { tenantId: tenant.id, yard, user, org, suppliers, repository, maintenance, vehicleId, orderRow, orderCount };
+    return { tenantId: tenant.id, branch: branchId, yard, user, org, suppliers, repository, maintenance, vehicleId, orderRow, orderCount };
   }
 
   const isMaintErr = (status: number, reason?: string) => (error: unknown) =>
     error instanceof MaintenanceOrderError && error.statusCode === status && (reason === undefined || error.reason === reason);
 
+  // CA-F12-4 (cadastros 2412): a ROTA de criação de prestador exige documento + contato + ≥1 vínculo,
+  // para QUALQUER autor. Estes testes de oficina/frota não testam essa regra, então semeiam corpo completo.
+  const completeSupplier = (branchId: string, extra: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ document: "12345678901", phone: "1123456789", accessScopes: [{ type: "BRANCH", resourceId: branchId }], ...extra });
+
   test("[CA-01] T-01-db oficina nasce falsa pelo banco, grava especialidades e desmarcar limpa (papel sem bypass)", async () => {
     const w = await world();
-    const plain = await w.suppliers.create(w.org, { name: "Peças Comum" });
+    const plain = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: "Peças Comum" }));
     const raw = async (id: string) =>
       (await admin.$queryRawUnsafe<Array<{ is_workshop: boolean; workshop_specialties: string[]; category: string | null }>>(
         `SELECT is_workshop, workshop_specialties, category FROM suppliers WHERE id = $1::uuid`, id))[0];
@@ -117,7 +122,7 @@ if (!connectionString) {
     );
     assert.deepEqual(await raw(rawId), { is_workshop: false, workshop_specialties: [], category: "texto livre" });
 
-    const shop = await w.suppliers.create(w.org, { name: "Oficina Real", isWorkshop: true, workshopSpecialties: ["Mecânica", "Elétrica"] });
+    const shop = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: "Oficina Real", isWorkshop: true, workshopSpecialties: ["Mecânica", "Elétrica"] }));
     assert.deepEqual(await raw(shop.id), { is_workshop: true, workshop_specialties: ["Mecânica", "Elétrica"], category: null });
     const fetched = await w.suppliers.get(w.org, shop.id);
     assert.equal(fetched.isWorkshop, true);
@@ -139,8 +144,8 @@ if (!connectionString) {
     );
     assert.equal(fk?.def, FK_DEF, "FK composta tenant-first pelo texto inteiro");
 
-    const own = await a.suppliers.create(a.org, { name: "Oficina da A", isWorkshop: true });
-    const foreign = await b.suppliers.create(b.org, { name: "Oficina da B", isWorkshop: true });
+    const own = await a.suppliers.create(a.org, completeSupplier(a.branch, { name: "Oficina da A", isWorkshop: true }));
+    const foreign = await b.suppliers.create(b.org, completeSupplier(b.branch, { name: "Oficina da B", isWorkshop: true }));
 
     const linked = await a.maintenance.create(a.org, { vehicle_id: a.vehicleId, type: "corretiva", description: "Freio", supplierId: own.id });
     assert.equal(linked.supplierId, own.id);
@@ -188,8 +193,8 @@ if (!connectionString) {
     const other = await world();
     const y1 = await w.yard("1");
     const y2 = await w.yard("2");
-    const shop = await w.suppliers.create(w.org, { name: "Oficina do Pátio 1", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: y1 }] });
-    const foreign = await other.suppliers.create(other.org, { name: "Oficina de fora", isWorkshop: true });
+    const shop = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: "Oficina do Pátio 1", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: y1 }] }));
+    const foreign = await other.suppliers.create(other.org, completeSupplier(other.branch, { name: "Oficina de fora", isWorkshop: true }));
     const inYard = await w.user([{ type: "YARD", resourceId: y1 }]);
     const outYard = await w.user([{ type: "YARD", resourceId: y2 }]);
 
@@ -226,7 +231,7 @@ if (!connectionString) {
       accessScopes: new RlsUserAccessScopeRepository(role!.client),
       resolveApprovals: async () => new ApprovalService(new RlsPrismaApprovalRepository(role!.client), undefined, LEITURA_DA_EMPRESA_INTEIRA),
     });
-    const supplier = await w.suppliers.create(w.org, { name: `Distribuidora ${randomUUID().slice(0, 8)}` });
+    const supplier = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: `Distribuidora ${randomUUID().slice(0, 8)}` }));
     const item = await admin.inventoryItem.create({ data: { tenant_id: w.tenantId, sku: `SKU-${randomUUID().slice(0, 8)}`, name: "Pastilha", unit: "un" } });
     const snapshot = async () =>
       JSON.stringify(await admin.$queryRawUnsafe(

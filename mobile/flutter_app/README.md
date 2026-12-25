@@ -1,6 +1,6 @@
-# ERP Techsolutions — app de campo
+# Pátio Sul — app de campo
 
-Aplicativo móvel (Flutter) do ERP Techsolutions para quem trabalha em campo: ordens de serviço,
+Aplicativo móvel (Flutter) do Pátio Sul para quem trabalha em campo: ordens de serviço,
 checklists, evidências, mapa operacional, estoque e prestação de contas. O app funciona
 offline: o que o usuário registra fica guardado no aparelho e é enviado ao servidor quando há
 conexão (tela **Sincronizar**).

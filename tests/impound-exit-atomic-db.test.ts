@@ -9,7 +9,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { authorizedExit } from "./helpers/exit-authorization.js";
+import { authorizedExit, judicialMandado } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-08 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
@@ -235,16 +235,17 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
       });
     }
     const judicialHeaders = { ...headers, "x-permissions": "impound:read,impound:transition,release:process" };
-    const judicialBody = () => ({
+    const judicialBody = (documentId?: string) => ({
       court_case_number: "0001234-56.2026.8.26.0100",
       court_name: "1a Vara Civel",
       officer_name: "Oficial de Justica",
       officer_functional_id: "FUNC-123",
       order_reference: "Oficio 123/2026",
+      ...(documentId ? { document_id: documentId } : {}),
       exit_at: new Date().toISOString(),
     });
-    const postJudicial = (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, {
-      method: "POST", headers: judicialHeaders, body: JSON.stringify(judicialBody()),
+    const postJudicial = (processId: string, documentId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST", headers: judicialHeaders, body: JSON.stringify(judicialBody(documentId)),
     });
     const docCount = (processId: string) => admin.impoundProcessDocument.count({ where: { tenant_id: tenant.id, process_id: processId } });
 
@@ -255,7 +256,8 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
     const judicialTrigger = `t08_fail_term_trg_${judicialSuffix}`;
     await admin.$executeRawUnsafe(`CREATE FUNCTION ${judicialFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.process_id = '${judicialAct.process.id}'::uuid THEN RAISE EXCEPTION 't08_judicial_term'; END IF; RETURN NEW; END $$`);
     await admin.$executeRawUnsafe(`CREATE TRIGGER ${judicialTrigger} BEFORE INSERT ON impound_process_documents FOR EACH ROW EXECUTE FUNCTION ${judicialFunction}()`);
-    const judicialResponse = await postJudicial(judicialAct.process.id);
+    const judicialActDoc = (await judicialMandado({ tenantId: tenant.id }, judicialAct.process.id, admin)).document_id;
+    const judicialResponse = await postJudicial(judicialAct.process.id, judicialActDoc);
     const judicialError = await judicialResponse.text();
     assert.equal(judicialResponse.status, 400, judicialError);
     await admin.$executeRawUnsafe(`DROP TRIGGER ${judicialTrigger} ON impound_process_documents`);
@@ -263,7 +265,8 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
     assert.deepEqual(await snapshot(judicialAct.process.id, judicialAct.spot.id), judicialBefore, "erro no termo judicial reverte processo/vaga/ato/evento");
     assert.equal(await docCount(judicialAct.process.id), judicialDocBefore, "erro no termo judicial nao deixa termo parcial");
 
-    const [judicialRaceA, judicialRaceB] = await Promise.all([postJudicial(judicialRace.process.id), postJudicial(judicialRace.process.id)]);
+    const raceDoc = (await judicialMandado({ tenantId: tenant.id }, judicialRace.process.id, admin)).document_id;
+    const [judicialRaceA, judicialRaceB] = await Promise.all([postJudicial(judicialRace.process.id, raceDoc), postJudicial(judicialRace.process.id, raceDoc)]);
     assert.equal([judicialRaceA.status, judicialRaceB.status].filter((status) => status === 201).length, 1, `statuses=${judicialRaceA.status},${judicialRaceB.status}`);
     assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: judicialRace.process.id } }), 1);
     assert.equal(await admin.custodyEvent.count({ where: { tenant_id: tenant.id, process_id: judicialRace.process.id } }), 1);

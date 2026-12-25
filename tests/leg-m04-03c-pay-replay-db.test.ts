@@ -57,8 +57,8 @@ if (!connectionString) {
       assert.equal(replay.details?.reversed, false);
       assert.equal((replay.details?.entry as { id?: string })?.id, first.id, "details.entry é o lançamento vencedor");
 
-      // R6.4 — outro ator, mesma chave → conflito OPACO.
-      const intruder = { ...seed.actor, userId: randomUUID() };
+      // R6.4 — outro ator, mesma chave → conflito OPACO (o 2º usuário REAL vê o título sem pátio e só então colide).
+      const intruder = { ...seed.actor, userId: seed.intruderId };
       const otherActor = await rejection(() => h.entryService.payTitle(intruder, titleId, body));
       assert.equal(otherActor.statusCode, 409);
       assert.equal(otherActor.reason, "client_action_conflict");
@@ -262,6 +262,12 @@ async function seedTenant(h: Harness, tag: string) {
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro replay", email: `replay-${marca}@example.com` } }),
   );
   await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
+  // B-SEG-FINANCEIRO-PATIO: o "outro ator" do R6.4 é um 2º usuário REAL do tenant (título sem pátio é de quem vê
+  // a organização inteira; um userId inexistente caía no 404 do alcance vazio antes do replay 409).
+  const intruder = await h.withTenantRls(client, tenant.id, (tx: any) =>
+    tx.user.create({ data: { tenant_id: tenant.id, name: "Outro replay", email: `replay2-${marca}@example.com` } }),
+  );
+  await concederOrganizacao(client, tenant.id, intruder.id);
   const account = await h.withTenantRls(client, tenant.id, (tx: any) =>
     tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${marca}`, kind: "cash", currency: "BRL", is_active: true } }),
   );
@@ -269,6 +275,7 @@ async function seedTenant(h: Harness, tag: string) {
   return {
     tenantId: tenant.id,
     userId: user.id,
+    intruderId: intruder.id,
     accountId: account.id,
     titleId: title.id,
     actor: { tenantId: tenant.id, userId: user.id, roles: [], permissions: ["financial_receivables:read" as const] },

@@ -72,12 +72,13 @@ export async function removeTeamMember(context: TeamsApiContext, teamId: string,
 }
 
 // Popula os seletores de líder/membros com usuários reais da organização.
-// D-007: nunca fabricar usuários. Modo mock → vazio; erro real → vazio (degrada com aviso na UI).
+// B-USUARIOS-POR-PATIO F2 — a fonte é GET /users/options (perm users.read): só id, nome, situação e "tem equipe" e
+// o mesmo recorte da lista de usuários. D-007: nunca fabricar usuários. Modo mock → vazio; erro real → vazio.
 export async function listTenantUsers(context: TeamsApiContext): Promise<TenantUser[]> {
   if (isMockMode()) return [];
 
   try {
-    const response = await apiData<unknown>("/users", context);
+    const response = await apiData<unknown>("/users/options", context);
     return adaptTenantUsersResponse(response);
   } catch {
     return [];

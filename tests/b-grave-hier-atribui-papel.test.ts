@@ -256,14 +256,16 @@ test("TC-03 manter perfil trocando o nome, e tirar perfil, so de quem esta abaix
   assert.equal(renomeado.name, "Consulta Renomeada");
   assert.deepEqual(renomeado.roles, ["viewer", "support"]);
 
-  assert.deepEqual(
-    service.updateUser(
-      { userId: gestor.id, tenantId, roles: ["manager", "viewer", "legacy_consultation"] },
-      ator(tenantId, "gestor-de-unidade", ["legacy_unit_manager"]),
-    ).roles,
-    ["manager", "viewer", "legacy_consultation"],
-    "só o papel acrescentado conta",
+  // Somar perfil a superior também é mexer nele (B-USUARIOS-POR-PATIO).
+  assert.throws(
+    () =>
+      service.updateUser(
+        { userId: gestor.id, tenantId, roles: ["manager", "viewer", "legacy_consultation"] },
+        ator(tenantId, "gestor-de-unidade", ["legacy_unit_manager"]),
+      ),
+    recusaDePosicao,
   );
+  assert.deepEqual(service.getUserForTenant(gestor.id, tenantId), gestor, "nada muda");
   assert.deepEqual(
     service.updateUser({ userId: consulta.id, tenantId, roles: ["viewer"] }, actor).roles,
     ["viewer"],

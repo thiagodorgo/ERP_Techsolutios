@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-usuarios-criar-com-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Criar pessoa já com o pátio (e dar acesso com pátio) grava perfil e alcance na mesma transação, sob sessão real, papel efêmero sem superusuário e sem bypass de RLS, com duas organizações e três pátios para provar 422/403 e o recorte do seletor."
+}

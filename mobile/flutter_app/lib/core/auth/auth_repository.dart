@@ -91,6 +91,14 @@ abstract class AuthRepository {
     required String currentPassword,
     required String newPassword,
   });
+
+  /// B-FECHA-M11-05R (F3): pede o link de "esqueci a senha" SÓ com o e-mail
+  /// (`POST /api/v1/auth/password-recovery/request`). O servidor responde sempre
+  /// 202 (anti-enumeração) e declara o estado da entrega. Devolve `true` quando
+  /// o e-mail está ligado (o link chegará em instantes) e `false` quando o envio
+  /// está desligado — para a tela dizer a verdade. O pedido NUNCA vai para a
+  /// fila offline nem é repetido: uma tentativa é uma requisição, sem gravar nada.
+  Future<bool> requestPasswordRecovery({required String email});
 }
 
 class _ListenSessionResult {
@@ -376,6 +384,13 @@ class LocalDevAuthRepository implements AuthRepository {
   }) async {
     throw const PasswordChangeError(
       PasswordChangeFailure.credentialUnavailable,
+    );
+  }
+
+  @override
+  Future<bool> requestPasswordRecovery({required String email}) async {
+    throw const ApiIntegrationUnavailableError(
+      'A recuperação de senha exige conexão com o servidor.',
     );
   }
 
@@ -702,6 +717,24 @@ class DioAuthRepository implements AuthRepository {
     // 200: o backend revogou TODAS as sessões do par, inclusive esta.
     _current = null;
     await _storage.clearSession();
+  }
+
+  @override
+  Future<bool> requestPasswordRecovery({required String email}) async {
+    try {
+      // UMA requisição anônima, sem token nem organização; nunca entra na fila offline.
+      final response = await _client.post(
+        '/api/v1/auth/password-recovery/request',
+        data: <String, Object?>{'email': email},
+      );
+      final data = response.data;
+      final deliveryEnabled = data is Map && data['data'] is Map
+          ? (data['data'] as Map)['delivery_enabled'] == true
+          : true;
+      return deliveryEnabled;
+    } on DioException catch (error) {
+      throw mapDioError(error);
+    }
   }
 
   @override

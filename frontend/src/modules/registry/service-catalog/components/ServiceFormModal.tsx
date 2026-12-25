@@ -1,9 +1,10 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { SERVICE_STATUS_OPTIONS, validateServiceItem } from "../service-catalog.adapter";
-import { createServiceItem, updateServiceItem } from "../service-catalog.service";
+import { createServiceItem, listCustodyProfilesForSelect, updateServiceItem } from "../service-catalog.service";
 import type { ServiceCatalogApiContext, ServiceItem, ServiceItemCreatePayload, ServiceItemField } from "../service-catalog.types";
 
 const FIELD_ID: Record<string, string> = {
@@ -38,6 +39,9 @@ export function ServiceFormModal({
   readonly onSaved: (created?: ServiceItem) => void;
 }) {
   const isEdit = Boolean(service);
+  const { permissions } = usePermissions();
+  // Mesma permissão que a rota GET /jurisdiction-profiles exige, sem atalho de papel.
+  const canReadProfiles = permissions.includes("jurisdiction:read");
   const [name, setName] = useState(service?.name ?? "");
   const [category, setCategory] = useState(service?.category ?? "");
   // Ω3F-2b — discriminador de tipo (C4): dirige os campos dinâmicos e a exigência de destino no form de OS.
@@ -49,10 +53,39 @@ export function ServiceFormModal({
     service?.basePrice != null ? service.basePrice.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "",
   );
   const [description, setDescription] = useState(service?.description ?? "");
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — "" = "Não abre custódia"; uuid = perfil escolhido.
+  const [custodyProfileId, setCustodyProfileId] = useState(service?.custodyProfileId ?? "");
+  const [profiles, setProfiles] = useState<readonly { id: string; name: string }[]>([]);
+  const [profileLoad, setProfileLoad] = useState<"loading" | "success" | "error">("loading");
+  const [profileAttempt, setProfileAttempt] = useState(0);
   const [isActive, setIsActive] = useState(service?.isActive ?? true);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ServiceItemField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!canReadProfiles) return;
+    let cancelled = false;
+    setProfileLoad("loading");
+    void listCustodyProfilesForSelect(context).then((options) => {
+      if (!cancelled) {
+        setProfiles(options);
+        setProfileLoad("success");
+      }
+    }).catch(() => {
+      if (!cancelled) setProfileLoad("error");
+    });
+    return () => { cancelled = true; };
+  }, [context, canReadProfiles, profileAttempt]);
+
+  // Perfis ATIVOS da organização + (se existir) a seleção atual fora dessa lista (ex.: perfil desativado depois).
+  const profileOptions = useMemo(() => {
+    const options = profiles.map((profile) => ({ value: profile.id, label: profile.name }));
+    if (service?.custodyProfileId && service.custodyProfileName && !options.some((o) => o.value === service.custodyProfileId)) {
+      options.unshift({ value: service.custodyProfileId, label: service.custodyProfileName });
+    }
+    return options;
+  }, [profiles, service]);
 
   function buildPayload(): ServiceItemCreatePayload {
     const trimmedDuration = duration.trim();
@@ -63,6 +96,9 @@ export function ServiceFormModal({
       category: category.trim() || undefined,
       serviceType: serviceType.trim() || undefined,
       requiresDestination,
+      ...(canReadProfiles && (!isEdit || custodyProfileId !== (service?.custodyProfileId ?? ""))
+        ? { custodyProfileId: custodyProfileId || null }
+        : {}),
       status: status.trim() || undefined,
       estimatedDurationMinutes: trimmedDuration ? Number(trimmedDuration) : undefined,
       basePrice: trimmedPrice ? Number(trimmedPrice) : undefined,
@@ -135,6 +171,36 @@ export function ServiceFormModal({
           <div style={{ alignSelf: "end" }}>
             <Checkbox label="Exige endereço de destino" checked={requiresDestination} onChange={(event) => setRequiresDestination(event.target.checked)} />
           </div>
+          {canReadProfiles ? (
+            <div style={fullWidth}>
+              {profileLoad === "error" ? (
+                <div role="alert">
+                  <Alert title="Não foi possível carregar os perfis de custódia" tone="danger">
+                    <Button type="button" variant="ghost" onClick={() => setProfileAttempt((attempt) => attempt + 1)}>
+                      Tentar novamente
+                    </Button>
+                  </Alert>
+                </div>
+              ) : profileLoad === "loading" ? (
+                <p>Carregando perfis de custódia…</p>
+              ) : (
+                <>
+                  <Select
+                    id="service-field-custody"
+                    label="Abre custódia com o perfil"
+                    value={custodyProfileId}
+                    onChange={(event) => setCustodyProfileId(event.target.value)}
+                  >
+                    <option value="">Não abre custódia</option>
+                    {profileOptions.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </Select>
+                  <small>Só um serviço ativo por organização pode abrir custódia no portal do órgão.</small>
+                </>
+              )}
+            </div>
+          ) : null}
           <Field
             id={FIELD_ID.estimatedDurationMinutes}
             label="Duração estimada (min)"
@@ -184,7 +250,7 @@ export function ServiceFormModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || (canReadProfiles && profileLoad !== "success" && (!isEdit || custodyProfileId !== (service?.custodyProfileId ?? "")))}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar serviço"}
           </Button>
         </footer>

@@ -349,6 +349,7 @@ Future<_Pass> _coordinator(GateWorld world) async {
       ),
       evidenceBinaryUploadServiceProvider.overrideWithValue(
         EvidenceBinaryUploadService(
+          canUpload: (_) async => true,
           store: InMemoryWorkOrderLocalStore(),
           blobStore: InMemoryEvidenceBlobStore(),
           api: const PendingEvidenceUploadApi(),
