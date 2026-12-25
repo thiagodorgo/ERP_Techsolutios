@@ -74,8 +74,8 @@ if (!connectionString) {
   });
 
   test("T-CB-09 sobe: as duas tabelas, o índice parcial de applied único e RLS ENABLE+FORCE", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(connectionString!);
     const source = new URL(connectionString!);
     const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_carimbo_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
@@ -89,7 +89,7 @@ if (!connectionString) {
       env: { ...process.env, DATABASE_URL: target.toString() },
       stdio: "pipe",
     });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    db = createPrismaClient(target.toString());
     const applied = (await db.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM _prisma_migrations WHERE migration_name = $1 AND finished_at IS NOT NULL`,
       M,
