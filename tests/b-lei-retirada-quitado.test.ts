@@ -99,6 +99,24 @@ function hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
   return getMemoryAuctionEventRepositoryForTests().hasActiveLot(tenantId, processId);
 }
 
+test("T-11 memória preserva lote com arremate efetivo e libera após inadimplência", async () => {
+  const world = await openWorld("2026-12-20T09:00");
+  await addLot(world.tenantId, world.processId);
+  const repo = getMemoryAuctionRepositoryForTests();
+  const now = new Date();
+  repo.seedAttemptForTests({ id: randomUUID(), tenantId: world.tenantId, processId: world.processId,
+    roundNumber: 1, outcome: "SOLD", soldAmount: "100.00", createdAt: now, updatedAt: now });
+  const sold = await repo.withdrawAfterFullSettlementAtomic({ tenantId: world.tenantId, processId: world.processId, occurredAt: now });
+  assert.deepEqual(sold, { withdrawn: false, lotIds: [] }, "arremate vigente não deve retirar o lote");
+  assert.equal(await hasActiveLot(world.tenantId, world.processId), true);
+
+  repo.seedAttemptForTests({ id: randomUUID(), tenantId: world.tenantId, processId: world.processId,
+    roundNumber: 2, outcome: "NO_PAYMENT", defaultedSaleRound: 1, createdAt: now, updatedAt: now });
+  const defaulted = await repo.withdrawAfterFullSettlementAtomic({ tenantId: world.tenantId, processId: world.processId, occurredAt: now });
+  assert.equal(defaulted.withdrawn, true, "arremate superado não impede a retirada");
+  assert.equal(await hasActiveLot(world.tenantId, world.processId), false);
+});
+
 test("T-02 parcial e acerto sem dinheiro não retiram", async () => {
   // (1) Parcial: paga só a remoção (devido é maior) — a porta da quitação NÃO é chamada.
   const w1 = await openWorld("2026-12-20T09:00");
