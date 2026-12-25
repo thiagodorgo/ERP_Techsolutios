@@ -1070,15 +1070,30 @@ class _PullErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.cloud_off_outlined, size: 18, color: context.psCores.erro),
+          Icon(
+            Icons.cloud_off_outlined,
+            size: 18,
+            color: context.psCores.textoSobreEstado(context.psCores.erro),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: context.psCores.textoSobreEstado(context.psCores.erro),
+              ),
             ),
           ),
-          TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: context.psCores.textoSobreEstado(
+                context.psCores.erro,
+              ),
+            ),
+            onPressed: onRetry,
+            child: const Text('Tentar novamente'),
+          ),
         ],
       ),
     );
@@ -1131,12 +1146,17 @@ class _LocalCacheBanner extends StatelessWidget {
           Icon(
             Icons.storage_outlined,
             size: 14,
-            color: context.psCores.informacao,
+            color: context.psCores.textoSobreEstado(context.psCores.informacao),
           ),
           SizedBox(width: 6),
           Text(
             'Mostrando dados salvos neste aparelho.',
-            style: TextStyle(fontSize: 11.5, color: context.psCores.informacao),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: context.psCores.textoSobreEstado(
+                context.psCores.informacao,
+              ),
+            ),
           ),
         ],
       ),

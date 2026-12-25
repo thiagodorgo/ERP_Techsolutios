@@ -260,9 +260,9 @@ class ErpMobileTheme {
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.acao : c.superficie,
+          (s) => s.contains(WidgetState.selected) ? c.texto : c.superficie,
         ),
-        checkColor: WidgetStatePropertyAll(c.sobreAcao),
+        checkColor: WidgetStatePropertyAll(c.superficie),
         side: BorderSide(color: c.texto, width: hc ? 2 : 1.5),
       ),
       radioTheme: RadioThemeData(
@@ -272,17 +272,17 @@ class ErpMobileTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.sobreAcao : c.textoMudo,
+          (s) => s.contains(WidgetState.selected) ? c.superficie : c.textoMudo,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.acao : c.superficie2,
+          (s) => s.contains(WidgetState.selected) ? c.texto : c.superficie2,
         ),
-        trackOutlineColor: WidgetStatePropertyAll(c.borda),
+        trackOutlineColor: WidgetStatePropertyAll(c.textoMudo),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: c.cabecalho,
         contentTextStyle: TextStyle(color: c.sobreCabecalho),
-        actionTextColor: c.acao,
+        actionTextColor: c.sobreCabecalho,
         shape: hc
             ? RoundedRectangleBorder(
                 side: c.lado,

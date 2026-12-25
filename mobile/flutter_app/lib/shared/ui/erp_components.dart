@@ -353,11 +353,19 @@ class PolicyViolationBanner extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.policy_outlined, color: context.psCores.erro),
+                Icon(
+                  Icons.policy_outlined,
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
+                ),
                 SizedBox(width: 8),
                 Text(
                   'Violação de política',
-                  style: TextStyle(fontWeight: FontWeight.w800),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: context.psCores.textoSobreEstado(
+                      context.psCores.erro,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -365,6 +373,9 @@ class PolicyViolationBanner extends StatelessWidget {
             for (final violation in violations)
               Text(
                 '- ${_violationLabel(violation.code)}: ${violation.message}',
+                style: TextStyle(
+                  color: context.psCores.textoSobreEstado(context.psCores.erro),
+                ),
               ),
           ],
         ),

@@ -849,14 +849,14 @@ class DetalheOsPrazoCard extends StatelessWidget {
       PillTone.done => (
         MobilePill.colorsFor(PillTone.done, c).$1,
         c.sucesso,
-        c.sucesso,
+        c.textoSobreEstado(c.sucesso),
       ),
       PillTone.danger => (
         MobilePill.colorsFor(PillTone.danger, c).$1,
         c.erro,
-        c.erro,
+        c.textoSobreEstado(c.erro),
       ),
-      _ => (c.atencaoFundo, c.atencao, c.atencao),
+      _ => (c.atencaoFundo, c.atencao, c.textoSobreEstado(c.atencao)),
     };
 
 /// O cartão "Contato": o cliente e o telefone. Sem botão de ligar: o app ainda
@@ -877,15 +877,12 @@ class DetalheOsContatoCard extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 21,
-            backgroundColor: MobilePill.colorsFor(
-              PillTone.info,
-              context.psCores,
-            ).$1,
+            backgroundColor: context.psCores.superficie2,
             child: Text(
               detalheOsIniciais(wo.customerName),
               style: TextStyle(
                 fontWeight: FontWeight.w800,
-                color: context.psCores.link,
+                color: context.psCores.texto,
               ),
             ),
           ),

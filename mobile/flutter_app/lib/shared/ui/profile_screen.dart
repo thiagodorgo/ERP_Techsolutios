@@ -655,7 +655,11 @@ class _ThemeStatusLine extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.warning_amber_outlined, size: 18, color: c.atencao),
+            Icon(
+              Icons.warning_amber_outlined,
+              size: 18,
+              color: c.textoSobreEstado(c.atencao),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -663,7 +667,7 @@ class _ThemeStatusLine extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: c.peso(FontWeight.w400),
-                  color: c.texto,
+                  color: c.textoSobreEstado(c.atencao),
                 ),
               ),
             ),
