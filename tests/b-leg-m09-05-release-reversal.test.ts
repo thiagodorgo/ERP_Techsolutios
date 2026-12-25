@@ -160,7 +160,7 @@ test("T-01 ato válido de autoridade no escopo C libera apenas processo elegíve
     removalServiceCatalogId: randomUUID(),
     requestedAt: new Date(),
   });
-  const workOrderId = result.workOrderId as string;
+  const workOrderId = await removals.acceptForTests(tenantId, result.requestId); // a OS nasce no aceite (decisoes-dono.md:3034)
   approvals.linkServiceOrderToUnit(workOrderId, unitFilha);
   const process = await impound.openFromRemovalAtomic({
     tenantId,
@@ -335,7 +335,7 @@ test("T-07 reimpressão do documento sem novo ato, conservando autoria e referê
   const token = await signAuthoritySession({ credentialId: cred.id }, { secret: "m09-05-t07-session-secret" });
 
   const removal = await removals.createRemoval({ tenantId, credentialId: cred.id, plate: "ABC2D34", removalServiceCatalogId: randomUUID(), requestedAt: new Date() });
-  const workOrderId = removal.workOrderId as string;
+  const workOrderId = await removals.acceptForTests(tenantId, removal.requestId); // a OS nasce no aceite (decisoes-dono.md:3034)
   approvals.linkServiceOrderToUnit(workOrderId, unit);
   const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: workOrderId, profileId: randomUUID(), originAuthority: "Autoridade solicitante", unidentifiedReason: "Aguardando", completedAt: new Date(), actorId: undefined });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(), actorId: undefined } });
