@@ -16,10 +16,10 @@ const comment = (body: string): ChargeComment => ({
 });
 
 const table: ReadonlyArray<readonly [string, string, string]> = [
-  ["cartão com espaços", `Informado ${card}.`, "Informado •••• 1111."],
-  ["cartão sem separador", "Informado 4111111111111111.", "Informado •••• 1111."],
-  ["cartão com pontos", "Informado 4111.1111.1111.1111.", "Informado •••• 1111."],
-  ["cartão com traços", "Informado 4111-1111-1111-1111.", "Informado •••• 1111."],
+  ["cartão com espaços", `Informado ${card}.`, "Informado **** **** **** 1111."],
+  ["cartão sem separador", "Informado 4111111111111111.", "Informado ************1111."],
+  ["cartão com pontos", "Informado 4111.1111.1111.1111.", "Informado ****.****.****.1111."],
+  ["cartão com traços", "Informado 4111-1111-1111-1111.", "Informado ****-****-****-1111."],
   ["placa", "Placa ABC1D23", "Placa ABC1D23"],
   ["CPF", "CPF 123.456.789-09", "CPF 123.456.789-09"],
   ["CNPJ", "CNPJ 12.345.678/0001-90", "CNPJ 12.345.678/0001-90"],
@@ -28,7 +28,7 @@ const table: ReadonlyArray<readonly [string, string, string]> = [
   ["boleto 44", `Boleto ${barcode.slice(0, 44)}`, `Boleto ${barcode.slice(0, 44)}`],
   ["boleto 47", `Boleto ${barcode.slice(0, 47)}`, `Boleto ${barcode.slice(0, 47)}`],
   ["boleto 48", `Boleto ${barcode}`, `Boleto ${barcode}`],
-  ["processo CNJ desconhecido", "Processo 0000000-00.0000.0.00.0000", "Processo •••• 00000"],
+  ["processo CNJ desconhecido", "Processo 0000000-00.0000.0.00.0000", "Processo 0000000-00.0000.0.00.0000"],
   ["chave Pix", "Pix chave@example.invalid", "Pix chave@example.invalid"],
 ];
 
@@ -52,8 +52,8 @@ test("T-CARTAO criação mascara antes de chamar o repositório e responde sem r
   };
   const service = new ChargeCommentsService(repository, async () => ({}));
   const response = await service.create(actor, processId, { body: `  Pagamento ${card}  ` });
-  assert.equal(rows[0]?.body, "Pagamento •••• 1111");
-  assert.equal(response.body, "Pagamento •••• 1111");
+  assert.equal(rows[0]?.body, "Pagamento **** **** **** 1111");
+  assert.equal(response.body, "Pagamento **** **** **** 1111");
 });
 
 test("T-CARTAO comentário antigo sai mascarado sem alterar o repositório", async () => {
@@ -68,7 +68,7 @@ test("T-CARTAO comentário antigo sai mascarado sem alterar o repositório", asy
   };
   const service = new ChargeCommentsService(repository, async () => ({}));
   const response = await service.list(actor, processId);
-  assert.equal(response[0]?.body, "Antigo •••• 1111");
+  assert.equal(response[0]?.body, "Antigo **** **** **** 1111");
   assert.equal(stored.body, `Antigo ${card}`);
 });
 
@@ -80,8 +80,8 @@ test("T-CARTAO colisão: cartão público também é aceito como chassi", () => 
 
 test("T-CARTAO rejeita falso positivo Luhn e cobre extremos 13 e 19", () => {
   assert.equal(toChargeCommentDto(comment("inválido 4111111111111112")).body, "inválido 4111111111111112");
-  assert.equal(toChargeCommentDto(comment("curto 4222222222222")).body, "curto •••• 2222");
-  assert.equal(toChargeCommentDto(comment("longo 4000000000000000006")).body, "longo •••• 0006");
+  assert.equal(toChargeCommentDto(comment("curto 4222222222222")).body, "curto *********2222");
+  assert.equal(toChargeCommentDto(comment("longo 4000000000000000006")).body, "longo ***************0006");
 });
 
 for (const field of ["vehiclePlate", "vehicleChassis", "vehicleRenavam", "engineNumber", "authorityCaseNumber"]) {
@@ -100,7 +100,7 @@ for (const field of ["vehiclePlate", "vehicleChassis", "vehicleRenavam", "engine
     const other = new ChargeCommentsService(repository, async () => ({ [field]: "outro" }));
     assert.equal((await own.create(actor, processId, { body: `identificador ${value}` })).body, `identificador ${value}`);
     assert.equal(rows[0]?.body, `identificador ${value}`);
-    assert.equal((await other.create(actor, processId, { body: `identificador ${value}` })).body, "identificador •••• 1111");
+    assert.equal((await other.create(actor, processId, { body: `identificador ${value}` })).body, "identificador ************1111");
   });
 }
 
@@ -113,7 +113,7 @@ test("T-CARTAO formato diferente do identificador não é exceção; corpo forne
   };
   const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: "4111111111111111" }));
   const result = await service.create(actor, processId, { body: card, vehicleChassis: card });
-  assert.equal(result.body, "•••• 1111");
+  assert.equal(result.body, "**** **** **** 1111");
 });
 
 test("T-CARTAO não perde cartões ao lado de outro número ou de outro cartão", () => {
@@ -131,10 +131,10 @@ test("T-CARTAO protege somente identificador literal completo, não número dent
     },
   };
   const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: "4111111111111111" }));
-  assert.equal((await service.create(actor, processId, { body: "X4111111111111111X" })).body, "X•••• 1111X");
+  assert.equal((await service.create(actor, processId, { body: "X4111111111111111X" })).body, "X************1111X");
 });
 
-test("T-CARTAO identificador como parte de número maior não cria exceção", async () => {
+test("T-CARTAO identificador como parte de número maior não cria exceção; ao lado de outro número continua inteiro", async () => {
   const repository = {
     async processExists() { return true; }, async chargeBelongsToProcess() { return true; }, async list() { return []; },
     async create(input: Omit<ChargeComment, "id" | "authorName" | "createdAt">) {
@@ -143,6 +143,6 @@ test("T-CARTAO identificador como parte de número maior não cria exceção", a
   };
   const value = "4111111111111111";
   const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: value }));
-  assert.equal((await service.create(actor, processId, { body: "4111111111111111.003" })).body, "•••• 1003");
-  assert.equal((await service.create(actor, processId, { body: `Lote 0 ${value}` })).body, "Lote •••• 1111");
+  assert.equal((await service.create(actor, processId, { body: "4111111111111111.003" })).body, "************1111.003");
+  assert.equal((await service.create(actor, processId, { body: `Lote 0 ${value}` })).body, "Lote 0 4111111111111111");
 });

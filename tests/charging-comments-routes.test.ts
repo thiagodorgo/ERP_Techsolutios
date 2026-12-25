@@ -82,17 +82,24 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
     assert.equal(invalid.status, 400); assert.equal(invalid.body.error.reason, "invalid_uuid");
     const masked = await call("POST", path(processA.id), a!, create, { body: "Pagamento 4111 1111 1111 1111" });
     assert.equal(masked.status, 201);
-    assert.equal(masked.body.data.body, "Pagamento •••• 1111");
+    assert.equal(masked.body.data.body, "Pagamento **** **** **** 1111");
     const persisted = await getMemoryChargeCommentListForTerm()(a!, processA.id);
-    assert.equal(persisted.find((item) => item.id === masked.body.data.id)?.body, "Pagamento •••• 1111");
+    assert.equal(persisted.find((item) => item.id === masked.body.data.id)?.body, "Pagamento **** **** **** 1111");
     const maskedList = await call("GET", path(processA.id), a!, read);
-    assert.equal(maskedList.body.data.find((item: any) => item.id === masked.body.data.id)?.body, "Pagamento •••• 1111");
+    assert.equal(maskedList.body.data.find((item: any) => item.id === masked.body.data.id)?.body, "Pagamento **** **** **** 1111");
+    for (const [text, expected] of [["4111\n1111\n1111\n1111", "****\n****\n****\n1111"], ["11 4111\u00a01111\u20141111/1111", "11 ****\u00a0****\u2014****/1111"],
+      ["Processo 0001234-56.2026.8.26.0100", "Processo 0001234-56.2026.8.26.0100"]] as const) {
+      const sent = await call("POST", path(processA.id), a!, create, { body: text });
+      assert.equal(sent.status, 201);
+      assert.equal(sent.body.data.body, expected);
+      assert.equal((await getMemoryChargeCommentListForTerm()(a!, processA.id)).find((item) => item.id === sent.body.data.id)?.body, expected);
+    }
     const own = await call("POST", path(processA.id), a!, create, { body: "5555555555554444" });
     assert.equal(own.status, 201);
     assert.equal(own.body.data.body, "5555555555554444");
     const otherProcess = await call("POST", path(processA2.id), a!, create, { body: "5555555555554444" });
     assert.equal(otherProcess.status, 201);
-    assert.equal(otherProcess.body.data.body, "•••• 4444");
+    assert.equal(otherProcess.body.data.body, "************4444");
     const ownList = await call("GET", path(processA.id), a!, read);
     assert.equal(ownList.body.data.find((item: any) => item.id === own.body.data.id)?.body, "5555555555554444");
     for (const role of ["tenant_admin", "manager"]) {
@@ -127,9 +134,9 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
     ];
     const ownNote = await call("POST", path(processA2.id), a!, create, { body: noteNumber, chargeId: charge.id });
     assert.equal(ownNote.status, 201);
-    assert.equal(ownNote.body.data.body, "•••• 0006");
+    assert.equal(ownNote.body.data.body, "***************0006");
     const noteComments = await getMemoryChargeCommentListForTerm()(a!, processA2.id);
-    assert.equal(noteComments.find((item) => item.id === ownNote.body.data.id)?.body, "•••• 0006");
+    assert.equal(noteComments.find((item) => item.id === ownNote.body.data.id)?.body, "***************0006");
     for (const read of fiscalReads) assert.equal(read.mock.callCount(), 0);
 
   } finally {
