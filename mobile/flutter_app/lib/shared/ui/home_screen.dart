@@ -488,11 +488,11 @@ class _UserCard extends StatelessWidget {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: c.acao,
+                    color: c.superficie2,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   alignment: Alignment.center,
-                  child: Icon(Icons.person_outline, color: c.sobreAcao),
+                  child: Icon(Icons.person_outline, color: c.texto),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -512,7 +512,7 @@ class _UserCard extends StatelessWidget {
                 ),
                 PsSituationLabel(
                   online ? 'Online' : 'Sem internet',
-                  tone: online ? PillTone.done : PillTone.scheduled,
+                  tone: online ? PillTone.done : PillTone.warning,
                 ),
               ],
             ),
@@ -720,6 +720,9 @@ class _DepoisCard extends StatelessWidget {
         'danger' => c.erro,
         'warning' => c.atencao,
         'success' => c.sucesso,
+        'info' => c.informacao,
+        'purple' => c.pendente,
+        'local' => c.noLocal,
         _ => c.borda,
       },
       priorityLabel:
@@ -758,18 +761,30 @@ class _WoPullErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.cloud_off_outlined, color: context.psCores.erro, size: 18),
+          Icon(
+            Icons.cloud_off_outlined,
+            color: context.psCores.textoSobreEstado(context.psCores.erro),
+            size: 18,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
               style: TextStyle(
                 fontSize: PsMedidas.letra12,
-                color: context.psCores.erro,
+                color: context.psCores.textoSobreEstado(context.psCores.erro),
               ),
             ),
           ),
-          TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
+          TextButton(
+            onPressed: onRetry,
+            style: TextButton.styleFrom(
+              foregroundColor: context.psCores.textoSobreEstado(
+                context.psCores.erro,
+              ),
+            ),
+            child: const Text('Tentar novamente'),
+          ),
         ],
       ),
     );

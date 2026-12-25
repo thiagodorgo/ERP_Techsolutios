@@ -156,7 +156,9 @@ String detalheOsSituacao(WorkOrderStatus s) => switch (s) {
 };
 
 PillTone detalheOsSituacaoTom(WorkOrderStatus s) => switch (s) {
-  WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => PillTone.neutral,
+  WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => PillTone.scheduled,
+  WorkOrderStatus.enRoute => PillTone.purple,
+  WorkOrderStatus.arrived || WorkOrderStatus.inService => PillTone.local,
   WorkOrderStatus.completed || WorkOrderStatus.approved => PillTone.done,
   WorkOrderStatus.rejected ||
   WorkOrderStatus.exception ||

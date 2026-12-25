@@ -22,7 +22,7 @@ import '../theme/ps_cores.dart';
 // Pílula de status / prioridade / chip informativo
 // ---------------------------------------------------------------------------
 
-enum PillTone { info, scheduled, done, danger, purple, neutral, warning }
+enum PillTone { info, scheduled, done, danger, purple, local, neutral, warning }
 
 class MobilePill extends StatelessWidget {
   const MobilePill({
@@ -34,15 +34,18 @@ class MobilePill extends StatelessWidget {
   final String label;
   final PillTone tone;
 
-  static (Color bg, Color fg) colorsFor(PillTone tone, PsCores c) =>
-      switch (tone) {
-        PillTone.info => (c.informacaoFundo, c.informacao),
-        PillTone.scheduled || PillTone.warning => (c.atencaoFundo, c.atencao),
-        PillTone.done => (c.sucessoFundo, c.sucesso),
-        PillTone.danger => (c.erroFundo, c.erro),
-        PillTone.purple => (c.pendenteFundo, c.pendente),
-        PillTone.neutral => (c.superficie2, c.textoMudo),
-      };
+  static (Color bg, Color fg) colorsFor(PillTone tone, PsCores c) {
+    final (bg, fg) = switch (tone) {
+      PillTone.info || PillTone.scheduled => (c.informacaoFundo, c.informacao),
+      PillTone.warning => (c.atencaoFundo, c.atencao),
+      PillTone.done => (c.sucessoFundo, c.sucesso),
+      PillTone.danger => (c.erroFundo, c.erro),
+      PillTone.purple => (c.pendenteFundo, c.pendente),
+      PillTone.local => (c.noLocalFundo, c.noLocal),
+      PillTone.neutral => (c.superficie2, c.textoMudo),
+    };
+    return (bg, tone == PillTone.neutral ? fg : c.textoSobreEstado(fg));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +73,8 @@ class MobilePill extends StatelessWidget {
 /// para a [PillTone] visual do protótipo.
 PillTone pillToneFromStatus(String status) => switch (status) {
   'success' => PillTone.done,
-  'warning' => PillTone.scheduled,
+  'warning' => PillTone.warning,
+  'local' => PillTone.local,
   'danger' => PillTone.danger,
   'info' => PillTone.info,
   'purple' => PillTone.purple,
@@ -367,7 +371,7 @@ class MobileStatTile extends StatelessWidget {
               shape: BoxShape.circle,
               color: c.fundoDe(color),
             ),
-            child: Icon(icon, size: 18, color: color),
+            child: Icon(icon, size: 18, color: c.textoSobreFundoDe(color)),
           ),
           const SizedBox(height: 4),
           Text(
@@ -1373,22 +1377,22 @@ class MobileNoticeBanner extends StatelessWidget {
     PillTone.done => (
       MobilePill.colorsFor(PillTone.done, c).$1,
       c.sucesso,
-      c.sucesso,
+      c.textoSobreEstado(c.sucesso),
     ),
     PillTone.warning || PillTone.scheduled => (
       MobilePill.colorsFor(PillTone.warning, c).$1,
       c.atencao,
-      c.atencao,
+      c.textoSobreEstado(c.atencao),
     ),
     PillTone.danger => (
       MobilePill.colorsFor(PillTone.danger, c).$1,
       c.erro,
-      c.erro,
+      c.textoSobreEstado(c.erro),
     ),
     _ => (
       MobilePill.colorsFor(PillTone.info, c).$1,
       c.informacao,
-      c.informacao,
+      c.textoSobreEstado(c.informacao),
     ),
   };
 
@@ -1535,7 +1539,11 @@ class MobilePhaseTimeline extends StatelessWidget {
       MobilePhaseState.done => (c.sucesso, c.superficie, null),
       MobilePhaseState.active => (c.link, c.superficie, null),
       MobilePhaseState.todo => (c.borda, c.textoMudo, null),
-      MobilePhaseState.locked => (c.atencaoFundo, c.atencao, c.atencao),
+      MobilePhaseState.locked => (
+        c.atencaoFundo,
+        c.textoSobreEstado(c.atencao),
+        c.atencao,
+      ),
     };
 
 class _PhaseNodeView extends StatelessWidget {

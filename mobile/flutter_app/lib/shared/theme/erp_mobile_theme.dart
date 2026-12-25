@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'ps_cores.dart';
 
@@ -45,7 +46,7 @@ class ErpMobileTheme {
       error: c.erro,
       onError: brightness == Brightness.light ? c.superficie : c.sobreAcao,
       errorContainer: c.erroFundo,
-      onErrorContainer: c.erro,
+      onErrorContainer: c.textoSobreEstado(c.erro),
       surface: c.superficie,
       onSurface: c.texto,
       onSurfaceVariant: c.textoMudo,
@@ -63,7 +64,7 @@ class ErpMobileTheme {
     );
 
     final radius10 = BorderRadius.circular(10);
-    final focusSide = BorderSide(color: c.acao, width: hc ? 3 : 2);
+    final focusSide = BorderSide(color: c.texto, width: hc ? 3 : 2);
     TextStyle w(FontWeight weight) => TextStyle(fontWeight: c.peso(weight));
 
     WidgetStateProperty<BorderSide?> outlinedSide(Color color) =>
@@ -87,6 +88,13 @@ class ErpMobileTheme {
       splashFactory: hc ? NoSplash.splashFactory : null,
       appBarTheme: AppBarTheme(
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: c.cabecalho,
+          statusBarIconBrightness: brightness == Brightness.light
+              ? Brightness.dark
+              : Brightness.light,
+          statusBarBrightness: brightness,
+        ),
         backgroundColor: c.cabecalho,
         foregroundColor: c.sobreCabecalho,
         surfaceTintColor: c.cabecalho,
@@ -184,14 +192,17 @@ class ErpMobileTheme {
         errorStyle: TextStyle(color: c.erro),
         prefixIconColor: c.textoMudo,
         suffixIconColor: c.textoMudo,
-        border: OutlineInputBorder(borderRadius: radius10, borderSide: c.lado),
+        border: OutlineInputBorder(
+          borderRadius: radius10,
+          borderSide: BorderSide(color: c.textoMudo, width: c.larguraBorda),
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: radius10,
-          borderSide: c.lado,
+          borderSide: BorderSide(color: c.textoMudo, width: c.larguraBorda),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: radius10,
-          borderSide: BorderSide(color: hc ? c.acao : c.texto, width: 2),
+          borderSide: BorderSide(color: c.texto, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: radius10,
@@ -205,13 +216,13 @@ class ErpMobileTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: c.cabecalho,
         surfaceTintColor: c.cabecalho,
-        indicatorColor: c.acao,
+        indicatorColor: c.altoContraste ? c.texto : c.superficie2,
         elevation: 0,
         iconTheme: WidgetStateProperty.resolveWith(
           (s) => IconThemeData(
             size: 24,
             color: s.contains(WidgetState.selected)
-                ? c.sobreAcao
+                ? (c.altoContraste ? c.sobreAcao : c.texto)
                 : c.sobreCabecalho,
           ),
         ),
@@ -227,20 +238,20 @@ class ErpMobileTheme {
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: c.cabecalho,
-        selectedItemColor: c.acao,
+        selectedItemColor: c.sobreCabecalho,
         unselectedItemColor: c.sobreCabecalho,
         elevation: 0,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: c.superficie2,
-        selectedColor: c.acao,
+        selectedColor: c.superficie2,
         labelStyle: TextStyle(
           color: c.texto,
           fontWeight: c.peso(FontWeight.w600),
         ),
-        secondaryLabelStyle: TextStyle(color: c.sobreAcao),
+        secondaryLabelStyle: TextStyle(color: c.texto),
         side: c.lado,
-        checkmarkColor: c.sobreAcao,
+        checkmarkColor: c.texto,
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: c.link,
