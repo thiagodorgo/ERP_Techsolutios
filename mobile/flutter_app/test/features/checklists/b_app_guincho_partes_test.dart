@@ -356,6 +356,33 @@ void main() {
       );
     });
 
+    testWidgets('as fotos são as do modelo, sem número fixo', (tester) async {
+      final fotos = [
+        for (var i = 1; i <= 10; i++)
+          _campo(
+            'f-foto$i',
+            MobileChecklistFieldType.photoUpload,
+            'Foto $i',
+            i + 1,
+            obrigatorio: i != 10,
+          ),
+      ];
+      final campos = [_campos.first, ...fotos];
+      expect(agruparPartes(campos).last.campos, hasLength(10));
+
+      await _abrir(tester, _app(campos: campos));
+      await _avancar(tester);
+      await tester.scrollUntilVisible(
+        find.text('Foto 10'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // Falta o que o modelo marca como obrigatório, e só isso.
+      final falta = [for (var i = 1; i <= 9; i++) 'Foto $i (Fotos)'].join(', ');
+      expect(find.text('Falta preencher: $falta'), findsOneWidget);
+      expect(_concluir(tester).onPressed, isNull);
+    });
+
     testWidgets('respondida a obrigatória, a última parte conclui', (
       tester,
     ) async {
