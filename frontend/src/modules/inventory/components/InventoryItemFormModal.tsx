@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Chip, Input, Modal, Select } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { INVENTORY_ITEM_TYPE_OPTIONS, interpretInventoryItemSubmitError, parsePtBrNumber, validateInventoryItem } from "../inventory.adapter";
+import { buildInventoryItemPayload, INVENTORY_ITEM_TYPE_OPTIONS, interpretInventoryItemSubmitError, parsePtBrNumber, validateInventoryItem } from "../inventory.adapter";
 import { createInventoryItem, updateInventoryItem } from "../inventory.service";
 import type {
   InventoryApiContext,
@@ -78,11 +78,14 @@ function toNumberInputValue(value: number | null | undefined): string {
 export function InventoryItemFormModal({
   item,
   context,
+  costsVisible,
   onClose,
   onSaved,
 }: {
   readonly item: InventoryItem | null;
   readonly context: InventoryApiContext;
+  /** B-SEG-ORCAMENTO-ESTOQUE-PATIO — false esconde e NÃO envia Compra/Venda (restrito por pátio/filial). */
+  readonly costsVisible: boolean;
   readonly onClose: () => void;
   readonly onSaved: (saved?: InventoryItem) => void;
 }) {
@@ -141,21 +144,7 @@ export function InventoryItemFormModal({
     }
     setFieldErrors({});
 
-    const payload: InventoryItemCreatePayload = {
-      sku: draft.sku,
-      name: draft.name,
-      unit: draft.unit,
-      minQuantity: draft.minQuantity,
-      maxQuantity: draft.maxQuantity,
-      leadTimeDays: draft.leadTimeDays,
-      safetyStock: draft.safetyStock,
-      itemType,
-      isFuel,
-      // Preços em Decimal(12,2); EQUIPAMENTO grava null (não tem compra/venda).
-      purchasePrice: isProduct ? draft.purchasePrice ?? null : null,
-      salePrice: isProduct ? draft.salePrice ?? null : null,
-      description: draft.description ?? null,
-    };
+    const payload: InventoryItemCreatePayload = buildInventoryItemPayload(draft, costsVisible);
 
     setSaving(true);
     try {
@@ -207,9 +196,12 @@ export function InventoryItemFormModal({
             <button type="button" role="tab" aria-selected={tab === "editar"} style={tabButtonStyle(tab === "editar")} onClick={() => setTab("editar")}>
               Editar
             </button>
-            <button type="button" role="tab" aria-selected={tab === "resumo"} style={tabButtonStyle(tab === "resumo")} onClick={() => setTab("resumo")}>
-              Resumo
-            </button>
+            {/* O resumo por custódia abrange a empresa inteira: o servidor o recusa a quem é de um pátio. */}
+            {costsVisible ? (
+              <button type="button" role="tab" aria-selected={tab === "resumo"} style={tabButtonStyle(tab === "resumo")} onClick={() => setTab("resumo")}>
+                Resumo
+              </button>
+            ) : null}
             <button
               type="button"
               role="tab"
@@ -223,8 +215,8 @@ export function InventoryItemFormModal({
         </>
       ) : null}
 
-      {tab === "resumo" && item ? <ItemResumoTab item={item} /> : null}
-      {tab === "movimentacao" && item ? <ItemMovimentacaoTab item={item} context={context} canCreateMovement={canCreateMovement} /> : null}
+      {tab === "resumo" && item && costsVisible ? <ItemResumoTab item={item} /> : null}
+      {tab === "movimentacao" && item ? <ItemMovimentacaoTab item={{ ...item, costsVisible: costsVisible && item.costsVisible }} context={context} canCreateMovement={canCreateMovement} /> : null}
 
       {tab === "editar" ? (
         <form onSubmit={handleSubmit} noValidate>
@@ -246,7 +238,7 @@ export function InventoryItemFormModal({
               helper="Código único do item nesta organização. Ex.: ELE-0021"
             />
 
-            <div>
+            {(!isEdit || costsVisible) ? <div>
               <Select
                 id={FIELD_ID.itemType}
                 label="Tipo *"
@@ -259,7 +251,7 @@ export function InventoryItemFormModal({
                   </option>
                 ))}
               </Select>
-            </div>
+            </div> : null}
 
             <div style={fullWidth}>
               <Field
@@ -307,7 +299,7 @@ export function InventoryItemFormModal({
               helper="Opcional. Teto de armazenagem."
             />
 
-            {isProduct ? (
+            {isProduct && costsVisible ? (
               <>
                 <Field
                   id={FIELD_ID.purchasePrice}

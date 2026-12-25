@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
-import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
@@ -45,7 +46,6 @@ import {
   accountInactiveError,
   undoReasonRequiredError,
   accountNotFoundError,
-  accountNotLinkedToYardError,
   alreadyReversedError,
   cashSessionClosedError,
   chequeEntryImmutableError,
@@ -62,7 +62,6 @@ import {
   reconciliationStaleError,
   settlementEntryImmutableError,
   titleRestoreConflictError,
-  yardRequiredError,
   yardSettlementEntryImmutableError,
   type AccountReader,
   type FinancialAccountRef,
@@ -862,12 +861,13 @@ export class FinancialEntryService {
           };
     // B-J4 (F1) — o acesso ao pátio decide ANTES de repetição, saldo e situação: título de pátio alheio responde igual
     // ao inexistente, e nada sobre ele aparece numa recusa posterior.
-    const requestedYardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const requestedYardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")?.toLowerCase(); // maiúsculas = mesmo pátio
     const titleYardId = await this.assertTitleYardVisible(actor, titleId, requestedYardId);
     if (attempt !== undefined) {
       await this.classifyPaymentReplayBeforePayability(actor, attempt);
     }
 
+    await this.assertAccountReachable(actor, accountId); // antes de dizer situação ou moeda da conta
     const account = await this.resolveActiveAccount(actor.tenantId, accountId);
 
     const titleService = await this.resolveTitleService();
@@ -908,7 +908,16 @@ export class FinancialEntryService {
         // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
         // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
         // lançamento → CAS (+ classificação/retry).
+        // B-SEG-FINANCEIRO-PATIO (§4.2-2) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui (404, como o
+        // título inexistente); retirada depois espera esta escrita.
+        // Sem `yardAccess` o serviço não recorta (mesma convenção das pré-checagens).
+        const scope = this.extras.yardAccess === undefined ? undefined : await ctx.lockActorYardScope(actor.userId);
         await assertTitlePaymentPeriodInUnit(ctx, competencia);
+        // Título, pátio do dinheiro e conta (que serve ao pátio) reconferidos pelo alcance relido, sob a trava do título.
+        const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, title.id);
+        if (!locked || !canSeeFinancialRow(scope, locked.yardId) || !canSeeFinancialRow(scope, yardId)) {
+          throw titleNotFoundError();
+        }
         return applyTitlePaymentInUnit(ctx, {
           tenantId: actor.tenantId,
           userId: actor.userId,
@@ -1145,13 +1154,11 @@ export class FinancialEntryService {
   // Lançamento antigo sem pátio só aparece a quem vê a organização inteira (decisão do dono, 21/12).
   // -----------------------------------------------------------------------------------------------
   private async yardSlice(actor: FinancialEntryActorContext): Promise<{ readonly yardIds?: readonly string[] }> {
-    const scope = await this.extras.yardAccess?.resolveScope(actor);
-    return scope === undefined || scope.organizationWide ? {} : { yardIds: [...scope.yardIds] };
+    return financialYardSlice(await this.extras.yardAccess?.resolveScope(actor));
   }
 
   private async canSeeEntry(actor: FinancialEntryActorContext, entry: FinancialEntry): Promise<boolean> {
-    const scope = await this.extras.yardAccess?.resolveScope(actor);
-    return scope === undefined || canAccessRequiredYard(scope, entry.yardId);
+    return canSeeFinancialRow(await this.extras.yardAccess?.resolveScope(actor), entry.yardId);
   }
 
   private async accountView(
@@ -1168,34 +1175,30 @@ export class FinancialEntryService {
     titleId: string,
     requestedYardId: string | undefined,
   ): Promise<string | undefined> {
-    const access = this.extras.yardAccess;
-    if (access === undefined) return undefined;
+    if (this.extras.yardAccess === undefined) return undefined;
+    // B-SEG-FINANCEIRO-PATIO (F2) — o alcance é do próprio título: `get` responde 404 fora dele, e título sem pátio só é de
+    // quem vê a organização inteira. Aqui sobra comparar com o pátio pedido.
     const title = await (await this.resolveTitleService()).get(this.toTitleActor(actor), titleId);
-    // Título sem pátio (todos os anteriores ao B-J4) não se recorta aqui: quem decide é o pátio da conta, em resolveEntryYard.
-    if (title.yardId !== undefined && !canAccessRequiredYard(await access.resolveScope(actor), title.yardId)) throw titleNotFoundError(); // patio do titulo
     if (requestedYardId !== undefined && title.yardId !== undefined && requestedYardId !== title.yardId) throw titleNotFoundError();
     return title.yardId;
   }
 
-  // Todo lançamento novo carimba UM pátio: o pedido (ou o do título) ou, na falta dele, o único pátio da conta. Conta de
-  // vários pátios nunca decide sozinha. Conta que não serve a pátio nenhum não tem o que carimbar: segue como sempre foi,
-  // só para quem vê a organização inteira (os demais não veriam o próprio lançamento).
+  // B-SEG-FINANCEIRO-PATIO (§4.2-5) — conta fora do alcance responde como a inexistente, antes de dizer moeda ou situação.
+  private async assertAccountReachable(actor: FinancialEntryActorContext, accountId: string): Promise<void> {
+    const access = this.extras.yardAccess;
+    if (access === undefined) return;
+    const scope = await access.resolveScope(actor);
+    if (scope.organizationWide) return;
+    if (!canReachAccount(scope, await access.linkedYardIds(actor.tenantId, accountId))) throw invalidAccountReferenceError(); // conta alheia na baixa
+  }
+
   private async resolveEntryYard(
     actor: FinancialEntryActorContext,
     accountId: string,
     requestedYardId: string | undefined,
   ): Promise<string | undefined> {
     const access = this.extras.yardAccess;
-    if (access === undefined) return requestedYardId;
-    const linked = await access.linkedYardIds(actor.tenantId, accountId);
-    const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
-    if (yardId === undefined) {
-      if (linked.length === 0 && (await access.resolveScope(actor)).organizationWide) return undefined; // conta sem patio
-      throw yardRequiredError();
-    }
-    await access.assertUsable(actor, yardId);
-    if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
-    return yardId;
+    return access === undefined ? requestedYardId : resolveMoneyYard(access, actor, accountId, requestedYardId);
   }
 
   private async assertNoPendingCheque(pending: readonly { readonly id: string; readonly amount: number }[]): Promise<void> {

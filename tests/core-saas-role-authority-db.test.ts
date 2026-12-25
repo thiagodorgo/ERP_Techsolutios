@@ -157,7 +157,7 @@ if (!connectionString) {
         const response = await requestJson(baseUrl, "/api/v1/users", {
           method: "POST",
           headers,
-          body: { name: "Escalador", email: emailEscalada, roles: ["platform_admin"] },
+          body: { cpf: "10000000108", name: "Escalador", email: emailEscalada, roles: ["platform_admin"] },
         });
 
         assert.equal(response.status, 403);
@@ -197,9 +197,11 @@ if (!connectionString) {
           method: "POST",
           headers,
           body: {
+            cpf: "10000000280",
             name: "Gestora",
             email: `role-authority-gestora-${suffix}@example.com`,
             roles: ["manager"],
+            scopes: [{ scope_type: "ORGANIZATION" }],
           },
         });
 
@@ -230,6 +232,7 @@ if (!connectionString) {
       if (tenantId) {
         await client.auditLog.deleteMany({ where: { tenant_id: tenantId } });
         await client.userCreationLog.deleteMany({ where: { tenant_id: tenantId } });
+        await client.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await client.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
         await client.$executeRawUnsafe(
           "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",

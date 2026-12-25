@@ -86,6 +86,11 @@ const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const alertSectionStyle: CSSProperties = { marginBottom: 14 };
 
 export function EstoquePage() {
+  const { activeContext } = useTenantContext();
+  return <EstoquePageForContext key={activeContext?.tenantId ?? ""} />;
+}
+
+function EstoquePageForContext() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -111,7 +116,7 @@ export function EstoquePage() {
     [belowMinOnly, needsReorderOnly],
   );
 
-  const { items, pagination, source: itemsSource, loading, error, refresh } = useInventoryItems(itemsFilters);
+  const { items, pagination, source: itemsSource, costsVisible, loading, error, refresh } = useInventoryItems(itemsFilters);
   const {
     items: movements,
     pagination: movementsPagination,
@@ -146,6 +151,7 @@ export function EstoquePage() {
   // [] = janela sem consumo. Carregando começa true; sem contexto, nada se carrega.
   const [ranking, setRanking] = useState<ConsumptionRankingItem[] | null>(null);
   const [rankingCarregando, setRankingCarregando] = useState(true);
+  const [rankingNegado, setRankingNegado] = useState(false);
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState<string | null>(null);
 
   const context = useMemo(
@@ -163,7 +169,8 @@ export function EstoquePage() {
     async (background = false) => {
       if (!background) setRankingCarregando(true);
       const resultado = await listConsumptionRankingFromApi(context);
-      setRanking(resultado);
+      setRankingNegado(resultado === "negado");
+      setRanking(resultado === "negado" ? null : resultado);
       setRankingCarregando(false);
     },
     [context],
@@ -326,6 +333,8 @@ export function EstoquePage() {
     podeCriar: canCreateItem,
     podeMover: canCreateMovement,
     podeEditar: canUpdateItem,
+    // Curva ABC e contagem mexem na empresa inteira: quem é de um pátio não as executa (o servidor recusa).
+    podeRecalcularAbc: canUpdateItem && costsVisible,
     podeContar: canReadCycleCount,
     carregando: loading,
     erro: tab === "itens" ? error : tab === "movimentacoes" ? movementsError : null,
@@ -337,12 +346,13 @@ export function EstoquePage() {
       repor: totals.needsReorderItems,
       movimentosPeriodo: totals.movementsCount,
     },
-    itens: items,
-    movimentos: movimentoRows,
-    ranking,
+    itens: items.map((item) => costsVisible && item.costsVisible ? item : { ...item, avgCost: null, purchasePrice: null, salePrice: null }),
+    movimentos: costsVisible ? movimentoRows : movimentoRows.map((movement) => ({ ...movement, unitCost: null })),
+    ranking: costsVisible ? ranking : null,
     rankingCarregando,
+    rankingNegado: !costsVisible || rankingNegado,
     contagensNode: canReadCycleCount ? (
-      <CycleCountsTab context={context} itemById={itemById} canCreate={canCreateCycleCount} canManage={canCreateCycleCount} />
+      <CycleCountsTab context={context} itemById={itemById} canCreate={canCreateCycleCount && costsVisible} canManage={canCreateCycleCount && costsVisible} />
     ) : null,
     abaixoMinOnly: belowMinOnly,
     needsReorderOnly,
@@ -393,6 +403,7 @@ export function EstoquePage() {
           key={editingItem?.id ?? "new"}
           item={editingItem}
           context={context}
+          costsVisible={costsVisible && (editingItem?.costsVisible ?? true)}
           onClose={() => {
             setItemFormOpen(false);
             setEditingItem(null);
@@ -411,6 +422,7 @@ export function EstoquePage() {
           workOrders={workOrders}
           vehicles={vehicles}
           context={context}
+          costsVisible={costsVisible}
           onClose={() => setMovementFormOpen(false)}
           onSaved={() => {
             setMovementFormOpen(false);

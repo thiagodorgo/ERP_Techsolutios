@@ -49,6 +49,10 @@ export class AuthorityUnitService {
     const scope = await this.resolveScope(actor);
     if (!canAccessScopedResource(scope, {})) throw this.orgScopeForbidden(); // segrecorte:F10c:create predicate
     const parsed = parseCreateUnitBody(body);
+    // B-ORGAO-NASCE-COM-PATIO — a criação também exige pátio (mesmo erro da edição): o repositório
+    // Prisma já prende ativo+tenant na mesma transação com a trava do #1154 (FOR SHARE); aqui só se
+    // barra o vazio/nulo. Vale para o órgão de cima também.
+    if (parsed.defaultYardId === null) throw this.yardRequired();
     if (parsed.parentUnitId !== null) {
       const parent = await this.repository.findById(actor.tenantId, parsed.parentUnitId);
       if (!parent) throw this.notFound("parent_unit_not_found", "Parent authority unit was not found.");

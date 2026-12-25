@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -82,6 +83,10 @@ if (!connectionString) {
       };
       const a = await seedTenant("a");
       const b = await seedTenant("b");
+
+      // O job `backend` não tem seed: a suíte provisiona os papéis do banco (idempotente, sob a trava do próprio
+      // script), em vez de contar com o que outro arquivo da fatia tenha deixado.
+      execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: process.env, stdio: "pipe" });
 
       const systemRoles = await admin.$queryRawUnsafe<Array<{ id: string; key: string }>>("SELECT id, key FROM roles WHERE tenant_id IS NULL ORDER BY key");
       const seeded = new Set(systemRoles.map((r) => r.key));

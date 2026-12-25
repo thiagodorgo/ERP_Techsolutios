@@ -408,7 +408,7 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
     const accounts = {
       findAccount: async (_tenantId: string, id: string) => ({ id, name: "Conta", currency: "BRL", isActive: true, openingBalance: 1000 }),
     };
-    const titleService = new FinancialTitleService(w.titles, w.periods, async () => true, async () => w.uow);
+    const titleService = new FinancialTitleService(w.titles, w.periods, async () => true, async () => w.uow, undefined, undefined, undefined, undefined, access);
     const resolveUow = async () => uow ?? w.uow;
     const service = new FinancialEntryService(w.entries, w.periods, accounts, async () => titleService, resolveUow, async () => w.cheques as never, {
       yardAccess: access,
@@ -508,21 +508,30 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
     await assert.rejects(() => shared.entryService.create(who, loose), { statusCode: 400, reason: "yard_id_required" });
   });
 
-  it("T-J4-32 título sem pátio se paga com a conta do pátio do usuário, em baixa e em cheque", async () => {
+  it("T-J4-32 título sem pátio só se paga por quem vê a organização inteira, em baixa e em cheque", async () => {
     const other = randomUUID();
-    const w = entryWorld(scope([YARD_1]), { [ACCOUNT]: [YARD_1], [other]: [YARD_2] });
-    const old = await w.title(100, { yardId: undefined });
+    const accounts = { [ACCOUNT]: [YARD_1], [other]: [YARD_2] };
     const raw = { direction: "received", amount: 100, cheque_number: "1", bank: "001" };
-    await assert.rejects(() => w.entryService.payTitle(who, old, { ...pay, account_id: other }), { statusCode: 404, reason: "yard_not_found" });
-    await assert.rejects(() => w.chequeService.create(who, { ...raw, account_id: other, title_id: old }), { statusCode: 404, reason: "yard_not_found" });
-    await assert.rejects(() => w.chequeService.create(who, { ...raw, account_id: other }), { statusCode: 404, reason: "yard_not_found" });
-    assert.equal(w.entries.snapshotTenantForUow(TENANT).length + w.cheques.snapshotTenantForUow(TENANT).length, 0);
-    assert.equal((await w.entryService.payTitle(who, old, pay)).yardId, YARD_1);
-    const cheque = await w.chequeService.create(who, { ...raw, account_id: ACCOUNT, title_id: await w.title(100, { yardId: undefined }) });
+    for (const reach of [scope([YARD_1]), scope([])]) {
+      const w = entryWorld(reach, accounts);
+      const old = await w.title(100, { yardId: undefined });
+      for (const account_id of [ACCOUNT, other]) {
+        await assert.rejects(() => w.entryService.payTitle(who, old, { ...pay, account_id }), { statusCode: 404, reason: "title_not_found" });
+      }
+      for (const extra of [{}, { title_id: old }]) {
+        await assert.rejects(() => w.chequeService.create(who, { ...raw, account_id: other, ...extra }), { statusCode: 400, reason: "invalid_account_reference" });
+      }
+      assert.equal(w.entries.snapshotTenantForUow(TENANT).length + w.cheques.snapshotTenantForUow(TENANT).length, 0);
+    }
+    const restricted = entryWorld(scope([YARD_1]), accounts);
+    const hidden = await restricted.title(100, { yardId: undefined });
+    await assert.rejects(() => restricted.chequeService.create(who, { ...raw, account_id: ACCOUNT, title_id: hidden }), { statusCode: 400, reason: "invalid_title_reference" });
+
+    const wide = entryWorld(scope([], true), accounts);
+    assert.equal((await wide.entryService.payTitle(who, await wide.title(100, { yardId: undefined }), pay)).yardId, YARD_1);
+    const cheque = await wide.chequeService.create(who, { ...raw, account_id: ACCOUNT, title_id: await wide.title(100, { yardId: undefined }) });
     assert.equal(cheque.yardId, YARD_1);
-    const nobody = entryWorld(scope([]), { [ACCOUNT]: [YARD_1] });
-    const theirs = await nobody.title(100, { yardId: undefined });
-    await assert.rejects(() => nobody.entryService.payTitle(who, theirs, pay), { statusCode: 404, reason: "yard_not_found" });
+    assert.equal((await wide.chequeService.create(who, { ...raw, account_id: other })).yardId, YARD_2);
   });
 
   it("T-J4-33 lista e detalhe do título trazem o pátio", async () => {
@@ -606,8 +615,9 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
       }
     }
 
-    const late = await w.chequeService.create(who, raw);
-    assert.equal(late.yardId, undefined, "conta de dois pátios não decide");
+    // B-SEG-FINANCEIRO-PATIO (§4.2-3): conta de dois pátios sem escolha é recusada; o cheque antigo sem pátio ganha o do título.
+    await assert.rejects(() => w.chequeService.create(who, raw), { statusCode: 400, reason: "yard_id_required" });
+    const late = await w.cheques.create({ tenantId: TENANT, accountId: ACCOUNT, direction: "received", chequeNumber: "1", bank: "001", amount: 100, currency: "BRL" });
     const linked = await w.chequeService.update(who, late.id, { title_id: await w.title(100) });
     assert.equal(linked.yardId, YARD_1);
   });

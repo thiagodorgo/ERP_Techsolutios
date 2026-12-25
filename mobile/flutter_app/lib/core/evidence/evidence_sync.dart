@@ -368,8 +368,8 @@ class EvidenceSyncReplayService {
         next = action.copyWith(
           status: SyncStatus.synced,
           processedAt: DateTime.now().toUtc(),
-          lastErrorCode: null,
-          lastSafeError: null,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
           payload: result.evidenceId == null
               ? action.payload
               : {...action.payload, 'evidence_id': result.evidenceId},

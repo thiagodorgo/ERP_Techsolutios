@@ -813,47 +813,56 @@ if (!connectionString) {
     const w = await seedWorld("r21");
     const a = w.a1.userId;
     const b = w.ao.userId;
-    // Preparo: os dois autores partem da empresa inteira e cada um dá só um pátio ao outro. Quem alcança um pátio não troca
-    // o alcance de quem alcança a empresa, e aqui o assunto é só a fila das travas.
+    // Preparo: os dois alcançam a empresa inteira antes e DEPOIS da troca do outro (cada um tem a empresa e um pátio, e o
+    // outro tira só o pátio). Quem é reduzido a um pátio já não troca o alcance de quem alcança a empresa, e a segunda troca
+    // seria recusada; aqui o assunto é só a fila das travas, com as duas gravando.
     await admin.$executeRawUnsafe(`UPDATE user_access_scopes SET scope_type = 'ORGANIZATION', yard_id = NULL WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, w.tenantId, a);
-    // Barreira: uma transação de fora segura as concessões dos dois usuários. Cada troca toma a trava do SEU alvo e
-    // fica presa no deleteMany; solta a barreira, cada uma precisa da chave do OUTRO usuário pela FK created_by.
+    for (const userId of [a, b]) {
+      await admin.userAccessScope.create({ data: { tenant_id: w.tenantId, user_id: userId, scope_type: "YARD", yard_id: w.yardY, created_by: userId, updated_by: userId } });
+    }
+    // A transação externa segura o mutex da organização. O segundo pedido entra apenas depois de o primeiro
+    // já estar bloqueado nela; pg_blocking_pids prova que o segundo espera aquele primeiro, não outra suíte.
     let releaseBarrier!: () => void;
-    const barrierReleased = new Promise<void>((resolve) => {
-      releaseBarrier = resolve;
-    });
-    let barrierHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      barrierHeld = resolve;
-    });
+    const barrierReleased = new Promise<void>((resolve) => { releaseBarrier = resolve; });
+    let barrierHeld!: (pid: number) => void;
+    const held = new Promise<number>((resolve) => { barrierHeld = resolve; });
     const blocker = admin.$transaction(
       async (tx: any) => {
-        await tx.$queryRawUnsafe(`SELECT id FROM user_access_scopes WHERE tenant_id = $1::uuid AND user_id = ANY($2::uuid[]) FOR UPDATE`, w.tenantId, [a, b]);
-        barrierHeld();
+        const [{ pid }] = await tx.$queryRawUnsafe("SELECT pg_backend_pid()::int AS pid");
+        await tx.$queryRawUnsafe("SELECT id FROM tenants WHERE id = $1::uuid FOR NO KEY UPDATE", w.tenantId);
+        barrierHeld(pid);
         await barrierReleased;
       },
       { timeout: 60_000 },
     );
-    await held;
+    const blockerPid = await held;
+    const waitingBehind = async (pid: number): Promise<number> => {
+      for (let i = 0; i < 10000; i += 1) {
+        const rows = await admin.$queryRawUnsafe(
+          `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+             AND query ILIKE '%FROM%tenants%FOR NO KEY UPDATE%' AND $1::int = ANY(pg_blocking_pids(pid))`, pid,
+        ) as Array<{ pid: number }>;
+        if (rows.length === 1) return rows[0]!.pid;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      throw new Error("troca não aguardou a trava da organização");
+    };
     const results: Array<"ok" | string> = [];
-    const replaceAB = scopeStore
-      .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, scopes: [{ scopeType: "YARD", resourceId: w.yardY }] })
-      .then(() => results.push("ok"), (error: any) => results.push(String(error?.message ?? error)));
-    const replaceBA = scopeStore
-      .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "YARD", resourceId: w.yardY }] })
-      .then(() => results.push("ok"), (error: any) => results.push(String(error?.message ?? error)));
-    // As duas trocas já seguram a trava do seu alvo e esperam a barreira (observado no catálogo).
-    let waiting = 0;
-    for (let round = 0; round < 500 && waiting < 2; round += 1) {
-      const rows = (await admin.$queryRawUnsafe(
-        `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%DELETE%user_access_scopes%'`,
-      )) as Array<{ n: number }>;
-      waiting = rows[0]!.n;
-      if (waiting < 2) await new Promise((resolve) => setImmediate(resolve));
+    let replaceAB: Promise<number> | undefined;
+    let replaceBA: Promise<number> | undefined;
+    try {
+      replaceAB = scopeStore
+        .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
+        .then(() => results.push("ok"), (error: any) => results.push(String(error?.reason ?? error?.message ?? error)));
+      const firstPid = await waitingBehind(blockerPid);
+      replaceBA = scopeStore
+        .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
+        .then(() => results.push("ok"), (error: any) => results.push(String(error?.reason ?? error?.message ?? error)));
+      await waitingBehind(firstPid);
+    } finally {
+      releaseBarrier();
+      await blocker;
     }
-    assert.equal(waiting, 2, "as duas trocas não chegaram à barreira");
-    releaseBarrier();
-    await blocker;
     await Promise.all([replaceAB, replaceBA]);
     assert.deepEqual(results, ["ok", "ok"], `as duas confirmam, sem 40P01: ${JSON.stringify(results)}`);
   });

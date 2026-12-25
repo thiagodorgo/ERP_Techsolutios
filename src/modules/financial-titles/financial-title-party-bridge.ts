@@ -2,6 +2,7 @@ import { env } from "../../config/env.js";
 import type { CustomerRepository } from "../customers/customer.repository.js";
 import type { SupplierRepository } from "../suppliers/supplier.repository.js";
 import {
+  assertNewSupplierComplete,
   createSupplierInUnit,
   findVisibleSupplierById,
   findVisibleSuppliersByDocument,
@@ -132,8 +133,8 @@ export class RepoPartyBridge implements PartyBridge {
       return { type, id: created.id, name: created.name, document: created.document, created: true };
     }
 
-    const created = await this.suppliers.withAccessUnit(actor, (unit) =>
-      createSupplierInUnit(unit, actor, {
+    const created = await this.suppliers.withAccessUnit(actor, async (unit) => {
+      const input = {
         tenantId,
         name: payload.name,
         document: payload.document,
@@ -142,12 +143,16 @@ export class RepoPartyBridge implements PartyBridge {
         address: payload.address,
         category: payload.category,
         notes: payload.notes,
-        status: "active",
+        status: "active" as const,
         isActive: true,
         createdBy: actorUserId,
         updatedBy: actorUserId,
-      }, []),
-    );
+      };
+      const desired = payload.accessScopes ?? [];
+      // Prestador novo nasce completo também por aqui (a mesma regra de POST /suppliers).
+      if (!(await unit.resolveAccess()).isLinkedDriver) assertNewSupplierComplete(input, desired);
+      return createSupplierInUnit(unit, actor, input, desired);
+    });
     return { type, id: created.id, name: created.name, document: created.document, created: true };
   }
 }

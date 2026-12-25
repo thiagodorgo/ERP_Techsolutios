@@ -92,12 +92,12 @@ test("teams adapter retorna lista vazia no fallback (D-007) e adapta usuarios do
   assert.equal(data.fallbackReason, "sem dados");
 
   const users = adaptTenantUsersResponse([
-    { id: "usr-1", name: "Rafael Souza", email: "rafael@x.com", roles: ["manager"], status: "active" },
+    { id: "usr-1", name: "Rafael Souza", active: true, hasTeam: false },
     { id: "", name: "Sem id" },
   ]);
   assert.equal(users.length, 1);
   assert.equal(users[0].name, "Rafael Souza");
-  assert.deepEqual(users[0].roles, ["manager"]);
+  assert.deepEqual(users[0], { id: "usr-1", name: "Rafael Souza", active: true, hasTeam: false });
 });
 
 test("teams adapter valida nome obrigatorio e filtra por situacao/busca", async () => {

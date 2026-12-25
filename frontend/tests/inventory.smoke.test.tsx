@@ -2,46 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import React from "react";
-import { renderToString } from "react-dom/server";
+import { createRoot } from "react-dom/client";
+import { installMiniDom, serialize } from "./helpers/mini-dom";
 import { MemoryRouter } from "react-router-dom";
 
-function installBrowserTestGlobals() {
-  const storage = new Map<string, string>();
-  const listeners = new Map<string, Set<EventListener>>();
-
-  const localStorage = {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value),
-    removeItem: (key: string) => storage.delete(key),
-    clear: () => storage.clear(),
-  };
-  const windowStub = {
-    localStorage,
-    addEventListener: (event: string, listener: EventListener) => {
-      const eventListeners = listeners.get(event) ?? new Set<EventListener>();
-      eventListeners.add(listener);
-      listeners.set(event, eventListeners);
-    },
-    removeEventListener: (event: string, listener: EventListener) => {
-      listeners.get(event)?.delete(listener);
-    },
-    dispatchEvent: (event: Event) => {
-      listeners.get(event.type)?.forEach((listener) => listener(event));
-      return true;
-    },
-    setTimeout: globalThis.setTimeout.bind(globalThis),
-  };
-
-  Object.defineProperty(globalThis, "window", { configurable: true, value: windowStub });
-  Object.defineProperty(globalThis, "document", {
-    configurable: true,
-    value: { getElementById: () => null, createElement: () => ({ click() {}, set href(_v: string) {}, set download(_v: string) {} }) },
-  });
-
-  return { clear: () => storage.clear(), localStorage };
-}
-
-const browser = installBrowserTestGlobals();
+const dom = installMiniDom();
+const browser = { clear: () => dom.storage.clear(), localStorage: dom.win.localStorage };
 
 function seedContext(permissions: readonly string[]) {
   browser.localStorage.setItem(
@@ -61,7 +27,7 @@ function seedContext(permissions: readonly string[]) {
 }
 
 async function renderEstoque(permissions: readonly string[], path = "/inventory"): Promise<string> {
-  process.env.VITE_USE_MOCKS = "true";
+  process.env.VITE_USE_MOCKS = "false";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
@@ -73,17 +39,28 @@ async function renderEstoque(permissions: readonly string[], path = "/inventory"
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
   seedContext(permissions);
 
-  return renderToString(
-    <MemoryRouter initialEntries={[path]}>
-      <AuthProvider>
-        <TenantProvider>
-          <PermissionProvider>
-            <EstoquePage />
-          </PermissionProvider>
-        </TenantProvider>
-      </AuthProvider>
-    </MemoryRouter>,
-  );
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ items: [], data: { items: [], costsVisible: true } }), { headers: { "content-type": "application/json" } })) as typeof fetch;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await React.act(async () => root.render(
+      <MemoryRouter initialEntries={[path]}>
+        <AuthProvider>
+          <TenantProvider>
+            <PermissionProvider>
+              <EstoquePage />
+            </PermissionProvider>
+          </TenantProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    ));
+    await React.act(async () => { for (let step = 0; step < 30; step++) await Promise.resolve(); });
+    return serialize(container);
+  } finally {
+    await React.act(async () => root.unmount());
+    globalThis.fetch = originalFetch;
+  }
 }
 
 test("estoque page renderiza cabeçalho, abas Itens|Movimentações, ações gated, totais reais e vazio (D-007)", async () => {

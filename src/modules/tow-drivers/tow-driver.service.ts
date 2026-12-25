@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { env } from "../../config/env.js";
 import type { MobileTowDeps } from "../mobile/mobile-tow-access.js";
 import { InMemoryProviderVehicleRepository } from "../provider-vehicles/provider-vehicle.repository.js";
@@ -16,11 +18,12 @@ import type {
 } from "./tow-driver.types.js";
 import { TowDriverError } from "./tow-driver.types.js";
 import {
+  assertTowDriverComplete,
   parseLimit,
   parseOffset,
-  parseOptionalFullName,
   parseOptionalSearch,
   parseOptionalUuid,
+  parseRequiredFullName,
   parseRequiredUuid,
   readOptionalBoolean,
 } from "./tow-driver.validators.js";
@@ -35,12 +38,15 @@ export type UserLookup = {
 
 export type UserResolver = (tenantId: string, userId: string) => Promise<UserLookup | undefined>;
 export type VehicleSupplierResolver = (tenantId: string, vehicleId: string) => Promise<string | undefined>;
+// B-CADASTROS-COMPLETOS (F7): o pátio de lotação tem de existir na mesma organização (404 uniforme) e caber no alcance do autor.
+export type YardResolver = (tenantId: string, yardId: string, actorUserId: string, tx?: Prisma.TransactionClient) => Promise<boolean>;
 
 export class TowDriverService {
   constructor(
     private readonly repository: TowDriverRepository,
     private readonly resolveUser?: UserResolver,
     private readonly resolveVehicleSupplier?: VehicleSupplierResolver,
+    private readonly resolveYard?: YardResolver,
   ) {}
 
   async list(actor: TowDriverActorContext, query: RawRecord): Promise<ListTowDriverResult> {
@@ -57,10 +63,19 @@ export class TowDriverService {
   }
 
   async create(actor: TowDriverActorContext, body: RawRecord): Promise<TowDriver> {
+    const required = assertTowDriverComplete(
+      body.full_name ?? body.fullName,
+      body.supplier_id ?? body.supplierId,
+      body.yard_id ?? body.yardId,
+    );
+    if (this.resolveYard && !(await this.resolveYard(actor.tenantId, required.yardId, actor.userId))) {
+      throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
+    }
     return this.repository.create({
       tenantId: actor.tenantId,
-      fullName: parseOptionalFullName(body.full_name ?? body.fullName),
-      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      fullName: required.fullName,
+      supplierId: required.supplierId,
+      yardId: required.yardId,
       branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
       usualVehicleId: parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId"),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
@@ -80,14 +95,17 @@ export class TowDriverService {
   async update(actor: TowDriverActorContext, driverId: string, body: RawRecord): Promise<TowDriver> {
     const existing = await this.get(actor, parseRequiredUuid(driverId, "driverId"));
 
+    // B-CADASTROS-COMPLETOS (correção): campo obrigatório enviado nulo/em branco vira recusa 400 com o
+    // mesmo motivo que o criar usa (required_field/invalid_uuid), em vez de deixar o dado em silêncio;
+    // campo ausente no corpo segue sem mexer.
     const input: UpdateTowDriverInput = {
       tenantId: actor.tenantId,
       driverId: existing.id,
       fullName: body.full_name !== undefined || body.fullName !== undefined
-        ? parseOptionalFullName(body.full_name ?? body.fullName)
+        ? parseRequiredFullName(body.full_name ?? body.fullName)
         : undefined,
       supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
-        ? parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId")
+        ? parseRequiredUuid(body.supplier_id ?? body.supplierId, "supplierId")
         : undefined,
       branchId: body.branch_id !== undefined || body.branchId !== undefined
         ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
@@ -95,11 +113,23 @@ export class TowDriverService {
       usualVehicleId: body.usual_vehicle_id !== undefined || body.usualVehicleId !== undefined
         ? parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId")
         : undefined,
+      yardId: body.yard_id !== undefined || body.yardId !== undefined
+        ? parseRequiredUuid(body.yard_id ?? body.yardId, "yardId")
+        : undefined,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
 
-    const updated = await this.repository.update(input);
+    // B-CADASTROS-COMPLETOS (F7/correção): o pátio ATUAL e o de DESTINO têm de caber no alcance de quem edita,
+    // pela mesma régua do criar, conferidos na própria gravação (linha travada). Guincheiro ainda sem pátio
+    // (veio da virada) segue editável por quem o enxerga, senão ninguém consegue completar o cadastro.
+    const updated = await this.repository.update(input, async (current, tx) => {
+      for (const yardId of [current.yardId, input.yardId]) {
+        if (yardId && this.resolveYard && !(await this.resolveYard(actor.tenantId, yardId, actor.userId, tx))) {
+          throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
+        }
+      }
+    });
     if (!updated) {
       throw new TowDriverError(404, "TOW_DRIVER_NOT_FOUND", "not_found", "Tow driver was not found.");
     }
@@ -108,8 +138,16 @@ export class TowDriverService {
 
   async linkUserToDriver(actor: TowDriverActorContext, body: RawRecord): Promise<TowDriver> {
     const targetUserId = parseRequiredUuid(body.user_id ?? body.userId, "userId");
-    const supplierId = parseRequiredUuid(body.supplier_id ?? body.supplierId, "supplierId");
+    const required = assertTowDriverComplete(
+      body.full_name ?? body.fullName,
+      body.supplier_id ?? body.supplierId,
+      body.yard_id ?? body.yardId,
+    );
+    const supplierId = required.supplierId;
     const usualVehicleId = parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId");
+    if (this.resolveYard && !(await this.resolveYard(actor.tenantId, required.yardId, actor.userId))) {
+      throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
+    }
 
     // Validate user exists, is active, and is in the same tenant
     if (this.resolveUser) {
@@ -137,6 +175,8 @@ export class TowDriverService {
       tenantId: actor.tenantId,
       userId: targetUserId,
       supplierId,
+      fullName: required.fullName,
+      yardId: required.yardId,
       usualVehicleId,
       createdBy: actor.userId,
     });
@@ -257,12 +297,28 @@ async function createPrismaVehicleSupplierResolver(): Promise<VehicleSupplierRes
     (await vehicles.findById(tenantId, vehicleId))?.supplierId;
 }
 
+async function createPrismaYardResolver(): Promise<YardResolver> {
+  const { prisma } = await import("../../database/prisma.js");
+  const { withTenantRls } = await import("../../database/rls.js");
+  const { readEffectiveReachInTx } = await import("../core-saas/access-scope/effective-reach.js");
+  return async (tenantId, yardId, actorUserId, outer) => {
+    const check = async (tx: Prisma.TransactionClient) => {
+      const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { id: true } });
+      if (!yard) return false;
+      const reach = await readEffectiveReachInTx(tx, { tenantId, userId: actorUserId });
+      return reach.organizationWide || reach.yardIds.has(yardId);
+    };
+    return outer ? check(outer) : withTenantRls(prisma, tenantId, check);
+  };
+}
+
 async function createPrismaTowDriverService(): Promise<TowDriverService> {
   const { createPrismaTowDriverRepository } = await import("./tow-driver-prisma.repository.js");
-  const [repository, resolveUser, resolveVehicleSupplier] = await Promise.all([
+  const [repository, resolveUser, resolveVehicleSupplier, resolveYard] = await Promise.all([
     createPrismaTowDriverRepository(),
     createPrismaUserResolver(),
     createPrismaVehicleSupplierResolver(),
+    createPrismaYardResolver(),
   ]);
-  return new TowDriverService(repository, resolveUser, resolveVehicleSupplier);
+  return new TowDriverService(repository, resolveUser, resolveVehicleSupplier, resolveYard);
 }

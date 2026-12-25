@@ -1,5 +1,6 @@
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import type { Request } from "express";
+import { resolveUserNames, type UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 
 import {
   isMultipartAttachmentRequest,
@@ -39,7 +40,10 @@ import { ImpoundError } from "./impound.types.js";
 export type ImpoundServiceResolver = () => Promise<ImpoundService>;
 
 export class ImpoundController {
-  constructor(private readonly resolveService: ImpoundServiceResolver) {}
+  constructor(
+    private readonly resolveService: ImpoundServiceResolver,
+    private readonly resolveUserName?: UserNameResolver,
+  ) {}
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
@@ -139,8 +143,11 @@ export class ImpoundController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
+    const senders = [...(detail.exitDocuments ?? []), ...(detail.exitAct?.document ? [detail.exitAct.document] : [])].map((document) => document.uploadedBy);
     return {
       data: toImpoundProcessDetailDto(detail, {
+        chargingRead: actor.permissions.includes("charging:read"),
+        userNames: await resolveUserNames(this.resolveUserName, actor.tenantId, senders),
         canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
       }),
     };

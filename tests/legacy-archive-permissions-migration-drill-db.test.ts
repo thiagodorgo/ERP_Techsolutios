@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { grantStatements, provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
+
 const MIGRATION_NAME = "20261201010000_grant_legacy_archive_permissions";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const VERIFICATION_MIGRATION_URL = new URL("../prisma/migrations/20261201010001_add_legacy_archive_verification/migration.sql", import.meta.url);
@@ -36,6 +38,7 @@ test("B-LEG-M14-03 M2: catálogo PostgreSQL aplicado preserva a matriz de grants
       `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname = 'operational_approvals_entity_type_check'`,
     );
     assert.match(constraints[0]?.definition ?? "", /legacy_archive_export/);
+    await provisionMigrationGrants(db, ["tenant_admin", "manager", "operator", "finance", "auditor", "inventory", "field_technician", "support"], grantStatements(MIGRATION_NAME));
     const rows = await db.$queryRawUnsafe<Array<{ role: string; permission: string }>>(
       `SELECT r.key AS role, p.key AS permission FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = ANY($1::text[]) ORDER BY 1,2`,
       [...KEYS],

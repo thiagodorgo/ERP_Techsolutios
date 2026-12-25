@@ -22,10 +22,12 @@ export function createOpaqueToken(bytes = 32): string {
   return randomBytes(bytes).toString("base64url");
 }
 
-export function sealActionToken(tenantId: string, email: string, rootSecret: string): string {
+// `issuedAt` (epoch ms) vai selado no link de recuperação: serve para recusar, antes do cálculo da senha, o link vencido
+// ou emitido antes da última troca de senha.
+export function sealActionToken(tenantId: string, email: string, rootSecret: string, issuedAt?: number): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", deriveActionTokenKey(rootSecret), iv);
-  const payload = JSON.stringify({ tenantId, email: email.trim().toLowerCase(), nonce: createOpaqueToken(24) });
+  const payload = JSON.stringify({ tenantId, email: email.trim().toLowerCase(), nonce: createOpaqueToken(24), issuedAt });
   const encrypted = Buffer.concat([cipher.update(payload, "utf8"), cipher.final()]);
   return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
 }
@@ -64,7 +66,7 @@ export function openLoginChallenge(token: string, rootSecret: string): { readonl
 export function openActionToken(
   token: string,
   rootSecret: string,
-): { readonly tenantId: string; readonly email: string } | null {
+): { readonly tenantId: string; readonly email: string; readonly issuedAt?: number } | null {
   try {
     const [iv, authTag, encrypted, extra] = token.split(".");
     if (!iv || !authTag || !encrypted || extra) return null;
@@ -81,8 +83,9 @@ export function openActionToken(
     if (!parsed || typeof parsed !== "object" || !("tenantId" in parsed) || !("email" in parsed)) return null;
     const tenantId = (parsed as { tenantId?: unknown }).tenantId;
     const email = (parsed as { email?: unknown }).email;
+    const issuedAt = (parsed as { issuedAt?: unknown }).issuedAt;
     return typeof tenantId === "string" && /^[0-9a-f-]{36}$/i.test(tenantId) && typeof email === "string"
-      ? { tenantId, email }
+      ? { tenantId, email, ...(typeof issuedAt === "number" ? { issuedAt } : {}) }
       : null;
   } catch {
     return null;

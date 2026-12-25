@@ -79,8 +79,7 @@ export type TeamMemberPayload = {
 export type TenantUser = {
   readonly id: string;
   readonly name: string;
-  readonly email: string | null;
-  readonly roles: string[];
-  readonly status: string | null;
-  readonly teams?: readonly { id: string; name: string; type: string }[];
+  // B-USUARIOS-POR-PATIO F2 — a fonte virou GET /users/options: só id, nome, situação e "tem equipe" atravessam.
+  readonly active: boolean;
+  readonly hasTeam: boolean;
 };

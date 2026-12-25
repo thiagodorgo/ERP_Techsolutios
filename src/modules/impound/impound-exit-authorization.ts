@@ -1,6 +1,6 @@
 import type { CustodyDocumentType } from "../attachments/attachment.types.js";
 import { isRemovalExitAdjustment } from "../charging/charge.repository.js";
-import type { ProcessCharge } from "../charging/charge.types.js";
+import type { ProcessCharge, ReleaseChargeState } from "../charging/charge.types.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { parseApproval } from "../release/release-approval.js";
 import { ReleaseError } from "../release/release.types.js";
@@ -44,6 +44,16 @@ function repairUsesReleaseFlow(): ImpoundError {
 
 export function releaseDocumentRequired(): ImpoundError {
   return new ImpoundError(422, "IMPOUND_INVALID", "release_document_required", "Anexe ao veículo o ofício ou o mandado que autoriza a saída.");
+}
+
+// B-SAIDA-JUDICIAL-MANDADO — sem o mandado anexado a saída judicial não anda (RODADA-17, item 2).
+export function judicialOrderDocumentRequired(): ImpoundError {
+  return new ImpoundError(
+    422,
+    "IMPOUND_INVALID",
+    "judicial_order_document_required",
+    "Anexe o mandado da ordem judicial deste veículo, guardado e não apagado.",
+  );
 }
 
 function authorityReferenceRequired(): ImpoundError {
@@ -110,6 +120,53 @@ export function isExitDebtsUnsettled(error: unknown): boolean {
 
 export function exitRetryError(): ImpoundError {
   return new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "A vaga mudou enquanto a saída era registrada. Nada foi gravado; tente de novo.");
+}
+
+const DEBT_CHANGED = "exit_debt_changed";
+
+// A pessoa confirmou um valor e o que ficaria gravado é outro (diária lançada na hora, cobrança nova): nada sai.
+export function exitDebtChanged(): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_CONFLICT",
+    DEBT_CHANGED,
+    "O valor do débito mudou depois da sua conferência. A saída não foi feita: confira o valor novo e confirme outra vez.",
+  );
+}
+
+export function isExitDebtChanged(error: unknown): boolean {
+  return error instanceof ImpoundError && error.reason === DEBT_CHANGED;
+}
+
+/** Valor que a tela mostrou antes de confirmar; ausente quando quem confirma não vê dinheiro. Só confirma, nunca define. */
+export function parseConfirmedDebtAmount(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(text)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "confirmed_debt_amount_invalid", "O valor do débito conferido não é válido.", "confirmed_debt_amount");
+  }
+  const [whole, fraction = ""] = text.split(".");
+  return centsToMoney(Number(whole) * 100 + Number(fraction.padEnd(2, "0")));
+}
+
+export function assertConfirmedDebt(confirmed: string | undefined, actual: string): void {
+  if (confirmed !== undefined && confirmed !== actual) throw exitDebtChanged(); // EXIT_DEBT_IS_WHAT_WAS_CONFIRMED
+}
+
+/** Retrato da saída judicial (EM-3b): SEM overAccruedDailyIds (ids internos) e sem valor de linha. */
+export function judicialDebtSnapshot(state: ReleaseChargeState): CanonicalValue {
+  return {
+    debtsSettled: state.debtsSettled,
+    reconciliationConsistent: state.reconciliationConsistent,
+    settledTotal: state.settledTotal,
+    persistedDailyCount: state.persistedDailyCount,
+    nDueNow: state.nDueNow,
+    nAccrueAtFreeze: state.nAccrueAtFreeze,
+    dailyShortfall: state.dailyShortfall,
+    exigibleCount: state.exigibleCount,
+    enteredAt: state.enteredAt ? state.enteredAt.toISOString() : null,
+    frozenAt: state.frozenAt ? state.frozenAt.toISOString() : null,
+  };
 }
 
 /** Destinos fechados para todos. Reparo tem caminho próprio; a troca de pátio volta na próxima entrega. */

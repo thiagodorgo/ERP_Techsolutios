@@ -10,7 +10,7 @@ import {
   isValidPermission,
 } from "../permissions/catalog.js";
 import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
-import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
+import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed, targetNotManageableError } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
   EmailInGroupError,
@@ -40,8 +40,9 @@ import {
   type UserPermissionGrant,
   type UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../access-scope/effective-reach.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { IdentityLinkRepository } from "../../auth/repositories/identity-link.repository.js";
 import { hashPassword } from "../../auth/services/password.service.js";
@@ -257,6 +258,8 @@ export class PrismaCoreSaasService {
         name,
         email,
         actorUserId: actor.userId,
+        ...(input.cpf !== undefined ? { cpf: input.cpf } : {}),
+        ...(input.scopes !== undefined ? { scopes: input.scopes } : {}),
       });
     } catch (error) {
       if (error instanceof LoginNotFoundInGroupError) throw loginNotFoundInGroup();
@@ -429,6 +432,26 @@ export class PrismaCoreSaasService {
     });
   }
 
+  // B-DEVADMUNICO-2412 (item 5) — a conferência de alcance de quem dá/tira liberação avulsa vale DENTRO da
+  // transação, sob a trava da linha da pessoa: o mesmo mutex e a mesma conta do `updateUser`. O alvo que sai do
+  // alcance de quem age entre a conferência da rota e a gravação responde como o inexistente (404) antes de
+  // qualquer 403/409, e nada é gravado.
+  private async assertManagesGrantTargetInTx(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor,
+    targetUserId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${targetUserId}::uuid FOR NO KEY UPDATE`;
+    const reach = await readWriterAndTargetReach(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      targetUserId,
+    });
+    assertWriterSeesTarget(reach, targetUserId); // USR-PATIO:liberacoes-404-antes
+    // A mesma regra da rota: quem é restrito não dá nem tira liberação de si mesmo, mesmo restringido no meio do pedido.
+    if (!writerManagesTarget(reach)) throw targetNotManageableError(); // USR-PATIO:liberacoes-alcance-na-tx
+  }
+
   async upsertUserPermissionGrant(
     input: UpsertUserPermissionGrantInput,
     actor: AuthenticatedActor,
@@ -441,6 +464,7 @@ export class PrismaCoreSaasService {
     return withTenantRls(client, normalized.tenantId, async (tx) => {
       const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
       if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+      await this.assertManagesGrantTargetInTx(tx, actor, normalized.userId);
       const repository = new UserPermissionGrantRepository(tx);
       const before = await tx.userPermissionGrant.findUnique({
         where: {
@@ -503,6 +527,7 @@ export class PrismaCoreSaasService {
     tenantId: string,
     actor: AuthenticatedActor,
     reason?: string,
+    userId?: string,
   ): Promise<void> {
     assertTenantId(tenantId);
     if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
@@ -512,6 +537,10 @@ export class PrismaCoreSaasService {
         where: { id: grantId, tenant_id: tenantId, revoked_at: null },
         include: { permission: true },
       });
+      // B-USUARIOS-POR-PATIO — a liberação tem de ser da pessoa do pedido; sem `userId` não há como conferir
+      // a titularidade, e de outra pessoa responde como a inexistente (fail-closed).
+      if (userId === undefined || before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
+      await this.assertManagesGrantTargetInTx(tx, actor, before.user_id);
       const result = await new UserPermissionGrantRepository(tx).revoke(
         grantId,
         tenantId,

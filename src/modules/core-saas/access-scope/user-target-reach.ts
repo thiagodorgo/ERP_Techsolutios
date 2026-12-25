@@ -1,7 +1,7 @@
 import { env } from "../../../config/env.js";
 import { RlsUserAccessScopeRepository } from "../repositories/user-access-scope.repository.js";
 import { createDefaultUserAccessScopeStore } from "../services/user-access-scope.service.js";
-import { resolveActorAccessScope, resolveUserAccessScope, type EffectiveUserAccessScope } from "./user-access-scope.js";
+import { isSamePerson, resolveActorAccessScope, resolveUserAccessScope, type EffectiveUserAccessScope } from "./user-access-scope.js";
 
 // B-GRV-USUARIO-ALVO-ESCOPO (M09-06) — wiring ÚNICO do alcance para o predicado ator × usuário-alvo.
 // B-DEPLOY-ACESSOS-INICIAIS (F6) — autor, alvo e trava por área passam pela MESMA conta: no Prisma, o alcance EFETIVO
@@ -51,5 +51,29 @@ export async function resolveUserTargetReach(input: {
 }): Promise<UserTargetReach> {
   const actorScope = await reachOf(input.actorUserId, input.tenantId);
   const targetScope = await reachOf(input.targetUserId, input.tenantId);
-  return { actorScope, targetScope, sameUser: input.actorUserId === input.targetUserId };
+  return { actorScope, targetScope, sameUser: isSamePerson(input.actorUserId, input.targetUserId) };
+}
+
+export type UsersReach = {
+  readonly actorScope: EffectiveUserAccessScope;
+  readonly scopeOf: (userId: string) => EffectiveUserAccessScope;
+};
+
+// B-USUARIOS-POR-PATIO — o alcance de quem olha e o de muitas pessoas numa leitura só: a lista, o detalhe, a edição e as
+// liberações por pessoa. Com o servidor em memória não há alcance gravado e todos passam, como na trava por área.
+export async function resolveUsersReach(input: {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly userIds: readonly string[];
+}): Promise<UsersReach> {
+  const nobody = resolveUserAccessScope([]);
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return { actorScope: { ...nobody, organizationWide: true }, scopeOf: () => nobody };
+  }
+  const userIds = [...new Set([input.actorUserId, ...input.userIds].map((id) => id.toLowerCase()))].filter((id) => UUID_RE.test(id));
+  const reaches = UUID_RE.test(input.tenantId)
+    ? await (await resolveRepository()).readEffectiveReachForTenantUsers(userIds, input.tenantId)
+    : new Map<string, EffectiveUserAccessScope>();
+  const scopeOf = (userId: string) => reaches.get(userId.toLowerCase()) ?? nobody;
+  return { actorScope: scopeOf(input.actorUserId), scopeOf };
 }

@@ -6,7 +6,10 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { describe, before, after } from "node:test";
 
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 
 // B-LEG-M03-03e-a/b — T-E08/T-E09/T-E18/T-EB-PAT (parte em Prisma real, sob papel efêmero NOSUPERUSER NOBYPASSRLS,
 // com JWT real e RBAC do banco). A leitura não escreve nada e os erros da entrada não gravam: o instantâneo do banco
@@ -168,7 +171,14 @@ async function setup(): Promise<Deps> {
     const tenant = await admin.tenant.create({ data: { name: `E18 ${marca}`, slug: `e18-${marca}`, modules: ["patios"] } });
     tenants.push(tenant.id);
     const owner = await admin.user.create({ data: { tenant_id: tenant.id, name: "E18", email: `e18-${marca}@example.com` } });
-    const tenantAdmin = (await admin.$queryRawUnsafe<Array<{ id: string }>>("SELECT id FROM roles WHERE tenant_id IS NULL AND key = 'tenant_admin'"))[0]!;
+    // Papel e concessões da própria organização: banco só migrado (job sem seed) não tem o papel de sistema, e o que
+    // um vizinho deixou nele não entra na conta. O teardown apaga os dois junto com a organização.
+    const tenantAdmin = await admin.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
+    for (const key of ["impound:read", "impound:create", "charging:read", "charging:create", "screen:impound_charges"] as const) {
+      assert.ok(ROLE_PERMISSIONS.tenant_admin.includes(key), `${key} é do tenant_admin no catálogo`);
+      const permission = await ensurePermission(admin, key);
+      await admin.rolePermission.create({ data: { role_id: tenantAdmin.id, permission_id: permission.id } });
+    }
     await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: owner.id, role_id: tenantAdmin.id } });
     await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: owner.id, scope_type: "ORGANIZATION", created_by: owner.id, updated_by: owner.id } });
     const profile = await admin.jurisdictionProfile.create({

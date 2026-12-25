@@ -10,6 +10,7 @@ process.env.LOG_LEVEL = "silent";
 import { app } from "../src/app.js";
 import { resetAuthorityCredentialRuntimeForTests } from "../src/modules/authority/authority-credential.service.js";
 import { toAuthorityLoginResponse } from "../src/modules/authority/authority-portal.dto.js";
+import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { resetAuthorityUnitRuntimeForTests } from "../src/modules/authority/authority-unit.service.js";
 
 // B-LEG-M09-02 — superfície do CONSOLE da credencial (T-016/S-03 e T-017b): campos do agente + unidade +
@@ -174,8 +175,11 @@ test("GRV-CRED-09 create exige unidade com pátio: ausente/sem pátio 400, estra
   await withServer(async (baseUrl) => {
     const credentialUrl = `${baseUrl}/api/v1/authority-credentials`;
     const unitUrl = `${baseUrl}/api/v1/authority-units`;
-    const withoutYardRes = await fetch(unitUrl, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Sem pátio" }) });
-    const withoutYard = ((await withoutYardRes.json()) as { data: { id: string } }).data;
+    // B-ORGAO-NASCE-COM-PATIO: a unidade-sem-pátio nasce por arranjo DIRETO no repositório (a porta
+    // POST agora recusa 422 sem pátio); o que interessa aqui é a reação da criação da credencial.
+    const withoutYard = await getMemoryAuthorityUnitRepository().create({
+      tenantId, kind: "ORGAO", name: "Sem pátio", parentUnitId: null, defaultYardId: null, createdBy: null,
+    });
     const validRes = await fetch(unitUrl, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Com pátio", default_yard_id: randomUUID() }) });
     const valid = ((await validRes.json()) as { data: { id: string } }).data;
     const foreignRes = await fetch(unitUrl, { method: "POST", headers: otherAdmin, body: JSON.stringify({ kind: "ORGAO", name: "Outra organização", default_yard_id: randomUUID() }) });

@@ -13,6 +13,8 @@ export function toServiceCatalogDto(service: ServiceCatalog) {
     basePrice: service.basePrice ?? null,
     freeAllowance: service.freeAllowance ?? null,
     quantityCap: service.quantityCap ?? null,
+    custodyProfileId: service.custodyProfileId ?? null,
+    custodyProfileName: service.custodyProfileName ?? null,
     status: service.status,
     isActive: service.isActive,
     createdBy: service.createdBy ?? null,
@@ -35,6 +37,8 @@ export function toServiceCatalogListDto(result: ListServiceCatalogResult) {
       basePrice: service.basePrice ?? null,
       freeAllowance: service.freeAllowance ?? null,
       quantityCap: service.quantityCap ?? null,
+      custodyProfileId: service.custodyProfileId ?? null,
+      custodyProfileName: service.custodyProfileName ?? null,
       status: service.status,
       isActive: service.isActive,
       createdAt: service.createdAt.toISOString(),
@@ -44,5 +48,6 @@ export function toServiceCatalogListDto(result: ListServiceCatalogResult) {
       offset: result.offset,
       total: result.total,
     },
+    hasActiveCustodyLink: result.hasActiveCustodyLink,
   };
 }

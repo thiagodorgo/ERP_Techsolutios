@@ -1,9 +1,11 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
 import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx } from "../financial-entries/financial-entry-prisma.repository.js";
+import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import { PrismaFinancialAbatementRepository } from "../financial-entries/financial-abatement-prisma.repository.js";
 import {
   PrismaFinancialTitleRepository,
@@ -51,6 +53,12 @@ export function createFinancialUowContextForTx(
     reserveLedgerAccounts: (accountIds) => entries.reserveLedgerAccounts(tenantId, accountIds),
     lockCashSessionIfOpen: (cashSessionId) => lockCashSessionIfOpenTx(tx, tenantId, cashSessionId),
     assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
+    // B-SEG-FINANCEIRO-PATIO — primeiro a trava da pessoa, depois a releitura do alcance efetivo na mesma transação.
+    lockActorYardScope: async (userId) => {
+      if (!UUID_RE.test(userId)) return NO_FINANCIAL_REACH;
+      await entries.lockActorForScope(tenantId, userId);
+      return readEffectiveReachInTx(tx, { tenantId, userId });
+    },
   };
 }
 

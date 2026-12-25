@@ -322,22 +322,25 @@ test("T-L10 carregando: o botão fica desabilitado, diz \"Entrando…\" e tem ar
   });
 });
 
-test("T-L11 \"Esqueci minha senha\" é botão; abre o recado com role=\"status\"; não navega e não chama o login", async () => {
+test("T-L11 \"Esqueci minha senha\" é botão; abre o formulário de e-mail; não navega e não chama o login", async () => {
   stubFetch({});
   await withLogin("/login", async (app) => {
     const forgot = buttonNamed(app.container, "Esqueci minha senha");
     assert.ok(forgot, "é um <button>");
     assert.equal(read(forgot, "type"), "button", "não envia o formulário");
     assert.equal(forgot.getAttribute("aria-expanded"), "false");
-    const note = byId(app.container, forgot.getAttribute("aria-controls") ?? "");
-    assert.ok(note, "o recado existe e o botão aponta para ele");
-    assert.equal(note.hasAttribute("hidden"), true, "fechado de início");
+    assert.equal(forgot.getAttribute("aria-controls"), "login-esqueci-recuperacao");
+    assert.equal(byId(app.container, "recuperar-email"), undefined, "fechado de início: o campo de e-mail não existe ainda");
     await click(forgot);
-    assert.equal(forgot.getAttribute("aria-expanded"), "true");
-    assert.equal(note.hasAttribute("hidden"), false, "o recado aparece");
-    assert.equal(note.getAttribute("role"), "status");
-    assert.match(text(note), /Peça ao administrador da sua organização para redefinir o seu acesso\./);
+    assert.equal(forgot.getAttribute("aria-expanded"), "true", "abre a recuperação");
+    assert.ok(byId(app.container, "recuperar-email"), "o formulário de e-mail abre no card");
+    assert.equal(forgot.getAttribute("aria-controls"), "login-esqueci-recuperacao");
+    assert.equal(text(forgot).trim(), "Voltar ao login", "o mesmo botão vira 'Voltar ao login'");
     assert.equal(app.path(), "/login", "não navega");
     assert.deepEqual(calls.filter((call) => call.key.includes("/auth/")), [], "não chama o servidor");
+    await click(forgot);
+    assert.equal(forgot.getAttribute("aria-expanded"), "false", "Voltar ao login fecha e volta ao formulário de entrar");
+    assert.equal(text(forgot).trim(), "Esqueci minha senha");
+    assert.ok(byId(app.container, "login-email"), "o campo de entrar volta");
   });
 });

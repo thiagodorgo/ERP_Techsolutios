@@ -170,6 +170,11 @@ export class InMemorySupplierRepository implements SupplierRepository {
     return result;
   }
 
+  /** Motorista vinculado (a leitura dos filhos segue o vínculo com o prestador, não o pátio). */
+  async isLinkedDriver(actor: SupplierUnitActor): Promise<boolean> {
+    return (await new InMemorySupplierAccessUnit(this, actor, {}).resolveAccess()).isLinkedDriver;
+  }
+
   // Filtro do PAI para os filhos em memória (462 §3): o MESMO construtor, avaliado pelo intérprete.
   // Fail-closed (R4): sem concessão nem vínculo de motorista no diretório, nenhum filho com pai passa.
   async childParentFilter(actor: SupplierUnitActor): Promise<(supplierId: string | undefined) => boolean> {

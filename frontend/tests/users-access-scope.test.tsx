@@ -212,11 +212,13 @@ test("T-05 portão desabilita salvar fora de `loaded` e o campo mostra carregand
 
   const loading = renderToStaticMarkup(<UserAccessScopeField id="field-scope" loadState="loading" value={[]} optionLists={{}} onChange={() => {}} />);
   assert.match(loading, /data-state="loading"/);
-  assert.match(loading, /Carregando escopo de acesso/);
+  // B-USUARIOS-POR-PATIO F2 — a legenda do campo virou "Onde a pessoa trabalha" (alcance, não "escopo de acesso").
+  assert.match(loading, /Onde a pessoa trabalha/);
+  assert.match(loading, /Carregando alcance/);
 
   const error = renderToStaticMarkup(<UserAccessScopeField id="field-scope" loadState="error" value={[]} optionLists={{}} onChange={() => {}} />);
   assert.match(error, /data-state="error"/);
-  assert.match(error, /Não foi possível carregar o escopo de acesso/);
+  assert.match(error, /Não foi possível carregar o alcance/);
 
   const loadedFallback = renderToStaticMarkup(
     <UserAccessScopeField
@@ -225,7 +227,7 @@ test("T-05 portão desabilita salvar fora de `loaded` e o campo mostra carregand
       value={[]}
       optionLists={{
         BRANCH: { source: "fallback", items: [], fallbackReason: "Não foi possível consultar as Filiais." },
-        YARD: { source: "mock", items: [] },
+        YARD: { source: "fallback", items: [], fallbackReason: "Não foi possível carregar todos os pátios." },
         TEAM: { source: "mock", items: [] },
         AUTHORITY: { source: "mock", items: [] },
       }}
@@ -233,7 +235,11 @@ test("T-05 portão desabilita salvar fora de `loaded` e o campo mostra carregand
     />,
   );
   assert.match(loadedFallback, /data-state="loaded"/);
-  assert.match(loadedFallback, /Não foi possível carregar as opções de Setor\/filial\./);
+  assert.match(loadedFallback, /Não foi possível carregar todos os pátios\./);
+  // B-USUARIOS-POR-PATIO F2 — filial/órgão/UOP ficam atrás de "Mais opções" (colapsado no render estático); o aviso
+  // deles só aparece depois de abrir. Coberto aqui pelo botão, não pela mensagem.
+  assert.match(loadedFallback, /Mais opções \(setor\/filial, órgão, UOP\)/);
+  assert.doesNotMatch(loadedFallback, /Não foi possível carregar as opções de Setor\/filial\./);
 });
 
 // =====================================================================================================================
@@ -243,11 +249,16 @@ test("T-05 portão desabilita salvar fora de `loaded` e o campo mostra carregand
 test("T-06 CA-01′ carga preguiçosa do escopo: 0 chamadas ao abrir, 1 GET ao abrir o campo, salvar bloqueado fora de `loaded`", async () => {
   const ACCESS = "/access-scope";
 
-  // (a) abrir o modal de criação = 0 chamadas de escopo
+  // (a) B-USUARIOS-POR-PATIO F2 — a criação NASCE com o "Onde a pessoa trabalha" aberto: carrega as listas na hora
+  // (pátios, filiais, equipes e perfis), sem o GET de escopo (a pessoa ainda não existe). Sem o botão "Ajustar".
   serve();
   const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
-  assert.equal(calls.length, 0, "CA-01′(a): abrir o modal de criação não chama o servidor");
-  assert.doesNotMatch(text(create.container), /Ajustar escopo de acesso/);
+  assert.equal(countGets("/yards"), 1, "CA-01′(a): a criação lê os pátios na hora");
+  assert.equal(countGets("/branches"), 1, "CA-01′(a): a criação lê as filiais na hora");
+  assert.equal(countGets("/teams"), 1, "CA-01′(a): a criação lê as equipes na hora");
+  assert.equal(countGets("/jurisdiction-profiles"), 1, "CA-01′(a): a criação lê os perfis (órgãos) na hora");
+  assert.equal(countGets(ACCESS), 0, "CA-01′(a): sem GET de escopo na criação (a pessoa não existe)");
+  assert.doesNotMatch(text(create.container), /Ajustar escopo de acesso/, "CA-01′(a): a criação já mostra o campo, sem botão de abrir");
   await create.unmount();
 
   // (b) abrir a edição sem abrir o campo = 0 chamadas
@@ -315,7 +326,7 @@ test("T-06 CA-01′ carga preguiçosa do escopo: 0 chamadas ao abrir, 1 GET ao a
   await click(button(broken.container, /Ajustar escopo de acesso/));
   const brokenFieldset = elements(broken.container, (el) => el.getAttribute("id") === "user-field-scope")[0];
   assert.equal(brokenFieldset.getAttribute("data-state"), "error", "CA-01′(d): estado de erro");
-  assert.match(text(broken.container), /Não foi possível carregar o escopo de acesso\./, "CA-01′(d): mensagem de erro");
+  assert.match(text(broken.container), /Não foi possível carregar o alcance\./, "CA-01′(d): mensagem de erro");
   assert.equal(propsOf(button(broken.container, /Salvar alterações/)).disabled, true, "CA-01′(d): erro → salvar bloqueado");
   await broken.unmount();
 });

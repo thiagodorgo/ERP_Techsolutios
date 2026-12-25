@@ -179,6 +179,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "400 invalid_origin_category_reference": "Origem inexistente, inativa ou de outro tipo na criação ou edição de título à mão; o faturamento grava o título sem origem.",
   "400 invalid_document_type_reference": "Forma de pagamento prevista inexistente ou inativa na criação ou edição de título à mão; o faturamento grava o título sem forma prevista.",
   // --- a casa: o gate e o RBAC antes do router, e o tratador genérico de erro
+  "503 authorization_context_busy": "O contexto de autorização não foi montado por sobrecarga transitória do banco (Retry-After 2), no RBAC antes do router; vale para toda rota autenticada e não é regra do faturamento — desfecho genérico (R3).",
   "403 legacy_headers_disabled": "Cabeçalhos legados de contexto; a web só os manda no modo demonstração (client.ts buildAuthHeaders).",
   "403 platform_actor_on_tenant_route": "Ator de plataforma numa rota de organização; quem fatura é usuário da organização.",
   "403 route_module_unclassified": "Rota sem módulo no mapa; a de faturamento está classificada em finance (route-modules.ts:133).",

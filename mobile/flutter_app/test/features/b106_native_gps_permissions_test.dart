@@ -746,6 +746,7 @@ class _CountingEvidenceSyncReplayService extends EvidenceSyncReplayService {
 class _CountingEvidenceUploadService extends EvidenceBinaryUploadService {
   _CountingEvidenceUploadService(this.order)
     : super(
+        canUpload: (_) async => false,
         store: InMemoryWorkOrderLocalStore(),
         blobStore: InMemoryEvidenceBlobStore(),
         api: const PendingEvidenceUploadApi(),

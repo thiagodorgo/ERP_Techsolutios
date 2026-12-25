@@ -353,10 +353,10 @@ function EquipesContent() {
           ) : (
             <div className="ui-table-wrap">
               <table className="ui-table dense-table">
-                <thead><tr><th scope="col">Usuário</th><th scope="col">E-mail</th><th scope="col">Situação</th></tr></thead>
+                <thead><tr><th scope="col">Usuário</th><th scope="col">Situação</th></tr></thead>
                 <tbody>
                   {usersWithoutTeam.map((user) => (
-                    <tr key={user.id}><td><strong>{user.name}</strong></td><td>{user.email ?? "—"}</td><td>{user.status ?? "—"}</td></tr>
+                    <tr key={user.id}><td><strong>{user.name}</strong></td><td>{user.active ? "Ativo" : "Inativo"}</td></tr>
                   ))}
                 </tbody>
               </table>
