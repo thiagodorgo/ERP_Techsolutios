@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { grantStatements, provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
+
 const MIGRATION_NAME = "20261203020000_grant_legacy_archive_promotion";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const ENTITIES = ["work_order", "checklist_run", "evidence", "legacy_archive_export", "legacy_archive_promotion"] as const;
@@ -55,6 +57,7 @@ test("B-LEG-M14-03P M3: catálogo PostgreSQL aplicado preserva o CHECK e a conce
     const definition = constraints[0]?.definition ?? "";
     for (const entity of ENTITIES) assert.match(definition, new RegExp(entity), `${entity} no CHECK aplicado`);
 
+    await provisionMigrationGrants(db, ["tenant_admin", "manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"], grantStatements(MIGRATION_NAME));
     const grants = await db.$queryRawUnsafe<Array<{ role: string }>>(
       `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id WHERE p.key = 'legacy_archive:promote' ORDER BY 1`,
     );

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M12-08 — drill das migrações aditivas do cadastro de classificações financeiras:
@@ -143,6 +144,13 @@ if (!connectionString) {
     const db = await getPrisma();
     const statements = grantBodyStatements();
     assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
+
+    // Os papéis globais do grant não existem no job `backend` (só `prisma migrate deploy`, sem seed); a
+    // re-aplicação do corpo (INSERT ... SELECT FROM roles) precisa deles. Mesma trava consultiva do
+    // provisionamento; idempotente.
+    for (const key of READ_ROLES) {
+      await ensureSharedGlobalRole(db, { key });
+    }
 
     await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
     await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
