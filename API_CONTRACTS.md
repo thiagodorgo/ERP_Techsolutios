@@ -1924,7 +1924,7 @@ de `mobile_policy`, o bloco `access`, montado só das permissões efetivas do at
 
 ```json
 { "version": "2026-12-05.m10-01",
-  "channel": { "tow_app": { "allowed": true, "reason": null } },
+  "channel": { "tow_app": { "allowed": true, "reason": null }, "mobile_app": { "allowed": true, "reason": null } },
   "home": "mobile.workOrders",
   "screens": ["mobile.workOrders", "mobile.towExecution", "mobile.towInspection"] }
 ```
@@ -1937,6 +1937,12 @@ de `mobile_policy`, o bloco `access`, montado só das permissões efetivas do at
 - Nesta fatia o canal é **informativo**: perfil sem canal recebe **200** com o bloco fechado e nenhum dado novo. A recusa dura
   (`403 channel_not_allowed`) é do `B-LEG-M10-07` (`P-M10-01-CANAL-DURO`). Toda rota do app continua exigindo a própria
   permissão; o bloco não abre nada.
+- **`channel.mobile_app` (o aplicativo é só do campo).** `allowed` = o ator tem `mobile:tow:access` **e** é técnico de
+  campo (`field_technician`/`technician`) **ou** é administrador (`tenant_admin`, `platform_admin`, `super_admin`) com a
+  entrada de administrador ligada; senão `allowed: false` e `reason: "web_only"`. A entrada de administrador vem da
+  variável `MOBILE_APP_ADMIN_ENTRY` (`true`/`false`; sem valor, ligada só fora de produção). O bootstrap segue **200**.
+  No app, `allowed: false` leva à tela "Seu perfil usa o sistema pela web", que ainda envia o que está pendente; campo
+  ausente não recusa. A web não muda: as rotas `/mobile` de vistoria continuam abertas a quem tem a permissão delas.
 - §2.8: o bloco não traz token, e-mail, permissão negada nem `tenant_id` de outra organização.
 
 ### 3.16 Anexos (transversal)
