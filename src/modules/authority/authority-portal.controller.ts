@@ -8,7 +8,7 @@ import {
 } from "./authority-portal.validators.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
 import type { AuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
-import { toAuthorityRemovalTrackingDto } from "./authority-portal.dto.js";
+import { toAuthorityRemovalTrackingDto, toAuthorityRemovalUnderReviewDto } from "./authority-portal.dto.js";
 import { parseRemovalRequest } from "./authority-removal.validators.js";
 
 export type AuthorityPortalServiceResolver = () => Promise<AuthorityPortalService>;
@@ -34,18 +34,6 @@ function userAgent(request: Request): string | undefined {
 // 401 UNIFORME para não-encontrado ≡ senha-errada ≡ status≠ACTIVE ≡ bloqueado — nenhuma razão vaza (§2.8/anti-oráculo).
 const AUTH_FAILED_BODY = {
   error: { code: "AUTHENTICATION_FAILED", message: "Usuário ou senha inválidos." },
-};
-const YARD_UNAVAILABLE_BODY = {
-  error: {
-    code: "YARD_UNAVAILABLE",
-    message: "Pedido NÃO registrado: sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.",
-  },
-};
-const REMOVAL_UNAVAILABLE_BODY = {
-  error: {
-    code: "REMOVAL_UNAVAILABLE",
-    message: "Pedido NÃO registrado: não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.",
-  },
 };
 const RATE_LIMITED_BODY = {
   error: { code: "RATE_LIMITED", message: "Muitas tentativas. Tente novamente mais tarde." },
@@ -158,12 +146,12 @@ export class AuthorityPortalController {
 
   // POST /portal/v1/authority/removals — exige sessão JWE (Authorization: Bearer). O credentialId vem SEMPRE da
   // sessão; credentialId/authority_name/tenant/service_catalog do CORPO são IGNORADOS (anti-spoof). O corpo só traz
-  // placa (obrig)/local/fundamento. Resposta genérica 200 {received:true} p/ {originada, duplicada};
-  // 422 quando a unidade está sem pátio ativo ou falta o serviço de remoção: nada foi gravado, e o órgão precisa saber.
+  // placa/local/fundamento/veículo, e nada do que ele traga recusa o pedido: 200 {received:true, joined}, com o pedido
+  // gravado. O que faltar, a empresa completa na triagem.
   async requestRemoval(request: Request): Promise<ControllerResult> {
     let body;
     try {
-      body = parseRemovalRequest((request.body ?? {}) as Record<string, unknown>);
+      body = parseRemovalRequest(request.body);
     } catch (error) {
       if (error instanceof AuthorityPortalBadRequestError) {
         // Erro de FORMATO — genérico (independe da sessão/credencial → não é oráculo).
@@ -181,16 +169,12 @@ export class AuthorityPortalController {
     });
     switch (result.kind) {
       case "ok":
-        // SEMPRE genérica (anti-oráculo/§2.8): não confirma/nega origem, fila ou duplicata; sem WorkOrder/process id.
-        return { status: 200, body: { data: { received: true } } };
+        // §2.8: sem id de pedido, OS ou processo. `joined` só fala de pedido anterior da MESMA credencial, nunca de outro órgão.
+        return { status: 200, body: { data: { received: true, joined: result.joined } } };
       case "session_invalid":
         return { status: 401, body: SESSION_INVALID_BODY };
       case "rate_limited":
         return { status: 429, body: RATE_LIMITED_BODY };
-      case "yard_unavailable":
-        return { status: 422, body: YARD_UNAVAILABLE_BODY };
-      case "service_unavailable":
-        return { status: 422, body: REMOVAL_UNAVAILABLE_BODY };
     }
   }
 
@@ -201,6 +185,7 @@ export class AuthorityPortalController {
       requestId: typeof request.params.id === "string" ? request.params.id : "",
     });
     if (result.kind === "ok") return { status: 200, body: { data: toAuthorityRemovalTrackingDto(result.value) } };
+    if (result.kind === "under_review") return { status: 200, body: { data: toAuthorityRemovalUnderReviewDto() } };
     if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
     return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
   }

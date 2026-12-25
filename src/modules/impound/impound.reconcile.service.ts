@@ -19,6 +19,8 @@ type RemovalCandidate = {
   // Ω-VID PR-05 — payload livre da OS (JSON): fonte dos hints do veículo {plate, vehicle, color} p/ semear a
   // identidade AGREGADORA na abertura. Pode ser null/qualquer forma (validado por extractVehicleHints).
   readonly service_details: unknown;
+  // Proprietário completado na triagem, lido do pedido que originou a OS (nunca de service_details).
+  readonly owner_name: string | null;
   // se houver processo, seu id: `null` = OS sem processo (abrir).
   readonly process_id: string | null;
   readonly process_status: string | null;
@@ -92,7 +94,10 @@ export async function reconcileTenantRemovals(
   const { withTenantRls } = await import("../../database/rls.js");
   const candidates = await withTenantRls(prismaClient, tenantId, (tx) =>
     tx.$queryRaw<RemovalCandidate[]>`
-      SELECT wo.id, wo.code, wo.completed_at, wo.service_details, sc.custody_profile_id, ip.id AS process_id, ip.status AS process_status
+      SELECT wo.id, wo.code, wo.completed_at, wo.service_details, sc.custody_profile_id, ip.id AS process_id, ip.status AS process_status,
+             (SELECT r.owner_name FROM authority_removal_requests r
+              WHERE r.tenant_id = wo.tenant_id AND r.work_order_id = wo.id AND r.owner_name IS NOT NULL
+              ORDER BY r.requested_at DESC, r.id LIMIT 1) AS owner_name
       FROM work_orders wo
       JOIN service_catalog sc ON sc.tenant_id = wo.tenant_id AND sc.id = wo.service_catalog_id
       LEFT JOIN impound_processes ip ON ip.tenant_id = wo.tenant_id AND ip.service_order_id = wo.id
@@ -127,6 +132,7 @@ export async function reconcileTenantRemovals(
           vehicleRenavam: hints.renavam,
           removalDocumentNumber: hints.removalDocumentNumber,
           driverName: hints.driverName,
+          ownerName: candidate.owner_name ?? undefined,
         });
         if (result.opened) opened += 1;
       }

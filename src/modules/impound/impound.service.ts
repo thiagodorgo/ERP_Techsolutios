@@ -1556,6 +1556,7 @@ export class ImpoundService {
     readonly vehicleRenavam?: string;
     readonly removalDocumentNumber?: string;
     readonly driverName?: string;
+    readonly ownerName?: string;
   }): Promise<{ readonly opened: boolean; readonly processId?: string }> {
     // F-1 — abertura ATÔMICA (create + abertura + RECEPTION numa ÚNICA tx): nenhum half-open pode nascer.
     try {
@@ -1575,6 +1576,7 @@ export class ImpoundService {
         vehicleRenavam: parseRenavam(input.vehicleRenavam),
         removalDocumentNumber: optionalString(input.removalDocumentNumber, 80),
         driverName: optionalString(input.driverName, 160),
+        ownerName: optionalString(input.ownerName, 160),
       });
       return { opened: true, processId: process.id };
     } catch (error) {

@@ -137,6 +137,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
   "authority-units": ["patios"],
+  "authority-removals": ["patios"],
   "price-tables": ["master_data", "patios"],
   "telemetry": ["telemetry"],
   "branches": ["master_data"],

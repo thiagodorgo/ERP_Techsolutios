@@ -945,6 +945,8 @@ export type OpenFromRemovalInput = {
   readonly vehicleRenavam?: string;
   readonly removalDocumentNumber?: string;
   readonly driverName?: string;
+  // Proprietário completado na triagem do pedido do órgão; vem do pedido, nunca de service_details.
+  readonly ownerName?: string;
 };
 
 export type LateEntryGrant = {

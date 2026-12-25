@@ -151,6 +151,7 @@ export {
   resetAuthorityUnitRuntimeForTests,
 } from "./authority-unit.service.js";
 export { createAuthorityUnitRouter, AUTHORITY_UNIT_PERMISSIONS } from "./authority-unit.routes.js";
+export { createAuthorityRemovalQueueRouter, AUTHORITY_REMOVAL_PERMISSIONS } from "./authority-removal-queue.routes.js";
 export { AuthorityUnitController, type AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
 export {
   InMemoryAuthorityUnitRepository,

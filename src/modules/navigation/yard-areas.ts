@@ -186,6 +186,20 @@ export const YARD_AREAS: readonly YardArea[] = [
 
   // ---- SEPARA: a pessoa entra e vê só o que é dela ----
   ...area({
+    area: "pedidos-de-remocao", class: "SEPARA", owner: null,
+    reach: ["authority_removals:read", "authority_removals:receive"],
+    evidence: "tests/b-triagem-alcance-db.test.ts",
+  }, [
+    "GET /authority-removals",
+    "GET /authority-removals/preferences",
+    "PUT /authority-removals/preferences",
+    "GET /authority-removals/:callId",
+    "GET /authority-removals/:callId/options",
+    "PATCH /authority-removals/:callId/triage",
+    "POST /authority-removals/:callId/receive",
+    "POST /authority-removals/:callId/merge",
+  ]),
+  ...area({
     area: "alcance-e-convite", class: "SEPARA", owner: null,
     reach: ["users.manage"],
     evidence: "tests/b-grv-usuario-alvo-escopo-db.test.ts",
