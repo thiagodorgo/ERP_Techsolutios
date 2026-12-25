@@ -205,6 +205,8 @@ export async function workOrderTitleFamilies(
 
 type PropagationRow = {
   readonly record_id: string;
+  /** O pátio que o registro já tem hoje. */
+  readonly yard_id: string | null;
   readonly type: "title" | "entry" | "cheque";
   readonly title_id: string | null;
   readonly account_id: string | null;
@@ -213,7 +215,8 @@ type PropagationRow = {
   readonly person_id: string | null;
 };
 
-/** Lançamentos e cheques de um título que já tem pátio (ou ganha neste lote): a família do título. A mesma leitura
+/** Lançamentos e cheques de um título que já tem pátio (ou ganha neste lote): a família do título, inclusive o que
+ *  já tem pátio, porque um membro com outro pátio tira a certeza da família (`closedFamilies`). A mesma leitura
  *  serve a `recordIds`: títulos, lançamentos e cheques pelo próprio id, para o retrato conferido no lote. */
 export async function propagationByTitle(
   { tx, tenantId }: YardStampEvidenceContext,
@@ -224,23 +227,23 @@ export async function propagationByTitle(
   const titles = [...titleIds];
   const records = [...recordIds];
   const rows = await tx.$queryRaw<PropagationRow[]>`
-    SELECT e.id AS record_id, 'entry'::text AS type, e.title_id, e.account_id,
+    SELECT e.id AS record_id, e.yard_id, 'entry'::text AS type, e.title_id, e.account_id,
            (e.amount::numeric * 100)::bigint AS amount_cents, e.occurred_at,
            t.party_id AS person_id
     FROM financial_entries e
     LEFT JOIN financial_titles t ON t.tenant_id = e.tenant_id AND t.id = e.title_id
     WHERE e.tenant_id = ${tenantId}::uuid AND e.deleted_at IS NULL
-      AND ((e.yard_id IS NULL AND e.reversal_of IS NULL AND e.title_id = ANY(${titles}::uuid[])) OR e.id = ANY(${records}::uuid[]))
+      AND ((e.reversal_of IS NULL AND e.title_id = ANY(${titles}::uuid[])) OR e.id = ANY(${records}::uuid[]))
     UNION ALL
-    SELECT c.id AS record_id, 'cheque'::text AS type, c.title_id, c.account_id,
+    SELECT c.id AS record_id, c.yard_id, 'cheque'::text AS type, c.title_id, c.account_id,
            (c.amount::numeric * 100)::bigint AS amount_cents, c.created_at,
            t.party_id AS person_id
     FROM cheques c
     LEFT JOIN financial_titles t ON t.tenant_id = c.tenant_id AND t.id = c.title_id
     WHERE c.tenant_id = ${tenantId}::uuid AND c.deleted_at IS NULL
-      AND ((c.yard_id IS NULL AND c.title_id = ANY(${titles}::uuid[])) OR c.id = ANY(${records}::uuid[]))
+      AND (c.title_id = ANY(${titles}::uuid[]) OR c.id = ANY(${records}::uuid[]))
     UNION ALL
-    SELECT t.id AS record_id, 'title'::text AS type, t.id, t.account_id,
+    SELECT t.id AS record_id, t.yard_id, 'title'::text AS type, t.id, t.account_id,
            (t.amount::numeric * 100)::bigint AS amount_cents, t.issue_date, t.party_id AS person_id
     FROM financial_titles t
     WHERE t.tenant_id = ${tenantId}::uuid AND t.deleted_at IS NULL AND t.id = ANY(${records}::uuid[])
@@ -249,19 +252,41 @@ export async function propagationByTitle(
   return rows;
 }
 
-/** O retrato de cada registro das famílias (existe? com que valor?): simular grava, aplicar confere. */
-export async function withRecordStates(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<StampFamily[]> {
+type RecordPicture = { readonly state: string; readonly yardId: string | null };
+
+async function recordPictures(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<Map<string, RecordPicture>> {
   const ids = families.flatMap((family) => family.items.map((item) => item.recordId));
-  const states = new Map<string, string>();
+  const pictures = new Map<string, RecordPicture>();
   for (const row of await propagationByTitle(ctx, [], [...new Set(ids)])) {
     const key = stampRecordKey({ type: row.type, recordId: row.record_id });
     // Só o resumo: a prova do lote não guarda valor.
-    states.set(key, createHash("sha256").update(`${key}:${row.amount_cents}`).digest("hex"));
+    pictures.set(key, { state: createHash("sha256").update(`${key}:${row.amount_cents}`).digest("hex"), yardId: row.yard_id });
   }
+  return pictures;
+}
+
+/** O retrato de cada registro das famílias (existe? com que valor?): simular grava, aplicar confere. */
+export async function withRecordStates(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<StampFamily[]> {
+  const pictures = await recordPictures(ctx, families);
   return families.map((family) => ({
     ...family,
-    items: family.items.map((item) => ({ ...item, state: states.get(stampRecordKey(item)) })),
+    items: family.items.map((item) => ({ ...item, state: pictures.get(stampRecordKey(item))?.state })),
   }));
+}
+
+/** Fecha as famílias do modo certo com o pátio que cada membro já tem: outro pátio leva a família inteira para a
+ *  pessoa; o mesmo pátio não precisa ser gravado de novo e sai do lote. */
+export async function closedFamilies(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<StampFamily[]> {
+  const pictures = await recordPictures(ctx, families);
+  const yardOf = (item: StampRecordRef) => pictures.get(stampRecordKey(item))?.yardId ?? null;
+  return families
+    .filter((family) => family.items.every((item) => [null, family.yardId].includes(yardOf(item)))) // outro patio
+    .map((family) => ({
+      ...family,
+      items: family.items
+        .filter((item) => yardOf(item) === null)
+        .map((item) => ({ ...item, state: pictures.get(stampRecordKey(item))?.state })),
+    }));
 }
 
 type ReversalRow = {
@@ -285,7 +310,7 @@ export async function reversalFamilies(
     FROM financial_entries e
     LEFT JOIN financial_titles t ON t.tenant_id = e.tenant_id AND t.id = e.title_id
     WHERE e.tenant_id = ${tenantId}::uuid
-      AND e.deleted_at IS NULL AND e.yard_id IS NULL AND e.reversal_of IS NOT NULL
+      AND e.deleted_at IS NULL AND e.reversal_of IS NOT NULL
   `;
   return rows.map((row) => {
     const original = resolvedEntries.get(row.original_entry_id);
@@ -328,7 +353,7 @@ export async function chequeSettlementFamilies(
     FROM cheques c
     LEFT JOIN financial_titles t ON t.tenant_id = c.tenant_id AND t.id = c.title_id
     WHERE c.tenant_id = ${tenantId}::uuid
-      AND c.deleted_at IS NULL AND c.yard_id IS NULL
+      AND c.deleted_at IS NULL
       AND (c.cleared_entry_id IS NOT NULL OR c.bounce_entry_id IS NOT NULL)
   `;
   return rows.map((cheque) => {

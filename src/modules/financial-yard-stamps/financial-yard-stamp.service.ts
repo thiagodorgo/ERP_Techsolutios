@@ -11,6 +11,7 @@ import {
   manualSettlementFamilies,
   propagationByTitle,
   reversalFamilies,
+  closedFamilies,
   withRecordStates,
   workOrderTitleFamilies,
   yardsOfAccount,
@@ -260,7 +261,7 @@ export class FinancialYardStampService {
     const certain = [...byFamily.values()]
       .map((family) => frozen(family))
       .filter((family) => !family.items.some((item) => refused.has(stampRecordKey(item)))); // recusa final
-    return withRecordStates(ctx, certain);
+    return closedFamilies(ctx, certain);
   }
 
   /** O lote só grava o que a pessoa conferiu: os mesmos registros, com o mesmo valor e o mesmo pátio. */

@@ -707,6 +707,73 @@ if (!connectionString) {
     assert.equal(await admin.financialYardStampItem.count({ where: { batch_id: b.batchId } }), 3);
   });
 
+  /** Família certa de título de OS (o pátio vem da custódia) com lançamento, estorno, cheque, compensação e devolução. */
+  const wholeFamily = async (org: Awaited<ReturnType<typeof organization>>, yardId: string, accountId: string) => {
+    const wo = await org.workOrder();
+    const t = await org.title(null, { work_order_id: wo });
+    await org.process(yardId, { service_order_id: wo });
+    const paid = await org.entry(null, accountId, { title_id: t });
+    const reversal = await org.entry(null, accountId, { direction: "out", reversal_of: paid });
+    const cleared = await org.entry(null, accountId, { title_id: t, payment_method: "check" });
+    const bounce = await org.entry(null, accountId, { direction: "out", payment_method: "check" });
+    const ch = await org.cheque(null, accountId, { title_id: t, status: "bounced", cleared_entry_id: cleared, bounce_entry_id: bounce });
+    const entries = { "lançamento": paid, estorno: reversal, "compensação": cleared, "devolução": bounce };
+    const setYard = async (member: string, yard: string | null) =>
+      member === "cheque"
+        ? admin.cheque.update({ where: { id: ch }, data: { yard_id: yard } })
+        : admin.financialEntry.update({ where: { id: entries[member as keyof typeof entries] }, data: { yard_id: yard } });
+    const yards = async () => [
+      await yardsOfTitle(t), ...(await Promise.all(Object.values(entries).map(yardE))), (await admin.cheque.findUniqueOrThrow({ where: { id: ch } })).yard_id,
+    ];
+    return { t, members: [...Object.keys(entries), "cheque"], setYard, yards };
+  };
+
+  test("J4a membro que ja tem outro patio leva a familia inteira para a pessoa", async () => {
+    const { org, yardId, yardB, accountId, actor } = await world();
+    const family = await wholeFamily(org, yardId, accountId);
+    const other = await certainFamily(org, yardId, accountId, actor);
+    const proposed = async () => ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201).families.map((f: { familyId: string }) => f.familyId);
+    for (const member of family.members) {
+      await family.setYard(member, yardB);
+      assert.deepEqual(await proposed(), [other.titleId], `${member} em outro pátio`);
+      await family.setYard(member, null);
+    }
+    // Recebimento do balcão: a mesma regra.
+    const counter = await org.entry(yardB, accountId, { title_id: other.titleId });
+    assert.deepEqual(await proposed(), [family.t], "balcão com lançamento em outro pátio");
+    await admin.financialEntry.update({ where: { id: counter }, data: { yard_id: null } });
+    await family.setYard("cheque", yardB);
+    await simApply(actor);
+    assert.deepEqual(await family.yards(), [null, null, null, null, null, yardB], "nada da família foi gravado");
+    assert.deepEqual([await yardsOfTitle(other.titleId), await yardE(counter)], [yardId, yardId], "a outra família entrou");
+  });
+
+  test("J4b membro que ganha outro patio depois da simulacao recusa o lote inteiro", async () => {
+    const { org, yardId, yardB, accountId, actor } = await world();
+    const family = await wholeFamily(org, yardId, accountId);
+    const other = await certainFamily(org, yardId, accountId, actor);
+    for (const member of family.members) {
+      const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
+      await family.setYard(member, yardB);
+      const reply = await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/apply`, {});
+      assert.deepEqual(reason(reply), [409, "batch_outdated"], member);
+      await family.setYard(member, null);
+      assert.deepEqual([...(await family.yards()), await yardsOfTitle(other.titleId)], Array(7).fill(null), member);
+    }
+  });
+
+  test("J4c membro que ja tem o mesmo patio nao tira a certeza nem e gravado de novo", async () => {
+    const { org, yardId, accountId, actor } = await world();
+    const family = await wholeFamily(org, yardId, accountId);
+    await family.setYard("lançamento", yardId);
+    await family.setYard("devolução", yardId);
+    const b = await simApply(actor);
+    assert.deepEqual(await family.yards(), Array(6).fill(yardId));
+    assert.equal(await admin.financialYardStampItem.count({ where: { batch_id: b.batchId } }), 4, "só o que estava sem pátio");
+    ok(await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/undo`, { reason: "volta o que o lote gravou" }));
+    assert.deepEqual(await family.yards(), [null, yardId, null, null, yardId, null], "desfazer não mexe no que o lote não gravou");
+  });
+
   test("K4c estorno depois de aplicar, com cada registro em familia propria, segura a familia do original", async () => {
     const { org, yardId, accountId, actor } = await world();
     const original = await org.entry(null, accountId);
