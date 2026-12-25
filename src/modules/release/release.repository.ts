@@ -483,7 +483,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   }
 
   /** O que não serve a outra saída: só o documento de uma autorização de pé. */
-  private documentsOfStandingApprovals(tenantId: string): ReadonlySet<string> {
+  documentsOfStandingApprovals(tenantId: string): ReadonlySet<string> {
     return new Set(
       this.releases.flatMap((release) =>
         release.tenantId === tenantId && release.status !== "REVOKED" && release.authorityDocumentId ? [release.authorityDocumentId] : []),
