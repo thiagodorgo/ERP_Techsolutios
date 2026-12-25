@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { isMockMode } from "../../../../config/env";
+import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -13,7 +15,7 @@ import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.typ
 import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { getGuincheiroStatusLabel, getGuincheiroStatusTone } from "../guincheiros.adapter";
-import { getGuincheiro } from "../guincheiros.service";
+import { getGuincheiro, readsWholeCompany } from "../guincheiros.service";
 import type { GuincheiroItem, GuincheirosFilters } from "../guincheiros.types";
 import { GuincheiroFormModal } from "../components/GuincheiroFormModal";
 import { useGuincheiros } from "../useGuincheiros";
@@ -48,6 +50,10 @@ export function GuincheirosPage() {
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
   const [details, setDetails] = useState<Record<string, GuincheiroItem>>({});
 
+  const [wholeCompany, setWholeCompany] = useState<{ readonly tenantId: string; readonly value: boolean } | null>(() => (isMockMode() ? { tenantId: activeContext?.tenantId ?? "", value: true } : null));
+  const [editError, setEditError] = useState<string | null>(null);
+  const editRequest = useRef(createLatestRequestGate()).current;
+
   const tenantId = activeContext?.tenantId ?? "";
   const tenantRef = useRef(tenantId);
   tenantRef.current = tenantId;
@@ -61,7 +67,13 @@ export function GuincheirosPage() {
     setEditing(null);
     setDetails({});
     setSummaryFilter("all");
-  }, [tenantId]);
+    setEditError(null);
+    editRequest.invalidate();
+  }, [tenantId, editRequest]);
+
+  // O alcance é da organização ativa: a resposta de outra organização nunca vale.
+  const reachesAll = wholeCompany?.tenantId === tenantId && wholeCompany.value;
+  const listError = suppliers.error || yards.error;
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
   const yardById = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
@@ -97,6 +109,18 @@ export function GuincheirosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  useEffect(() => {
+    if (!activeContext || !(canCreateTowDriver || canUpdate)) return;
+    let alive = true;
+    const askedFor = activeContext.tenantId;
+    void readsWholeCompany(context).then((value) => {
+      if (alive) setWholeCompany({ tenantId: askedFor, value });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeContext, canCreateTowDriver, canUpdate, context]);
 
   const columns: DenseColumn<GuincheiroItem>[] = [
     { key: "fullName", header: "Nome", width: "1fr", sortable: true, sortValue: (item) => item.fullName ?? "", render: (item) => <strong title={item.fullName ?? ""}>{item.fullName ?? "—"}</strong> },
@@ -159,12 +183,25 @@ export function GuincheirosPage() {
     }
   }
 
+  // Editar relê do servidor: o que está aberto pode ter mudado desde que a linha foi expandida. Resposta atrasada,
+  // ou de outra organização, é descartada.
   async function openEdit(item: GuincheiroItem) {
+    setEditError(null);
+    const ticket = editRequest.begin();
+    const startedIn = tenantRef.current;
     try {
-      setEditing(await loadDetail(item));
+      const fresh = await getGuincheiro(context, item.id);
+      if (!editRequest.isLatest(ticket) || tenantRef.current !== startedIn) return;
+      if (!fresh) {
+        setEditError("Não foi possível ler o guincheiro para editar. Tente de novo.");
+        return;
+      }
+      setDetails((current) => ({ ...current, [item.id]: fresh }));
+      setEditing(fresh);
       setModalOpen(true);
     } catch {
-      // Não abre o formulário com pátio/fornecedor falsos quando o GET único falha.
+      if (!editRequest.isLatest(ticket) || tenantRef.current !== startedIn) return;
+      setEditError("Não foi possível ler o guincheiro para editar. Tente de novo.");
     }
   }
 
@@ -190,7 +227,7 @@ export function GuincheirosPage() {
         actions={
           <>
             <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar guincheiros…" />
-            {canCreateTowDriver ? (
+            {canCreateTowDriver && reachesAll ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo guincheiro
               </button>
@@ -210,6 +247,20 @@ export function GuincheirosPage() {
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem nome, fornecedor ou pátio" pressed={summaryFilter === "incomplete"} onClick={() => selectSummary("incomplete")} />
       </div>
       <Card title="Guincheiros cadastrados" action={<span>{dense.total} registro(s)</span>}>
+        {listError ? (
+          <div role="alert">
+            <Alert title="Não foi possível carregar fornecedores ou pátios" tone="danger">
+              Os nomes podem aparecer em branco. Atualize a página para tentar de novo.
+            </Alert>
+          </div>
+        ) : null}
+        {editError ? (
+          <div role="alert">
+            <Alert title="Não foi possível abrir a edição" tone="danger">
+              {editError}
+            </Alert>
+          </div>
+        ) : null}
         <FilterChip label={activeFilterLabel} onClear={() => selectSummary("all")} />
         {loading && summarizedItems.length === 0 ? (
           <>
@@ -234,7 +285,7 @@ export function GuincheirosPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
-              renderDetail={(item) => <GuincheiroDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} canUpdate={canUpdate} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <GuincheiroDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} canUpdate={canUpdate && reachesAll} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
@@ -243,12 +294,15 @@ export function GuincheirosPage() {
       </Card>
       {modalOpen ? (
         <GuincheiroFormModal
+          key={`${tenantId}:${editing?.id ?? "novo"}`}
           guincheiro={editing}
           context={context}
           onClose={() => setModalOpen(false)}
           onSaved={() => {
             setModalOpen(false);
             setEditing(null);
+            // Relê o que foi gravado: nada do detalhe anterior fica na tela.
+            setExpandedId(null);
             setDetails({});
             refreshAll();
           }}

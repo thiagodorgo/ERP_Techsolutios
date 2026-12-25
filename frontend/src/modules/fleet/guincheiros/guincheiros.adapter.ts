@@ -39,10 +39,9 @@ export function getGuincheiroStatusTone(isActive: boolean) {
 }
 
 const ERROR_TEXT_BY_REASON: Record<string, string> = {
-  tow_driver_incomplete: "Guincheiro precisa de nome, fornecedor e pátio — complete os três antes de salvar.",
-  tow_driver_yard_not_found: "O pátio informado não existe (ou não faz parte do seu alcance). Escolha outro pátio.",
-  duplicate_full_name: "Já existe um guincheiro com este nome para este fornecedor.",
-  driver_user_already_linked: "Este usuário já está vinculado a um guincheiro.",
+  missing_required_fields: "Guincheiro precisa de nome, fornecedor e pátio — complete os três antes de salvar.",
+  yard_not_found: "O pátio informado não existe (ou não faz parte do seu alcance). Escolha outro pátio.",
+  user_already_linked: "Este usuário já está vinculado a um guincheiro.",
 };
 
 /** Texto em português por motivo do servidor; sem motivo conhecido, a mensagem genérica do cliente. */

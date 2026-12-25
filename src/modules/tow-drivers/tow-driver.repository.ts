@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import type { Prisma } from "@prisma/client";
+
 import { getMemorySupplierRepositoryForTests } from "../suppliers/supplier.service.js";
 
 import type {
@@ -23,10 +25,12 @@ export interface TowDriverRepository {
   // para decidir entre linked/ambiguous). Diferente de findByUserId, que devolve um só (uniquish).
   findActiveByUserId(tenantId: string, userId: string): Promise<TowDriver[]>;
   linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver>;
-  update(input: UpdateTowDriverInput): Promise<TowDriver | undefined>;
+  // `check` roda com o registro atual, na mesma transação da gravação e com a linha travada (quando há banco).
+  update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined>;
   reset?(): void;
 }
 
+export type TowDriverWriteCheck = (current: TowDriver, tx?: Prisma.TransactionClient) => Promise<void>;
 export type ChildActor = { readonly tenantId: string; readonly userId: string };
 export type SupplierParentFilterResolver = (actor: ChildActor) => Promise<(supplierId: string | undefined) => boolean>;
 
@@ -128,9 +132,10 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
     return driver;
   }
 
-  async update(input: UpdateTowDriverInput): Promise<TowDriver | undefined> {
+  async update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined> {
     const current = await this.findById(input.tenantId, input.driverId);
     if (!current) return undefined;
+    await check?.(current);
 
     const updated: TowDriver = {
       ...current,

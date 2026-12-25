@@ -113,6 +113,12 @@ class MemoryTarget implements M09ProjectionTarget {
     // A conta ausente (E6) não impede o guincheiro de nascer — só o despacho é que fica sem FieldDispatchEvent.
     return Promise.resolve("yard-4");
   }
+  confirmTowDriverYard(_yardId: string): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  resolveTowDriverName(_sourceKey: string): Promise<string | null> {
+    return Promise.resolve("Motorista Sintético");
+  }
   driverUserLinks = new Map<string, string>();
   async ensureTowDriver(input: { sourceKey: string; userId: string | null; branchId: string | null }): Promise<{ id: string }> {
     const existing = await this.resolveMap("motoristas", input.sourceKey, "TowDriver");

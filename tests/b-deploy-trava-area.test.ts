@@ -175,7 +175,6 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   }
   // Quem, no núcleo de acesso, ainda encosta na leitura crua.
   assert.deepEqual(quemUsa(CRUA, /^src\/(app\.ts|modules\/(core-saas|auth)\/)/).filter((arquivo) => /resolveActorAccessScope|resolveCanonicalUserAccessScopes|AccessScopeRepository/.test(semComentario(arquivo))), [
-    "src/app.ts", // `GET /me`: diz à própria pessoa; não decide sobre ninguém
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única parte dela
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/access-scope/user-target-reach.ts", // só no modo memória, que não guarda perfil no banco

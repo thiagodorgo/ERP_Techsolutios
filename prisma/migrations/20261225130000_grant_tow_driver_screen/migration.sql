@@ -27,3 +27,9 @@ WHERE r.tenant_id IS NULL
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;
+
+-- VOLTA (não executada pelo deploy; rodar à mão, nesta ordem, dentro de uma transação):
+-- BEGIN;
+-- DELETE FROM role_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE key = 'screen:registry.guincheiros');
+-- DELETE FROM permissions WHERE key = 'screen:registry.guincheiros';
+-- COMMIT;

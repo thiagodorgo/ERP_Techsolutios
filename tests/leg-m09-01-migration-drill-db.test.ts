@@ -245,6 +245,9 @@ if (!connectionString) {
     await seedMap("cidades", "1", "GeographicCode", city.id);
     await seedMap("usuarios", "41", "User", user.id);
     await seedMap("veiculos", "1", "WorkOrder", veiculoWorkOrder.id);
+    // O nome do guincheiro vem da pessoa ligada ao motorista; sem nome a linha fica à espera.
+    const person = await db.party.create({ data: { tenant_id: t, kind: "PERSON", display_name: "Motorista Sintetico", document_type: "NONE", document_key: null, identity_confidence: "PROVISIONAL" } });
+    await seedMap("motoristas", "1", "Party", person.id);
 
     const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
       .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
@@ -322,6 +325,13 @@ if (!connectionString) {
       sourceSystem: "patio_legacy", sourceTable: "usuarios", sourceKey: "102", targetModel: "User",
       targetId: userA2.id, relationType: "1:1", importBatchId: batch.id,
     });
+    for (const sourceKey of ["1", "2"]) {
+      const person = await db.party.create({ data: { tenant_id: tenantA.id, kind: "PERSON", display_name: `Motorista ${sourceKey} Sintetico`, document_type: "NONE", document_key: null, identity_confidence: "PROVISIONAL" } });
+      await repository.putRecordMap(tenantA.id, {
+        sourceSystem: "patio_legacy", sourceTable: "motoristas", sourceKey, targetModel: "Party",
+        targetId: person.id, relationType: "1:N", importBatchId: batch.id,
+      });
+    }
     const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
       .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
       .map((line) => {

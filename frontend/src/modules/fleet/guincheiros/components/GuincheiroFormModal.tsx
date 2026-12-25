@@ -97,6 +97,15 @@ export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: P
             </Alert>
           </div>
         ) : null}
+        {suppliers.error || yards.error ? (
+          <div role="alert">
+            <Alert title="Não foi possível carregar as opções" tone="danger">
+              {suppliers.error ? "A lista de fornecedores não carregou. " : ""}
+              {yards.error ? "A lista de pátios não carregou. " : ""}
+              Feche e abra de novo para tentar.
+            </Alert>
+          </div>
+        ) : null}
         <div style={fields}>
           <Input id="guincheiro-full-name" label="Nome do guincheiro *" value={fullName} autoComplete="off" onChange={(event) => setFullName(event.target.value)} />
           <Select id="guincheiro-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>

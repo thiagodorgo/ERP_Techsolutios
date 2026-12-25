@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { apiData, apiRequest } from "../../../services/api/client";
 import { adaptGuincheiroResponse, adaptGuincheirosResponse } from "./guincheiros.adapter";
 import type {
   GuincheiroCreatePayload,
@@ -28,6 +28,18 @@ export async function listGuincheirosFromApi(context: GuincheirosApiContext, par
       source: "fallback",
       fallbackReason: "Não foi possível consultar os Guincheiros.",
     };
+  }
+}
+
+// Cadastrar e editar guincheiro são de quem vê a empresa inteira (o servidor recusa os demais); `GET /me` diz o
+// alcance da própria pessoa. Sem resposta clara, a tela não oferece a ação.
+export async function readsWholeCompany(context: GuincheirosApiContext): Promise<boolean> {
+  if (isMockMode()) return true;
+  try {
+    const me = await apiData<{ accessScope?: { organizationWide?: boolean } | null }>("/me", context);
+    return me.accessScope?.organizationWide === true;
+  } catch {
+    return false;
   }
 }
 

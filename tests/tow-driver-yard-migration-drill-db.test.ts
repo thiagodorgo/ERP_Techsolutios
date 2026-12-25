@@ -72,12 +72,12 @@ if (!connectionString) {
 } else {
   let admin: ReturnType<typeof createPrismaClient> | undefined;
   const getAdmin = (): ReturnType<typeof createPrismaClient> => (admin ??= createPrismaClient(connectionString!));
-  let drillDatabase: string | undefined;
+  const drillDatabases: string[] = [];
 
   after(async () => {
-    if (drillDatabase && admin) {
+    for (const database of admin ? drillDatabases : []) {
       try {
-        await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${drillDatabase}" WITH (FORCE)`);
+        await admin!.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
       } catch {
         // O banco de ensaio pode já ter caído; o desmontar não pode derrubar a suíte.
       }
@@ -92,7 +92,7 @@ if (!connectionString) {
     const name = `${base}_twoyd_${randomUUID().replaceAll("-", "").slice(0, 10)}`.slice(0, 63);
     assert.match(name, /^[a-z0-9_]+$/);
     await adminClient.$executeRawUnsafe(`CREATE DATABASE "${name}" TEMPLATE template0`);
-    drillDatabase = name;
+    drillDatabases.push(name);
     const target = new URL(connectionString!);
     target.pathname = `/${name}`;
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");

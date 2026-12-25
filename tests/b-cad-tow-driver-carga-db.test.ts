@@ -31,7 +31,7 @@ class MemoryTarget implements M09ProjectionTarget {
   archived = new Map<string, LegacyHistoricalRecordInput>();
   issues = new Map<string, LegacyImportIssueDraft>();
   drivers = new Map<string, { id: string; fullName: string | null; yardId: string | null }>();
-  constructor(readonly yardForUser: string | null) {}
+  constructor(readonly yardForUser: string | null, readonly linkedName: string | null = "Motorista Ligado") {}
 
   resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> {
     return Promise.resolve(this.maps.get(`${sourceTable}|${sourceKey}|${targetModel}`) ?? null);
@@ -83,6 +83,13 @@ class MemoryTarget implements M09ProjectionTarget {
   }
   resolveTowDriverYard(_userId: string | null): Promise<string | null> {
     return Promise.resolve(this.yardForUser);
+  }
+  // Pátio do de-para: só os que "existem na organização" deste alvo em memória.
+  confirmTowDriverYard(yardId: string): Promise<boolean> {
+    return Promise.resolve(yardId !== "yard-de-outra-organizacao");
+  }
+  resolveTowDriverName(): Promise<string | null> {
+    return Promise.resolve(this.linkedName);
   }
   async ensureTowDriver(input: { sourceKey: string; fullName: string | null; yardId: string | null }): Promise<{ id: string }> {
     const existing = await this.resolveMap("motoristas", input.sourceKey, "TowDriver");
@@ -138,7 +145,7 @@ test("T-12a: com pátio único resolvido, o guincheiro nasce com o pátio e nada
   assert.equal(result.held, 0);
   const driver = [...target.drivers.values()][0]!;
   assert.equal(driver.yardId, "yard-single");
-  assert.equal(driver.fullName, null, "full_name é passado adiante (null: M09 não traz coluna de nome)");
+  assert.equal(driver.fullName, "Motorista Ligado", "o nome vem da pessoa ligada ao motorista");
 });
 
 test("T-12b: sem pátio resolvido → espera ORPHAN_PARENT e NENHUM guincheiro nasce", async () => {
@@ -186,4 +193,24 @@ test("T-12e: sem usuário e sem de-para → espera ORPHAN_PARENT com motivo cita
   assert.equal(issue.issueCode, "ORPHAN_PARENT");
   assert.match(issue.reason, /Pátio do motorista não resolvido/);
   assert.match(issue.reason, /de-para de pátio/);
+});
+
+test("T-12f: sem nome no legado e sem pessoa ligada → espera com motivo e nenhum guincheiro sem nome", async () => {
+  const target = new MemoryTarget("yard-single", null);
+  const result = await applyLegacyM09Foundation(inputFor(target));
+  assert.equal(result.towDrivers, 0);
+  assert.equal(target.drivers.size, 0);
+  const issue = [...target.issues.values()].find((i) => i.sourceTable === "motoristas")!;
+  assert.equal(issue.issueCode, "ORPHAN_PARENT");
+  assert.match(issue.reason, /Nome do motorista não informado/);
+});
+
+test("T-12g: de-para com pátio que não é da organização → a linha espera e a carga segue", async () => {
+  const target = new MemoryTarget(null);
+  const input = { ...inputFor(target), towDriverYardMap: { "1": "yard-de-outra-organizacao" } };
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.towDrivers, 0);
+  assert.equal(target.drivers.size, 0);
+  const issue = [...target.issues.values()].find((i) => i.sourceTable === "motoristas")!;
+  assert.match(issue.reason, /não existe nesta organização/);
 });

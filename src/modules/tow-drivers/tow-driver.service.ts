@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { env } from "../../config/env.js";
 import type { MobileTowDeps } from "../mobile/mobile-tow-access.js";
 import { InMemoryProviderVehicleRepository } from "../provider-vehicles/provider-vehicle.repository.js";
@@ -37,7 +39,7 @@ export type UserLookup = {
 export type UserResolver = (tenantId: string, userId: string) => Promise<UserLookup | undefined>;
 export type VehicleSupplierResolver = (tenantId: string, vehicleId: string) => Promise<string | undefined>;
 // B-CADASTROS-COMPLETOS (F7): o pátio de lotação tem de existir na mesma organização (404 uniforme) e caber no alcance do autor.
-export type YardResolver = (tenantId: string, yardId: string, actorUserId: string) => Promise<boolean>;
+export type YardResolver = (tenantId: string, yardId: string, actorUserId: string, tx?: Prisma.TransactionClient) => Promise<boolean>;
 
 export class TowDriverService {
   constructor(
@@ -93,14 +95,6 @@ export class TowDriverService {
   async update(actor: TowDriverActorContext, driverId: string, body: RawRecord): Promise<TowDriver> {
     const existing = await this.get(actor, parseRequiredUuid(driverId, "driverId"));
 
-    // B-CADASTROS-COMPLETOS (correção): o pátio ATUAL do registro também tem de caber no alcance de
-    // quem edita, pela mesma régua do criar. Quem é do pátio A não edita, desativa nem puxa para si o
-    // guincheiro lotado no pátio B. Guincheiro ainda sem pátio (veio da virada) segue editável por quem
-    // tem a permissão, senão ninguém consegue completar o cadastro.
-    if (existing.yardId && this.resolveYard && !(await this.resolveYard(actor.tenantId, existing.yardId, actor.userId))) {
-      throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
-    }
-
     // B-CADASTROS-COMPLETOS (correção): campo obrigatório enviado nulo/em branco vira recusa 400 com o
     // mesmo motivo que o criar usa (required_field/invalid_uuid), em vez de deixar o dado em silêncio;
     // campo ausente no corpo segue sem mexer.
@@ -126,13 +120,16 @@ export class TowDriverService {
       updatedBy: actor.userId,
     };
 
-    // B-CADASTROS-COMPLETOS (F7): trocar o pátio na edição grava e respeita o alcance de quem edita —
-    // o novo pátio precisa existir na mesma organização e caber no alcance do autor (mesma régua do create).
-    if (input.yardId && this.resolveYard && !(await this.resolveYard(actor.tenantId, input.yardId, actor.userId))) {
-      throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
-    }
-
-    const updated = await this.repository.update(input);
+    // B-CADASTROS-COMPLETOS (F7/correção): o pátio ATUAL e o de DESTINO têm de caber no alcance de quem edita,
+    // pela mesma régua do criar, conferidos na própria gravação (linha travada). Guincheiro ainda sem pátio
+    // (veio da virada) segue editável por quem o enxerga, senão ninguém consegue completar o cadastro.
+    const updated = await this.repository.update(input, async (current, tx) => {
+      for (const yardId of [current.yardId, input.yardId]) {
+        if (yardId && this.resolveYard && !(await this.resolveYard(actor.tenantId, yardId, actor.userId, tx))) {
+          throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
+        }
+      }
+    });
     if (!updated) {
       throw new TowDriverError(404, "TOW_DRIVER_NOT_FOUND", "not_found", "Tow driver was not found.");
     }
@@ -304,13 +301,15 @@ async function createPrismaYardResolver(): Promise<YardResolver> {
   const { prisma } = await import("../../database/prisma.js");
   const { withTenantRls } = await import("../../database/rls.js");
   const { readEffectiveReachInTx } = await import("../core-saas/access-scope/effective-reach.js");
-  return async (tenantId, yardId, actorUserId) =>
-    withTenantRls(prisma, tenantId, async (tx) => {
+  return async (tenantId, yardId, actorUserId, outer) => {
+    const check = async (tx: Prisma.TransactionClient) => {
       const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { id: true } });
       if (!yard) return false;
       const reach = await readEffectiveReachInTx(tx, { tenantId, userId: actorUserId });
       return reach.organizationWide || reach.yardIds.has(yardId);
-    });
+    };
+    return outer ? check(outer) : withTenantRls(prisma, tenantId, check);
+  };
 }
 
 async function createPrismaTowDriverService(): Promise<TowDriverService> {

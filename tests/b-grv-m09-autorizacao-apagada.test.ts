@@ -80,6 +80,8 @@ class Carga {
       ensureAuthorityUnit: naoUsado,
       resolveMotoristaUserId: naoUsado,
       resolveTowDriverYard: naoUsado,
+      confirmTowDriverYard: naoUsado,
+      resolveTowDriverName: naoUsado,
       ensureTowDriver: naoUsado,
       ensureAuthorityCredential: naoUsado,
       ensureRemovalCall: naoUsado,
