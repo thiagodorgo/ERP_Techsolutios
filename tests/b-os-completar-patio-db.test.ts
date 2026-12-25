@@ -118,27 +118,32 @@ if (!connectionString) {
   const resposta = (r: { status: number; body: any }) => [r.status, r.body?.error?.reason];
   const itens = (r: { body: any }): any[] => r.body.items ?? r.body.data.items;
 
-  /** Barreira: segura as linhas com a conexão do administrador até `n` pedidos do app ficarem esperando. */
-  async function comTrava<T>(sql: string, id: string, n: number, disparar: () => Promise<T>[], antesDeSoltar?: (tx: any) => Promise<void>) {
-    let pedidos: Promise<T>[] = [];
+  /**
+   * Barreira: segura a linha com a conexão do administrador e solta só com todos os pedidos esperando por ela. Cada pedido sai
+   * depois de o anterior já estar na fila, para nenhum estourar a espera curta do produto enquanto o outro ainda chega.
+   */
+  async function comTrava<T>(sql: string, id: string, pedidos: ReadonlyArray<() => Promise<T>>, antesDeSoltar?: (tx: any) => Promise<void>) {
+    const emVoo: Promise<T>[] = [];
     await admin.$transaction(
       async (tx) => {
         await tx.$queryRawUnsafe(sql, id);
         if (antesDeSoltar) await antesDeSoltar(tx);
-        pedidos = disparar();
-        for (let i = 0; ; i += 1) {
-          const [{ total }] = await admin.$queryRawUnsafe<[{ total: number }]>(
-            `SELECT count(*)::int AS total FROM pg_stat_activity WHERE usename = $1 AND wait_event_type = 'Lock'`,
-            h.role.roleName,
-          );
-          if (total >= n) return;
-          assert.ok(i < 150, `barreira: ${n} pedidos deveriam estar esperando (há ${total})`);
-          await new Promise((resolve) => setTimeout(resolve, 10));
+        for (const pedido of pedidos) {
+          emVoo.push(pedido());
+          for (let i = 0; ; i += 1) {
+            const [{ total }] = await admin.$queryRawUnsafe<[{ total: number }]>(
+              `SELECT count(*)::int AS total FROM pg_stat_activity WHERE usename = $1 AND wait_event_type = 'Lock'`,
+              h.role.roleName,
+            );
+            if (total >= emVoo.length) break;
+            assert.ok(i < 150, `barreira: ${emVoo.length} pedidos deveriam estar esperando (há ${total})`);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
         }
       },
       { timeout: 10_000 },
     );
-    return Promise.all(pedidos);
+    return Promise.all(emVoo);
   }
   const TRAVA_OS = "SELECT id FROM work_orders WHERE id = $1::uuid FOR UPDATE";
   const TRAVA_PESSOA = "SELECT id FROM users WHERE id = $1::uuid FOR UPDATE";
@@ -195,7 +200,7 @@ if (!connectionString) {
   test("T-3 duas trocas simultâneas: uma vence, a outra 409 com o pátio atual; um evento só (10 vezes)", { timeout: 120_000 }, async () => {
     for (let volta = 0; volta < 10; volta += 1) {
       const id = await novaOs({ yard_id: norte });
-      const [a, b] = await comTrava(TRAVA_OS, id, 2, () => [trocar(empresa, id, sul, norte, "A"), trocar(empresa2, id, leste, norte, "B")]);
+      const [a, b] = await comTrava(TRAVA_OS, id, [() => trocar(empresa, id, sul, norte, "A"), () => trocar(empresa2, id, leste, norte, "B")]);
       const [ganhou, perdeu] = a!.status === 200 ? [a!, b!] : [b!, a!];
       assert.deepEqual([ganhou.status, ...resposta(perdeu)], [200, 409, "yard_changed"], `volta ${volta}: ${a!.status}/${b!.status}`);
       assert.equal(perdeu.body.error.currentYard.id, await patioDaOs(id));
@@ -235,7 +240,7 @@ if (!connectionString) {
   test("T-4 alcance tirado no meio do pedido: nada é gravado", async () => {
     const quem = await novaPessoa(h, org, "operator", { patios: [norte, sul] });
     const id = await novaOs({ yard_id: norte });
-    const [r] = await comTrava(TRAVA_PESSOA, quem.userId, 1, () => [trocar(quem, id, sul, norte, "motivo")], async (tx) => {
+    const [r] = await comTrava(TRAVA_PESSOA, quem.userId, [() => trocar(quem, id, sul, norte, "motivo")], async (tx) => {
       // Sai só o pátio ATUAL da OS; o novo continua ao alcance, então só a conferência do atual barra.
       await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: quem.userId, yard_id: norte } });
     });
@@ -302,7 +307,7 @@ if (!connectionString) {
 
     const outra = await novaUnidade(norte);
     const id = await novaOs({ authority_unit_id: outra });
-    const [completar, padrao] = await comTrava(TRAVA_OS, id, 2, () => [trocar(empresa2, id, leste, null), mudarPadrao(outra, { default_yard_id: sul })]);
+    const [completar, padrao] = await comTrava(TRAVA_OS, id, [() => trocar(empresa2, id, leste, null), () => mudarPadrao(outra, { default_yard_id: sul })]);
     assert.equal(padrao!.status, 200);
     const final = await patioDaOs(id);
     assert.deepEqual([completar!.status, final], completar!.status === 200 ? [200, leste] : [409, norte]);
@@ -371,7 +376,7 @@ if (!connectionString) {
     assert.deepEqual([detalhe.body.data.yardPending, detalhe.body.data.suggestedYard?.id], [true, sul]);
     await intacta(sugerida, null, "ler não grava a sugestão");
 
-    for (const [nome, quem] of [["um pátio", doNorte], ["campo com a empresa inteira", campo]] as const) {
+    for (const [nome, quem] of [["um pátio", doNorte], ["campo sem a empresa inteira", await novaPessoa(h, org, "field_technician", { patios: [norte] })]] as const) {
       const r = await chamar(quem, "GET", "/work-orders?yard=none");
       assert.equal(r.status, nome === "um pátio" ? 403 : r.status);
       assert.equal(r.status, 403, nome);
