@@ -6,11 +6,10 @@ import 'auth_interceptor.dart';
 
 /// Base URL padrão — configurável em build/CI via
 /// `--dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1`.
-/// Sem o define, mantém o localhost do emulador Android (dev/test), então
-/// testes nunca dependem de rede real.
+/// Sem o define, não inventa um endereço para a entrada remota.
 const String kDefaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'http://10.0.2.2:3000',
+  defaultValue: '',
 );
 
 /// Portal público, separado do ERP. O login da Autoridade permanece em
@@ -28,7 +27,7 @@ class ApiConfig {
     this.receiveTimeoutMs = 15000,
   });
 
-  // Default vem de --dart-define=API_BASE_URL (fallback: localhost do emulador).
+  // Default vem de --dart-define=API_BASE_URL (vazio quando não definido).
   final String baseUrl;
 
   // Injected at runtime after authentication — never hardcoded

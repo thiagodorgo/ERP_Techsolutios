@@ -423,8 +423,12 @@ jobs:
         run: flutter analyze
         working-directory: mobile/flutter_app
 
+      - name: Test production defaults
+        run: flutter test --concurrency=2 test/core/config test/features/bmobile_gate_chave_test.dart test/features/bsan319b_acesso_nao_permitido_test.dart --reporter compact
+        working-directory: mobile/flutter_app
+
       - name: Tests
-        run: flutter test --reporter compact
+        run: flutter test --concurrency=2 --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local --dart-define=API_BASE_URL=http://10.0.2.2:3000
         working-directory: mobile/flutter_app
 
   # B-SAN3-10-E2E-CI (item 42) — os testes de navegador (Playwright) no portão obrigatório. Plano v2 §3.1 e Emendas 2.1

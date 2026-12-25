@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_notifier.dart';
 import '../../core/config/app_config.dart';
+import '../../core/config/server_config.dart';
 import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/theme/ps_cores.dart';
@@ -150,7 +151,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       passwordController: _passwordController,
                       isLoading: isLoading,
                       offline: offline,
-                      error: safeError,
+                      error:
+                          ref.watch(serverConfigurationErrorProvider) ??
+                          safeError,
                       notice: safeNotice,
                       onSubmit: _doLogin,
                       onForgot: _showForgotPasswordDialog,
@@ -174,7 +177,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ],
                   ),
-                  if (kIsDevMode) ...[
+                  if (kIsDevMode && !kIsRemoteAuth) ...[
                     const SizedBox(height: 24),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(

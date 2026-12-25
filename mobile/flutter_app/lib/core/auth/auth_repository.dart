@@ -931,6 +931,12 @@ class DioAuthRepository implements AuthRepository {
   Future<AuthSession?> restoreSession() async {
     final stored = await _storage.loadSession();
     if (stored == null) return null;
+    // Builds antigos também gravavam a sessão de demonstração. Ela nunca foi
+    // emitida pelo servidor e não pode ser restaurada na entrada remota.
+    if (stored.tokens.accessToken == 'dev-token-local' ||
+        stored.tokens.refreshToken == 'dev-refresh-local') {
+      return null;
+    }
     _current = stored;
     return stored;
   }

@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/config/app_config.dart';
+import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -119,7 +121,10 @@ class _RotaDoApp extends StatelessWidget {
   Widget build(BuildContext context) {
     appRouter.go(local);
     return ProviderScope(
-      overrides: [bootstrapSessionProvider.overrideWith((_) async => sessao)],
+      overrides: [
+        bootstrapSessionProvider.overrideWith((_) async => sessao),
+        syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
+      ],
       child: MaterialApp.router(routerConfig: appRouter),
     );
   }
@@ -266,10 +271,16 @@ void main() {
       );
       expect(_bloqueado, findsNothing);
       expect(find.text('Acesso não permitido'), findsNothing);
-      expect(
-        find.text('Esta área não está disponível nesta versão do aplicativo.'),
-        findsOneWidget,
-      );
+      if (kIsDevMode) {
+        expect(find.byType(DiagnosticsScreen), findsOneWidget);
+      } else {
+        expect(
+          find.text(
+            'Esta área não está disponível nesta versão do aplicativo.',
+          ),
+          findsOneWidget,
+        );
+      }
     });
   });
 
@@ -365,18 +376,14 @@ void main() {
       expect(icone(), findsOneWidget);
       expect(atalho(), findsOneWidget);
     });
-    testWidgets(
-      'sem o argumento → o padrão é o de produção (sem Diagnóstico)',
-      (tester) async {
-        final sessao = _sessaoDoPapel('tenant_admin');
-        await _montar(
-          tester,
-          _inicio(sessao, tela: HomeScreen(session: sessao)),
-        );
-        expect(icone(), findsNothing);
-        expect(atalho(), findsNothing);
-      },
-    );
+    testWidgets('sem o argumento → acompanha o ambiente do build', (
+      tester,
+    ) async {
+      final sessao = _sessaoDoPapel('tenant_admin');
+      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
+      expect(icone(), kIsDevMode ? findsOneWidget : findsNothing);
+      expect(atalho(), kIsDevMode ? findsOneWidget : findsNothing);
+    });
 
     // J-561, C2B-04: o app de verdade monta `const HomeScreen()` (router.dart), que lê a sessão pelo provider. O
     // atalho "Sincronizar" prova que a home do provider foi montada (não é o carregamento nem o erro).
@@ -384,13 +391,13 @@ void main() {
         find.widgetWithText(MobileActionTile, 'Sincronizar');
 
     testWidgets(
-      'pelo ramo do provider (const HomeScreen(), o do app) → sem Diagnóstico',
+      'pelo ramo do provider (const HomeScreen(), o do app) → acompanha o ambiente',
       (tester) async {
         final sessao = _sessaoDoPapel('tenant_admin');
         await _montar(tester, _inicio(sessao, tela: const HomeScreen()));
         expect(sincronizar(), findsOneWidget);
-        expect(icone(), findsNothing);
-        expect(atalho(), findsNothing);
+        expect(icone(), kIsDevMode ? findsOneWidget : findsNothing);
+        expect(atalho(), kIsDevMode ? findsOneWidget : findsNothing);
       },
     );
     testWidgets(
