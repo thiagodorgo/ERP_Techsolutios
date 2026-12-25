@@ -120,7 +120,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Camera'));
+        await tester.tap(find.text('Câmera'));
         await tester.pumpAndSettle();
         expect(
           find.text(

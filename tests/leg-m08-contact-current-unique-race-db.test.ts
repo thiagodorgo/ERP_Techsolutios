@@ -60,6 +60,7 @@ if (!connectionString) {
   const { PrismaExternalLookupRepository } = await import("../src/modules/parties/external-lookup/external-lookup-prisma.repository.js");
   const { PartyMergeService } = await import("../src/modules/parties/merge/party-merge.service.js");
   const { RlsPrismaPartyMergeRepository } = await import("../src/modules/parties/merge/party-merge-prisma.repository.js");
+  const { createPrismaM08PeopleTarget } = await import("../src/modules/legacy-import/importers/m08-prisma.target.js");
 
   const admin = createPrismaClient(connectionString);
   let role: EphemeralRole | undefined;
@@ -83,6 +84,8 @@ if (!connectionString) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRaw`DELETE FROM party_merge_events WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM legacy_import_batches WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM external_lookup_calls WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM external_lookup_reservations WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM external_lookup_daily_usages WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
@@ -161,32 +164,73 @@ if (!connectionString) {
     }
   }
 
-  test("T-C1 · duas correções simultâneas deixam um só endereço vigente", async () => {
+  const RODADAS = 10;
+
+  test("T-C1 · duas correções simultâneas deixam um só endereço vigente (10 rodadas)", async () => {
+    for (let rodada = 1; rodada <= RODADAS; rodada += 1) {
+      const tenantId = await newTenant();
+      const partyId = await newParty(tenantId, "NONE", null);
+      await newAddress(tenantId, partyId, "Rua Antiga");
+      const service = new PartyService(new RlsPrismaPartyRepository(role!.client));
+      const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as never;
+
+      // Espelho da sequência de `PrismaPartyRepository.update` (src/modules/parties/party-prisma.repository.ts):
+      // trava a pessoa, encerra o vigente do tipo, grava o novo.
+      const holder = await hold(tenantId, async (tx) => {
+        const locked = (await tx.$queryRawUnsafe(`SELECT p.id FROM parties p WHERE p.tenant_id = $1::uuid AND p.id = $2::uuid FOR UPDATE`, tenantId, partyId)) as unknown[];
+        assert.equal(locked.length, 1, "o holder trava a pessoa");
+        await tx.$queryRawUnsafe(`UPDATE party_contacts SET is_current = false, valid_to = now() WHERE tenant_id = $1::uuid AND party_id = $2::uuid AND kind = 'ADDRESS' AND is_current RETURNING id`, tenantId, partyId);
+        await tx.$queryRawUnsafe(`INSERT INTO party_contacts (tenant_id, party_id, kind, source, street, city, state) VALUES ($1::uuid, $2::uuid, 'ADDRESS', 'operator', 'Rua A', 'Cidade Sintética', 'SP') RETURNING id`, tenantId, partyId);
+      });
+      const product = captureSettled(service.update(actor, partyId, {
+        contacts: [{ kind: "ADDRESS", source: "operator", street: "Rua B", city: "Cidade Sintética", state: "SP" }],
+      }));
+      const barrierError = await barrier("update deve bloquear no SELECT ... FOR UPDATE da pessoa");
+      holder.release();
+      const settled = [await holder.outcome, await product];
+      const current = await currentAddresses(tenantId, partyId);
+
+      assert.equal(barrierError, undefined, `${String((barrierError as Error | undefined)?.message)} — endereços vigentes depois de soltar: ${JSON.stringify(current)}`);
+      expectAllFulfilled(settled, "T-C1 holder e produto");
+      assert.deepEqual(current, ["Rua B"], "um só endereço vigente, e o vencedor é o valor do produto");
+    }
+  });
+
+  test("T-I1 · a carga do sistema antigo e uma correção simultânea deixam um só endereço vigente (10 rodadas)", async () => {
     const tenantId = await newTenant();
-    const partyId = await newParty(tenantId, "NONE", null);
-    await newAddress(tenantId, partyId, "Rua Antiga");
-    const service = new PartyService(new RlsPrismaPartyRepository(role!.client));
-    const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as never;
+    const [user] = (await admin.$queryRawUnsafe(
+      `INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, 'Operador Sintético', $2, 'ACTIVE') RETURNING id::text`,
+      tenantId, `u-${randomUUID().slice(0, 8)}@example.invalid`)) as Array<{ id: string }>;
+    const batch = await admin.legacyImportBatch.create({ data: {
+      tenant_id: tenantId, source_snapshot: randomUUID(), extractor_version: "test", transformer_version: "test",
+      dictionary_version: "test", scope: "people", operator_id: user!.id, created_by: user!.id, updated_by: user!.id,
+    } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user!.id, scope_type: "ORGANIZATION", created_by: user!.id, updated_by: user!.id } });
+    const actor = { tenantId, userId: user!.id, email: "carga@example.invalid", roles: ["tenant_admin"], authType: "jwt" } as never;
+    const accessScopeReader = {
+      listByUserForTenant: async (userId: string, tenant: string) => admin.userAccessScope.findMany({ where: { user_id: userId, tenant_id: tenant } }),
+    } as never;
+    const target = await createPrismaM08PeopleTarget(role!.client, { actor, importBatchId: batch.id, accessScopeReader });
 
-    // Espelho da sequência de `PrismaPartyRepository.update` (src/modules/parties/party-prisma.repository.ts):
-    // trava a pessoa, encerra o vigente do tipo, grava o novo.
-    const holder = await hold(tenantId, async (tx) => {
-      const locked = (await tx.$queryRawUnsafe(`SELECT p.id FROM parties p WHERE p.tenant_id = $1::uuid AND p.id = $2::uuid FOR UPDATE`, tenantId, partyId)) as unknown[];
-      assert.equal(locked.length, 1, "o holder trava a pessoa");
-      await tx.$queryRawUnsafe(`UPDATE party_contacts SET is_current = false, valid_to = now() WHERE tenant_id = $1::uuid AND party_id = $2::uuid AND kind = 'ADDRESS' AND is_current RETURNING id`, tenantId, partyId);
-      await tx.$queryRawUnsafe(`INSERT INTO party_contacts (tenant_id, party_id, kind, source, street, city, state) VALUES ($1::uuid, $2::uuid, 'ADDRESS', 'operator', 'Rua A', 'Cidade Sintética', 'SP') RETURNING id`, tenantId, partyId);
-    });
-    const product = captureSettled(service.update(actor, partyId, {
-      contacts: [{ kind: "ADDRESS", source: "operator", street: "Rua B", city: "Cidade Sintética", state: "SP" }],
-    }));
-    const barrierError = await barrier("update deve bloquear no SELECT ... FOR UPDATE da pessoa");
-    holder.release();
-    const settled = [await holder.outcome, await product];
-    const current = await currentAddresses(tenantId, partyId);
+    for (let rodada = 1; rodada <= RODADAS; rodada += 1) {
+      const partyId = await newParty(tenantId, "NONE", null);
+      await newAddress(tenantId, partyId, "Rua Antiga");
+      const holder = await hold(tenantId, async (tx) => {
+        await tx.$queryRawUnsafe(`SELECT p.id FROM parties p WHERE p.tenant_id = $1::uuid AND p.id = $2::uuid FOR UPDATE`, tenantId, partyId);
+        await tx.$queryRawUnsafe(`UPDATE party_contacts SET is_current = false, valid_to = now() WHERE tenant_id = $1::uuid AND party_id = $2::uuid AND kind = 'ADDRESS' AND is_current RETURNING id`, tenantId, partyId);
+        await tx.$queryRawUnsafe(`INSERT INTO party_contacts (tenant_id, party_id, kind, source, street, city, state) VALUES ($1::uuid, $2::uuid, 'ADDRESS', 'operator', 'Rua A', 'Cidade Sintética', 'SP') RETURNING id`, tenantId, partyId);
+      });
+      const product = captureSettled(target.runTable("motoristas", { branchId: null }, (writer) =>
+        writer.ensurePartyContact({ partyId, kind: "ADDRESS", source: "legacy_import", street: "Rua da Carga", city: "Cidade Sintética", state: "SP" } as never)));
+      const barrierError = await barrier("a carga deve bloquear no SELECT ... FOR UPDATE da pessoa");
+      holder.release();
+      const settled = [await holder.outcome, await product];
+      const current = await currentAddresses(tenantId, partyId);
 
-    assert.equal(barrierError, undefined, `${String((barrierError as Error | undefined)?.message)} — endereços vigentes depois de soltar: ${JSON.stringify(current)}`);
-    expectAllFulfilled(settled, "T-C1 holder e produto");
-    assert.deepEqual(current, ["Rua B"], "um só endereço vigente, e o vencedor é o valor do produto");
+      assert.equal(barrierError, undefined, `rodada ${rodada}: ${String((barrierError as Error | undefined)?.message)} — endereços vigentes depois de soltar: ${JSON.stringify(current)} — carga: ${String((settled[1] as { reason?: unknown }).reason)}`);
+      expectAllFulfilled(settled, "T-I1 holder e carga");
+      assert.deepEqual(current, ["Rua da Carga"], `rodada ${rodada}: um só endereço vigente`);
+    }
   });
 
   test("T-L1 · a consulta externa trava a pessoa antes de gravar contato", async () => {
