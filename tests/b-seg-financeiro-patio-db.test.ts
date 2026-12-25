@@ -33,6 +33,11 @@ const FULL = [
   "financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete",
   "cheques:read", "cheques:create", "cheques:update", "cheques:unlink_title",
   "suppliers:read", "suppliers:create", "customers:read", "customers:create",
+  // B-SEG-FINANCEIRO-PATIO (F3/F4) — chaves das rotas novas montadas nesta suíte.
+  "reports:read", "reports:money:read", "reports:export",
+  "cost_centers:read", "financial_categories:read",
+  "financial_accounts:read", "financial_accounts:create", "financial_accounts:update",
+  "financial_period:read", "financial_period:close", "financial_period:reopen",
 ];
 
 if (!connectionString) {
@@ -66,7 +71,7 @@ if (!connectionString) {
     (globalThis as { prisma?: unknown }).prisma = role.client;
     const posture = await admin.$queryRawUnsafe<unknown[]>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", role.roleName);
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
-    const [{ default: express }, entries, cash, cheques, titles, payable, tenantContext, persistentRbac] = await Promise.all([
+    const [{ default: express }, entries, cash, cheques, titles, payable, tenantContext, persistentRbac, summary, reports, classifications, accounts, periods] = await Promise.all([
       import("express"),
       import("../src/modules/financial-entries/index.js"),
       import("../src/modules/financial-cash-sessions/index.js"),
@@ -75,6 +80,11 @@ if (!connectionString) {
       import("../src/modules/financial-titles/payable-source.routes.js"),
       import("../src/modules/core-saas/middleware/tenant-context.middleware.js"),
       import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js"),
+      import("../src/modules/financial-summary/index.js"),
+      import("../src/modules/reports/index.js"),
+      import("../src/modules/registry/financial-classifications/index.js"),
+      import("../src/modules/financial-accounts/index.js"),
+      import("../src/modules/financial-period-closes/index.js"),
     ]);
     const app = express();
     app.use(express.json());
@@ -87,6 +97,14 @@ if (!connectionString) {
     app.use("/api/v1", cash.createFinancialCashSessionRouter());
     app.use("/api/v1", cheques.createChequeRouter());
     app.use("/api/v1", titles.createFinancialTitleRouter());
+    // B-SEG-FINANCEIRO-PATIO (F3/F4) — as rotas de leitura/escrita que a parte B recorta.
+    app.use("/api/v1", entries.createFinancialSettlementRouter());
+    app.use("/api/v1", entries.createFinancialSettlementBatchRouter());
+    app.use("/api/v1", summary.createFinancialSummaryRouter());
+    app.use("/api/v1", reports.createReportRouter());
+    app.use("/api/v1", classifications.createFinancialClassificationRouter());
+    app.use("/api/v1", accounts.createFinancialAccountRouter());
+    app.use("/api/v1", periods.createFinancialPeriodCloseRouter());
     // A fábrica de produção das contas a pagar por origem, uma por módulo. A posse da fonte é do módulo dela e não é o que
     // se prova aqui: a fonte existe na organização e quem pede a vê.
     for (const source of SOURCES) {
@@ -658,6 +676,173 @@ if (!connectionString) {
     }
   });
 
+  // ---- T-FP-11 a 16: F3 (listas com totais) e F4 (contas e meses). ----
+
+  test("T-FP-11 recebidos e pagos só do pátio, linhas e soma", async () => {
+    const w = await world();
+    const [mine, theirs, noYard] = [await w.title(w.y1, 100.5), await w.title(w.y2, 200.25), await w.title(null, 50)];
+    for (const [id, accountId, amount] of [[mine, w.a1, 100.5], [theirs, w.a2, 200.25], [noYard, w.a1, 50]] as const) {
+      ok(await call(w.org, "POST", `/financial-titles/${id}/pay`, { account_id: accountId, amount, payment_method: "pix" }), 201);
+    }
+    const list = async (who: Actor) => ok(await call(who, "GET", "/financial-settlements?view=received"));
+    const restricted = await list(w.only1);
+    assert.deepEqual([restricted.items.map((row: any) => row.titleId).sort(), restricted.aggregate], [[mine], { count: 1, amountCents: 10050 }]);
+    const whole = await list(w.org);
+    assert.equal(whole.aggregate.count, 3);
+    assert.equal(whole.aggregate.amountCents, 10050 + 20025 + 5000);
+    assert.equal((await list(w.nobody)).aggregate.count, 0, "sem concessão, nada");
+  });
+
+  test("T-FP-12 resumo do pátio, e painel do grupo igual", async () => {
+    const w = await world();
+    const mine = await w.title(w.y1, 100.5);
+    const theirs = await w.title(w.y2, 200.25);
+    await w.title(null, 50);
+    const summary = async (who: Actor) => ok(await call(who, "GET", "/financial-summary"));
+    const restricted = await summary(w.only1);
+    assert.equal(restricted.receivable.openAmount, 100.5, "a receber só do pátio 1");
+    assert.equal(restricted.receivable.openCount, 1);
+    assert.equal(restricted.cash.consolidated, false, "a conta dividida fica fora do caixa");
+    assert.equal(restricted.cash.accountCount, 1, "só a conta do pátio 1 entra no caixa");
+    const whole = await summary(w.org);
+    assert.equal(whole.receivable.openAmount, 350.75, "a organização soma os três");
+    assert.equal(whole.cash.consolidated, true);
+    assert.equal(whole.cash.accountCount, 4, "as quatro contas da organização (a1, a2, both e office)");
+    const nobody = await summary(w.nobody);
+    assert.equal(nobody.receivable.openCount, 0, "sem concessão, nada a receber");
+    assert.equal(nobody.cash.accountCount, 0, "sem concessão, nenhuma conta no caixa");
+  });
+
+  test("T-FP-13 relatório e exportação não seguem a conta dividida", async () => {
+    const w = await world();
+    const [y1Title, y2Title] = [
+      await w.title(w.y1, 10.01, { account_id: w.both, document: "DOC-Y1" }),
+      await w.title(w.y2, 20.02, { account_id: w.both, document: "DOC-Y2" }),
+    ];
+    const list = async (who: Actor, query = "") => ok(await call(who, "GET", `/reports/financial-titles?view=receivable_open${query}`));
+    // Conta de dois pátios: só o título do pátio 1 aparece, na tela E no arquivo.
+    const restricted = await list(w.only1);
+    assert.deepEqual([restricted.items.map((row: any) => row.id).sort(), restricted.total, restricted.totalAmount], [[y1Title], 1, "10.01"]);
+    const whole = await list(w.org);
+    assert.deepEqual([whole.items.map((row: any) => row.id).sort(), whole.total, whole.totalAmount], [[y1Title, y2Title].sort(), 2, "30.03"], "a organização vê os dois");
+    // O filtro de pátio usa o pátio do título: o alheio é 403 e o próprio segue.
+    assert.equal(ok(await call(w.only1, "GET", `/reports/financial-titles?view=receivable_open&yard_id=${w.y1}`)).total, 1);
+    assert.deepEqual(reason(await call(w.only1, "GET", `/reports/financial-titles?view=receivable_open&yard_id=${w.y2}`)), [403, "scope_forbidden"]);
+    // Exportação: o CSV traz só o documento do pátio 1.
+    const file = await fetch(`${base}/reports/financial-titles/export?view=receivable_open&format=csv`, { headers: { "x-test-actor": JSON.stringify(w.only1) } });
+    assert.equal(file.status, 200, await file.text());
+    const text = await file.text();
+    assert.ok(text.includes("DOC-Y1"), "o arquivo tem o título do pátio 1");
+    assert.ok(!text.includes("DOC-Y2"), "o arquivo não vaza o título do pátio 2 na conta dividida");
+  });
+
+  test("T-FP-14 uso e sugestão de classificação só do pátio", async () => {
+    const w = await world();
+    const cc = (await admin.costCenter.create({ data: { tenant_id: w.tenantId, name: "Operação" } })).id;
+    const party = randomUUID();
+    await w.title(w.y1, 100, { cost_center_id: cc, party_id: party });
+    await w.title(w.y2, 200, { cost_center_id: cc, party_id: party });
+    await w.title(null, 50, { cost_center_id: cc, party_id: party });
+    const usage = async (who: Actor) => ok(await call(who, "GET", "/cost-centers/usage?direction=receivable"));
+    const row = (body: any) => body.items.find((item: any) => item.id === cc);
+    assert.equal(row(await usage(w.only1)).openAmountCents, "10000", "soma aberta sem o pátio 2");
+    assert.equal(row(await usage(w.org)).openAmountCents, "35000", "a organização soma os três");
+    const suggest = async (who: Actor) => ok(await call(who, "GET", `/financial-categories/suggestion?party_type=customer&party_id=${party}`));
+    assert.equal((await suggest(w.only1)).costCenter.id, cc, "sugestão sem o pátio 2");
+    assert.equal((await suggest(w.org)).costCenter.id, cc);
+  });
+
+  test("T-FP-15 contas: vê as do pátio, não altera a dividida", async () => {
+    const w = await world();
+    const list = ok(await call(w.only1, "GET", "/financial-accounts"));
+    assert.deepEqual([list.items.map((a: any) => a.id).sort(), list.pagination.total], [[w.a1, w.both].sort(), 2]);
+    const byId = (id: string) => list.items.find((a: any) => a.id === id);
+    assert.equal(byId(w.a1).openingBalance, 0, "a conta inteira mostra a abertura");
+    assert.equal(byId(w.both).openingBalance, null, "a dividida esconde a abertura");
+    assert.equal(ok(await call(w.only1, "GET", `/financial-accounts/${w.both}`)).openingBalance, null);
+    for (const id of [w.a2, w.office]) assert.deepEqual(reason(await call(w.only1, "GET", `/financial-accounts/${id}`)), [404, "account_not_found"]);
+    await w.unchanged("alterar/inativar a dividida e criar", async () => {
+      assert.deepEqual(reason(await call(w.only1, "PATCH", `/financial-accounts/${w.both}`, { name: "outro" })), [403, "account_scope_forbidden"]);
+      assert.deepEqual(reason(await call(w.only1, "DELETE", `/financial-accounts/${w.both}`)), [403, "account_scope_forbidden"]);
+      for (const id of [w.a2, w.office]) {
+        assert.deepEqual(reason(await call(w.only1, "PATCH", `/financial-accounts/${id}`, { name: "x" })), [404, "account_not_found"], "alheia = inexistente na escrita");
+        assert.deepEqual(reason(await call(w.only1, "DELETE", `/financial-accounts/${id}`)), [404, "account_not_found"]);
+      }
+      assert.deepEqual(reason(await call(w.only1, "POST", "/financial-accounts", { name: "nova", kind: "cash", currency: "BRL", opening_balance: 1 })), [403, "organization_scope_required"]);
+    });
+    ok(await call(w.only1, "PATCH", `/financial-accounts/${w.a1}`, { name: "Renomeada" }));
+    assert.equal(ok(await call(w.org, "GET", "/financial-accounts")).pagination.total, 4, "a organização vê as quatro contas");
+  });
+
+  test("T-FP-16 mês: situação para todos, valores e fechamento só da organização", async () => {
+    const w = await world();
+    const period = month;
+    ok(await call(w.org, "POST", `/financial-periods/${period}/close`, {}), 200);
+    const list = ok(await call(w.only1, "GET", "/financial-periods"));
+    assert.deepEqual([list.pagination.total, list.items[0]?.status], [1, "closed"]);
+    const status = ok(await call(w.only1, "GET", `/financial-periods/${period}`));
+    assert.equal(status.status, "closed");
+    assert.equal(status.snapshot, null, "o retrato fica nulo ao restrito");
+    assert.deepEqual(status.snapshotHistory, []);
+    assert.equal(status.checklist, null, "as pendências ficam nulas ao restrito");
+    const whole = ok(await call(w.org, "GET", `/financial-periods/${period}`));
+    assert.notEqual(whole.snapshot, null, "a organização vê o retrato");
+    assert.notEqual(whole.checklist, null, "a organização vê as pendências");
+    await w.unchanged("fechar/reabrir recusados ao restrito", async () => {
+      assert.deepEqual(reason(await call(w.only1, "POST", `/financial-periods/${period}/reopen`, { reason: "x" })), [403, "organization_scope_required"]);
+      assert.deepEqual(reason(await call(w.only1, "POST", `/financial-periods/${month}/close`, {})), [403, "organization_scope_required"]);
+    });
+    assert.equal(ok(await call(w.org, "GET", `/financial-periods/${period}`)).status, "closed", "o mês segue fechado");
+  });
+
+  test("T-FP-17 concessão retirada no meio do estorno, da exclusão e do lote", async () => {
+    const w = await world();
+    const me = w.only1;
+    const avulso = () =>
+      call(me, "POST", "/financial-entries", { yard_id: w.y1, account_id: w.a1, direction: "in", amount: 10, payment_method: "pix" });
+
+    // Estorno: a releitura presa da pessoa vê a retirada ANTES da escrita e recusa como inexistente.
+    const estornado = ok(await avulso(), 201).id;
+    await w.unchanged("estorno: retirada antes", async () => {
+      await holding(lockUser(me.userId), async (release, tx) => {
+        const waiting = call(me, "POST", `/financial-entries/${estornado}/reverse`, {});
+        await blocked("fin-patio scope-lock", "estorno na linha da pessoa");
+        await tx.userAccessScope.deleteMany({ where: { user_id: me.userId } });
+        await release();
+        assert.deepEqual(reason(await waiting), [404, "entry_not_found"]);
+      });
+    });
+    await grant(me, w.y1);
+
+    // Exclusão: mesma releitura.
+    const excluido = ok(await avulso(), 201).id;
+    await w.unchanged("exclusão: retirada antes", async () => {
+      await holding(lockUser(me.userId), async (release, tx) => {
+        const waiting = call(me, "DELETE", `/financial-entries/${excluido}`);
+        await blocked("fin-patio scope-lock", "exclusão na linha da pessoa");
+        await tx.userAccessScope.deleteMany({ where: { user_id: me.userId } });
+        await release();
+        assert.deepEqual(reason(await waiting), [404, "entry_not_found"]);
+      });
+    });
+    await grant(me, w.y1);
+
+    // Lote: o pátio é re-lido dentro da transação; retirada antes vira o 404 do título.
+    const titulo = await w.title(w.y1);
+    await w.unchanged("lote: retirada antes", async () => {
+      await holding(lockUser(me.userId), async (release, tx) => {
+        const waiting = call(me, "POST", "/financial-title-settlement-batches", {
+          yard_id: w.y1, client_action_id: randomUUID(), occurred_at: new Date().toISOString(), direction: "in",
+          titles: [{ financial_title_id: titulo, parts: [{ amount: 40, account_id: w.a1, payment_method: "pix" }] }],
+        });
+        await blocked("fin-patio scope-lock", "lote na linha da pessoa");
+        await tx.userAccessScope.deleteMany({ where: { user_id: me.userId } });
+        await release();
+        assert.deepEqual(reason(await waiting), [404, "title_not_found"]);
+      });
+    });
+  });
+
   // ---- T-FP-24 a 27: retirada de concessão nas escritas que faltavam, e a conta de outro pátio na baixa. ----
   const revokeAll = (userId: string) =>
     revoga.$transaction(
@@ -854,6 +1039,38 @@ if (!connectionString) {
     "PATCH /api/v1/financial-titles/:financialTitleId/status": titleProbe("PATCH", "/status", () => ({ status: "cancelled" })),
     "DELETE /api/v1/financial-titles/:financialTitleId": titleProbe("DELETE"),
     "POST /api/v1/financial-titles/:financialTitleId/pay": titleProbe("POST", "/pay", (w) => ({ account_id: w.a1, amount: 10, payment_method: "pix" })),
+    // B-SEG-FINANCEIRO-PATIO (F3/F4) — as listas, o relatório, a exportação, as classificações e as contas
+    // recortam pelo pátio: planta-se no pátio 2 e a leitura do pátio 1 continua igual à do inexistente.
+    "GET /api/v1/financial-settlements": listProbe("/financial-settlements?view=received", async (w) => {
+      const title = await w.title(w.y2, 100);
+      ok(await call(w.org, "POST", `/financial-titles/${title}/pay`, { account_id: w.a2, amount: 100, payment_method: "pix" }), 201);
+      return title;
+    }),
+    "GET /api/v1/financial-summary": listProbe("/financial-summary", (w) => w.title(w.y2, 100)),
+    "GET /api/v1/reports/financial-titles": listProbe("/reports/financial-titles?view=receivable_open", (w) => w.title(w.y2, 100)),
+    "GET /api/v1/reports/financial-titles/export": listProbe("/reports/financial-titles/export?view=receivable_open&format=csv", (w) => w.title(w.y2, 100)),
+    "GET /api/v1/reports/exports/:exportJobId": byId("GET", (id) => `/reports/exports/${id}`, (w) => w.title(w.y2)),
+    "GET /api/v1/cost-centers/usage": listProbe("/cost-centers/usage?direction=receivable", async (w) => {
+      const cc = (await admin.costCenter.create({ data: { tenant_id: w.tenantId, name: `Sonda ${randomUUID()}` } })).id;
+      await w.title(w.y2, 100, { cost_center_id: cc });
+      return cc;
+    }),
+    "GET /api/v1/financial-categories/origin-usage": listProbe("/financial-categories/origin-usage?direction=receivable", async (w) => {
+      const origin = (await admin.financialCategory.create({ data: { tenant_id: w.tenantId, kind: "ORIGEM", name: `Origem ${randomUUID()}` } })).id;
+      await w.title(w.y2, 100, { origin_category_id: origin });
+      return origin;
+    }),
+    "GET /api/v1/financial-categories/suggestion": async (w) => {
+      const empty = await call(w.only1, "GET", `/financial-categories/suggestion?party_type=customer&party_id=${randomUUID()}`);
+      const party = randomUUID();
+      const cc = (await admin.costCenter.create({ data: { tenant_id: w.tenantId, name: `Sonda ${randomUUID()}` } })).id;
+      await w.title(w.y2, 100, { party_id: party, cost_center_id: cc });
+      return [await call(w.only1, "GET", `/financial-categories/suggestion?party_type=customer&party_id=${party}`), empty];
+    },
+    "GET /api/v1/financial-accounts": listProbe("/financial-accounts", (w) => w.account([w.y2])),
+    "GET /api/v1/financial-accounts/:financialAccountId": byId("GET", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2])),
+    "PATCH /api/v1/financial-accounts/:financialAccountId": byId("PATCH", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2]), () => ({ name: "x" })),
+    "DELETE /api/v1/financial-accounts/:financialAccountId": byId("DELETE", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2])),
     ...Object.fromEntries(
       SOURCES.flatMap((source): Array<[string, Probe]> => [
         [`GET /api/v1/${source}/:id/payable`, byId("GET", (id) => `/${source}/${id}/payable`, sourceTitle(source))],

@@ -137,9 +137,11 @@ export class FinancialAccountService {
     return removed;
   }
 
-  // B-SEG-FINANCEIRO-PATIO (§4.5-2) — alterar ou inativar exige ver a conta inteira.
+  // B-SEG-FINANCEIRO-PATIO (§4.5-1/§4.5-2) — conta que não serve a pátio nenhum do ator responde como a
+  // inexistente (404); conta que ele vê em parte não se altera nem inativa (403).
   private async assertAccountConsolidated(actor: FinancialAccountActorContext, account: { readonly id: string }): Promise<void> {
     const reach = await this.accountReach(actor);
+    if (!reach.reachable.has(account.id)) throw accountNotFoundError(); // conta alheia = inexistente
     if (!reach.consolidated.has(account.id)) throw accountScopeForbiddenError(); // conta dividida
   }
 
