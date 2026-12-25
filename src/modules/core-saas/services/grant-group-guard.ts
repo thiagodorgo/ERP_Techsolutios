@@ -5,12 +5,14 @@ import {
   setTenantRlsContext,
   withTenantRls,
 } from "../../../database/rls.js";
+import { lockTenantRow } from "../../checklists/yard-checklist.legacy-baseline.js";
 import {
   groupOfTenantOn,
   todayBusinessDate,
   type MemberRow,
 } from "../../subscription-billing/economic-groups/membership.rules.js";
 import { groupProbeClock } from "./group-peer-probe.js";
+import { countOtherActiveOrgWideAdmins } from "./tenant-admin-guard.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S-c (SC, D3-2) — a saída do grupo derruba os acessos na hora. O par `concessao` de Y só
@@ -116,13 +118,41 @@ export async function isGrantOutsideGroup(
   return !inside;
 }
 
+// B-DEVADMUNICO-2412 (P-VOTOS-2512-39) — a queda por saída de grupo também respeita a trava do último administrador da
+// empresa inteira: derrubar a ÚNICA pessoa que administra a organização inteira deixaria a organização sem administrador
+// ativo de alcance global. A conferência reaproveita a consulta já congelada da contagem (`countOtherActiveOrgWideAdmins`,
+// D-DONO-2512-T13-NOVE-CONSULTAS): a contagem TOTAL (excluindo um id que não existe) menos a contagem DOS OUTROS diz se o
+// próprio alvo é um administrador ativo da empresa inteira e se ele é o último.
+const NO_SUCH_USER_ID = "00000000-0000-0000-0000-000000000000";
+
+async function deactivatingWouldRemoveLastOrgWideAdmin(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+): Promise<boolean> {
+  const total = await countOtherActiveOrgWideAdmins(tx, tenantId, NO_SUCH_USER_ID);
+  const others = await countOtherActiveOrgWideAdmins(tx, tenantId, userId);
+  return total === 1 && others === 0;
+}
+
 // O desfecho da queda, na mesma transação: o usuário de Y fica inativo, as sessões dele caem e a
 // auditoria de Y grava `user.access_ended_group_exit`. Idempotente por construção (updateMany).
+// Devolve true quando a queda foi de fato aplicada; false quando o alvo já estava inativo ou quando a
+// trava do último administrador da empresa inteira segura a queda (o par segue ativo).
 async function endGrant(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
-): Promise<void> {
+): Promise<boolean> {
+  // A MESMA trava de linha da organização do `updateUser` (a linha de `tenants`): duas quedas ao mesmo tempo ficam em
+  // fila e a segunda relê o que a primeira gravou. `lockTenantRow` usa FOR UPDATE na mesma linha que o
+  // FOR NO KEY UPDATE do updateUser — os dois modos conflitam e serializam.
+  await lockTenantRow(tx, tenantId);
+
+  if (await deactivatingWouldRemoveLastOrgWideAdmin(tx, tenantId, userId)) {
+    return false; // B-DEVADMUNICO-2412: não derruba o último administrador da empresa inteira.
+  }
+
   const ended = await tx.user.updateMany({
     where: { id: userId, tenant_id: tenantId, status: "active" },
     data: { status: "inactive" },
@@ -134,7 +164,7 @@ async function endGrant(
   });
 
   // A queda se audita uma vez: só quem tirou o usuário de ativo grava a linha (C1-04, J-625).
-  if (ended.count === 0) return;
+  if (ended.count === 0) return false;
 
   const [{ EnterpriseAuditLogService }, { AuditLogRepository }] = await Promise.all([
     import("../audit/audit-log.service.js"),
@@ -151,6 +181,8 @@ async function endGrant(
     outcome: "success",
     severity: "warning",
   });
+
+  return true;
 }
 
 // A conferência COM desfecho: usada pelos pontos que já têm sessão (sessão viva, active-tenant e
@@ -165,9 +197,7 @@ export async function grantEndedByGroupExit(
     return false;
   }
 
-  await endGrant(tx, input.tenantId, input.userId);
-
-  return true;
+  return endGrant(tx, input.tenantId, input.userId);
 }
 
 // A conferência SEM desfecho para o candidato do Entrar (ainda não há sessão): só filtra.
