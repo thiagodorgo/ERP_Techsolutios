@@ -274,10 +274,11 @@ const mandadoOf = (id: string): Json => ({
   documentType: "mandado",
   uploadedAt: "2026-12-18T11:00:00.000Z",
 });
-const mandados = (call: Call) => {
-  if (call.method !== "GET" || !call.path.startsWith("/attachments?")) return undefined;
-  const entityId = /[?&]entityId=([^&]+)/.exec(call.path)?.[1];
-  return json(200, { items: entityId ? [mandadoOf(entityId)] : [] });
+/** GET da ficha devolve o mandado guardado do veículo como `exitDocuments` (a lista não vem mais de /attachments). */
+const custodyWithMandado = (call: Call): Response | undefined => {
+  const id = /^\/impound-processes\/([^/?]+)$/.exec(call.path)?.[1];
+  if (call.method === "GET" && id) return json(200, { data: { ...processOf(id, "ACTIVE_CUSTODY"), exitDocuments: [mandadoOf(id)] } });
+  return undefined;
 };
 
 // "Registrar saída" tem duas escolhas: a ordem judicial (o que se digita e grava aqui) e o outro destino (B-SAIDA-SEM-
@@ -287,10 +288,9 @@ const EXIT = inDialog("Registrar saída do pátio", async (window) => {
   if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
   await type(field(window, /^Vara/), MARK);
   for (const label of [/^Nº do processo judicial/, /^Nome do oficial/, /^Identificação do oficial/, /^Documento da ordem/]) await type(field(window, label), "123");
-  // Sem escolher o mandado (agora obrigatório) a validação trava e nada é gravado; o rádio de cada mandado
-  // fica dentro do rótulo "Mandado anexado em …".
-  await until(window, /Mandado anexado em/);
-  await type(field(window, /Mandado anexado em/), "");
+  // Sem escolher o mandado (agora obrigatório) a validação trava e nada é gravado; cada mandado é um
+  // rádio com `data-documento-id`, e a lista precisa carregar antes de escolher (B-SAIDA-JUDICIAL-MANDADO).
+  await chooseMandado(window, mandadoOf(A).id);
 });
 const DOC_A = { id: "doc-a", entityType: "custody_document", entityId: A, status: "stored", documentType: "oficio", fileName: "oficio.pdf", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null };
 const chooseDocument = async (root: MiniDomElement, id: string) => {
@@ -299,14 +299,22 @@ const chooseDocument = async (root: MiniDomElement, id: string) => {
   await act(async () => (propsOf(el).onChange as () => void)());
   await settle();
 };
+/** Espera a lista de mandados carregar e escolhe o do veículo pelo rádio `data-documento-id`. */
+const chooseMandado = async (root: MiniDomElement, id: string) => {
+  await until(root, /Mandado · Guardado em/);
+  await chooseDocument(root, id);
+};
 /** Outro destino: o documento, o número e o motivo ficam gravados no pedido; o servidor dublado aceita o ato. */
 const answerOtherExit = (call: Call): Response | undefined => {
-  if (call.method === "GET" && call.path.startsWith("/attachments")) return json(200, { items: [DOC_A] });
+  const stmt = debtStatement(call);
+  if (stmt) return stmt;
+  const id = /^\/impound-processes\/([^/?]+)$/.exec(call.path)?.[1];
+  if (call.method === "GET" && id) return json(200, { data: { ...processOf(id, "ACTIVE_CUSTODY"), exitDocuments: [DOC_A] } });
   const exitMatch = call.method === "POST" ? /^\/impound-processes\/([^/?]+)\/exits$/.exec(call.path) : null;
   if (exitMatch) {
     return json(201, { data: { id: "exit-a", processId: exitMatch[1], kind: "OTHER_DESTINATION", destinationType: "AUTHORITY", destinationLabel: "Órgão público", destinationRef: null, destinationYardId: null, exitAt: "2026-12-18T12:00:00.000Z", recordedAt: "2026-12-18T12:00:01.000Z", reason: MARK, courtCaseNumber: null, courtName: null, officerName: null, orderReference: null, debtOpenAmount: null, termDocumentId: null, authorizationDocumentKind: "RELEASE_DOCUMENT" } });
   }
-  return custody(call);
+  return undefined;
 };
 const OTHER_EXIT = inDialog("Registrar saída do pátio", async (window) => {
   if (buttons(window, /Outro destino/).length > 0) await press(window, /Outro destino/);
@@ -314,11 +322,13 @@ const OTHER_EXIT = inDialog("Registrar saída do pátio", async (window) => {
   await type(field(window, /^Número do documento/), MARK);
   await type(field(window, /^Motivo da saída/), "123");
 });
-/** A ficha com o débito calculado: sem ele, a ordem judicial fica travada. */
-const custodyWithDebt = (call: Call) =>
+/** A guia de débitos com saldo calculado: sem ela, a saída (judicial e outro destino) fica travada. */
+const debtStatement = (call: Call): Response | undefined =>
   call.method === "GET" && /^\/impound-processes\/[^/]+\/charges\/statement/.test(call.path)
     ? json(200, { data: { processId: call.path.split("/")[2], lines: [], total: "150.00", paid: "0.00", paidTotal: "0.00", balance: "150.00", currency: "BRL" } })
-    : mandados(call) ?? custody(call);
+    : undefined;
+/** A ordem judicial: débito calculado e os mandados da ficha. */
+const custodyWithDebt = (call: Call) => debtStatement(call) ?? custodyWithMandado(call);
 const CANCEL = inDialog("Cancelar ordem de serviço", async (window) => {
   await act(async () => (propsOf(byTag(window, "input")[0]!).onChange as () => void)());
   await type(field(window, /^Motivo/), MARK);
@@ -394,8 +404,7 @@ test("T-05c o mandado escolhido no A não fica escolhido no B", async () => {
     await press(page, /^Registrar saída/);
     const window = dialog(page, "Registrar saída do pátio")!;
     if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
-    await until(window, /Mandado anexado em/);
-    await type(field(window, /Mandado anexado em/), "");
+    await chooseMandado(window, mandadoOf(A).id);
     await type(field(window, /^Vara/), MARK);
     for (const label of [/^Nº do processo judicial/, /^Nome do oficial/, /^Identificação do oficial/, /^Documento da ordem/]) await type(field(window, label), "123");
     await submit(window);
@@ -410,8 +419,7 @@ test("T-05c o mandado escolhido no A não fica escolhido no B", async () => {
     await press(page, /^Registrar saída/);
     const window = dialog(page, "Registrar saída do pátio")!;
     if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
-    await until(window, /Mandado anexado em/);
-    await type(field(window, /Mandado anexado em/), ""); // escolhe o mandado do A
+    await chooseMandado(window, mandadoOf(A).id); // escolhe o mandado do A
     await move(dossier.address(B));
     await until(page, dossier.shown(B));
     await settle();
@@ -421,7 +429,7 @@ test("T-05c o mandado escolhido no A não fica escolhido no B", async () => {
     await press(page, /^Registrar saída/);
     const reopened = dialog(page, "Registrar saída do pátio")!;
     if (buttons(reopened, /Ordem judicial/).length > 0) await press(reopened, /Ordem judicial/);
-    await until(reopened, /Mandado anexado em/);
+    await until(reopened, /Mandado · Guardado em/);
     const radios = elements(reopened, (el) => el.localName === "input" && propsOf(el).type === "radio" && propsOf(el).name === "mandado");
     assert.equal(radios.length, 1, "a lista do B só tem o mandado do B");
     assert.equal(radios.some((el) => Boolean(propsOf(el).checked)), false, "o mandado do A veio escolhido no B");
