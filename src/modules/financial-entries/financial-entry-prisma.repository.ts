@@ -94,15 +94,10 @@ export async function linkedYardIdsTx(client: PrismaExecutor, tenantId: string, 
   return rows.map((row) => row.yard_id);
 }
 
-// B-SEG-FINANCEIRO-PATIO (§4.1 / C-10) — o alcance de TODAS as contas numa consulta só: os vínculos N:N e a conta de
-// recebimento do pátio, invertidos por conta. Uma conta serve ao restrito se algum pátio dela está no alcance
+// B-SEG-FINANCEIRO-PATIO (§4.1 / C-10) — o alcance de TODAS as contas a partir de uma leitura só (`accountReach`, abaixo):
+// os vínculos N:N e a conta de recebimento do pátio, invertidos por conta. Uma conta serve ao restrito se algum pátio dela está no alcance
 // (`reachable`); é vista INTEIRA se todos os pátios dela estão (`consolidated`, saldo de abertura visível).
-async function accountReachTx(client: PrismaExecutor, tenantId: string, yardIds: ReadonlySet<string>): Promise<AccountReach> {
-  const rows = await client.$queryRaw<Array<{ account_id: string; yard_id: string }>>`
-    SELECT account_id, yard_id FROM financial_account_yards WHERE tenant_id = ${tenantId}::uuid
-    UNION
-    SELECT financial_account_id AS account_id, id AS yard_id FROM yards WHERE tenant_id = ${tenantId}::uuid AND financial_account_id IS NOT NULL
-  `;
+function accountReachFromLinks(rows: ReadonlyArray<{ readonly account_id: string; readonly yard_id: string }>, yardIds: ReadonlySet<string>): AccountReach {
   const byAccount = new Map<string, string[]>();
   for (const row of rows) {
     const list = byAccount.get(row.account_id) ?? [];
@@ -652,15 +647,21 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
       return [...new Set([...linked, ...stamped.map((row) => row.yard_id ?? LEGACY_WITHOUT_YARD)])];
     });
   }
-  accountReach(actor: { readonly tenantId: string; readonly userId: string }): Promise<AccountReach> {
+  async accountReach(actor: { readonly tenantId: string; readonly userId: string }): Promise<AccountReach> {
+    // Fora da transação de baixo: o alcance abre a dele, e uma dentro da outra seguraria duas conexões por pedido.
+    const scope = await this.resolveScope(actor);
     return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      const scope = await this.resolveScope(actor);
       if (scope.organizationWide) {
         const ids = await tx.financialAccount.findMany({ where: { tenant_id: actor.tenantId }, select: { id: true } });
         // Organização inteira: todas as contas são alcançáveis e vistas por inteiro (saldo de abertura sempre sai).
         return { organizationWide: true, reachable: new Set(ids.map((a) => a.id)), consolidated: new Set(ids.map((a) => a.id)) };
       }
-      return accountReachTx(tx, actor.tenantId, scope.yardIds);
+      const links = await tx.$queryRaw<Array<{ account_id: string; yard_id: string }>>`
+        SELECT account_id, yard_id FROM financial_account_yards WHERE tenant_id = ${actor.tenantId}::uuid
+        UNION
+        SELECT financial_account_id AS account_id, id AS yard_id FROM yards WHERE tenant_id = ${actor.tenantId}::uuid AND financial_account_id IS NOT NULL
+      `;
+      return accountReachFromLinks(links, scope.yardIds);
     });
   }
 }
