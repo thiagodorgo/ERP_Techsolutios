@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "authorized_until": "Validade",
     "access_scopes": "Áreas de acesso",
     "account_id": "Conta financeira",
     "address": "Endereço",
@@ -99,14 +100,7 @@
       "rotas": [
         "POST /api/v1/branches"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "CNPJ+endereço; setor/UOP com pai; UOP com pátio ativo; ainda não cobrados pelo servidor: company_document, address"
-      },
-      "naoCobrados": [
-        "company_document",
-        "address"
-      ]
+      "falta": null
     },
     "yard": {
       "classe": "CADASTRO",
@@ -237,14 +231,7 @@
       "rotas": [
         "POST /api/v1/teams"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "líder + filial/pátio (linha 12); ainda não cobrados pelo servidor: leader_user_id, branch_id"
-      },
-      "naoCobrados": [
-        "leader_user_id",
-        "branch_id"
-      ]
+      "falta": null
     },
     "teamMember": {
       "classe": "FILHO",
@@ -258,17 +245,11 @@
         "funcao": "addMember"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-equipe-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/teams/:teamId/members"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "membro com papel (linha 12); ainda não cobrados pelo servidor: role_in_team"
-      },
-      "naoCobrados": [
-        "role_in_team"
-      ]
+      "falta": null
     },
     "towDriver": {
       "classe": "CADASTRO",
@@ -287,37 +268,25 @@
         "POST /api/v1/tow-drivers",
         "POST /api/v1/tow-drivers/from-user"
       ],
-      "falta": {
-        "bloco": "F7",
-        "nota": "nome+prestador+pátio (linha 13); ainda não cobrados pelo servidor: name, supplier_id, yard_id"
-      },
-      "naoCobrados": [
-        "name",
-        "supplier_id",
-        "yard_id"
-      ]
+      "falta": null
     },
     "providerVehicle": {
       "classe": "CADASTRO",
       "exige": [
-        "supplier_id"
+        "supplier_id",
+        "yard_id",
+        "authorized_until"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/provider-vehicles/provider-vehicle.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-reboque-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/provider-vehicles"
       ],
-      "falta": {
-        "bloco": "devcadreb-2412",
-        "nota": "Fornecedor ainda não cobrado pelo servidor (supplier_id); fatia devcadreb-2412 exige prestador, pátio e validade. O serviço já exige placa e tipo, que ainda não constam em exige."
-      },
-      "naoCobrados": [
-        "supplier_id"
-      ]
+      "falta": null
     },
     "vehicle": {
       "classe": "CADASTRO",
@@ -383,14 +352,7 @@
         "POST /api/v1/parties",
         "POST /api/v1/parties/authorized-transporters"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "documento-ou-motivo + contato (linha 17); ainda não cobrados pelo servidor: document, contact"
-      },
-      "naoCobrados": [
-        "document",
-        "contact"
-      ]
+      "falta": null
     },
     "partyBankAccount": {
       "classe": "FILHO",
@@ -415,6 +377,7 @@
       "classe": "CADASTRO",
       "exige": [
         "document",
+        "contact",
         "access_scopes"
       ],
       "conferidoEm": {
@@ -426,14 +389,7 @@
       "rotas": [
         "POST /api/v1/suppliers"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "documento+contato+escopo sempre (linha 18); ainda não cobrados pelo servidor: document, access_scopes (quem tem recorte de área é recusado sem área; quem tem a organização inteira cria sem)"
-      },
-      "naoCobrados": [
-        "document",
-        "access_scopes"
-      ]
+      "falta": null
     },
     "authorityUnit": {
       "classe": "CADASTRO",

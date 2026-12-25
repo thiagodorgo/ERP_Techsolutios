@@ -139,12 +139,10 @@ test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta i
 });
 
 const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
-  tenant: ["admin_name", "admin_email"], branch: ["company_document", "address"],
+  tenant: ["admin_name", "admin_email"],
   yard: ["yard_group_id", "financial_account_id"], yardSpot: ["vehicle_class"],
-  operatorProfile: ["full_name", "phone"], team: ["leader_user_id", "branch_id"],
-  teamMember: ["role_in_team"], towDriver: ["name", "supplier_id", "yard_id"],
-  providerVehicle: ["supplier_id"], vehicle: ["base_yard_id"], customer: ["document", "contact"],
-  party: ["document", "contact"],
+  operatorProfile: ["full_name", "phone"],
+  vehicle: ["base_yard_id"], customer: ["document", "contact"],
 };
 
 test("T-01 amostra: critérios ainda não cobrados são identificados com falta e fatia", () => {
