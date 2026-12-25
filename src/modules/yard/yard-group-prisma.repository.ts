@@ -87,8 +87,7 @@ export class PrismaYardGroupRepository implements YardGroupRepository {
   }
 
   // CA-F3-2 (TOCTOU) — FOR UPDATE no grupo + contagem de pátios ativos em SEGUNDO comando, na MESMA transação.
-  // A criação do pátio lê o grupo FOR SHARE (createPrismaYardGroupResolver): o desativar espera a criação terminar
-  // e só então conta — nunca desativa um grupo que acabou de ganhar um pátio.
+  // A escrita do pátio prende o grupo FOR SHARE na mesma transação: desativar espera e só então conta.
   async deactivateIfNoActiveYards(tenantId: string, groupId: string, updatedBy?: string): Promise<DeactivateOutcome> {
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM yard_groups WHERE tenant_id = ${tenantId}::uuid AND id = ${groupId}::uuid FOR UPDATE`;
@@ -139,7 +138,7 @@ export async function createPrismaYardGroupRepository(): Promise<RlsYardGroupRep
 }
 
 // Resolvedor de DISPONIBILIDADE do grupo para a criação do pátio (POST /yards): mesmo tenant, existente e ativo.
-// A leitura usa FOR SHARE para travar contra o desativar FOR UPDATE concorrente (o TOCTOU fecha nos dois lados).
+// Esta leitura antecipa a recusa; a trava decisiva é refeita na transação que grava o pátio.
 export async function createPrismaYardGroupResolver(): Promise<YardGroupResolver> {
   const { prisma } = await import("../../database/prisma.js");
   return (tenantId: string, groupId: string) =>

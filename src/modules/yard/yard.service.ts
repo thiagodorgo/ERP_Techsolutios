@@ -359,7 +359,8 @@ export class YardService {
     if (!this.resolveYardGroup) return undefined;
     if (raw === undefined || raw === null || raw === "") throw yardGroupRequired();
     const groupId = parseRequiredUuid(raw, "yardGroupId");
-    if (groupId === current) return groupId;
+    // Não regrave o mesmo grupo: assim uma troca concorrente não vira uma mudança sem conferência de alcance.
+    if (groupId === current) return undefined;
     if (!scope.organizationWide) throw yardGroupScopeForbidden();
     if (!(await this.resolveYardGroup(actor.tenantId, groupId))) throw yardGroupNotAvailable();
     return groupId;

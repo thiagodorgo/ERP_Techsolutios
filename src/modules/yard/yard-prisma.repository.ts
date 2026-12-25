@@ -529,9 +529,15 @@ export class RlsPrismaYardRepository implements YardRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   createYard(input: CreateYardInput): Promise<Yard> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
-      withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input)),
-    );
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      // A trava dura até o INSERT (e eventual auditoria) terminar na mesma transação.
+      if (input.yardGroupId) {
+        const groups = await tx.$queryRaw<Array<{ active: boolean }>>`
+          SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid FOR SHARE`;
+        if (!groups[0]?.active) throw new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
+      }
+      return withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input));
+    });
   }
 
   listYards(input: ListYardInput): Promise<ListYardResult> {
@@ -543,9 +549,15 @@ export class RlsPrismaYardRepository implements YardRepository {
   }
 
   updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
-      withAccountCheck(tx, input, { yardId: input.yardId }, () => new PrismaYardRepository(tx).updateYard(input)),
-    );
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      // Grupo só vem no input quando há mudança; sem mudança, grupo legado inativo continua editável.
+      if (input.yardGroupId) {
+        const groups = await tx.$queryRaw<Array<{ active: boolean }>>`
+          SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid FOR SHARE`;
+        if (!groups[0]?.active) throw new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
+      }
+      return withAccountCheck(tx, input, { yardId: input.yardId }, () => new PrismaYardRepository(tx).updateYard(input));
+    });
   }
 
   findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
