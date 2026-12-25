@@ -12,6 +12,7 @@ type Sent = { method: string; url: string; body: unknown };
 const sent: Sent[] = [];
 const failPatchYards = new Set<string>();
 let nextGroupId = 0;
+let responderMe: ((resposta: Response) => void) | undefined;
 
 Object.defineProperty(globalThis, "fetch", {
   configurable: true,
@@ -22,6 +23,10 @@ Object.defineProperty(globalThis, "fetch", {
     if (method !== "GET") sent.push({ method, url, body });
 
     const res = (status: number, payload: unknown) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
+
+    if (method === "GET" && /\/me(?:\?|$)/.test(url)) {
+      return new Promise<Response>((resolve) => { responderMe = resolve; });
+    }
 
     const yardPatch = /\/yards\/([^/?]+)$/.exec(url);
     if (method === "PATCH" && yardPatch && failPatchYards.has(yardPatch[1]!)) {
@@ -152,4 +157,46 @@ test("lote Sem grupo: um PATCH por pátio, falha individual não derruba o resto
   assert.equal(result.failures.length, 1);
   assert.equal(result.failures[0]!.yardId, "y-2", "o que falhou fica identificado (seleção não se perde)");
   assert.equal(result.failures[0]!.message, "Este grupo está indisponível. Escolha outro grupo ativo.");
+});
+
+test("Grupos e Sem grupo aparecem só com alcance da empresa inteira e permissão", async () => {
+  const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+  const { MemoryRouter } = await import("react-router-dom");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PatiosPage } = await import("../src/modules/patios/yards/pages/PatiosPage");
+
+  for (const { amplo, permissoes, esperado } of [
+    { amplo: false, permissoes: ["yard:read", "yard:create", "yard:update"], esperado: false },
+    { amplo: true, permissoes: ["yard:read", "yard:create", "yard:update"], esperado: true },
+    { amplo: true, permissoes: ["yard:read"], esperado: false },
+  ]) {
+    dom.win.localStorage.clear();
+    setStoredSessionPermissions(mockSessionForEmail("gestor@example.invalid"), permissoes);
+    dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
+      tenantId: "tenant-sintetico", tenantName: "Empresa", tenantStatus: "active",
+      branchId: "filial-sintetica", branchName: "Filial", role: "Gestor Operacional",
+      permissions: permissoes, enabledModules: ["patios"], scope: "tenant",
+    }));
+    responderMe = undefined;
+    const container = dom.doc.createElement("div");
+    dom.doc.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(
+      <MemoryRouter><AuthProvider><TenantProvider><PermissionProvider><PatiosPage /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>,
+    ));
+    const botoes = () => elements(container, (el) => el.localName === "button").map((el) => text(el).trim());
+    // Antes da confirmação de alcance, falha fechado.
+    assert.equal(botoes().includes("Grupos"), false);
+    assert.equal(botoes().some((nome) => nome.startsWith("Sem grupo")), false);
+    if (responderMe) {
+      await act(async () => responderMe!(new Response(JSON.stringify({ data: { accessScope: { organizationWide: amplo } } }), { status: 200, headers: { "content-type": "application/json" } })));
+    }
+    assert.equal(botoes().includes("Grupos"), esperado);
+    assert.equal(botoes().some((nome) => nome.startsWith("Sem grupo")), esperado);
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
 });
