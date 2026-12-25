@@ -25,8 +25,8 @@ sem endereço de servidor configurado, o aplicativo mostra uma mensagem na entra
 |---|---|---|
 | `ERP_AUTH_MODE` | `remote` | `local` só usa demonstração quando `ERP_ENV=dev`; qualquer outra combinação usa o servidor. |
 | `ERP_ENV` | `production` | `dev` liga as ferramentas de desenvolvimento (tela de diagnóstico, acesso rápido no login). Build de produção nunca usa `dev`. |
-| `API_BASE_URL` | vazio | Endereço HTTP(S) absoluto do servidor da API, obrigatório na entrada remota. Para emulador Android local, pode-se informar `http://10.0.2.2:3000` explicitamente. |
-| `PORTAL_BASE_URL` | `http://10.0.2.2:3100` | Endereço do portal público usado pela Autoridade para desafio, contexto e saída. |
+| `API_BASE_URL` | desenvolvimento: `http://10.0.2.2:3000`; produção: vazio | Endereço absoluto da API, obrigatório na entrada remota. Em produção exige HTTPS e host não local. |
+| `PORTAL_BASE_URL` | desenvolvimento: `http://10.0.2.2:3100`; produção: vazio | Endereço do portal público da Autoridade. Em produção exige HTTPS e host não local; sua ausência não bloqueia o técnico. |
 | `ERP_APP_VERSION` | `1.0.0` | Versão informada na telemetria. Mantenha igual ao `version:` do `pubspec.yaml`. |
 
 Exemplo de build ligado a um servidor:

@@ -17,6 +17,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  const locais = [
+    'https://localhost.',
+    'https://127.0.0.2',
+    'https://0.0.0.0',
+    'https://10.0.2.2',
+    'https://10.0.3.2',
+    'https://[::1]',
+    'https://[0:0:0:0:0:0:0:1]',
+    'https://[::ffff:10.0.2.2]',
+  ];
+
   test('API ausente usa emulador em desenvolvimento local ou remoto', () {
     if (!const bool.hasEnvironment('API_BASE_URL')) {
       expect(kDefaultApiBaseUrl, kIsDevMode ? 'http://10.0.2.2:3000' : '');
@@ -26,6 +37,24 @@ void main() {
   test('portal sem parâmetro só usa emulador em desenvolvimento', () {
     if (!const bool.hasEnvironment('PORTAL_BASE_URL')) {
       expect(kDefaultPortalBaseUrl, kIsDevMode ? 'http://10.0.2.2:3100' : '');
+    }
+  });
+
+  test('produção bloqueia endereços locais na API e no portal', () {
+    if (kIsDevMode) return;
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    if (locais.contains(kDefaultApiBaseUrl)) {
+      expect(
+        container.read(serverConfigurationErrorProvider),
+        kServerAddressError,
+      );
+    }
+    if (locais.contains(kDefaultPortalBaseUrl)) {
+      expect(
+        container.read(authorityConfigurationErrorProvider),
+        kServerAddressError,
+      );
     }
   });
 
@@ -94,9 +123,12 @@ void main() {
   test(
     'portal inválido bloqueia só autoridade antes de criar repositório',
     () async {
-      final apiValida = kDefaultApiBaseUrl.startsWith('https://');
+      final apiValida =
+          kDefaultApiBaseUrl.startsWith('https://') &&
+          !locais.contains(kDefaultApiBaseUrl);
       final portal = Uri.tryParse(kDefaultPortalBaseUrl);
       final portalInvalido =
+          locais.contains(kDefaultPortalBaseUrl) ||
           portal == null ||
           !isValidServerAddress(kDefaultPortalBaseUrl) ||
           portal.scheme != 'https' ||

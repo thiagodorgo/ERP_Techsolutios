@@ -27,11 +27,50 @@ bool isValidServerAddress(String address) {
   }
 }
 
+/// Identifica hosts locais em ambas as configurações de produção.
+bool isLocalServerHost(String host) {
+  var normalized = host.toLowerCase();
+  if (normalized.endsWith('.')) {
+    normalized = normalized.substring(0, normalized.length - 1);
+  }
+  if (normalized == 'localhost') return true;
+
+  List<int> bytes;
+  try {
+    bytes = Uri.parseIPv4Address(normalized);
+  } on FormatException {
+    try {
+      final ipv6 = Uri.parseIPv6Address(normalized);
+      if (ipv6.take(15).every((byte) => byte == 0) && ipv6[15] == 1) {
+        return true;
+      }
+      if (ipv6.take(10).every((byte) => byte == 0) &&
+          ipv6[10] == 255 &&
+          ipv6[11] == 255) {
+        bytes = ipv6.sublist(12);
+      } else {
+        return false;
+      }
+    } on FormatException {
+      return false;
+    }
+  }
+  return bytes[0] == 127 ||
+      bytes.every((byte) => byte == 0) ||
+      (bytes[0] == 10 &&
+          bytes[1] == 0 &&
+          (bytes[2] == 2 || bytes[2] == 3) &&
+          bytes[3] == 2);
+}
+
 final serverConfigurationErrorProvider = Provider<String?>((ref) {
   if (!kIsRemoteAuth) return null;
   if (!isValidServerAddress(kDefaultApiBaseUrl)) return kServerAddressError;
-  if (!kIsDevMode && Uri.parse(kDefaultApiBaseUrl).scheme != 'https') {
-    return kServerAddressError;
+  if (!kIsDevMode) {
+    final api = Uri.parse(kDefaultApiBaseUrl);
+    if (api.scheme != 'https' || isLocalServerHost(api.host)) {
+      return kServerAddressError;
+    }
   }
   return null;
 });
@@ -43,14 +82,7 @@ final authorityConfigurationErrorProvider = Provider<String?>((ref) {
   if (!isValidServerAddress(kDefaultPortalBaseUrl)) return kServerAddressError;
   if (!kIsDevMode) {
     final portal = Uri.parse(kDefaultPortalBaseUrl);
-    final host = portal.host.toLowerCase();
-    if (portal.scheme != 'https' ||
-        host == '10.0.2.2' ||
-        host == '10.0.3.2' ||
-        host == 'localhost' ||
-        host == '127.0.0.1' ||
-        host == '::1' ||
-        host == '[::1]') {
+    if (portal.scheme != 'https' || isLocalServerHost(portal.host)) {
       return kServerAddressError;
     }
   }

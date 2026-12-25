@@ -37,6 +37,37 @@ void main() {
     }
   });
 
+  test('hosts locais são identificados sem confundir endereços externos', () {
+    for (final host in [
+      'localhost',
+      'LOCALHOST.',
+      '127.0.0.1',
+      '127.0.0.2',
+      '127.255.255.255',
+      '0.0.0.0',
+      '10.0.2.2',
+      '10.0.3.2',
+      '::1',
+      '0:0:0:0:0:0:0:1',
+      '::ffff:10.0.2.2',
+      '::ffff:7f00:2',
+      '::ffff:0.0.0.0',
+    ]) {
+      expect(isLocalServerHost(host), isTrue, reason: host);
+    }
+    for (final host in [
+      'api.exemplo.com.br',
+      'localhost.exemplo.com.br',
+      '128.0.0.2',
+      '10.0.2.3',
+      '::2',
+      '2001:db8::1',
+      '::ffff:10.0.2.3',
+    ]) {
+      expect(isLocalServerHost(host), isFalse, reason: host);
+    }
+  });
+
   test('sem servidor, não restaura nem aceita login de funcionário', () async {
     final storage = InMemoryAuthTokenStorage();
     final local = LocalDevAuthRepository(storage: storage);

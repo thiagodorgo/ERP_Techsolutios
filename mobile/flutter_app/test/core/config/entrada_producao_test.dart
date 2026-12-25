@@ -69,7 +69,15 @@ void main() {
     if (_demoExplicita) {
       expect(find.text('Sessão de desenvolvimento'), findsOneWidget);
     } else {
-      if (containerErrorForBuild()) {
+      if (!kIsDevMode && !const bool.hasEnvironment('API_BASE_URL')) {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        expect(
+          container.read(serverConfigurationErrorProvider),
+          kServerAddressError,
+        );
+        expect(find.textContaining('endereço do servidor'), findsWidgets);
+      } else if (containerErrorForBuild()) {
         expect(find.textContaining('endereço do servidor'), findsWidgets);
       } else {
         expect(find.textContaining('endereço do servidor'), findsNothing);
