@@ -273,11 +273,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 
                 return RefreshIndicator(
                   onRefresh: () async {
-                    if (session != null) {
-                      await ref
-                          .read(autoSyncCoordinatorProvider.notifier)
-                          .triggerManual();
-                    }
+                    await ref
+                        .read(autoSyncCoordinatorProvider.notifier)
+                        .triggerManual();
                     if (mounted) setState(() => _reloadKey++);
                   },
                   child: ListView(
@@ -553,7 +551,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 
                       // ── Primary action ────────────────────────────────────────────
                       FilledButton.icon(
-                        onPressed: autoSync.isRunning || session == null
+                        onPressed: autoSync.isRunning
                             ? null
                             : () => ref
                                   .read(autoSyncCoordinatorProvider.notifier)

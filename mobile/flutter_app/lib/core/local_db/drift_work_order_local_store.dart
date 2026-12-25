@@ -362,7 +362,7 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
       checksum: row.readNullable<String>('checksum'),
       syncStatus: sync ?? SyncStatus.conflict,
       // Dado desconhecido não é prova de que o blob pode ser enviado.
-      uploadStatus: invalid ? SyncStatus.conflict : upload!,
+      uploadStatus: invalid ? SyncStatus.conflict : upload,
       createdAt: DateTime.fromMillisecondsSinceEpoch(
         row.read<int>('created_at'),
         isUtc: true,
