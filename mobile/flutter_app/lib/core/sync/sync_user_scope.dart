@@ -129,32 +129,58 @@ SyncAction discardLegacyAction(SyncAction action, {DateTime? discardedAt}) {
 
 /// B-FILA-USUARIO (Emenda 1 · A1): a única alteração permitida numa ação de
 /// OUTRO dono (inclusive a legada, `userId` nulo) é o mapeamento interno que o
-/// replay de OS faz ao sincronizar a criação: acrescentar `server_id` a uma
-/// dependente que ainda não o tem, sem mudar status, dono nem outro campo.
-/// Não é envio: a dependente continua fora do `pendingForTenant` de quem não é
-/// o dono, e sai já com o `server_id` quando o dono dela estiver na sessão.
+/// replay de OS faz ao sincronizar a criação: acrescentar `server_id` (dependente
+/// genérico que já carrega `local_id`) ou `work_order_id` (foto de OS) a uma
+/// ação que ainda não o tem, sem mudar status, dono nem outro campo. Não é
+/// envio: a ação continua fora do `pendingForTenant` de quem não é o dono, e sai
+/// já mapeada quando o dono dela estiver em sessão.
 bool _isDependentServerIdMappingUpdate(SyncAction? existing, SyncAction next) {
   if (existing == null) return false;
   if (existing.type == WorkOrderSyncActionTypes.create) return false;
 
+  // Foto de OS refere a OS por `work_order_id` (o id real): o aceite da criação
+  // injeta essa chave na foto que casou com a OS aceita (por `local_id`, ou
+  // resolvida via store para a foto antiga, só com `local_evidence_id`). Mesma
+  // classe do `server_id` dos dependentes genéricos — mapeamento interno, não
+  // envio. A foto antiga não tem `local_id` no payload, por isso a exigência de
+  // `local_id` NÃO vale para foto; o chamador (`_mapDependentActions`) só mapeia
+  // a foto cuja OS casa com a criação aceita.
+  if (existing.type == EvidenceSyncActionTypes.workOrderPhoto) {
+    return _isSingleFieldMappingUpdate(existing, next, 'work_order_id');
+  }
+
+  // Demais dependentes: o mapeamento interno só vale para quem já carrega o
+  // `local_id` da OS (a prova de que a ação refere uma OS).
   final localId = existing.payload['local_id'];
   if (localId is! String || localId.trim().isEmpty) return false;
 
-  final existingServerId = existing.payload['server_id'];
-  if (existingServerId is String && existingServerId.trim().isNotEmpty) {
+  return _isSingleFieldMappingUpdate(existing, next, 'server_id');
+}
+
+/// Verifica se [next] é [existing] com UM único campo [field] acrescentado
+/// (string não vazia que ainda não existia), sem mudar nenhum outro campo
+/// (status, dono, payload além da chave, etc). Estrutura exata: `existing` com a
+/// chave [field] preenchida é igual a [next].
+bool _isSingleFieldMappingUpdate(
+  SyncAction existing,
+  SyncAction next,
+  String field,
+) {
+  final existingValue = existing.payload[field];
+  if (existingValue is String && existingValue.trim().isNotEmpty) {
     return false;
   }
 
-  final nextServerId = next.payload['server_id'];
-  if (nextServerId is! String || nextServerId.trim().isEmpty) return false;
+  final nextValue = next.payload[field];
+  if (nextValue is! String || nextValue.trim().isEmpty) return false;
 
-  final expectedLength = existing.payload.containsKey('server_id')
+  final expectedLength = existing.payload.containsKey(field)
       ? existing.payload.length
       : existing.payload.length + 1;
   if (next.payload.length != expectedLength) return false;
 
   final expected = existing.copyWith(
-    payload: <String, Object?>{...existing.payload, 'server_id': nextServerId},
+    payload: <String, Object?>{...existing.payload, field: nextValue},
   );
   return expected == next;
 }

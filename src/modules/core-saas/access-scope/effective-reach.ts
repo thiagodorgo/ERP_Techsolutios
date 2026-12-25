@@ -5,8 +5,20 @@ import {
   isOrganizationAdministratorInTx,
   resolveCanonicalUserAccessScopes,
 } from "../repositories/user-access-scope.repository.js";
+import { targetNotManageableError } from "../services/tenant-admin-guard.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
-import { resolveActorAccessScope, resolveUserAccessScope, scopeFitsWithin, type EffectiveUserAccessScope } from "./user-access-scope.js";
+import {
+  canGrantUserAccessScopes,
+  canManageUserTarget,
+  canReadUserTarget,
+  isSamePerson,
+  resolveUserAccessScope,
+  scopeFitsWithin,
+  scopeFromPersistedRows,
+  type EffectiveUserAccessScope,
+  type PersistedUserAccessScope,
+  type UserAccessScopeRequest,
+} from "./user-access-scope.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -22,9 +34,17 @@ export async function readEffectiveReachInTx(
   input: { readonly tenantId: string; readonly userId: string },
 ): Promise<EffectiveUserAccessScope> {
   const scopes = await resolveCanonicalUserAccessScopes(tx, input.userId, input.tenantId);
-  const scope = await resolveActorAccessScope({ listByUserForTenant: async () => scopes }, input);
-  if (hasRecordedAccessScope(scopes)) return scope;
-  return (await isOrganizationAdministratorInTx(tx, input.userId, input.tenantId)) ? { ...scope, organizationWide: true } : scope;
+  const isAdministrator = !hasRecordedAccessScope(scopes) && (await isOrganizationAdministratorInTx(tx, input.userId, input.tenantId));
+  return effectiveReachFromRows(scopes, isAdministrator);
+}
+
+// A regra em si, sem banco: serve à leitura de uma pessoa (acima) e à de muitas (`readEffectiveReachForTenantUsers`).
+export function effectiveReachFromRows(
+  rows: ReadonlyArray<PersistedUserAccessScope & { readonly id: string }>,
+  isAdministrator: boolean,
+): EffectiveUserAccessScope {
+  const scope = scopeFromPersistedRows(rows);
+  return isAdministrator && !hasRecordedAccessScope(rows) ? { ...scope, organizationWide: true } : scope;
 }
 
 // Quem escreve perfil ou alcance só mexe em quem cabe no alcance dele, antes E depois da escrita:
@@ -33,24 +53,50 @@ export async function readEffectiveReachInTx(
 // As duas contas são feitas dentro da transação da escrita, com a linha da pessoa travada por quem chama: valem para toda
 // via e para duas escritas ao mesmo tempo, e a recusa desfaz tudo o que a transação gravou.
 type WriterAndTarget = { readonly tenantId: string; readonly actorUserId: string | undefined; readonly targetUserId: string };
+// `undefined` = escrita sem autor da organização (console da plataforma, carga): não há alcance a comparar.
+export type WriterAndTargetReach =
+  | { readonly writer: EffectiveUserAccessScope; readonly target: EffectiveUserAccessScope; readonly sameUser: boolean }
+  | undefined;
 
-export async function assertWriterMayTouchTarget(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<void> {
-  if (await targetFitsWriter(tx, input)) return;
-  throw new CoreSaasError(403, "FORBIDDEN", "target_not_manageable", "The target user is outside the actor's access scope.");
-}
-
-export async function assertWriterCoversTarget(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<void> {
-  if (await targetFitsWriter(tx, input)) return;
-  throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope.");
-}
-
-async function targetFitsWriter(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<boolean> {
-  // Sem autor da organização (console da plataforma, carga), não há alcance a comparar.
-  if (input.actorUserId === undefined) return true;
-  // Autor que não é pessoa cadastrada (id fora do formato) não alcança nada: só mexe em quem também não alcança.
+export async function readWriterAndTargetReach(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<WriterAndTargetReach> {
+  if (input.actorUserId === undefined) return undefined;
+  // Autor que não é pessoa cadastrada (id fora do formato) não alcança nada.
   const writer = UUID_RE.test(input.actorUserId)
     ? await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.actorUserId })
     : resolveUserAccessScope([]);
-  if (writer.organizationWide) return true;
-  return scopeFitsWithin(await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.targetUserId }), writer);
+  const target = await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.targetUserId });
+  return { writer, target, sameUser: isSamePerson(input.actorUserId, input.targetUserId) };
+}
+
+export function writerManagesTarget(reach: WriterAndTargetReach): boolean {
+  return reach !== undefined && canManageUserTarget(reach.writer, reach.target, reach.sameUser);
+}
+
+// Quem não cabe no alcance de quem escreve responde como o inexistente se também não é visto por ele.
+export function assertWriterMayTouchTarget(reach: WriterAndTargetReach, targetUserId: string): void {
+  if (reach === undefined || scopeFitsWithin(reach.target, reach.writer)) return;
+  assertWriterSeesTarget(reach, targetUserId);
+  throw targetNotManageableError();
+}
+
+// B-USUARIOS-POR-PATIO — a pessoa saiu da vista de quem escreve (perdeu o pátio, por exemplo) entre a conferência da rota
+// e a trava: a resposta é a do inexistente.
+export function assertWriterSeesTarget(reach: WriterAndTargetReach, targetUserId: string): void {
+  if (reach === undefined || canReadUserTarget(reach.writer, reach.target, reach.sameUser)) return;
+  throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${targetUserId}`);
+}
+
+export function assertWriterMayGrant(reach: WriterAndTargetReach, entries: readonly UserAccessScopeRequest[]): void {
+  if (reach === undefined || canGrantUserAccessScopes(reach.writer, entries)) return;
+  throw scopeNotGrantable();
+}
+
+export async function assertWriterCoversTarget(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<void> {
+  const reach = await readWriterAndTargetReach(tx, input);
+  if (reach === undefined || scopeFitsWithin(reach.target, reach.writer)) return;
+  throw scopeNotGrantable();
+}
+
+function scopeNotGrantable(): CoreSaasError {
+  return new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope.");
 }

@@ -268,7 +268,7 @@ test("RENAJUD-09: com Renajud ativo a saída judicial passa (201) e a liberaçã
 
     const exit = await post(judicial, "judicial-exit", {
       court_case_number: "0001234-56.2026.8.26.0100", court_name: "1a Vara Civel", officer_name: "Oficial de Justica",
-      officer_functional_id: "FUNC-123", order_reference: "Oficio 123/2026", exit_at: new Date().toISOString(),
+      officer_functional_id: "FUNC-123", order_reference: "Oficio 123/2026", ...(await attachReleaseDocument({ tenantId }, judicial, undefined, "mandado")), exit_at: new Date().toISOString(),
     });
     assert.equal(exit.status, 201, JSON.stringify(exit.body));
     assert.equal(exit.body.data.kind, "JUDICIAL");

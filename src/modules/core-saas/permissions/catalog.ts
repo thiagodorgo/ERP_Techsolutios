@@ -1045,6 +1045,10 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "legacy_import:run", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2000" },
   { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
   { permission: "screen:registry.providerVehicles", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1970" },
+  // B-CADASTROS-COMPLETOS (F9): a tela Guincheiros usa a MESMA régua da tela-modelo de reboques — os três
+  // administradores recebem a chave de tela (a rota/menu continuam exigindo tow_drivers:read). Ref: a regra
+  // geral do dono para telas de cadastro dos administradores (mesma fonte de costCenters/financialClassifications).
+  { permission: "screen:registry.guincheiros", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
   { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },

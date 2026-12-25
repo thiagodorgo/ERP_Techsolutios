@@ -5,7 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-const _produto = 'ERP Techsolutions';
+const _produto = 'Pátio Sul';
 
 String _valorDaChave(String plist, String chave) {
   final m = RegExp(

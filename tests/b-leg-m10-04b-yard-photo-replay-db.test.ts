@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -12,6 +13,7 @@ import {
 import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { assertEntryInspectionMigration } from "./helpers/entry-inspection-migration-drill.js";
 
 // B-LEG-M10-04b — replay-safe e migração de permissão contra o PostgreSQL REAL.
 // O teste em memória não pega o que só o banco faz: a persistência de client_action_id no Attachment na MESMA
@@ -251,15 +253,16 @@ if (!connectionString) {
   });
   test("T04B-26-db — identidade única e zero vínculos de fábrica para a chave da 04b", async () => {
     const { client } = await bootstrap(connectionString);
-    const rows = await client.$queryRawUnsafe<Array<{ id: string }>>(
-      `SELECT id FROM permissions WHERE key = 'impound:record_entry_inspection'`,
-    );
-    assert.equal(rows.length, 1, "exatamente UMA identidade de permissão");
-
-    const binds = await client.$queryRawUnsafe<Array<{ count: number }>>(
-      `SELECT count(*)::int AS count FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE p.key = 'impound:record_entry_inspection'`,
-    );
-    assert.equal(binds[0].count, 0, "zero vínculos role_permissions (bloqueada por padrão)");
+    try {
+      const rows = await client.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id FROM permissions WHERE key = 'impound:record_entry_inspection'`,
+      );
+      assert.equal(rows.length, 1, "exatamente UMA identidade de permissão");
+      const sql = await readFile(new URL("../prisma/migrations/20261212151500_m10_04b_entry_inspection_permission/migration.sql", import.meta.url), "utf8");
+      await assertEntryInspectionMigration(connectionString, sql);
+    } finally {
+      await client.$disconnect();
+    }
   });
 
   // merge main → B-LEG-M10-04b: a revisão opaca do rascunho precisa incluir os 6 campos da ficha (B-LEG-M02-13a).

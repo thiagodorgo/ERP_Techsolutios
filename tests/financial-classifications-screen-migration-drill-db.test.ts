@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { grantStatements } from "./helpers/migration-grant-statements.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
 const MIGRATION_NAME = "20261219235900_grant_financial_classifications_screen";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "screen:registry.financialClassifications";
@@ -35,20 +38,28 @@ test("[CA-06] catálogo aplicado contém a chave e os 11 grants", async () => {
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const db = createPrismaClient(process.env.DATABASE_URL);
   try {
-    const rows = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT r.key AS role
-         FROM role_permissions rp
-         JOIN roles r ON r.id = rp.role_id
-         JOIN permissions p ON p.id = rp.permission_id
-        WHERE r.tenant_id IS NULL AND p.key = $1
+    // O job `backend` só roda `prisma migrate deploy` (sem seed): os papéis globais do grant não existem.
+    // `platform_admin` não é semeado (outras suítes afirmam zero linha global dele): só é cobrado se existir.
+    const seeded = ROLES.filter((role) => role !== "platform_admin");
+    for (const key of seeded) {
+      await ensureSharedGlobalRole(db, { key });
+    }
+    await db.$transaction(grantStatements(MIGRATION_NAME).map((statement) => db.$executeRawUnsafe(statement)));
+
+    // UMA consulta só (um instantâneo): duas leituras separadas corriam com o papel criado por outro arquivo.
+    const rows = await db.$queryRawUnsafe<Array<{ role: string; granted: boolean }>>(
+      `SELECT r.key AS role,
+              EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+                       WHERE rp.role_id = r.id AND p.key = $1) AS granted
+         FROM roles r
+        WHERE r.tenant_id IS NULL
         ORDER BY r.key`,
       PERMISSION,
     );
-    const existingRoles = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT key AS role FROM roles WHERE tenant_id IS NULL AND key = ANY($1::text[]) ORDER BY key`,
-      [...ROLES],
-    );
-    assert.deepEqual(rows.map((row) => row.role).sort(), existingRoles.map((row) => row.role).sort());
+    const granted = rows.filter((row) => row.granted).map((row) => row.role);
+    const existing = rows.filter((row) => (ROLES as readonly string[]).includes(row.role)).map((row) => row.role);
+    assert.deepEqual(granted, existing);
+    for (const role of seeded) assert.ok(granted.includes(role), `grant ausente: ${role}`);
   } finally {
     await db.$disconnect();
   }

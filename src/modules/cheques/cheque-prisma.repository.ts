@@ -111,6 +111,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
         ...(input.clearedEntryId !== undefined ? { cleared_entry_id: input.clearedEntryId } : {}),
         ...(input.bounceEntryId !== undefined ? { bounce_entry_id: input.bounceEntryId } : {}),
         ...(input.bounceReason !== undefined ? { bounce_reason: input.bounceReason } : {}),
+        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.updatedBy !== undefined ? { updated_by: input.updatedBy } : {}),
       },
     });
@@ -240,6 +241,8 @@ function buildWhere(input: ListChequeInput): Prisma.ChequeWhereInput {
   if (input.titleId !== undefined) and.push({ title_id: input.titleId });
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.status !== undefined) and.push({ status: input.status });
+  // B-SEG-FINANCEIRO-PATIO — recorte de pátio; cheque sem pátio fica de fora.
+  if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
 
   return {
     tenant_id: input.tenantId,

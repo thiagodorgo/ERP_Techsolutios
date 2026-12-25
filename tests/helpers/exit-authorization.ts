@@ -34,3 +34,15 @@ export async function exitAuthorization(
   const body = await authorizedExit(actor, processId, client);
   return { documentId: body.document_id, kind: "WRITTEN_ORDER", reference: body.authority_reference, issuerName: body.issuer_name, issuerBody: body.issuer_body };
 }
+
+/**
+ * B-SAIDA-JUDICIAL-MANDADO — o mandado guardado desta passagem para a saída judicial. Devolve o campo do pedido
+ * (`document_id`); todo teste que registra saída por ordem judicial passa por aqui.
+ */
+export async function judicialMandado(
+  actor: { readonly tenantId: string },
+  processId: string,
+  client?: Pick<PrismaClient, "attachment">,
+): Promise<{ readonly document_id: string }> {
+  return attachReleaseDocument(actor, processId, client, "mandado");
+}

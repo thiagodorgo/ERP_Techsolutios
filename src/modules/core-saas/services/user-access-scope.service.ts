@@ -6,12 +6,23 @@ import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
 import {
   USER_ACCESS_SCOPE_TYPES,
+  isSamePerson,
+  isSameScopeSet,
+  scopesNotHeld,
   type PersistedUserAccessScope,
   type UserAccessScopeReader,
   type UserAccessScopeType,
 } from "../access-scope/user-access-scope.js";
-import { assertWriterCoversTarget, assertWriterMayTouchTarget } from "../access-scope/effective-reach.js";
+import {
+  assertWriterCoversTarget,
+  assertWriterMayGrant,
+  assertWriterMayTouchTarget,
+  assertWriterSeesTarget,
+  readWriterAndTargetReach,
+  writerManagesTarget,
+} from "../access-scope/effective-reach.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
+import { assertTargetBelowActor, countOtherActiveOrgWideAdmins, lastOrgWideAdminError, permissionKeysByRole } from "./tenant-admin-guard.js";
 
 // B-LEG-M09-02 — escrita/leitura do escopo de acesso do usuário (tabela user_access_scopes, linha-por-tipo,
 // já existente). A LEITURA efetiva (resolveActorAccessScope/resolveUserAccessScope) já existe em
@@ -30,6 +41,8 @@ export interface UserAccessScopeStore extends UserAccessScopeReader {
     readonly tenantId: string;
     readonly userId: string;
     readonly actorUserId: string;
+    // Os perfis da sessão de quem age. Ausentes é fluxo interno, sem régua de cargo. A memória não os usa.
+    readonly actorRoles?: readonly string[];
     readonly scopes: readonly UserAccessScopeEntry[];
   }): Promise<readonly PersistedUserAccessScope[]>;
 }
@@ -180,9 +193,14 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
     readonly tenantId: string;
     readonly userId: string;
     readonly actorUserId: string;
+    readonly actorRoles?: readonly string[];
     readonly scopes: readonly UserAccessScopeEntry[];
   }): Promise<readonly PersistedUserAccessScope[]> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      // B-DEVADMUNICO-2412 (item 1-2) — a mesma trava da organização do updateUser, ANTES da linha da pessoa: duas
+      // reduções de dois administradores diferentes ao mesmo tempo ficam em fila, e o segundo já relê o que o primeiro
+      // gravou. Sem ela, cada um veria o outro como ainda org-wide e os dois se reduziriam juntos.
+      await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
       // B-LEG-M03-03r — serializa a troca com os atos de cobrança, que leem as concessões com o usuário FOR SHARE:
       // ou a troca confirma antes e o ato já a vê, ou ela espera o ato terminar. FOR NO KEY UPDATE não conflita com
       // o FOR KEY SHARE das FKs (created_by/updated_by), então duas trocas cruzadas não se travam.
@@ -191,7 +209,62 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       `;
       // B-DEPLOY-ACESSOS-INICIAIS (F6) — a rota já recusou; aqui a conta é refeita sob a trava, para a troca que chegou antes.
       const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
-      await assertWriterMayTouchTarget(tx, writerAndTarget);
+      const reach = await readWriterAndTargetReach(tx, writerAndTarget);
+      // B-DEVADMUNICO-2412 (item 4) — a recusa do próprio alcance vale DENTRO da transação, com o alcance lido DEPOIS
+      // da trava. A conferência da rota lê o alcance ANTES da trava; numa corrida, um administrador recém-restringido
+      // a um pátio apagaria o próprio pátio (scopes: []) e voltaria a valer como empresa inteira (o fallback de
+      // administrador sem linha gravada). Aqui a comparação é com o alcance gravado sob a trava.
+      if (reach !== undefined && isSamePerson(input.actorUserId, input.userId) && !reach.writer.organizationWide) {
+        throw new CoreSaasError(403, "FORBIDDEN", "own_scope_forbidden", "A restricted user cannot change their own access scope.");
+      }
+      assertWriterMayTouchTarget(reach, input.userId);
+      assertWriterSeesTarget(reach, input.userId);
+      // B-USUARIOS-POR-PATIO — o que a pessoa tem AGORA, lido depois da trava: o que saiu enquanto o pedido esperava volta a
+      // contar como dado novo.
+      const held = await tx.userAccessScope.findMany({ // USR-PATIO:gravado-sob-a-trava
+        where: { tenant_id: input.tenantId, user_id: input.userId },
+        orderBy: [{ scope_type: "asc" }, { created_at: "asc" }],
+      });
+      const heldEntries = held.map(toUserAccessScopeEntry);
+      const sameSet = isSameScopeSet(input.scopes, heldEntries);
+      // Mudar o alcance segue a régua do cargo da edição, com a mesma exceção do gestor de unidade.
+      const people = await tx.user.findFirst({
+        where: { id: input.userId, tenant_id: input.tenantId },
+        select: {
+          status: true,
+          role_assignments: { select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } } },
+          permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
+          tenant: {
+            select: {
+              users: {
+                where: { id: { in: UUID_RE.test(input.actorUserId) ? [input.actorUserId] : [] } },
+                select: {
+                  role_assignments: { select: { role: { select: { role_permissions: { select: { permission: { select: { key: true } } } } } } } },
+                  permission_grants: { where: { effect: "deny", revoked_at: null }, select: { permission: { select: { key: true } } } },
+                },
+              },
+            },
+          },
+        },
+      });
+      const cargo: Parameters<typeof assertTargetBelowActor>[0] = {
+        actorRoles: input.actorRoles,
+        isSelf: isSamePerson(input.actorUserId, input.userId),
+        currentRoles: (people?.role_assignments ?? []).map(({ role }) => role.key),
+        heldPermissionKeys: [
+          ...(people?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
+          ...(people?.permission_grants ?? []).map(({ permission }) => permission.key),
+        ],
+        changesName: false,
+        changesStatus: false,
+        nextRoles: undefined,
+        changesReach: !sameSet, // USR-PATIO:mesmo-conjunto
+        actorHeldPermissionKeys: permissionKeysByRole(people?.tenant.users ?? []),
+        targetWithinActorReach: writerManagesTarget(reach),
+      };
+      assertTargetBelowActor(cargo); // USR-PATIO:cargo-no-alcance
+      // Manter não é dar: só se confere o que a pessoa ainda não tem.
+      assertWriterMayGrant(reach, scopesNotHeld(input.scopes, heldEntries)); // USR-PATIO:manter-nao-e-dar
       // B-FECHA-CADASTROS-USUARIO — departamento (equipe administrativa) não é escopo de acesso. O tipo NÃO entra no
       // WHERE: filtrada no SQL, a equipe que um PATCH em voo está mudando ainda apareceria como operacional e passaria
       // sem trava; sem o filtro, o FOR SHARE espera o PATCH e devolve o tipo confirmado. Equipe de outra organização
@@ -205,6 +278,21 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
         if (administrativeTeamIds.length > 0) {
           throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "team_scope_administrative", "TEAM scope requires an operational team.");
         }
+      }
+      if (sameSet) return held;
+      // B-DEVADMUNICO-2412 (item 1-2) — a troca que tira do alvo o cargo de administrador ATIVO com a empresa inteira
+      // só passa se sobrar OUTRO administrador ativo com a empresa inteira. Acontece antes do deleteMany: a recusa não
+      // apaga o alcance vigente.
+      const targetRoles = (people?.role_assignments ?? []).map(({ role }) => role.key);
+      const nextOrgWide = input.scopes.length === 0 || input.scopes.some((scope) => scope.scopeType === "ORGANIZATION");
+      const removesOrgWideAdmin =
+        (people?.status ?? "active") === "active" &&
+        targetRoles.includes("tenant_admin") &&
+        reach !== undefined &&
+        reach.target.organizationWide &&
+        !nextOrgWide;
+      if (removesOrgWideAdmin && (await countOtherActiveOrgWideAdmins(tx, input.tenantId, input.userId)) === 0) {
+        throw lastOrgWideAdminError();
       }
       await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
       if (input.scopes.length > 0) {

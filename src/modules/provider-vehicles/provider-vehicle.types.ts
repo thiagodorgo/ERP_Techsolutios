@@ -64,6 +64,8 @@ export type ProviderVehicle = {
   readonly tenantId: string;
   readonly branchId?: string;
   readonly supplierId?: string;
+  // Pátio de lotação do reboque (cadastro novo exige; o legado incompleto fica null até completar).
+  readonly yardId?: string;
   readonly plate: string;
   readonly kind: ProviderVehicleKind;
   readonly isActive: boolean;
@@ -96,11 +98,21 @@ export type ListProviderVehicleResult = {
   readonly offset: number;
 };
 
-export type CreateProviderVehicleInput = Omit<
-  ProviderVehicle,
-  "id" | "isActive" | "createdAt" | "updatedAt"
-> & {
+// Criação de reboque: prestador, pátio e validade são OBRIGATÓRIOS (linha 14 da tabela do dono).
+// A filial é derivada do pátio quando o corpo não a informa (nunca obrigatória no corpo).
+export type CreateProviderVehicleInput = {
+  readonly tenantId: string;
+  readonly plate: string;
+  readonly kind: ProviderVehicleKind;
+  readonly supplierId: string;
+  readonly yardId: string;
+  readonly branchId?: string;
+  readonly authorizedUntil: Date;
   readonly isActive?: boolean;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  // Quem grava: o alcance por pátio é conferido na mesma transação da gravação.
+  readonly actorUserId: string;
 };
 
 export type UpdateProviderVehicleInput = Partial<
@@ -110,18 +122,34 @@ export type UpdateProviderVehicleInput = Partial<
     | "kind"
     | "supplierId"
     | "branchId"
+    | "yardId"
     | "isActive"
     | "updatedBy"
   >
 > & {
   readonly tenantId: string;
   readonly vehicleId: string;
+  // Quem grava: o pátio atual e o de destino precisam estar no alcance dele, com a linha travada.
+  readonly actorUserId: string;
   // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.
   readonly authorizedUntil?: Date | null;
   // Renovação sem atropelar (ER-CRITREB-2212): só grava se a validade no banco ainda for esta (comparação no próprio
   // UPDATE). Ausente: sem comparação.
   readonly expectedAuthorizedUntil?: Date;
 };
+
+// Fora do alcance é respondido como inexistente (não revela que o registro existe).
+export function providerVehicleNotFoundError(): ProviderVehicleError {
+  return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
+}
+
+export function yardNotFoundError(): ProviderVehicleError {
+  return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "yard_not_found", "Pátio não encontrado nesta organização.");
+}
+
+export function supplierNotVisibleError(): ProviderVehicleError {
+  return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "supplier_not_found", "Fornecedor não encontrado nesta organização.");
+}
 
 export class ProviderVehicleError extends Error {
   constructor(

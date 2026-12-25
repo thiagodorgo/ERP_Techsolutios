@@ -165,7 +165,12 @@ test("T-F07a-COMPOSE: app, router, default e fábrica ligam o leitor canônico a
     visit(source, "");
     return { found, defaults };
   };
-  assert.ok(expressions("src/app.ts").found.some((item) => item.text === "createImpoundRouter" && item.args.length === 0), "o app monta o router sem trocar o serviço");
+  // O único argumento é o nome de quem registrou (8º parâmetro); os sete serviços seguem nos defaults.
+  assert.deepEqual(
+    expressions("src/app.ts").found.filter((item) => item.text === "createImpoundRouter").map((item) => item.args),
+    [[...Array<string>(7).fill("undefined"), "resolveUserName"]],
+    "o app monta o router sem trocar o serviço",
+  );
   assert.ok(expressions("src/modules/impound/impound.routes.ts").defaults.includes("resolveNotificationService=createDefaultNotificationService"));
 
   const service = expressions("src/modules/impound/impound.notifications.service.ts").found;

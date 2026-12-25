@@ -266,17 +266,17 @@ function latestReleaseSql(): Prisma.Sql {
   return Prisma.sql`(SELECT MAX(r.released_at) FROM impound_releases r WHERE r.tenant_id = ip.tenant_id AND r.process_id = ip.id AND r.status = 'COMPLETED' AND r.released_at IS NOT NULL)`;
 }
 
-function scopeSql(input: ProcessReportBase): Prisma.Sql | null {
+function scopeSql(input: ProcessReportBase, alias = "ip", yardAlias = "y"): Prisma.Sql | null {
   const allowedBranchIds = input.allowedBranchIds;
   const allowedYardIds = input.allowedYardIds;
   const allowedTeamIds = input.allowedTeamIds;
   const allowedAuthorityIds = input.allowedAuthorityIds;
   if (allowedBranchIds === undefined && allowedYardIds === undefined && allowedTeamIds === undefined && allowedAuthorityIds === undefined) return null;
   const branches: Prisma.Sql[] = [];
-  if (allowedBranchIds !== undefined && allowedBranchIds.length > 0) branches.push(Prisma.sql`COALESCE(ip.branch_id, y.branch_id) = ANY(${[...allowedBranchIds]}::uuid[])`);
-  if (allowedYardIds !== undefined && allowedYardIds.length > 0) branches.push(Prisma.sql`ip.yard_id = ANY(${[...allowedYardIds]}::uuid[])`);
-  if (allowedTeamIds !== undefined && allowedTeamIds.length > 0) branches.push(Prisma.sql`EXISTS (SELECT 1 FROM work_orders wo WHERE wo.tenant_id = ip.tenant_id AND wo.id = ip.service_order_id AND wo.team_id = ANY(${[...allowedTeamIds]}::uuid[]))`);
-  if (allowedAuthorityIds !== undefined && allowedAuthorityIds.length > 0) branches.push(Prisma.sql`ip.profile_id = ANY(${[...allowedAuthorityIds]}::uuid[])`);
+  if (allowedBranchIds !== undefined && allowedBranchIds.length > 0) branches.push(Prisma.sql`COALESCE(${Prisma.raw(alias)}.branch_id, ${Prisma.raw(yardAlias)}.branch_id) = ANY(${[...allowedBranchIds]}::uuid[])`);
+  if (allowedYardIds !== undefined && allowedYardIds.length > 0) branches.push(Prisma.sql`${Prisma.raw(alias)}.yard_id = ANY(${[...allowedYardIds]}::uuid[])`);
+  if (allowedTeamIds !== undefined && allowedTeamIds.length > 0) branches.push(Prisma.sql`EXISTS (SELECT 1 FROM work_orders wo WHERE wo.tenant_id = ${Prisma.raw(alias)}.tenant_id AND wo.id = ${Prisma.raw(alias)}.service_order_id AND wo.team_id = ANY(${[...allowedTeamIds]}::uuid[]))`);
+  if (allowedAuthorityIds !== undefined && allowedAuthorityIds.length > 0) branches.push(Prisma.sql`${Prisma.raw(alias)}.profile_id = ANY(${[...allowedAuthorityIds]}::uuid[])`);
   if (branches.length === 0) return Prisma.sql`FALSE`;
   return Prisma.sql`(${Prisma.join(branches, " OR ")})`;
 }
@@ -483,7 +483,10 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
                vt.name AS vehicle_type_name, y.name AS yard_name,
                sb.name AS branch_name, ub.name AS uop_name, jp.name AS profile_name,
                ${latestReleaseSql()} AS released_at,
-               (SELECT COUNT(*)::int FROM impound_processes ip2 WHERE ip2.tenant_id = ip.tenant_id AND ip2.identity_id = ip.identity_id AND ip.identity_id IS NOT NULL) AS entry_count
+               (SELECT COUNT(*)::int FROM impound_processes ip2
+                 LEFT JOIN yards y2 ON y2.tenant_id = ip2.tenant_id AND y2.id = ip2.yard_id
+                 WHERE ip2.tenant_id = ip.tenant_id AND ip2.identity_id = ip.identity_id AND ip.identity_id IS NOT NULL
+                   AND ${scopeSql(input, "ip2", "y2") ?? Prisma.sql`TRUE`}) AS entry_count
         FROM impound_processes ip
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         LEFT JOIN branches sb ON sb.tenant_id = ip.tenant_id AND sb.id = ip.branch_id

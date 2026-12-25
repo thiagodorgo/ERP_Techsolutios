@@ -115,7 +115,11 @@ function expressionsOf(file: string): string[] {
 
 test("T-F06-COMPOSE: app, router, default e builder ligam o leitor de escopo no mesmo cliente", () => {
   const dir = "src/modules/impound/";
-  assert.ok(expressionsOf("src/app.ts").includes("call:createImpoundRouter()"), "o app usa os defaults do router");
+  // O único argumento é o nome de quem registrou (8º parâmetro); os sete serviços seguem nos defaults.
+  assert.ok(
+    expressionsOf("src/app.ts").includes(`call:createImpoundRouter(${"undefined, ".repeat(7)}resolveUserName)`),
+    "o app usa os defaults do router",
+  );
   const routes = expressionsOf(`${dir}impound.routes.ts`);
   for (const item of [
     "default:resolveDocumentService=createDefaultImpoundDocumentService",

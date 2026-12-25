@@ -223,7 +223,7 @@ export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useUsers(STABLE_FILTERS);
+  const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
   // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
   // correção local (o servidor é a verdade).
   const [savedUsers, setSavedUsers] = useState<Readonly<Record<string, User>>>({});
@@ -526,13 +526,13 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
-              {canManage ? (
+              {canManage && user.manageable !== false ? (
                 <button type="button" className="pat-btn" onClick={() => openEdit(user)}>
                   <Pencil size={14} aria-hidden="true" />
                   Editar usuário
                 </button>
               ) : null}
-              {canManage ? (
+              {canManage && user.manageable !== false ? (
                 <button type="button" className="pat-btn" disabled={busyId === user.id} onClick={() => setPendingToggle(user)}>
                   {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
                   {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
@@ -790,6 +790,8 @@ export function UsersPage() {
           key={editing?.id ?? "new"}
           user={editing}
           context={context}
+          assignableRoles={viewer?.assignableRoles}
+          wholeCompany={viewer?.wholeCompany}
           onClose={closeModal}
           onSaved={(saved, temporaryPassword) => {
             closeModal();
@@ -808,6 +810,7 @@ export function UsersPage() {
           email={grantDraft.email}
           initialName={grantDraft.name}
           context={context}
+          wholeCompany={viewer?.wholeCompany}
           onClose={() => setGrantDraft(null)}
           onGranted={(granted) => {
             setGrantDraft(null);

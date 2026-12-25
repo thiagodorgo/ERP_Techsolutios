@@ -1,3 +1,4 @@
+import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import type { Readable } from "node:stream";
 
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -116,9 +117,10 @@ export function createImpoundRouter(
   resolveDocumentService: ImpoundDocumentServiceResolver = createDefaultImpoundDocumentService,
   resolveReceivedDocumentService: ReceivedDocumentServiceResolver = createDefaultReceivedDocumentService,
   resolvePresentationService: PresentationServiceResolver = createDefaultPresentationService,
+  resolveUserName?: UserNameResolver,
 ): Router {
   const router = Router();
-  const controller = new ImpoundController(resolveService);
+  const controller = new ImpoundController(resolveService, resolveUserName);
   const notificationController = new NotificationController(
     resolveNotificationService,
   );

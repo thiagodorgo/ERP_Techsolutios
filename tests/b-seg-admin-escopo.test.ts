@@ -131,18 +131,18 @@ test("B-SEG-ADMIN-ESCOPO CA-02 em memória: só o primeiro ativo, só pelo conso
 
   // Pela rota da organização, o campo do corpo é ignorado — com alcance total já concedido e também sem ninguém com ele.
   await comServidor(core, async (baseUrl) => {
-    const criar = async (email: string, role: string) => {
+    const criar = async (email: string, role: string, cpf: string) => {
       const response = await requestJson(baseUrl, "/api/v1/users", {
         method: "POST",
         headers: cabecalhos(tenantId, primeiro.id),
-        body: { name: "Pela rota", email, roles: [role], firstManagerScope: "organization", platformActorUserId: "forjado" },
+        body: { name: "Pela rota", email, cpf, roles: [role], firstManagerScope: "organization", platformActorUserId: "forjado" },
       });
       assert.equal(response.status, 201, JSON.stringify(response.body));
       return (response.body.data as { id: string }).id;
     };
     await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: primeiro.id, actorUserId: primeiro.id, scopes: [] });
-    assert.deepEqual(await escopos(tenantId, await criar("rota-admin@example.invalid", "tenant_admin")), []);
-    assert.deepEqual(await escopos(tenantId, await criar("rota-operador@example.invalid", "operator")), []);
+    assert.deepEqual(await escopos(tenantId, await criar("rota-admin@example.invalid", "tenant_admin", "11144477735")), []);
+    assert.deepEqual(await escopos(tenantId, await criar("rota-operador@example.invalid", "operator", "52998224725")), []);
   });
 
   // O único com alcance total está inativo: o próximo do console recebe.

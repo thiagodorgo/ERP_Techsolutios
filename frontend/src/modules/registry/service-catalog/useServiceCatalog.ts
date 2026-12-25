@@ -8,7 +8,7 @@ import type { ServiceCatalogData, ServiceCatalogFilters } from "./service-catalo
 export function useServiceCatalog(filters: ServiceCatalogFilters) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [data, setData] = useState<ServiceCatalogData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
+  const [data, setData] = useState<ServiceCatalogData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, hasActiveCustodyLink: false, source: "api" });
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +46,7 @@ export function useServiceCatalog(filters: ServiceCatalogFilters) {
   return {
     items: data.items,
     pagination: data.pagination,
+    hasActiveCustodyLink: data.hasActiveCustodyLink,
     source: data.source,
     loading,
     isRefreshing,

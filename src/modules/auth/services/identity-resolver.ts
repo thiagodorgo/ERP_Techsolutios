@@ -18,10 +18,14 @@ export async function resolveIdentityIdForPair(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
+  // B-SEG-2FA-PASSE — `familyOnly` devolve só a identidade que forma família de senha: o par religado fica
+  // sozinho (`password-family.ts`) e sai como null.
+  familyOnly = false,
 ): Promise<string | null> {
   const rows = await tx.$queryRaw<Array<{ identity_id: string }>>`
     SELECT identity_id FROM auth_identity_links
     WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid
+      AND (NOT ${familyOnly}::boolean OR attached_via <> 'religacao')
   `;
 
   return rows[0]?.identity_id ?? null;

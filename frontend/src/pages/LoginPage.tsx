@@ -6,13 +6,22 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME, PATIOSUL_SLOGAN } from "../brand/patiosul";
 import { PasswordInput } from "../components/ui";
 import { isMockMode, readFrontendEnv } from "../config/env";
-import { PASSWORD_CHANGE_MESSAGES, PASSWORD_CHANGED_NOTICE, SecondFactorChallengeError } from "../modules/auth/auth.adapter";
+import {
+  PASSWORD_CHANGE_MESSAGES,
+  PASSWORD_CHANGED_NOTICE,
+  PASSWORD_RECOVERY_DELIVERY_OFF_NOTICE,
+  PASSWORD_RECOVERY_REQUEST_ERROR_MESSAGE,
+  PASSWORD_RECOVERY_SENT_NOTICE,
+  requestPasswordRecovery,
+  SecondFactorChallengeError,
+} from "../modules/auth/auth.adapter";
 import { confirmForcedEnrollment, startForcedEnrollment, storeCompletedSecondFactorSession, takeSecondFactorChallenge, verifySecondFactor } from "../modules/auth/auth.service";
 import type { AuthSession, SecondFactorChallenge, SecondFactorEnrollment } from "../modules/auth/types";
 import { isPlatformAdmin } from "../navigation/types";
 import { useAuth } from "../providers/AuthProvider";
 import type { LoginNotice } from "./ChangePasswordPage";
 import { SecondFactorEnrollmentStep } from "./login/SecondFactorEnrollmentStep";
+import { SecondFactorPasswordStep } from "./login/SecondFactorPasswordStep";
 import { SecondFactorStep } from "./login/SecondFactorStep";
 
 // Login web · alvo: docs/claude-code-handoff/Login.dc.html (card único centrado).
@@ -47,6 +56,11 @@ export function LoginPage() {
   const [enrollment, setEnrollment] = useState<SecondFactorEnrollment | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [completedSession, setCompletedSession] = useState<AuthSession | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [recoveryDeliveryOff, setRecoveryDeliveryOff] = useState(false);
 
   async function authenticate() {
     setLoading(true);
@@ -81,6 +95,36 @@ export function LoginPage() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void authenticate();
+  }
+
+  function openRecovery() {
+    setError("");
+    setRecoveryError("");
+    setRecoveryNotice("");
+    setRecoveryDeliveryOff(false);
+    setRecovering(true);
+  }
+
+  async function sendRecovery() {
+    if (!email.trim() || recoveryBusy) return;
+    setRecoveryBusy(true);
+    setRecoveryError("");
+    setRecoveryNotice("");
+    setRecoveryDeliveryOff(false);
+    try {
+      const result = await requestPasswordRecovery({ email: email.trim(), ...(tenantId ? { tenantId } : {}) });
+      setRecoveryNotice(result.deliveryEnabled ? PASSWORD_RECOVERY_SENT_NOTICE : PASSWORD_RECOVERY_DELIVERY_OFF_NOTICE);
+      setRecoveryDeliveryOff(!result.deliveryEnabled);
+    } catch {
+      setRecoveryError(PASSWORD_RECOVERY_REQUEST_ERROR_MESSAGE);
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+
+  function handleRecoverySubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void sendRecovery();
   }
 
   if (isPasswordChangeSession(currentSession)) return <Navigate to="/change-password" replace />;
@@ -122,6 +166,22 @@ export function LoginPage() {
     setError("");
   }
 
+  // B-SEG-2FA-PASSE (F1) — a tela que não existia (lev2fa §1.6): o passe `enroll` vindo da TROCA DE PÁTIO
+  // chega aqui sem cadastro iniciado; com a senha ATUAL o cadastro forçado começa (o servidor exige a senha
+  // só nessa origem; o `login` segue iniciando o cadastro direto, no `catch`).
+  async function startEnrollmentFromSwitch(currentPassword: string) {
+    if (!challenge) return;
+    setLoading(true);
+    setError("");
+    try {
+      setEnrollment(await startForcedEnrollment(challenge.challengeToken, currentPassword));
+    } catch (currentError) {
+      setError(currentError instanceof Error ? currentError.message : "Não foi possível iniciar o cadastro.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <main className="ps-login">
       {/* B-MARCA-LOGIN-SIDEBAR (fatia L) — alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html, nas 3 cores.
@@ -155,12 +215,14 @@ export function LoginPage() {
                 window.location.assign(isPlatformAdmin(completedSession.user) ? "/platform/tenants" : "/select-context");
               }}
             />
+          ) : challenge?.purpose === "enroll" && challenge.origin === "tenant_switch" ? (
+            <SecondFactorPasswordStep busy={loading} error={error} onContinue={startEnrollmentFromSwitch} onBack={resetSecondFactor} />
           ) : (
           <>
-          <h1 className="ps-login__titulo">Entrar</h1>
-          <p className="ps-login__sub">Acesse sua organização</p>
+          <h1 className="ps-login__titulo">{recovering ? "Recuperar acesso" : "Entrar"}</h1>
+          <p className="ps-login__sub">{recovering ? (!recoveryNotice ? "Digite o seu e-mail para receber o link" : recoveryDeliveryOff ? "Peça ao administrador a redefinição do seu acesso" : "Confira a sua caixa de entrada") : "Acesse sua organização"}</p>
 
-          {useMocks ? (
+          {!recovering && useMocks ? (
             <div className="ps-login__faixa ps-login__faixa--aviso" data-faixa="demonstracao">
               <TriangleAlert size={16} aria-hidden="true" />
               <p>Ambiente de demonstração · dados fictícios. Use qualquer e-mail e senha para entrar.</p>
@@ -168,58 +230,125 @@ export function LoginPage() {
           ) : null}
 
           {/* B-USERS-ACESSO-SEG (T1) — os avisos da troca de senha, agora nas faixas da marca. */}
-          {notice === "senha-alterada" ? (
+          {!recovering && notice === "senha-alterada" ? (
             <div role="status" data-aviso="senha-alterada" className="ps-login__faixa ps-login__faixa--ok">
               <CircleCheck size={16} aria-hidden="true" />
               <p>{PASSWORD_CHANGED_NOTICE}</p>
             </div>
           ) : null}
-          {notice === "sessao-expirada" ? (
+          {!recovering && notice === "sessao-expirada" ? (
             <div role="alert" data-aviso="sessao-expirada" className="ps-login__faixa">
               <CircleAlert size={16} aria-hidden="true" />
               <p>{PASSWORD_CHANGE_MESSAGES.session_expired}</p>
             </div>
           ) : null}
 
-          {error ? (
+          {!recovering && error ? (
             <div role="alert" data-faixa="erro" className="ps-login__faixa">
               <CircleAlert size={16} aria-hidden="true" />
               <p>{error}</p>
             </div>
           ) : null}
 
-          <form className="ps-login__form" onSubmit={handleSubmit}>
-            <div className="ps-login__campo">
-              <label className="ps-login__rotulo" htmlFor="login-email">
-                E-mail
-              </label>
-              <input
-                id="login-email"
-                className="ps-login__input"
-                type="email"
-                autoComplete="email"
-                placeholder="usuario@empresa.com.br"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
+          {recovering ? (
+            <div id="login-esqueci-recuperacao">
+              {recoveryError ? (
+                <div role="alert" data-faixa="erro" className="ps-login__faixa">
+                  <CircleAlert size={16} aria-hidden="true" />
+                  <p>{recoveryError}</p>
+                </div>
+              ) : null}
+              {recoveryNotice ? (
+                recoveryDeliveryOff ? (
+                  <div role="status" data-aviso="recuperacao" className="ps-login__faixa ps-login__faixa--aviso">
+                    <TriangleAlert size={16} aria-hidden="true" />
+                    <p>{recoveryNotice}</p>
+                  </div>
+                ) : (
+                  <div role="status" data-aviso="recuperacao" className="ps-login__faixa ps-login__faixa--ok">
+                    <CircleCheck size={16} aria-hidden="true" />
+                    <p>{recoveryNotice}</p>
+                  </div>
+                )
+              ) : (
+                <form className="ps-login__form" onSubmit={handleRecoverySubmit}>
+                  <div className="ps-login__campo">
+                    <label className="ps-login__rotulo" htmlFor="recuperar-email">
+                      E-mail
+                    </label>
+                    <input
+                      id="recuperar-email"
+                      className="ps-login__input"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="usuario@empresa.com.br"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="ps-login__botao" disabled={recoveryBusy} aria-busy={recoveryBusy ? true : undefined}>
+                    {recoveryBusy ? <span className="ps-login__giro" aria-hidden="true" /> : null}
+                    <span>{recoveryBusy ? "Enviando…" : "Enviar link"}</span>
+                  </button>
+                </form>
+              )}
             </div>
-            <div className="ps-login__campo">
-              <PasswordInput
-                label="Senha"
-                id="login-password"
-                className="ps-login__input"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-            <ForgotPasswordHint />
-            <button type="submit" className="ps-login__botao" disabled={loading} aria-busy={loading ? true : undefined}>
-              {loading ? <span className="ps-login__giro" aria-hidden="true" /> : null}
-              <span>{loading ? "Entrando…" : "Entrar"}</span>
+          ) : (
+            <form className="ps-login__form" onSubmit={handleSubmit}>
+              <div className="ps-login__campo">
+                <label className="ps-login__rotulo" htmlFor="login-email">
+                  E-mail
+                </label>
+                <input
+                  id="login-email"
+                  className="ps-login__input"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="usuario@empresa.com.br"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <div className="ps-login__campo">
+                <PasswordInput
+                  label="Senha"
+                  id="login-password"
+                  className="ps-login__input"
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="ps-login__botao" disabled={loading} aria-busy={loading ? true : undefined}>
+                {loading ? <span className="ps-login__giro" aria-hidden="true" /> : null}
+                <span>{loading ? "Entrando…" : "Entrar"}</span>
+              </button>
+            </form>
+          )}
+
+          {/* B-FECHA-M11-05R — o mesmo botão abre e fecha a recuperação: sempre visível, `aria-expanded` reflete o
+              modo e `aria-controls` aponta para a região que abre. Em "Voltar ao login", ele recolhe. */}
+          <div className="ps-login__linha-link">
+            <button
+              type="button"
+              className="ps-login__esqueci"
+              aria-expanded={recovering}
+              aria-controls="login-esqueci-recuperacao"
+              onClick={() => {
+                if (recovering) {
+                  setRecovering(false);
+                  setRecoveryError("");
+                  setRecoveryNotice("");
+                  setRecoveryDeliveryOff(false);
+                } else {
+                  openRecovery();
+                }
+              }}
+            >
+              {recovering ? "Voltar ao login" : "Esqueci minha senha"}
             </button>
-          </form>
+          </div>
           </>
           )}
 
@@ -227,32 +356,5 @@ export function LoginPage() {
         </div>
       </div>
     </main>
-  );
-}
-
-/**
- * "Esqueci minha senha" (plano do B-MARCA-LOGIN-SIDEBAR, seção 6.2, passo 6): um botão com foco e 44 px de alvo que abre,
- * logo abaixo, o recado da maquete aprovada. Não navega e não chama o servidor: não existe recuperação de senha por e-mail.
- */
-function ForgotPasswordHint() {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <div className="ps-login__linha-link">
-        <button
-          type="button"
-          className="ps-login__esqueci"
-          aria-expanded={open}
-          aria-controls="login-esqueci-recado"
-          onClick={() => setOpen((value) => !value)}
-        >
-          Esqueci minha senha
-        </button>
-      </div>
-      <p id="login-esqueci-recado" className="ps-login__nota" role="status" hidden={!open}>
-        Peça ao administrador da sua organização para redefinir o seu acesso. Você recebe uma senha provisória e cria uma nova no
-        primeiro acesso.
-      </p>
-    </>
   );
 }

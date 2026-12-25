@@ -31,6 +31,31 @@ export function parseOptionalFullName(value: unknown): string | undefined {
   return parseOptionalBounded(value, "fullName", 160);
 }
 
+export function parseRequiredFullName(value: unknown): string {
+  return assertNonEmptyString(value, "fullName");
+}
+
+// B-CADASTROS-COMPLETOS (F7): guincheiro só nasce com nome, prestador e pátio (D-DONO-2212-NADA-NASCE-INCOMPLETO).
+// Falta algum → 422 `tow_driver_incomplete` com a lista dos campos que faltam. O pátio é de lotação (não limita entrega).
+export function assertTowDriverComplete(
+  fullName: unknown,
+  supplierId: unknown,
+  yardId: unknown,
+): { readonly fullName: string; readonly supplierId: string; readonly yardId: string } {
+  const missing: string[] = [];
+  if (!optionalString(fullName)) missing.push("full_name");
+  if (!optionalString(supplierId)) missing.push("supplier_id");
+  if (!optionalString(yardId)) missing.push("yard_id");
+  if (missing.length > 0) {
+    throw new TowDriverError(422, "tow_driver_incomplete", "missing_required_fields", `tow driver requires: ${missing.join(", ")}.`);
+  }
+  return {
+    fullName: parseRequiredFullName(fullName),
+    supplierId: parseRequiredUuid(supplierId, "supplierId"),
+    yardId: parseRequiredUuid(yardId, "yardId"),
+  };
+}
+
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = assertNonEmptyString(value, field);
   if (!uuidPattern.test(normalized)) {

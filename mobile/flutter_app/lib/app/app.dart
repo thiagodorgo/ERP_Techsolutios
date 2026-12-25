@@ -12,6 +12,7 @@ import '../core/sync/auto_sync_coordinator.dart';
 import '../core/telemetry/telemetry_capture_service.dart';
 import '../core/telemetry/telemetry_providers.dart';
 import '../core/theme/theme_mode_notifier.dart';
+import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/erp_mobile_theme.dart';
 
 class ErpMobileApp extends ConsumerStatefulWidget {
@@ -132,7 +133,7 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     };
 
     return MaterialApp.router(
-      title: 'ERP Techsolutions',
+      title: patiosulNome,
       theme: theme,
       themeMode: ThemeMode.light,
       // A troca não anima: nenhuma cor intermediária fora da tabela, e o alto

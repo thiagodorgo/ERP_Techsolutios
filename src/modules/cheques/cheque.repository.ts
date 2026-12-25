@@ -62,6 +62,16 @@ export function chequeNotFoundError(): ChequeError {
   return new ChequeError(404, "CHEQUE_NOT_FOUND", "cheque_not_found", "Cheque was not found.");
 }
 
+// B-SEG-FINANCEIRO-PATIO (§4.2-6) — cheque visível ligado a título que a pessoa ainda não vê: compensar e devolver.
+export function chequeTitleYardPendingError(): ChequeError {
+  return new ChequeError(
+    422,
+    "CHEQUE_UNPROCESSABLE",
+    "title_yard_pending",
+    "O título deste cheque está sem pátio. Peça a quem vê a empresa inteira para definir o pátio.",
+  );
+}
+
 export function invalidTransitionError(from: string, to: string): ChequeError {
   return new ChequeError(422, "CHEQUE_UNPROCESSABLE", "invalid_transition", `A cheque in status ${from} cannot transition to ${to}.`);
 }
@@ -189,7 +199,9 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
       .filter((cheque) => input.accountId === undefined || cheque.accountId === input.accountId)
       .filter((cheque) => input.titleId === undefined || cheque.titleId === input.titleId)
       .filter((cheque) => input.direction === undefined || cheque.direction === input.direction)
-      .filter((cheque) => input.status === undefined || cheque.status === input.status);
+      .filter((cheque) => input.status === undefined || cheque.status === input.status)
+      // B-SEG-FINANCEIRO-PATIO — recorte de pátio; cheque sem pátio fica de fora.
+      .filter((cheque) => input.yardIds === undefined || (cheque.yardId !== undefined && input.yardIds.includes(cheque.yardId)));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -258,6 +270,7 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
       ...(input.clearedEntryId !== undefined ? { clearedEntryId: input.clearedEntryId ?? undefined } : {}),
       ...(input.bounceEntryId !== undefined ? { bounceEntryId: input.bounceEntryId ?? undefined } : {}),
       ...(input.bounceReason !== undefined ? { bounceReason: input.bounceReason ?? undefined } : {}),
+      ...(input.yardId !== undefined ? { yardId: input.yardId } : {}),
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),
     };

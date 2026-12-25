@@ -106,7 +106,15 @@ export class SupplierService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
-    return this.repository.withAccessUnit(actor, (unit) => createSupplierInUnit(unit, actor, input, desired, this.probes));
+    return this.repository.withAccessUnit(actor, async (unit) => {
+      // CA-F12-4 (linha 18 da tabela do dono): documento + um contato + escopo, para QUALQUER autor.
+      const access = await unit.resolveAccess();
+      if (!access.isLinkedDriver) {
+        supplierScopeAlwaysRequired(desired);
+        assertSupplierDocumentAndContact(input);
+      }
+      return createSupplierInUnit(unit, actor, input, desired, this.probes);
+    });
   }
 
   async get(actor: SupplierActorContext, supplierId: string): Promise<Supplier> {
@@ -150,6 +158,7 @@ export class SupplierService {
       if (isLinkedDriver && hasAccessScopes) throw supplierForbiddenError();
       const scope = await unit.resolveWriteScope();
       if (hasAccessScopes) await assertDesiredScopes(unit, scope, desired);
+      if (hasAccessScopes) assertKeepsYardOrBranch(await unit.listLinks(id), scope, desired);
       const workshopChange = resolveWorkshopUpdate(visibleCurrent, workshop);
       Object.assign(common, workshopChange);
       let current: Supplier = visibleCurrent;
@@ -213,6 +222,64 @@ export async function createSupplierInUnit(
     await unit.recordScopeAudit(created.id, actor.userId, { activated: result.activated, deactivated: 0 });
   }
   return { ...created, accessScopes: projectAccessScopes(access, explicitScope, await unit.listLinks(created.id)) };
+}
+
+// CA-F12-4: o escopo é OBRIGATÓRIO para QUALQUER autor (inclusive organização-inteira). Motorista nunca chega
+// aqui (é barrado antes, com 403). Migração de teste M-32 neutraliza chamando `void supplierScopeAlwaysRequired(...)`.
+// #1182: vínculo só de órgão (AUTHORITY) não basta — o prestador precisa de ao menos UM pátio ou filial.
+export function supplierScopeAlwaysRequired(desired: readonly SupplierAccessScopeItem[]): void {
+  if (desired.length === 0) throw accessScopeRequiredError();
+  if (!desired.some((item) => item.type === "YARD" || item.type === "BRANCH")) throw yardOrBranchRequiredError();
+}
+
+// Prestador criado por outro caminho (cadastro rápido do título) nasce completo, pela mesma regra da rota.
+export function assertNewSupplierComplete(
+  input: Parameters<typeof assertSupplierDocumentAndContact>[0],
+  desired: readonly SupplierAccessScopeItem[],
+): void {
+  if (desired.length === 0) {
+    throw new SupplierError(422, "SUPPLIER_INVALID", "access_scope_required", "Fornecedor novo precisa de pelo menos um vínculo de pátio ou filial.");
+  }
+  supplierScopeAlwaysRequired(desired);
+  assertSupplierDocumentAndContact(input);
+}
+
+// Edição: só conta o que muda. Quem TINHA pátio ou filial não pode ficar sem nenhum (o antigo que nunca teve segue
+// editável). Os vínculos que o autor não gerencia permanecem e contam.
+function assertKeepsYardOrBranch(
+  existing: readonly SupplierAccessScopeRecord[],
+  scope: EffectiveUserAccessScope,
+  desired: readonly SupplierAccessScopeItem[],
+): void {
+  const active = existing.filter((link) => link.isActive);
+  const isYardOrBranch = (item: SupplierAccessScopeItem) => item.type === "YARD" || item.type === "BRANCH";
+  if (!active.some(isYardOrBranch)) return;
+  const kept = active.filter((link) => !isManageableSupplierScope(scope, link));
+  if (![...kept, ...desired].some(isYardOrBranch)) throw yardOrBranchRequiredError();
+}
+
+function yardOrBranchRequiredError(): SupplierError {
+  return new SupplierError(
+    422,
+    "SUPPLIER_INVALID",
+    "access_scope_requires_yard_or_branch",
+    "O fornecedor precisa de pelo menos um vínculo de pátio ou filial.",
+  );
+}
+
+// CA-F12-4 (linha 18 da tabela): documento + ao menos um contato (telefone ou e-mail) no cadastro do prestador.
+export function assertSupplierDocumentAndContact(input: CreateSupplierInput): void {
+  const missing: string[] = [];
+  if (!input.document) missing.push("documento");
+  if (!input.email && !input.phone) missing.push("contato (telefone ou e-mail)");
+  if (missing.length > 0) {
+    throw new SupplierError(
+      422,
+      "SUPPLIER_INVALID",
+      "supplier_incomplete",
+      `Fornecedor incompleto. Informe: ${missing.join(", ")}.`,
+    );
+  }
 }
 
 // Validação integral ANTES de mutar: alçada (403, sem revelar existência) e depois existência no tenant (404).

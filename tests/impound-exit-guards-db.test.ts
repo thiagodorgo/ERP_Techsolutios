@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { authorizedExit } from "./helpers/exit-authorization.js";
+import { authorizedExit, judicialMandado } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-19/T-20 exigem DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
@@ -114,18 +114,22 @@ test("T-19/T-20/T-21/T-22: rota real (outro destino e judicial) recusa leilao at
     // B-LEG-M01-01b (T-21/T-22) — a rota judicial dedicada recusa as mesmas situações com os MESMOS reasons
     // (assertJudicialExitOrigin), 409 exato e zero mutação. release:process soma-se a impound:transition.
     const judicialHeaders = { ...headers, "x-permissions": "impound:read,impound:transition,release:process" };
-    const postJudicial = (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, {
-      method: "POST",
-      headers: judicialHeaders,
-      body: JSON.stringify({
-        court_case_number: "0001234-56.2026.8.26.0100",
-        court_name: "1a Vara Civel",
-        officer_name: "Oficial de Justica",
-        officer_functional_id: "FUNC-123",
-        order_reference: "Oficio 123/2026",
-        exit_at: new Date().toISOString(),
-      }),
-    });
+    const postJudicial = async (processId: string) => {
+      const { document_id } = await judicialMandado({ tenantId: tenant.id }, processId, admin);
+      return fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, {
+        method: "POST",
+        headers: judicialHeaders,
+        body: JSON.stringify({
+          court_case_number: "0001234-56.2026.8.26.0100",
+          court_name: "1a Vara Civel",
+          officer_name: "Oficial de Justica",
+          officer_functional_id: "FUNC-123",
+          order_reference: "Oficio 123/2026",
+          document_id,
+          exit_at: new Date().toISOString(),
+        }),
+      });
+    };
 
     for (const [process, expectedReason] of [
       [auction, "exit_blocked_by_active_auction"],

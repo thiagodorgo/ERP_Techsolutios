@@ -45,6 +45,16 @@ export function getReboqueStatusTone(isActive: boolean) {
   return isActive ? ("success" as const) : ("default" as const);
 }
 
+// Cadastro antigo incompleto: lista o que falta para a linha 14 da tabela do dono (fornecedor, pátio, validade).
+// Nada some: a linha continua na lista; o rótulo só declara o que falta.
+export function reboqueMissingFields(item: ReboqueItem): string[] {
+  const missing: string[] = [];
+  if (!item.supplierId) missing.push("fornecedor");
+  if (!item.yardId) missing.push("pátio");
+  if (item.authorizationStatus === "NONE") missing.push("validade");
+  return missing;
+}
+
 export function formatReboqueDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -70,6 +80,7 @@ function adaptReboque(input: unknown): ReboqueItem | null {
     plate,
     kind: readString(item, ["kind"]) ?? "",
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
+    yardId: "yardId" in item || "yard_id" in item ? readNullableString(item, ["yardId", "yard_id"]) : undefined,
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     authorizedUntil: readOptionalNullableString(item, ["authorizedUntil", "authorized_until"]),
     authorizationStatus: readAuthorizationStatus(item),
@@ -143,6 +154,7 @@ const ERROR_TEXT_BY_REASON: Record<string, string> = {
   renewal_conflicting_fields: "Não é possível renovar e informar a data ao mesmo tempo.",
   invalid_date: "Data inválida. Informe um dia válido em Autorizado até.",
   duplicate_plate: "Já existe um reboque ativo com esta placa para este fornecedor.",
+  inactive_plate_duplicate: "Já existe um reboque inativo com esta placa. Reative o reboque existente em vez de cadastrar outro.",
 };
 
 /** Texto em português por motivo do servidor; sem motivo conhecido, a mensagem genérica do cliente. */

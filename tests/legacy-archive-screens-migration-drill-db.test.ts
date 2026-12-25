@@ -1,8 +1,11 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -42,6 +45,17 @@ if (!connectionString) {
   test(`${MIGRATION}: drill exige DATABASE_URL`, { skip: "O drill roda no job backend-postgres." });
 } else {
   test(`${MIGRATION}: as 4 chaves existem e o tenant_admin recebe o allow de tela`, async () => {
+    // A própria suíte provisiona o RBAC global que usa: o job `backend` só roda `prisma migrate deploy`
+    // (sem seed), então `tenant_admin` global não existe no banco do job e o allow da migração/anexo do
+    // catálogo fica sem papel para pendurar. Mesmo padrão de `bapporg2s_concessao-db` — provision-rbac é
+    // idempotente e lockado, então rodar aqui não colide com outra suíte.
+    const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    execFileSync(process.execPath, ["--import", "tsx", path.join(ROOT, "scripts", "provision-rbac.ts")], {
+      cwd: ROOT,
+      env: { ...process.env },
+      stdio: "pipe",
+      timeout: 900_000,
+    });
     const db = await getPrisma();
     // P-730-JUNTA (C3-6): a consulta antiga só olhava chaves que EXISTEM e não estão liberadas; se a migração
     // inserisse outra chave, a lista vinha vazia e o teste passava. Agora cada chave tem de existir E estar

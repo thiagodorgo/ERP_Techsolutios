@@ -46,6 +46,7 @@ import {
   removesActiveTenantAdmin,
 } from "./tenant-admin-guard.js";
 import { toUserAuditSnapshot } from "./user-audit-snapshot.js";
+import { isSamePerson } from "../access-scope/user-access-scope.js";
 
 // B-O6R-01 — modelo de identidade em memória (espelho do prisma: auth_identities +
 // auth_identity_links + trilha). `attachedVia` espelha a coluna `attached_via` (opção A da
@@ -355,7 +356,7 @@ export class CoreSaasRegistry {
     const next = { status, isTenantAdmin: roles.includes(TENANT_ADMIN_ROLE) };
 
     assertSelfChangeAllowed({
-      isSelf: actor?.userId === user.id,
+      isSelf: isSamePerson(actor?.userId, user.id),
       requestedStatus: hasStatus ? input.status : undefined,
       current,
       next,
@@ -363,7 +364,7 @@ export class CoreSaasRegistry {
 
     assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
     assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
-    assertTargetBelowActor({ actorRoles: actor?.roles, isSelf: actor?.userId === user.id, currentRoles: user.roles, heldPermissionKeys: [], changesName: name !== user.name, changesStatus: status !== user.status, nextRoles: hasRoles ? roles : undefined });
+    assertTargetBelowActor({ actorRoles: actor?.roles, isSelf: isSamePerson(actor?.userId, user.id), currentRoles: user.roles, heldPermissionKeys: [], changesName: name !== user.name, changesStatus: status !== user.status, nextRoles: hasRoles ? roles : undefined });
 
     if (removesActiveTenantAdmin(current, next)) {
       const otherActiveAdmins = this.store
@@ -416,7 +417,7 @@ export class CoreSaasRegistry {
       throw notFound("user_not_found", `User not found: ${input.userId}`);
     }
 
-    assertOrganizationViewTargetBelowActor({ actorRoles: actor?.roles, isSelf: actor?.userId === user.id, targetRoles: user.roles, targetPermissionKeys: [] });
+    assertOrganizationViewTargetBelowActor({ actorRoles: actor?.roles, isSelf: isSamePerson(actor?.userId, user.id), targetRoles: user.roles, targetPermissionKeys: [] });
 
     const has = user.roles.includes(ORGANIZATION_VIEW_ROLE);
 
@@ -681,12 +682,14 @@ export class CoreSaasRegistry {
     return grant;
   }
 
-  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor): void {
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor, userId?: string): void {
     if (actor.tenantId !== tenantId) throw accessDeniedAcrossTenants();
     const entry = [...this.permissionGrants.entries()].find(
       ([key, grant]) => key.startsWith(`${tenantId}:`) && grant.id === grantId && grant.revokedAt === null,
     );
-    if (!entry) throw notFound("grant_not_found", "Grant not found.");
+    // A liberação tem de ser da pessoa nomeada: sem `userId` não há como conferir a titularidade, e a
+    // revogação responde como a liberação que não existe (fail-closed), nunca a de outra pessoa.
+    if (!entry || entry[1].userId !== userId) throw notFound("grant_not_found", "Grant not found.");
     const [key, grant] = entry;
     const revoked = { ...grant, revokedAt: new Date(), updatedAt: new Date() };
     this.permissionGrants.set(key, revoked);

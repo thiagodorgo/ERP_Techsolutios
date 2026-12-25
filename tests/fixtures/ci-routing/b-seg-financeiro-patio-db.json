@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-financeiro-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-SEG-FINANCEIRO-PATIO, parte A: cheque e título só do pátio de quem pede, em todas as rotas, com corridas de retirada de concessão contra Postgres real e papel efêmero NOSUPERUSER NOBYPASSRLS."
+}

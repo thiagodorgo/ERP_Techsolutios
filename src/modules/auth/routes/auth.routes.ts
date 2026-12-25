@@ -19,6 +19,7 @@ import {
   type TokenBucketStore,
 } from "../../portal-shared/token-bucket.js";
 import { env } from "../../../config/env.js";
+import { webhookClientIp } from "../../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import {
   attachAuthenticatedActor,
   getAuthenticatedActor,
@@ -146,6 +147,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         const loginService = await resolveLoginService();
 
         defaultAnonymousLoginService = new AnonymousLoginService({
+          runLocked: loginService.runAnonymousLocked,
           listCandidates: (email) => coreSaasService.listLoginCandidates(email),
           verifyCandidate: (
             tenantId: string,
@@ -181,6 +183,15 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     capacity: 5,
     refillTokens: 5,
     refillIntervalMs: 60 * 60 * 1000,
+  });
+
+  // Balde próprio da conclusão da recuperação, por endereço real: atrás do balanceador, o endereço vem da entrada que ele
+  // acrescenta ao X-Forwarded-For (mesma leitura e mesmo número de saltos confiáveis do webhook de cobrança); o que o
+  // cliente escreve no cabeçalho não conta.
+  const recoveryCompleteBucket = new TokenBucket(new InMemoryTokenBucketStore(), {
+    capacity: 20,
+    refillTokens: 20,
+    refillIntervalMs: 15 * 60 * 1000,
   });
 
   const consumeSecondFactorIpBucket = (request: Request, response: Response): boolean => {
@@ -510,7 +521,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
               ipAddress: request.ip,
               userAgent: readHeader(request.headers["user-agent"]),
             });
-            sendSecondFactorRequirement(response, requirement, challenge);
+            sendSecondFactorRequirement(response, requirement, challenge, "login");
             return;
           }
         } catch (error) {
@@ -701,7 +712,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
               ipAddress: request.ip,
               userAgent: readHeader(request.headers["user-agent"]),
             });
-            sendSecondFactorRequirement(response, requirement, challenge);
+            sendSecondFactorRequirement(response, requirement, challenge, "tenant_switch");
             return;
           }
         } catch (error) {
@@ -805,11 +816,13 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     "/password-recovery/request",
     async (request, response) => {
       const body = isRecord(request.body) ? request.body : {};
-      const tenantId = readString(body.tenantId).trim();
+      // B-FECHA-M11-05R — o `tenantId` passou a ser opcional: ausente ou string vazia, o pedido vale só pelo
+      // e-mail. Presente, tem de ser string UUID. Tipo errado (número, null, objeto…) é rejeitado com 400, nunca
+      // tratado como ausência (`readString` converteria número/null em vazio e abriria o caminho só do e-mail).
+      const tenantIdWrongType = body.tenantId !== undefined && typeof body.tenantId !== "string";
+      const tenantId = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
       const email = readString(body.email).trim().toLowerCase();
-      // B-FECHA-M11-05R — o `tenantId` passou a ser opcional: ausente ou vazio, o pedido vale só pelo e-mail.
-      // Presente, tem de ser UUID, como antes.
-      if ((tenantId !== "" && !uuidPattern.test(tenantId)) || !isBasicEmail(email)) {
+      if (tenantIdWrongType || (tenantId !== "" && !uuidPattern.test(tenantId)) || !isBasicEmail(email)) {
         response.status(400).json({
           error: { code: "BAD_REQUEST", reason: "invalid_request", message: "tenantId and email must be valid." },
         });
@@ -827,25 +840,50 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       recoveryBucket.consume(rateKey, nowMs);
       const requestFingerprint = `${request.ip ?? "unknown"}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`;
       const accountSecurity = await resolveAccountSecurityService();
-      if (tenantId) {
-        await accountSecurity.requestPasswordRecovery(tenantId, email, requestFingerprint);
-      } else if (resolveCoreSaasService) {
-        // Sem organização: a fonte é a entrada única da consulta por e-mail (a do login sem organização). Sem
-        // core-saas configurado não há fonte, e a resposta é a mesma, sem envio.
-        const coreSaasSource = resolveCoreSaasService;
-        await accountSecurity.requestPasswordRecoveryByEmail(
-          email,
-          async (value) => (await coreSaasSource()).listLoginCandidates(value),
-          requestFingerprint,
-        );
-      }
+      // A consulta, a gravação e o envio rodam DEPOIS da resposta: o tempo dela não depende de a conta existir.
+      const issue = async (): Promise<void> => {
+        if (tenantId) {
+          await accountSecurity.requestPasswordRecovery(tenantId, email, requestFingerprint);
+        } else if (resolveCoreSaasService) {
+          // Sem organização: a fonte é a entrada única da consulta por e-mail (a do login sem organização). Sem
+          // core-saas configurado não há fonte, e a resposta é a mesma, sem envio.
+          const coreSaasSource = resolveCoreSaasService;
+          await accountSecurity.requestPasswordRecoveryByEmail(
+            email,
+            async (value) => (await coreSaasSource()).listLoginCandidates(value),
+            requestFingerprint,
+          );
+        }
+      };
+      // A resposta continua uniforme para conta existente e inexistente (anti-enumeração): o estado da entrega é
+      // global, não por conta. A tela usa `delivery_enabled` para dizer a verdade quando o envio está desligado
+      // (SES fora do ar), em vez de mandar esperar um e-mail que não vem.
+      // B-FECHA-M11-05R (ajuste devusu1b) — sem o método `isDeliveryAvailable` (montagem de produção que não expõe a
+      // pergunta), o servidor declara a entrega INDISPONÍVEL, nunca disponível: sem como conferir, ninguém deve
+      // receber a promessa de um e-mail que pode não chegar (fail-closed).
+      const deliveryEnabled = typeof accountSecurity.isDeliveryAvailable === "function"
+        ? accountSecurity.isDeliveryAvailable()
+        : false;
       response.status(202).json({
-        data: { accepted: true, message: "If the account is eligible, recovery instructions will be sent." },
+        data: {
+          accepted: true,
+          delivery_enabled: deliveryEnabled,
+          message: "If the account is eligible, recovery instructions will be sent.",
+        },
       });
+      // A falha de envio já vira auditoria dentro do serviço; o que sobrar vira uma linha de log sem dado.
+      void issue().catch(() => request.log?.error("password_recovery_request_failed"));
     },
   );
 
   router.post("/password-recovery/complete", async (request, response) => {
+    const ipKey = loginIpBucketKey(env.JWT_SECRET, `recovery-complete:${webhookClientIp(request, env.BILLING_WEBHOOK_TRUSTED_PROXY_HOPS)}`);
+    const nowMs = loginIpClock();
+    if (!recoveryCompleteBucket.wouldAllow(ipKey, nowMs)) {
+      response.status(429).json({ error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." } });
+      return;
+    }
+    recoveryCompleteBucket.consume(ipKey, nowMs);
     const body = isRecord(request.body) ? request.body : {};
     try {
       const result = await (await resolveAccountSecurityService()).completePasswordRecovery(
@@ -905,12 +943,30 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     if (!consumeSecondFactorIpBucket(request, response)) return;
     const body = isRecord(request.body) ? request.body : {};
     const challengeToken = readString(body.challengeToken ?? body.challenge_token);
+    const password = readString(body.password);
     if (!challengeToken) {
       response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Challenge is required." } });
       return;
     }
     try {
-      const result = await (await resolveAccountSecurityService()).startChallengeEnrollment(challengeToken);
+      const security = await resolveAccountSecurityService();
+      // B-SEG-2FA-PASSE (F1) — o cadastro forçado vindo da TROCA DE PÁTIO (sessão já aberta, sem a senha digitada
+      // agora) exige a senha ATUAL do par, com o mesmo bloqueio de 5 erros que conta na família. A origem gravada
+      // no desafio (`tenant_switch`) governa; no `login` a senha acabou de ser provada e não se pede de novo.
+      const challenge = await security.inspectLoginChallenge(challengeToken, "enroll");
+      if (challenge.origin === "tenant_switch") {
+        if (!password) {
+          response.status(400).json({ error: { code: "BAD_REQUEST", reason: "current_password_required", message: "Current password is required." } });
+          return;
+        }
+        try {
+          await (await resolveIdentityLinkService()).verifyPasswordForPair(challenge.tenantId, challenge.userId, password);
+        } catch (error) {
+          sendRouteError(response, error);
+          return;
+        }
+      }
+      const result = await security.startChallengeEnrollment(challengeToken);
       response.status(201).json({ data: { secret: result.secret, otpauth_uri: result.otpauthUri } });
     } catch (error) {
       sendAccountSecurityError(response, error);
@@ -1323,6 +1379,7 @@ function sendSecondFactorRequirement(
   response: Response,
   requirement: "verify" | "enroll",
   challenge: { readonly challengeToken: string; readonly expiresIn: number },
+  origin: "login" | "tenant_switch",
 ): void {
   response.setHeader("Cache-Control", "no-store");
   response.status(401).json({
@@ -1332,6 +1389,9 @@ function sendSecondFactorRequirement(
       message: requirement === "verify" ? "Second factor required." : "Second factor enrollment required.",
       challenge_token: challenge.challengeToken,
       challenge_expires_in: challenge.expiresIn,
+      // B-SEG-2FA-PASSE (F1) — a origem vai ao cliente para a tela saber se o cadastro forçado exige a senha
+      // (o `tenant_switch` vem de uma sessão já aberta; o `login` acabou de provar a senha).
+      challenge_origin: origin,
       ...(requirement === "verify" ? { methods: ["totp", "recovery_code"] } : {}),
     },
   });

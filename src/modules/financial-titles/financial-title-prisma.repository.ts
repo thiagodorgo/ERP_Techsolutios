@@ -547,6 +547,8 @@ function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
   if (input.originCategoryId !== undefined) filters.push(Prisma.sql`origin_category_id = ${input.originCategoryId}::uuid`);
   if (input.documentTypeId !== undefined) filters.push(Prisma.sql`document_type_id = ${input.documentTypeId}::uuid`);
   if (input.accountId !== undefined) filters.push(Prisma.sql`account_id = ${input.accountId}::uuid`);
+  // B-SEG-FINANCEIRO-PATIO — recorte de pátio; título sem pátio fica de fora, e lista vazia não casa nada.
+  if (input.yardIds !== undefined) filters.push(Prisma.sql`yard_id = ANY(${[...input.yardIds]}::uuid[])`);
   if (input.launchId !== undefined) filters.push(Prisma.sql`launch_id = ${input.launchId}::uuid`);
   if (input.partyName !== undefined) filters.push(Prisma.sql`${normalizedColumn("party_name")} LIKE ${likePattern(input.partyName)}`);
   // `search` procura no nome OU no documento (o mesmo efeito do predicado em memória).
@@ -585,6 +587,8 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
   // B-LEG-M04-01 — filtro por caixa/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
   if (input.accountId !== undefined) and.push({ account_id: input.accountId });
+  // B-SEG-FINANCEIRO-PATIO — recorte de pátio; título sem pátio fica de fora.
+  if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
   // B-LEG-M04-02b (§3.6) — filtros novos da lista.
   if (input.launchId !== undefined) and.push({ launch_id: input.launchId });
   if (input.originCategoryId !== undefined) and.push({ origin_category_id: input.originCategoryId });

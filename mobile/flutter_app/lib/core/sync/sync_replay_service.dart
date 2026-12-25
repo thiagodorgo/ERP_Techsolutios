@@ -68,6 +68,13 @@ typedef WorkOrderSyncEntityUpdater =
       SyncStatus status,
     );
 
+/// Resolve o `workOrderLocalId` de uma evidência de OS a partir do
+/// `local_evidence_id` — usado para mapear FOTOS ANTIGAS (gravadas antes da
+/// correção, sem `local_id` no payload) quando a criação da OS é aceita e o
+/// servidor devolve o id real. Sem resolver, essas fotos ficariam "não prontas".
+typedef WorkOrderEvidenceLocalResolver =
+    Future<String?> Function(String localEvidenceId);
+
 // ── Batch API interface + implementations ────────────────────────────────────
 
 abstract class ExpenseSyncBatchApi {
@@ -149,7 +156,9 @@ class DioExpenseSyncBatchApi implements ExpenseSyncBatchApi {
       'clientActionId': action.clientActionId,
       'tenantId': action.tenantId,
       'type': action.type,
-      'payload': action.payload, // already filtered by _safeReceiptPayload
+      'payload': Map<String, Object?>.of(action.payload)
+        ..remove(expenseConflictRefActionKey)
+        ..remove(expenseConflictRefValueKey),
       'retryCount': action.retryCount,
       'createdAt': action.createdAt.toIso8601String(),
     };
@@ -163,6 +172,25 @@ class DioExpenseSyncBatchApi implements ExpenseSyncBatchApi {
       errorCode: json['errorCode'] as String?,
     );
   }
+}
+
+Map<String, Object?> _expenseConflictPayload(
+  SyncAction action,
+  SyncActionResult result,
+) {
+  final payload = Map<String, Object?>.of(action.payload)
+    ..remove('result_ref')
+    ..remove(expenseConflictRefActionKey)
+    ..remove(expenseConflictRefValueKey);
+  final ref = result.resultRef;
+  if (ref != null && ref.trim().isNotEmpty) {
+    payload['result_ref'] = ref;
+    if (result.errorCode == 'payload_mismatch') {
+      payload[expenseConflictRefActionKey] = action.clientActionId;
+      payload[expenseConflictRefValueKey] = ref;
+    }
+  }
+  return payload;
 }
 
 String? _expenseErrorReason(Object? data) {
@@ -494,6 +522,9 @@ class SyncReplayService {
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
             lastSafeError: _expenseConflictText(result.errorCode),
+            // Uma referência em conflito pode ser de outra ação/relatório;
+            // preserva-se para verificação, nunca como versão confirmada.
+            payload: _expenseConflictPayload(action, result),
           ),
           'ignored' => action.copyWith(
             status: SyncStatus.synced,
@@ -1269,21 +1300,33 @@ class WorkOrderSyncReplayService {
     this.maxRetry = 5,
     WorkOrderSyncEntityUpdater? entityUpdater,
     TowIntakeDraftStore? towIntakeDraftStore,
+    WorkOrderEvidenceLocalResolver? evidenceLocalResolver,
+    bool Function(SyncAction)? canRecoverCreation,
   }) : _queue = queue,
        _api = api,
        _entityUpdater = entityUpdater,
-       _towIntakeDraftStore = towIntakeDraftStore;
+       _towIntakeDraftStore = towIntakeDraftStore,
+       _evidenceLocalResolver = evidenceLocalResolver,
+       _canRecoverCreation = canRecoverCreation;
 
   final SyncQueueRepository _queue;
   final WorkOrderSyncBatchApi _api;
   final int maxRetry;
   final WorkOrderSyncEntityUpdater? _entityUpdater;
   final TowIntakeDraftStore? _towIntakeDraftStore;
+  final WorkOrderEvidenceLocalResolver? _evidenceLocalResolver;
+  final bool Function(SyncAction)? _canRecoverCreation;
 
   TowIntakeDraftStore get _intakeDraftStore =>
       _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
 
   Future<SyncReplayResult> replayTenant(String tenantId) async {
+    // B-FOTO-PRESA (#1165) — religa fotos (e demais dependentes) que ficaram
+    // sem id remoto porque o app morreu (ou o passo errou) entre o aceite da
+    // criação (persistido) e o mapeamento. Toda criação já aceita com resultado
+    // conhecido volta a injetar o id nos dependentes que ainda não o têm.
+    await _relinkStalledDependents(tenantId);
+
     final createResult = await _replayEligible(
       tenantId,
       actionTypes: const {WorkOrderSyncActionTypes.create},
@@ -1374,10 +1417,11 @@ class WorkOrderSyncReplayService {
           lastSafeError: 'Ação sem resposta do servidor.',
         );
       } else {
+        final resultId = _readBackendWorkOrderId(result.resultRef);
         final createNeedsResultRef =
             a.type == WorkOrderSyncActionTypes.create &&
             (result.status == 'processed' || result.status == 'ignored') &&
-            _readBackendWorkOrderId(result.resultRef) == null;
+            (resultId == null || _isLocalWorkOrderId(resultId));
         next = switch (result.status) {
           'processed' when createNeedsResultRef => a.copyWith(
             status: SyncStatus.failed,
@@ -1471,6 +1515,60 @@ class WorkOrderSyncReplayService {
     );
   }
 
+  /// B-FOTO-PRESA (#1165) — a janela "aceite persistido → mapeamento" do
+  /// [_replayEligible] (1445→1449) deixa a foto presa para sempre se o app
+  /// morre (ou o passo erra) no meio: a criação já está `synced` e nunca volta
+  /// a `pending`, então o mapeamento não roda mais. Aqui, toda criação já
+  /// aceita com resultado conhecido repete o mapeamento para os dependentes que
+  /// ainda estão sem id (`work_order_id` na foto de OS, `server_id` nos demais).
+  /// Idempotente: [_mapDependentActions] só age no campo ainda vazio, não troca
+  /// dono (`userId` intacto) e não mistura OS (casa por `local_id`/resolver).
+  /// Falha de uma religação não bloqueia a sincronização: a foto segue pendente
+  /// (e a tela mostra o motivo), e a passada seguinte tenta de novo.
+  Future<void> _relinkStalledDependents(String tenantId) async {
+    final actions = await _queue.actionsForTenant(tenantId);
+    for (final create in actions) {
+      if (create.type != WorkOrderSyncActionTypes.create) continue;
+      if (create.status != SyncStatus.synced) continue;
+      final serverId = _readBackendWorkOrderId(create.payload['result_ref']);
+      final localId = _readBackendWorkOrderId(create.payload['local_id']);
+      if (serverId == null ||
+          localId == null ||
+          create.lastErrorCode != null ||
+          _isLocalWorkOrderId(serverId)) {
+        continue;
+      }
+      // A fila expõe ações de todas as pessoas para religar dependentes; a
+      // própria OS, porém, só pode ser recuperada pelo dono da sessão.
+      if (_canRecoverCreation?.call(create) ?? false) {
+        try {
+          await _entityUpdater?.call(
+            create,
+            SyncActionResult(
+              clientActionId: create.clientActionId,
+              status: 'processed',
+              resultRef: serverId,
+            ),
+            SyncStatus.synced,
+          );
+        } catch (_) {
+          // Mantém a OS local para uma próxima tentativa, sem impedir fotos.
+        }
+      }
+      try {
+        await _mapDependentActions(
+          tenantId: tenantId,
+          localId: localId,
+          serverId: serverId,
+        );
+      } catch (_) {
+        // Religação falhou (ex.: resolver do store indisponível): a foto fica
+        // pendente e a tela de sincronização explica o motivo. Não aborta o
+        // replay das demais ações nem dos demais domínios.
+      }
+    }
+  }
+
   Future<void> _mapDependentActions({
     required String tenantId,
     required String? localId,
@@ -1479,8 +1577,39 @@ class WorkOrderSyncReplayService {
     if (localId == null || serverId.trim().isEmpty) return;
     final actions = await _queue.actionsForTenant(tenantId);
     for (final action in actions) {
-      if (action.type == WorkOrderSyncActionTypes.create ||
-          action.payload['local_id'] != localId ||
+      if (action.type == WorkOrderSyncActionTypes.create) continue;
+
+      // Foto de OS: refere a OS por `work_order_id` (o id REAL). A criação aceita
+      // injeta o id que o servidor devolveu; sem ele a foto fica "não pronta" para
+      // sempre e o arquivo nunca sobe. Vale para a foto nova (com `local_id`) e para
+      // a antiga (só `local_evidence_id`, resolvida pelo store).
+      if (action.type == EvidenceSyncActionTypes.workOrderPhoto) {
+        final photoWorkOrderId = _readBackendWorkOrderId(
+          action.payload['work_order_id'],
+        );
+        if (photoWorkOrderId != null) continue;
+        final ownerLocalId = action.payload['local_id'];
+        String? resolved;
+        if (ownerLocalId is String && ownerLocalId.trim().isNotEmpty) {
+          resolved = ownerLocalId;
+        } else {
+          try {
+            resolved = await _resolveEvidenceLocal(action);
+          } catch (_) {
+            // Uma foto ilegível permanece intacta e não bloqueia as demais.
+            continue;
+          }
+        }
+        if (resolved != localId) continue;
+        await _queue.update(
+          action.copyWith(
+            payload: {...action.payload, 'work_order_id': serverId},
+          ),
+        );
+        continue;
+      }
+
+      if (action.payload['local_id'] != localId ||
           _readBackendWorkOrderId(action.payload['server_id']) != null) {
         continue;
       }
@@ -1488,6 +1617,19 @@ class WorkOrderSyncReplayService {
         action.copyWith(payload: {...action.payload, 'server_id': serverId}),
       );
     }
+  }
+
+  /// Resolve o `workOrderLocalId` de uma foto antiga (sem `local_id` no payload)
+  /// a partir do `local_evidence_id`. Sem resolver cadastrado, a foto antiga não
+  /// é mapeada (e permanece "não pronta", como hoje).
+  Future<String?> _resolveEvidenceLocal(SyncAction action) async {
+    final resolver = _evidenceLocalResolver;
+    if (resolver == null) return null;
+    final localEvidenceId = action.payload['local_evidence_id'];
+    if (localEvidenceId is! String || localEvidenceId.trim().isEmpty) {
+      return null;
+    }
+    return resolver(localEvidenceId.trim());
   }
 
   /// EM-M1003-B-R5 — decide, com o resultado TIPADO do replay (nunca "HTTP 2xx
