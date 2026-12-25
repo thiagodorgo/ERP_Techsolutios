@@ -49,6 +49,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
     owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
 
+  // B-CADASTROS-COMPLETOS F1 (R0) — o registro de critérios de criação é configuração da organização, sem pátio
+  // e sem segredo; a mesma lista para qualquer sessão da organização. A linha de yard-areas era da F10e no plano;
+  // antecipada aqui porque F1 monta a rota e `b-deploy-trava-area.test.ts` exige a classe de toda rota montada.
+  { method: "GET", pattern: "/creation-requirements", area: "criterios-de-criacao", class: "DA_ORGANIZACAO",
+    owner: null, reach: ANY_SIGNED_IN, evidence: null },
+
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },

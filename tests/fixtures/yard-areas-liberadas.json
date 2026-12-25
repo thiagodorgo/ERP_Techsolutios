@@ -87,6 +87,7 @@
   "GET /commissions/mine/overview",
   "GET /commissions/rates/mine",
   "GET /commissions/statements/my-summary",
+  "GET /creation-requirements",
   "GET /customers",
   "GET /customers/:customerId",
   "GET /damages",
