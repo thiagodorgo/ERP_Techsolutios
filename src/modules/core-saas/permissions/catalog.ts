@@ -1490,7 +1490,7 @@ export const ROLE_PERMISSIONS = {
   ],
   viewer: [
     "faq:read",
-    "authority_removals:read",
+    "authority_removals:read", // TRI:m-08
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
