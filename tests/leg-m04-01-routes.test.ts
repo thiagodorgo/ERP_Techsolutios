@@ -432,7 +432,7 @@ test("A-SEG-01 · normalização de email igual à do módulo alvo: fornecedor b
     const customer = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente Email", email: "CLIENTE@EXAMPLE.COM" }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente Email", document: "52998224725", email: "CLIENTE@EXAMPLE.COM" }),
     });
     assert.equal(customer.status, 201);
     const storedCustomer = await requestJson(baseUrl, `/api/v1/customers/${customer.body.party.id}`, { headers });
@@ -448,7 +448,7 @@ test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone
     const customer = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP", document: "12345678901", zip_code: longZip }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP", document: "52998224725", phone: "11999990000", zip_code: longZip }),
     });
     assert.equal(customer.status, 201);
     const storedCustomer = await requestJson(baseUrl, `/api/v1/customers/${customer.body.party.id}`, { headers });
@@ -457,7 +457,7 @@ test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone
     const alias = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP Alias", document: "12345678902", zipCode: longZip }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP Alias", document: "11144477735", phone: "11999990000", zipCode: longZip }),
     });
     assert.equal(alias.status, 201);
     const storedAlias = await requestJson(baseUrl, `/api/v1/customers/${alias.body.party.id}`, { headers });
@@ -482,14 +482,14 @@ test("A-SEG-01 · documento já cadastrado NÃO dispensa a validação do payloa
     const existing = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers,
-      body: { name: "Cliente Existente", document: "12345678901" },
+      body: { name: "Cliente Existente", document: "52998224725", phone: "11999990000" },
     });
     assert.equal(existing.status, 201);
 
     const rejected = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente Existente", document: "12345678901", email: "nao-e-email" }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente Existente", document: "52998224725", email: "nao-e-email" }),
     });
     assert.equal(rejected.status, 400);
     assert.equal(rejected.body.error.reason, "invalid_email");
@@ -508,12 +508,12 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
   await withApi(async ({ baseUrl, seed }) => {
     const headersA = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
     const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
-    const document = "12345678901";
+    const document = "52998224725";
 
     const inA = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersA,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente A", document }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente A", document, phone: "11999990000" }),
     });
     assert.equal(inA.status, 201);
     assert.equal(inA.body.party.created, true);
@@ -521,7 +521,7 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
     const inB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document, phone: "11999990000" }),
     });
     assert.equal(inB.status, 201);
     assert.equal(inB.body.party.created, true, "B criou o próprio cadastro, não reusou o de A");
@@ -532,7 +532,7 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
     const againInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document }),
+      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document, phone: "11999990000" }),
     });
     assert.equal(againInB.status, 201);
     assert.equal(againInB.body.party.created, false);
@@ -542,7 +542,7 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
     const patched = await requestJson(baseUrl, `/api/v1/financial-titles/${titleInB}`, {
       method: "PATCH",
       headers: headersB,
-      body: { party: { name: "Cliente B", document } },
+      body: { party: { name: "Cliente B", document, phone: "11999990000" } },
     });
     assert.equal(patched.status, 200);
     assert.equal(patched.body.party.created, false);
