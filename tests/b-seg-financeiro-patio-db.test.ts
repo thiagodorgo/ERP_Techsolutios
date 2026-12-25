@@ -706,7 +706,7 @@ if (!connectionString) {
     assert.equal(restricted.cash.accountCount, 1, "só a conta do pátio 1 entra no caixa");
     const whole = await summary(w.org);
     assert.equal(whole.receivable.openAmount, 350.75, "a organização soma os três");
-    assert.equal(whole.cash.consolidated, true);
+    assert.equal("consolidated" in whole.cash, false, "quem vê tudo recebe o resumo com as chaves de sempre");
     assert.equal(whole.cash.accountCount, 4, "as quatro contas da organização (a1, a2, both e office)");
     const nobody = await summary(w.nobody);
     assert.equal(nobody.receivable.openCount, 0, "sem concessão, nada a receber");

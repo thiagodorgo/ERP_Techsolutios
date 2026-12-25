@@ -88,7 +88,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       currency,
       now,
     });
-    return { ...result, cash: { ...result.cash, consolidated: cashConsolidated } };
+    return cashConsolidated ? result : { ...result, cash: { ...result.cash, consolidated: false } };
   }
 }
 

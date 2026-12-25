@@ -87,8 +87,9 @@ export type FinancialSummary = {
     readonly totalBalance: number;
     readonly accountCount: number;
     readonly currency: string;
-    // B-SEG-FINANCEIRO-PATIO (§4.4-2) — false quando alguma conta ficou de fora do caixa (a pessoa não a vê inteira).
-    readonly consolidated: boolean;
+    // B-SEG-FINANCEIRO-PATIO (§4.4-2) — false quando alguma conta ficou de fora do caixa (a pessoa não a vê inteira). Só
+    // existe nesse caso: o resumo de quem vê tudo, e o painel do grupo que o repassa, seguem com as chaves de sempre.
+    readonly consolidated?: false;
   };
   readonly cheques: ChequeSummary;
   readonly cashFlow: readonly CashFlowPoint[];
