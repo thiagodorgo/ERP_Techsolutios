@@ -132,6 +132,24 @@ export function parseOptionalUuid(value: unknown, field: string): string | undef
   return parseRequiredUuid(value, field);
 }
 
+// D-DONO-2312-CHAMADO-SERVICO-RECIBO — campo "Abre custódia com o perfil" na CRIACAO: vazio/null/"none"
+// significam "Não abre custódia" (undefined). Qualquer outro valor tem de ser um UUID válido.
+export function parseOptionalCustodyProfileId(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "string" && value.trim().toLowerCase() === "none") return undefined;
+
+  return parseRequiredUuid(value, "custodyProfileId");
+}
+
+// ... na EDIÇÃO (PATCH): undefined = deixa intacto; null/""/"none" = limpar (null); uuid = ligar.
+export function parseCustodyProfilePatch(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  if (typeof value === "string" && value.trim().toLowerCase() === "none") return null;
+
+  return parseRequiredUuid(value, "custodyProfileId");
+}
+
 export function parseLimit(value: unknown): number {
   if (value === undefined || value === null || value === "") return 20;
   const parsed = Number.parseInt(String(value), 10);
