@@ -883,3 +883,21 @@ test("o arquivo recém-anexado aparece com o nome e fica escolhido na hora", asy
     }
   }
 });
+
+test("confirmed_debt_amount_invalid aparece no modal sem frase genérica", async () => {
+  response = { status: 400, body: { error: { code: "IMPOUND_INVALID", reason: "confirmed_debt_amount_invalid", message: "não mostrar" } } };
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: "350.00" });
+  try {
+    await chooseDocument(m.container, "doc-1");
+    await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+    await type(field(m.container, "reason"), "Veículo reivindicado pelo órgão");
+    await submit(m.container);
+    assert.equal(posts().length, 1);
+    assert.equal(m.done.length, 0);
+    assert.match(text(m.container), /O valor do débito conferido não é válido\. Confira o valor e informe até duas casas decimais\./);
+    assert.doesNotMatch(text(m.container), /Confira os dados da saída: algum campo não foi aceito|confirmed_debt_amount_invalid|não mostrar/);
+  } finally {
+    await m.unmount();
+  }
+});

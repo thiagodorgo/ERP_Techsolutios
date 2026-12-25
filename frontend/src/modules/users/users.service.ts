@@ -167,6 +167,9 @@ export async function updateUserAccessScope(context: UsersApiContext, userId: st
 // em "scope" e a tela permanece aberta). 422 = validação; 403 = permissão/alcance; 404 = alvo fora do alcance.
 export function interpretAccessScopeSaveError(error: unknown): { field: "scope"; message: string } {
   const status = error instanceof ApiError ? error.status : undefined;
+  if (error instanceof ApiError && error.reason === "last_org_wide_admin") {
+    return { field: "scope", message: "Esta pessoa é a única que administra a empresa inteira. Dê esse acesso a outra pessoa antes de alterar seu acesso." };
+  }
   if (status === 422) return { field: "scope", message: "Escopo de acesso inválido." };
   if (status === 403) return { field: "scope", message: "Seu perfil não pode alterar o escopo deste usuário." };
   if (status === 404) return { field: "scope", message: "Usuário não encontrado." };

@@ -18,6 +18,17 @@ import type {
   SuppliersApiContext,
 } from "../suppliers.types";
 
+const SUPPLIER_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  access_scope_requires_yard_or_branch: "Mantenha pelo menos um pátio ou filial vinculado ao fornecedor.",
+  supplier_incomplete: "Informe o documento e pelo menos um contato: telefone ou e-mail.",
+};
+
+export function supplierSubmitErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.reason && SUPPLIER_ERROR_MESSAGES[error.reason]) return SUPPLIER_ERROR_MESSAGES[error.reason]!;
+  if (error instanceof ApiError && error.status === 409) return "Já existe um fornecedor com este nome nesta organização. Informe outro nome.";
+  return error instanceof Error ? error.message : "Não foi possível salvar o fornecedor.";
+}
+
 const FIELD_ID: Record<string, string> = {
   name: "supplier-field-name",
   document: "supplier-field-document",
@@ -217,12 +228,7 @@ export function SupplierFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      // 409 = nome duplicado (chave natural por organização) — mensagem específica PT-BR.
-      if (error instanceof ApiError && error.status === 409) {
-        setServerError("Já existe um fornecedor com este nome nesta organização. Informe outro nome.");
-      } else {
-        setServerError(error instanceof Error ? error.message : "Não foi possível salvar o fornecedor.");
-      }
+      setServerError(supplierSubmitErrorMessage(error));
     } finally {
       setSaving(false);
     }

@@ -1087,6 +1087,18 @@ Fontes: `fuel-logs/`, `maintenance-orders/`, `fines/`, `insurance-policies/`, `d
 
 **Desconto do dano — proposta × lançado (`D-DONO-1812-DANO-MOTORISTA-E-APROVACAO`).** O DTO do dano expõe `discountStatus` (`legacy`/`no_driver`/`pending`/`approved`/`rejected`), `discountProposedAmount`, `discountProposedInstallments`, `discountProposedFirstDueDate`, `discountDecidedBy`, `discountDecidedAt` e `discountDecisionReason`. `discountProposed*` é a PROPOSTA de quem registrou e não muda na aprovação; o valor, as parcelas e o 1º desconto DECIDIDOS (com ou sem ajuste) vivem só no extrato e saem em `statementDebit.totalAmount`, `statementDebit.installmentTotal` e `statementDebit.firstDueDate`. Nunca saem `discountDecisionActionId`, `tenant_id` nem `tenantId`. Replay da MESMA decisão pelo mesmo `client_action_id` devolve o estado atual (idempotente), sem efeito novo.
 
+### Recusas de cadastro e saída (motivos adicionais)
+
+| Operação | Status e reason | Condição |
+|---|---|---|
+| `PATCH /users/:userId` e `PUT /users/:userId/access-scope` | `409 last_org_wide_admin` | A alteração retiraria o último administrador ativo com alcance de empresa inteira. |
+| `POST /users` e `POST /users/access-grants` | `422 scope_type_not_allowed` | Alcance na criação diferente de empresa inteira, filial ou pátio. |
+| `POST /users` e `POST /users/access-grants` | `422 scope_not_available` | Pátio ou filial indicada não disponível na organização. |
+| `POST /users` e `POST /users/access-grants` | `422 cpf_required` / `422 cpf_invalid` | CPF ausente ou inválido. |
+| `POST /suppliers` | `422 supplier_incomplete` | Falta documento ou contato (telefone ou e-mail). |
+| `PATCH /suppliers/:supplierId` | `422 access_scope_requires_yard_or_branch` | A alteração retiraria o último vínculo de pátio ou filial. |
+| `POST /impound-processes/:processId/judicial-exit` | `422 judicial_order_document_required` | Não há mandado guardado válido para esta passagem. |
+
 ### 3.9-bis Reboques — validade da autorização, renovação e retirada (B-FECHA-TRANSPORTE · F3a)
 
 Fonte: `src/modules/provider-vehicles/`. Sem rota nova: as 4 rotas de hoje (`GET`/`POST /provider-vehicles`, `GET`/`PATCH /provider-vehicles/:vehicleId`, permissões `provider_vehicles:read`/`create`/`update`) ganham campos, filtro e regras.
@@ -1097,7 +1109,7 @@ Fonte: `src/modules/provider-vehicles/`. Sem rota nova: as 4 rotas de hoje (`GET
 |---|---|---|---|
 | GET | `/provider-vehicles?authorization=valid\|expiring\|expired\|none` | `provider_vehicles:read` | Filtro por situação, no servidor e paginado (`limit`/`offset`, `pagination.total` da situação filtrada). Outro valor → `400` `PROVIDER_VEHICLE_FILTER_INVALID` reason `invalid_authorization_filter`. Cada item traz `authorizedUntil` e `authorizationStatus`. |
 | GET | `/provider-vehicles/:vehicleId` | `provider_vehicles:read` | Traz `authorizedUntil` e `authorizationStatus`. |
-| POST | `/provider-vehicles` | `provider_vehicles:create` | `authorizedUntil` opcional: data (`2026-12-28`) ou data com hora, que vira o fim daquele dia de negócio (a hora enviada é ignorada). Sem data, nasce `NONE`. Data impossível → `400` `invalid_date`. |
+| POST | `/provider-vehicles` | `provider_vehicles:create` | Fornecedor, pátio e `authorizedUntil` são obrigatórios; ausência → `422 provider_vehicle_incomplete`. A data (`2026-12-28`) ou data com hora vira o fim daquele dia de negócio (a hora enviada é ignorada). Data impossível → `400 invalid_date`. |
 | PATCH | `/provider-vehicles/:vehicleId` | `provider_vehicles:update` | Ver abaixo. Reboque de outra organização → `404` `PROVIDER_VEHICLE_NOT_FOUND`. |
 
 - **`authorizedUntil` na resposta:** o fim do dia da validade com o fuso explícito (`2026-12-28T23:59:59.999-03:00`) ou `null`; os 10 primeiros caracteres são o dia. Devolver ao `PATCH` esses 10 caracteres, ou o texto inteiro, não muda o dia.
@@ -1107,6 +1119,8 @@ Fonte: `src/modules/provider-vehicles/`. Sem rota nova: as 4 rotas de hoje (`GET
 - **Renovar sem atropelar:** a renovação só grava se a validade no banco ainda for a que ela leu (a comparação está no próprio `UPDATE`). Se outra pessoa mudou ou retirou a data nesse meio-tempo → `409` `PROVIDER_VEHICLE_CONFLICT` reason `renewal_stale`, mensagem em português, e nada é gravado. Renovar nunca encurta uma data maior.
 - **Auditoria:** a renovação grava `provider_vehicle.authorization_renewed`, com metadados só `{ plate, kind }`. Os demais `PATCH` seguem `provider_vehicle.updated` / `provider_vehicle.deactivated`.
 - **Subida:** esta fatia só vai para produção junto com o formulário novo da tela de Reboques (F5a), porque o formulário de hoje manda sempre todos os campos e, com a retirada pelo `null`, regravaria a data.
+
+**Recusas de cadastro e alteração de reboque.** `422 provider_vehicle_incomplete`: cadastro sem fornecedor, pátio ou validade, ou tentativa de retirar fornecedor ou pátio já informados. `422 branch_yard_mismatch`: filial não corresponde ao pátio. `409 inactive_plate_duplicate`: já há reboque inativo com essa placa para o fornecedor; reative-o.
 
 ### 3.10 Estoque
 
@@ -2519,8 +2533,10 @@ muda o veículo de pátio pela vaga depois da chegada.
 Nenhuma rota e nenhuma permissão nova.
 
 - `POST …/exits` e `POST …/judicial-exit` aceitam `confirmed_debt_amount` (opcional; decimal com até duas casas): o valor que a
-  pessoa conferiu na tela. Se o saldo lido sob a trava for outro, 409 `exit_debt_changed` e nada é gravado; formato inválido é
-  400 `confirmed_debt_amount_invalid`. Na saída judicial, saldo e retrato são relidos depois da trava do processo.
+  pessoa conferiu na tela. Se o saldo lido sob a trava for outro, 409 `exit_debt_changed` e a saída não é registrada;
+  na saída para outro destino, diárias e reajuste do reboque podem ser lançados após a recusa para atualizar o extrato
+  (o lançamento é tentado separadamente e pode falhar). Formato inválido é 400 `confirmed_debt_amount_invalid`.
+  Na saída judicial, saldo e retrato são relidos depois da trava do processo.
 - `GET /api/v1/impound-processes/:processId` (`impound:read`, mesmo recorte de pátio):
   - `exitDocuments[]` `{ id, documentType, fileName, uploadedAt, uploadedByName }`: ofícios e mandados guardados desta passagem.
     Só para quem registra a saída (`impound:transition` com `release:approve` ou `release:process`) e com o veículo no pátio.
