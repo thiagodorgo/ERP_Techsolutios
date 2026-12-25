@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
-import { resetChargeCommentsForTests } from "../src/modules/charging/charge.comments.js";
+import { getMemoryChargeCommentListForTerm, resetChargeCommentsForTests } from "../src/modules/charging/charge.comments.js";
 import { createChargeServiceWithResolver, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
@@ -28,7 +28,7 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
   const [a, b, c] = tenants.map((tenant) => tenant!.id);
   const author = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const processA = await seedProcess(a!);
+  const processA = await seedProcess(a!, "5555555555554444");
   const processA2 = await seedProcess(a!);
   const processB = await seedProcess(b!);
   await seedProcess(c!);
@@ -78,6 +78,21 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
     assert.equal(list.status, 200); assert.deepEqual(list.body.data.map((item: any) => item.id), [created.body.data.id]);
     const invalid = await call("GET", `${path(processA.id)}?chargeId=bad`, a!, read);
     assert.equal(invalid.status, 400); assert.equal(invalid.body.error.reason, "invalid_uuid");
+    const masked = await call("POST", path(processA.id), a!, create, { body: "Pagamento 4111 1111 1111 1111" });
+    assert.equal(masked.status, 201);
+    assert.equal(masked.body.data.body, "Pagamento •••• 1111");
+    const persisted = await getMemoryChargeCommentListForTerm()(a!, processA.id);
+    assert.equal(persisted.find((item) => item.id === masked.body.data.id)?.body, "Pagamento •••• 1111");
+    const maskedList = await call("GET", path(processA.id), a!, read);
+    assert.equal(maskedList.body.data.find((item: any) => item.id === masked.body.data.id)?.body, "Pagamento •••• 1111");
+    const own = await call("POST", path(processA.id), a!, create, { body: "5555555555554444" });
+    assert.equal(own.status, 201);
+    assert.equal(own.body.data.body, "5555555555554444");
+    const otherProcess = await call("POST", path(processA2.id), a!, create, { body: "5555555555554444" });
+    assert.equal(otherProcess.status, 201);
+    assert.equal(otherProcess.body.data.body, "•••• 4444");
+    const ownList = await call("GET", path(processA.id), a!, read);
+    assert.equal(ownList.body.data.find((item: any) => item.id === own.body.data.id)?.body, "5555555555554444");
     for (const role of ["tenant_admin", "manager"]) {
       assert.equal((await call("GET", path(processA.id), a!, read, undefined, role)).status, 200, `${role} can read`);
     }
@@ -99,9 +114,9 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
   }
 });
 
-async function seedProcess(tenantId: string) {
+async function seedProcess(tenantId: string, vehicleChassis?: string) {
   return getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
     tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
-    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(), actorId: undefined,
+    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(), actorId: undefined, vehicleChassis,
   });
 }

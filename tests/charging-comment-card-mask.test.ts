@@ -28,7 +28,7 @@ const table: ReadonlyArray<readonly [string, string, string]> = [
   ["boleto 44", `Boleto ${barcode.slice(0, 44)}`, `Boleto ${barcode.slice(0, 44)}`],
   ["boleto 47", `Boleto ${barcode.slice(0, 47)}`, `Boleto ${barcode.slice(0, 47)}`],
   ["boleto 48", `Boleto ${barcode}`, `Boleto ${barcode}`],
-  ["processo CNJ", "Processo 0000000-00.0000.0.00.0000", "Processo 0000000-00.0000.0.00.0000"],
+  ["processo CNJ desconhecido", "Processo 0000000-00.0000.0.00.0000", "Processo •••• 00000"],
   ["chave Pix", "Pix chave@example.invalid", "Pix chave@example.invalid"],
 ];
 
@@ -76,4 +76,74 @@ test("T-CARTAO comentário antigo sai mascarado sem alterar o repositório", asy
 test("T-CARTAO colisão: cartão público também é aceito como chassi", () => {
   const digits = card.replaceAll(" ", "");
   assert.equal(parseChassis(digits), digits);
+});
+
+test("T-CARTAO rejeita falso positivo Luhn e cobre extremos 13 e 19", () => {
+  assert.equal(toChargeCommentDto(comment("inválido 4111111111111112")).body, "inválido 4111111111111112");
+  assert.equal(toChargeCommentDto(comment("curto 4222222222222")).body, "curto •••• 2222");
+  assert.equal(toChargeCommentDto(comment("longo 4000000000000000006")).body, "longo •••• 0006");
+});
+
+for (const field of ["vehiclePlate", "vehicleChassis", "vehicleRenavam", "engineNumber", "authorityCaseNumber"]) {
+  test(`T-CARTAO preserva identificador exato do próprio processo: ${field}`, async () => {
+    const rows: ChargeComment[] = [];
+    const repository = {
+      async processExists() { return true; }, async chargeBelongsToProcess() { return true; },
+      async list() { return rows; },
+      async create(input: Omit<ChargeComment, "id" | "authorName" | "createdAt">) {
+        const row = { ...input, id: randomUUID(), authorName: "Operador", createdAt: new Date(0) };
+        rows.push(row); return row;
+      },
+    };
+    const value = "4111111111111111";
+    const own = new ChargeCommentsService(repository, async () => ({ [field]: value }));
+    const other = new ChargeCommentsService(repository, async () => ({ [field]: "outro" }));
+    assert.equal((await own.create(actor, processId, { body: `identificador ${value}` })).body, `identificador ${value}`);
+    assert.equal(rows[0]?.body, `identificador ${value}`);
+    assert.equal((await other.create(actor, processId, { body: `identificador ${value}` })).body, "identificador •••• 1111");
+  });
+}
+
+test("T-CARTAO formato diferente do identificador não é exceção; corpo fornecido não define exceção", async () => {
+  const repository = {
+    async processExists() { return true; }, async chargeBelongsToProcess() { return true; }, async list() { return []; },
+    async create(input: Omit<ChargeComment, "id" | "authorName" | "createdAt">) {
+      return { ...input, id: randomUUID(), authorName: "Operador", createdAt: new Date(0) };
+    },
+  };
+  const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: "4111111111111111" }));
+  const result = await service.create(actor, processId, { body: card, vehicleChassis: card });
+  assert.equal(result.body, "•••• 1111");
+});
+
+test("T-CARTAO não perde cartões ao lado de outro número ou de outro cartão", () => {
+  for (const text of [`Lote 1 ${card}`, `${card} ${card}`, `Pagamento ${card} 2026`]) {
+    const result = toChargeCommentDto(comment(text)).body;
+    assert.equal(result.includes(card), false, result);
+  }
+});
+
+test("T-CARTAO protege somente identificador literal completo, não número dentro de outro valor", async () => {
+  const repository = {
+    async processExists() { return true; }, async chargeBelongsToProcess() { return true; }, async list() { return []; },
+    async create(input: Omit<ChargeComment, "id" | "authorName" | "createdAt">) {
+      return { ...input, id: randomUUID(), authorName: "Operador", createdAt: new Date(0) };
+    },
+  };
+  const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: "4111111111111111" }));
+  assert.equal((await service.create(actor, processId, { body: "X4111111111111111X" })).body, "X•••• 1111X");
+});
+
+test("T-CARTAO exceção literal do processo não se perde quando há outro número vizinho", async () => {
+  const repository = {
+    async processExists() { return true; }, async chargeBelongsToProcess() { return true; }, async list() { return []; },
+    async create(input: Omit<ChargeComment, "id" | "authorName" | "createdAt">) {
+      return { ...input, id: randomUUID(), authorName: "Operador", createdAt: new Date(0) };
+    },
+  };
+  const value = "4111111111111111";
+  const service = new ChargeCommentsService(repository, async () => ({ vehicleChassis: value }));
+  for (const digit of "0123456789") {
+    assert.equal((await service.create(actor, processId, { body: `Lote ${digit} ${value}` })).body, `Lote ${digit} ${value}`);
+  }
 });
