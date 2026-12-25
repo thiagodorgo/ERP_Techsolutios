@@ -147,9 +147,10 @@ if (!connectionString) {
         VALUES (${tenantId}::uuid, ${process.id}::uuid, 1, 'STATUS_CHANGE', ${JSON.stringify(payload)}::jsonb, ${enteredAt}, ${prevHash}, ${hash})`;
       await tx.$executeRaw`UPDATE impound_processes SET custody_seq_head = 1, custody_hash_head = ${hash} WHERE id = ${process.id}::uuid`;
       if (options.sold !== false) {
+        // F2: a retirada é feita por quem NÃO registrou o arremate — o autor da venda é outro usuário.
         await tx.$executeRaw`
           INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, winner_ref, sold_amount, recorded_by)
-          VALUES (${tenantId}::uuid, ${process.id}::uuid, 1, 'SOLD', 'Arrematante 01', 9500.00, ${userId}::uuid)`;
+          VALUES (${tenantId}::uuid, ${process.id}::uuid, 1, 'SOLD', 'Arrematante 01', 9500.00, ${randomUUID()}::uuid)`;
       }
       await tx.$executeRaw`
         INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at)
