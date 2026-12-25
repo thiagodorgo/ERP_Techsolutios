@@ -447,17 +447,11 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/authority-unit.test.ts",
       "rotas": [
         "POST /api/v1/authority-units"
       ],
-      "falta": {
-        "bloco": "B-ORGAO-NASCE-COM-PATIO",
-        "nota": "pátio ativo em toda porta (linhas 19-20); ainda não cobrados pelo servidor: default_yard_id"
-      },
-      "naoCobrados": [
-        "default_yard_id"
-      ]
+      "falta": null
     },
     "authorityCredential": {
       "classe": "CADASTRO",
