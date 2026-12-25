@@ -169,6 +169,25 @@ test("B-LEI-RETIRADA-QUITADO T-08: drill da migração 20261225140000 — aplica
 
     // No drill, a escolha explícita é manter o primeiro. Nada é apagado pela volta.
     await db.$executeRawUnsafe("DELETE FROM auction_lots WHERE tenant_id = $1::uuid AND id = $2::uuid", tenantId, again.lotId);
+
+    // Outro leilão: o índice antigo por evento permite os dois, mas o parcial antigo
+    // ainda recusa dois PLANNED do mesmo processo, inclusive o lote retirado.
+    const otherEvent = await seedLot(db, tenantId, processId, userId, "outro leilão");
+    assert.notEqual(otherEvent.eventId, first.eventId);
+    await assert.rejects(rollback(), (err: unknown) => {
+      const error = err as { message?: string; meta?: { code?: string } };
+      return error.meta?.code === "23505" || /23505|duplicate key/i.test(error.message ?? "");
+    }, "a volta também deve recusar PLANNED repetido em eventos distintos");
+    const afterOther = await db.$queryRawUnsafe<Array<{ id: string }>>(
+      "SELECT id FROM auction_lots WHERE tenant_id = $1::uuid AND id IN ($2::uuid, $3::uuid)",
+      tenantId, first.lotId, otherEvent.lotId,
+    );
+    assert.deepEqual(new Set(afterOther.map((row) => row.id)), new Set([first.lotId, otherEvent.lotId]));
+    const indexesAfterOther = new Map((await indexDefs(db)).map((d) => [d.indexname, d.indexdef]));
+    assert.equal(indexesAfterOther.get("auction_lots_one_active_process_key"), byName.get("auction_lots_one_active_process_key"));
+    assert.equal(indexesAfterOther.get("auction_lots_tenant_id_event_id_process_id_idx"), byName.get("auction_lots_tenant_id_event_id_process_id_idx"));
+    assert.ok(!indexesAfterOther.has("auction_lots_tenant_id_event_id_process_id_key"));
+    await db.$executeRawUnsafe("DELETE FROM auction_lots WHERE tenant_id = $1::uuid AND id = $2::uuid", tenantId, otherEvent.lotId);
     await rollback();
     defs = await indexDefs(db);
     const down = new Map(defs.map((d) => [d.indexname, d.indexdef]));
