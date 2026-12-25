@@ -436,8 +436,8 @@ if (!connectionString) {
   test("T-12 remoção pela OS abre um processo por OS, em sequência e ao mesmo tempo", { timeout: TIMEOUT }, async () => {
     const { createDefaultImpoundService } = await import("../src/modules/impound/impound.service.js");
     const service = await createDefaultImpoundService();
-    const os = await admin.workOrder.create({ data: { tenant_id: orgA.id, code: `WO-${randomUUID().slice(0, 8)}`, title: "Remoção", customer_name: "Cliente Sintético", status: "completed" } });
-    const removal = { tenantId: orgA.id, serviceOrderId: os.id, profileId: orgA.profileId, originAuthority: "Autoridade Municipal", completedAt: new Date() };
+    const os = await admin.workOrder.create({ data: { tenant_id: orgA.id, code: `WO-${randomUUID().slice(0, 8)}`, title: "Remoção", customer_name: "Cliente Sintético", status: "completed", yard_id: orgA.yards[0] } });
+    const removal = { tenantId: orgA.id, serviceOrderId: os.id, profileId: orgA.profileId, yardId: orgA.yards[0], originAuthority: "Autoridade Municipal", completedAt: new Date() };
     const passes = [await service.openFromRemoval(removal), await service.openFromRemoval(removal), ...(await Promise.all([service.openFromRemoval(removal), service.openFromRemoval(removal)]))];
     assert.deepEqual(passes.map((pass) => pass.opened), [true, false, false, false]);
     assert.equal(await admin.impoundProcess.count({ where: { tenant_id: orgA.id, service_order_id: os.id } }), 1);

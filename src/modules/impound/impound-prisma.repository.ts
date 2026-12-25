@@ -409,6 +409,15 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // OS→custódia pelo índice PARCIAL único (23505 → 409 duplicate_service_order) — a tx inteira reverte.
   async openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess> {
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
+    // B-CADASTROS-COMPLETOS F2 — o processo só nasce com pátio: recusa ANTES de qualquer gravação
+    // (identidade, processo e evento), na porta do repositório Prisma. Vinha DEPOIS da leitura do perfil
+    // (que é só leitura) para preservar o 400 invalid_profile_reference de perfil inexistente. A filial vem
+    // do pátio (yards.branch_id), nunca do input.
+    if (!input.yardId) {
+      throw new ImpoundError(422, "IMPOUND_INVALID", "removal_yard_required", "Escolha o pátio.");
+    }
+    const yard = await this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: input.yardId }, select: { branch_id: true } });
+    const branchId = yard?.branch_id ?? null;
     // Ω-VID PR-05 — resolve/cria a identidade AGREGADORA (SISTEMA) na MESMA tx, ANTES do processo, p/ gravar
     // identity_id no create. Fail-closed por construção: se o INSERT do processo colidir no índice PARCIAL único
     // (duplicate_service_order), a tx inteira reverte — inclusive esta identidade → nenhum órfão. O PROCESSO segue
@@ -440,6 +449,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           driver_name: input.driverName ?? null,
           service_order_id: input.serviceOrderId,
           identity_id: identityId,
+          yard_id: input.yardId,
+          branch_id: branchId,
           created_by: input.actorId ?? null,
           updated_by: input.actorId ?? null,
         },

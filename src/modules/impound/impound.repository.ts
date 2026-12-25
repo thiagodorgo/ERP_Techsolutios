@@ -786,6 +786,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       removalDocumentNumber: input.removalDocumentNumber,
       driverName: input.driverName,
       serviceOrderId: input.serviceOrderId,
+      yardId: input.yardId,
       custodySeqHead: 0,
       custodyHashHead: undefined,
       createdBy: input.actorId,
