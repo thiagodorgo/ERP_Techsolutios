@@ -194,18 +194,20 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   Widget build(BuildContext context) {
     final networkStatus = ref.watch(networkStatusProvider);
     final autoSync = ref.watch(autoSyncCoordinatorProvider);
-    final session = ref
-        .watch(bootstrapSessionProvider)
-        .maybeWhen(data: (v) => v, orElse: () => null);
+    final sessionState = ref.watch(bootstrapSessionProvider);
+    final session = sessionState.maybeWhen(data: (v) => v, orElse: () => null);
     final queue = ref.watch(syncQueueRepositoryProvider);
     final userId = ref.watch(currentSyncUserIdProvider);
     final channelOff = ref.watch(expenseSyncChannelOffProvider);
     SyncPresentation present(SyncAction a) =>
         presentSyncAction(a, expenseChannelOff: channelOff);
 
-    final online =
-        networkStatus == NetworkStatus.online ||
-        networkStatus == NetworkStatus.unknown;
+    final (networkLabel, networkTone) = switch (networkStatus) {
+      NetworkStatus.online => ('Online', PillTone.done),
+      NetworkStatus.offline => ('Offline', PillTone.danger),
+      NetworkStatus.checking => ('Verificando conexão', PillTone.warning),
+      NetworkStatus.unknown => ('Conexão desconhecida', PillTone.neutral),
+    };
 
     return ErpScaffold(
       showAppBar: false,
@@ -215,18 +217,38 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
           // conectividade Online/Offline.
           MobileScreenHeader(
             title: 'Sincronização',
-            trailing: MobilePill(
-              label: online ? 'Online' : 'Offline',
-              tone: online ? PillTone.done : PillTone.danger,
-            ),
+            trailing: MobilePill(label: networkLabel, tone: networkTone),
           ),
           Expanded(
             child: FutureBuilder<List<SyncAction>>(
               key: ValueKey(_reloadKey),
               future: session == null
-                  ? Future.value(const <SyncAction>[])
+                  ? null
                   : queue.actionsForTenant(session.activeTenant.tenantId),
               builder: (context, snapshot) {
+                if (sessionState.hasError || snapshot.hasError) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Não foi possível carregar a fila.'),
+                        TextButton(
+                          onPressed: () {
+                            if (sessionState.hasError) {
+                              ref.invalidate(bootstrapSessionProvider);
+                            }
+                            setState(() => _reloadKey++);
+                          },
+                          child: const Text('Tentar novamente'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                if (session == null ||
+                    snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: Text('Carregando fila...'));
+                }
                 final actions = snapshot.data ?? const <SyncAction>[];
                 final part = partitionByUser(actions, userId);
                 final othersAwaiting = part.others
@@ -329,7 +351,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                       c.type,
                                     )
                                     ? _kExpenseNotConfirmed
-                                    : _kCreationNotConfirmed,
+                                    : c.type == WorkOrderSyncActionTypes.create
+                                    ? _kCreationNotConfirmed
+                                    : _kRecordNotConfirmed,
                               ),
                               leftLabel: '',
                               rightLabel: 'Enviar de novo',
@@ -596,6 +620,9 @@ const _kExpenseNotConfirmed =
 
 const _kCreationNotConfirmed =
     'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
+
+const _kRecordNotConfirmed =
+    'O servidor não confirmou este registro. Ele continua guardado neste aparelho.';
 
 /// Fatia A — texto do cartão encalhado quando a ação não oferece "Descartar".
 String _nonDiscardableMessage(String type) =>
