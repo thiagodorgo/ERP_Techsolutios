@@ -19,6 +19,10 @@ final unsentProvider =
       ref,
       tenantId,
     ) async {
+      // Quem mostra a conta a pede enquanto a tela está sendo montada, e ler a
+      // pessoa ali avisaria outras telas no meio da montagem. Lê logo depois.
+      await Future<void>.value();
+      if (!ref.mounted) return (count: 0, refs: const <String>{});
       ref.watch(sessionKeyProvider);
       final userId = ref.watch(currentSyncUserIdProvider);
       final queue = ref.watch(syncQueueRepositoryProvider);
