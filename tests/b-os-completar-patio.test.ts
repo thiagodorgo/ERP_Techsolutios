@@ -26,7 +26,7 @@ const recusa = (statusCode: number, reason: string) => (error: unknown) => {
 
 async function mundo(reach: EffectiveUserAccessScope, over: { yardId?: string | null; status?: string } = {}) {
   const repositorio = new InMemoryWorkOrderRepository();
-  const service = new WorkOrderService(repositorio, { resolveCreationReach: async () => reach } as never);
+  const service = new WorkOrderService(repositorio, { resolveCreationReach: async () => reach, resolveActorOperatorProfileIdStrict: async () => undefined } as never);
   const criada = await repositorio.create({ tenantId, code: "OS-000001", title: "OS sintética", priority: "medium", yardId: over.yardId ?? null } as never);
   const guardada = (repositorio as unknown as { workOrders: Map<string, any> }).workOrders;
   if (over.status) guardada.set(criada.id, { ...guardada.get(criada.id), status: over.status });
