@@ -16,6 +16,8 @@ grantFleetScreensForRouteTests();
 // the existing operator/user assign behavior is unchanged. Permission stays
 // work_orders:assign (D-009).
 
+const equipeCompleta = () => ({ leader_user_id: randomUUID(), branch_id: randomUUID() });
+
 test("[mobile-sync] work_order.assign com vehicle_id e team_id valida e grava os FKs da OS", async () => {
   await withRegistryApi(async ({ baseUrl, seed }) => {
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
@@ -26,7 +28,7 @@ test("[mobile-sync] work_order.assign com vehicle_id e team_id valida e grava os
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Guincho Norte" },
+      body: { ...equipeCompleta(), name: "Equipe Guincho Norte" },
     });
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
@@ -219,7 +221,7 @@ test("[rest] POST /work-orders/:id/assign aceita vehicleId/teamId e grava os FKs
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe REST" },
+      body: { ...equipeCompleta(), name: "Equipe REST" },
     });
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",

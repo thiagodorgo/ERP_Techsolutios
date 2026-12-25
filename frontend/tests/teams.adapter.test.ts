@@ -105,7 +105,9 @@ test("teams adapter valida nome obrigatorio e filtra por situacao/busca", async 
 
   const errors = validateTeam({ name: "" });
   assert.ok(errors.map((error) => error.field).includes("name"));
-  assert.equal(validateTeam({ name: "Guincho Zona Sul" }).length, 0);
+  assert.equal(validateTeam({ name: "Guincho Zona Sul", leaderUserId: "u-1", branchId: "b-1" }).length, 0);
+  assert.deepEqual(validateTeam({ name: "Guincho Zona Sul" }).map((error) => error.field), ["leaderUserId", "branchId"]);
+  assert.equal(validateTeam({ name: "Equipe antiga" }, false).length, 0);
 
   const base = {
     leaderUserId: null,

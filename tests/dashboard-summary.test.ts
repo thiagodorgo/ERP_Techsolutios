@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,6 +9,8 @@ import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-gran
 
 grantFleetScreensForRouteTests();
 import { isCriticalWorkOrder } from "../src/modules/dashboard/dashboard.repository.js";
+
+const equipeCompleta = () => ({ leader_user_id: randomUUID(), branch_id: randomUUID() });
 
 test("fila crítica exclui as três situações terminais mesmo com prioridade urgente", () => {
   const now = new Date("2026-10-17T12:00:00.000Z");
@@ -411,7 +414,7 @@ async function createVehicle(baseUrl: string, headers: Record<string, string>, p
 }
 
 async function createTeam(baseUrl: string, headers: Record<string, string>, name: string): Promise<void> {
-  const response = await requestJson(baseUrl, "/api/v1/teams", { method: "POST", headers, body: { name } });
+  const response = await requestJson(baseUrl, "/api/v1/teams", { method: "POST", headers, body: { ...equipeCompleta(), name } });
   assert.equal(response.status, 201, `createTeam failed: ${JSON.stringify(response.body)}`);
 }
 
