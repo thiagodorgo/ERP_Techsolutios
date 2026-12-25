@@ -751,7 +751,7 @@ export function ExitProcessModal({
           {failure ? (
             <Alert title="Não foi possível registrar a saída." tone="danger">
               {isDebtRefusal ? "A saída não foi realizada." : "Não foi possível confirmar a saída. Confira a ficha e o extrato antes de tentar de novo."} {failure}
-              {isDebtRefusal ? (refusedDebt === "loading" ? " Atualizando o extrato…" : refusedDebt === "unavailable" ? " Não foi possível atualizar o extrato. Consulte a guia de débitos." : refusedDebt ? " Extrato atualizado." : null) : null}
+              {isDebtRefusal ? (refusedDebt === "loading" ? " Atualizando o extrato…" : refusedDebt === "unavailable" ? " Não foi possível atualizar o extrato. Consulte a guia de débitos." : refusedDebt ? ` Extrato atualizado: débito agora de ${debtText}.` : null) : null}
             </Alert>
           ) : null}
           {appearance === "B" && step === 2 ? null : kindSelector}

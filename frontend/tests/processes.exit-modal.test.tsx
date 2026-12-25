@@ -759,7 +759,7 @@ test("recusa por débito relê o extrato e mostra saldo novo, sem afirmar que na
       assert.doesNotMatch(content, /350,00/, "saldo anterior não é mostrado como atual");
       assert.equal(m.done.length, 0);
       if (mode === "success") {
-        assert.match(content, /extrato atualizado/i);
+        assert.match(content.replace(/\u00a0/g, " "), /extrato atualizado: débito agora de R\$ 410,00/i, "o valor novo está na própria recusa");
         assert.match(content, /410,00/, "mostra o saldo relido");
         assert.equal(m.refreshCount(), 1, "atualiza também a guia de débitos da ficha");
       } else {
