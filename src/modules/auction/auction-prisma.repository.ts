@@ -2236,4 +2236,3 @@ function auctionChargeBasisMatches(
 ): boolean {
   return sameInstant(locked.entered_at, basis.enteredAt) && sameInstant(effectiveFrozenAt, basis.frozenAt);
 }
-
