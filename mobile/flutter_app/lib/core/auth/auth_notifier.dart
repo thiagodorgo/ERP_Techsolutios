@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../features/auth/auth_models.dart';
 import '../../features/authority/state/authority_auth_notifier.dart';
 import '../config/app_config.dart';
+import '../config/server_config.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
 import '../location/location_gate.dart';
@@ -123,6 +124,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 
   @override
   Future<AuthState> build() async {
+    if (ref.watch(serverConfigurationErrorProvider) != null) {
+      return const AuthState(status: AuthStatus.unauthenticated);
+    }
     // dart format off
     unawaited(ref.read(pendingRevocationsProvider).drain()); // na abertura: esvazia a fila de revogação
     // dart format on
@@ -166,6 +170,14 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     required String password,
     String? tenantId,
   }) async {
+    final configError = ref.read(serverConfigurationErrorProvider);
+    if (configError != null) {
+      state = AsyncValue.error(
+        ApiIntegrationUnavailableError(configError),
+        StackTrace.current,
+      );
+      return;
+    }
     // B-APP-AUTORIDADE-a (CA-01): o campo único decide o principal. Sem `@` é
     // nome de usuário da autoridade: o login roda no estado PESSOAL da
     // autoridade. Esta continua sendo a porta única do formulário — a falha

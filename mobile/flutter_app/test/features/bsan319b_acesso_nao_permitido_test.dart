@@ -18,6 +18,10 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/config/app_config.dart';
+import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
@@ -348,7 +352,10 @@ class _App extends StatelessWidget {
   Widget build(BuildContext context) {
     appRouter.go(local);
     return ProviderScope(
-      overrides: [bootstrapSessionProvider.overrideWith((_) async => sessao)],
+      overrides: [
+        bootstrapSessionProvider.overrideWith((_) async => sessao),
+        syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
+      ],
       child: MaterialApp.router(routerConfig: appRouter),
     );
   }
@@ -535,10 +542,16 @@ void main() {
       expect(find.text('Diagnóstico'), findsWidgets);
       expect(find.text(_acesso), findsNothing);
       expect(find.byType(PermissionBlockedState), findsNothing);
-      expect(
-        find.text('Esta área não está disponível nesta versão do aplicativo.'),
-        findsOneWidget,
-      );
+      if (kIsDevMode) {
+        expect(find.byType(DiagnosticsScreen), findsOneWidget);
+      } else {
+        expect(
+          find.text(
+            'Esta área não está disponível nesta versão do aplicativo.',
+          ),
+          findsOneWidget,
+        );
+      }
       for (final t in _textosSob(tester, find.byType(EmptyState))) {
         expect(_problemas(t), isEmpty, reason: 'texto "$t"');
         expect(t.toLowerCase().contains('administrador'), isFalse);

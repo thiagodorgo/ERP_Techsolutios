@@ -1,23 +1,23 @@
 import 'package:dio/dio.dart';
 
 import '../auth/session_renewal.dart';
+import '../config/app_config.dart';
 import 'api_error.dart';
 import 'auth_interceptor.dart';
 
 /// Base URL padrão — configurável em build/CI via
 /// `--dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1`.
-/// Sem o define, mantém o localhost do emulador Android (dev/test), então
-/// testes nunca dependem de rede real.
+/// Sem o define, desenvolvimento usa o emulador; produção não tem padrão.
 const String kDefaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'http://10.0.2.2:3000',
+  defaultValue: kEnvMode == 'dev' ? 'http://10.0.2.2:3000' : '',
 );
 
 /// Portal público, separado do ERP. O login da Autoridade permanece em
 /// [kDefaultApiBaseUrl]; challenge/bootstrap/logout usam esta origem.
 const String kDefaultPortalBaseUrl = String.fromEnvironment(
   'PORTAL_BASE_URL',
-  defaultValue: 'http://10.0.2.2:3100',
+  defaultValue: kEnvMode == 'dev' ? 'http://10.0.2.2:3100' : '',
 );
 
 class ApiConfig {
@@ -28,7 +28,7 @@ class ApiConfig {
     this.receiveTimeoutMs = 15000,
   });
 
-  // Default vem de --dart-define=API_BASE_URL (fallback: localhost do emulador).
+  // Default vem de --dart-define=API_BASE_URL (vazio quando não definido).
   final String baseUrl;
 
   // Injected at runtime after authentication — never hardcoded
