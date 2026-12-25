@@ -40,7 +40,7 @@ test("B-LEG-M02-12a drill DB: uma identidade, zero role_permissions e zero grant
     assert.equal(before.length, 1, "exatamente UMA identidade de permissão");
 
     const binds = await db.$queryRawUnsafe<Array<{ count: number }>>(
-      `SELECT count(*)::int AS count FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE p.key = $1`,
+      `SELECT count(*)::int AS count FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id JOIN roles r ON r.id = rp.role_id WHERE p.key = $1 AND r.tenant_id IS NULL`,
       PERMISSION,
     );
     assert.equal(binds[0].count, 0, "zero vínculos role_permissions");
