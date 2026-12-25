@@ -1,5 +1,5 @@
 name: erp_techsolutions_mobile
-description: "Flutter app tudo-em-um do ERP Techsolutions."
+description: "Flutter app tudo-em-um do Pátio Sul."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -83,6 +83,7 @@ flutter:
     - assets/images/van/
     - assets/images/bus/
     - assets/images/pickup/
+    - assets/brand/patiosul-icone.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

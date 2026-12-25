@@ -58,7 +58,8 @@ export class ChequeController {
 
   async clear(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.clear(actor, readRouteParam(request.params.chequeId));
+    // O corpo traz o pátio, quando o cheque antigo ainda não tem um.
+    const item = await service.clear(actor, readRouteParam(request.params.chequeId), (request.body ?? {}) as Record<string, unknown>);
     await this.audit(request, "cheque.cleared", item);
     return { data: toChequeDto(item) };
   }

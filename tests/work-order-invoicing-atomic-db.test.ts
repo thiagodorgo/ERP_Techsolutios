@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
@@ -574,6 +575,7 @@ async function bootstrap(connection: string) {
           ]);
           // Complementares antes dos originais (a FK do pai é RESTRICT).
           await admin.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid AND parent_title_id IS NOT NULL", tenantId);
+          await limparMontagem(admin, tenantId);
           for (const table of ["financial_entries", "financial_titles", "financial_period_closes", "audit_logs", "cloud_usage_events", "work_orders", "users"]) {
             await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
@@ -608,6 +610,7 @@ async function seed(tag: string): Promise<Seed> {
   const user = await h.withTenantRls(h.admin, tenant.id, (tx: any) =>
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro faturamento", email: `invoice-${marca}@example.com` } }),
   );
+  await concederOrganizacao(h.admin, tenant.id, user.id); // B-SEG-FINANCEIRO-PATIO: título de OS sem pátio só para quem vê a organização
   const workOrder = await h.admin.workOrder.create({
     data: { tenant_id: tenant.id, code: `WO-${marca}`, title: `OS ${marca}`, customer_name: "Cliente Alfa" },
   });

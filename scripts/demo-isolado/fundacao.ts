@@ -153,7 +153,7 @@ async function fundarComTrava(client: Cliente, opcoes: OpcoesFundar): Promise<Re
     const arquivoProvisoria = path.join(dirSaida, `${emailAdmin}.provisoria`);
     const admin = (await lerAdmins())[0];
     if (!admin) {
-      const criado = await svc.createUser({ tenantId, name: opcoes.nomeAdmin, email: emailAdmin, roles: ["tenant_admin"] });
+      const criado = await svc.createUser({ tenantId, name: opcoes.nomeAdmin, email: emailAdmin, roles: ["tenant_admin"], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
       fs.writeFileSync(arquivoProvisoria, exigirSenha(criado.temporaryPassword), { flag: "wx", mode: 0o600 });
       criados += 1;
     } else {

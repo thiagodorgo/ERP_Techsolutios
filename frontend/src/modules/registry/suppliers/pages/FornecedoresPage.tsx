@@ -10,7 +10,8 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { SupplierFormModal } from "../components/SupplierFormModal";
-import { filterSuppliers, formatSupplierContact, getSupplierStatusLabel, getSupplierStatusTone } from "../suppliers.adapter";
+import { filterSuppliers, formatSupplierContact, getSupplierStatusLabel, getSupplierStatusTone, supplierMissingListFields } from "../suppliers.adapter";
+import { getSupplier } from "../suppliers.service";
 import type { SupplierActiveFilter, SupplierItem, SuppliersFilters } from "../suppliers.types";
 import { useSuppliers } from "../useSuppliers";
 
@@ -40,6 +41,12 @@ export function FornecedoresPage() {
 
   const [editing, setEditing] = useState<SupplierItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  // Detalhe único antes de editar: a LISTA não expõe accessScopes; o modal precisa dos vínculos para
+  // pré-marcar os pátios/filiais e para não reenviar array vazio no PATCH.
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  // #1182 (GRAVE): sem o detalhe carregado a tela NÃO edita — mostra o erro e "Tentar de novo".
+  // Abrir com a linha da lista apagaria os vínculos que já existiam ao salvar.
+  const [editError, setEditError] = useState<{ readonly supplier: SupplierItem; readonly message: string } | null>(null);
 
   const canCreate = can("suppliers:create");
   const canUpdate = can("suppliers:update");
@@ -57,13 +64,30 @@ export function FornecedoresPage() {
   );
 
   function openCreate() {
+    setEditError(null);
     setEditing(null);
     setModalOpen(true);
   }
 
-  function openEdit(supplier: SupplierItem) {
-    setEditing(supplier);
-    setModalOpen(true);
+  async function openEdit(supplier: SupplierItem) {
+    if (openingId) return;
+    setOpeningId(supplier.id);
+    setEditError(null);
+    try {
+      // Só abre a edição com o DETALHE completo (a lista não expõe accessScopes): sem ele, o modal
+      // começaria com [] e um PATCH reenviaria a lista, apagando vínculos existentes.
+      const detail = await getSupplier(context, supplier.id);
+      if (!detail) throw new Error("Detalhe vazio");
+      setEditing(detail);
+      setModalOpen(true);
+    } catch {
+      setEditError({
+        supplier,
+        message: "Não foi possível carregar os vínculos deste fornecedor. A edição só abre com os vínculos completos.",
+      });
+    } finally {
+      setOpeningId(null);
+    }
   }
 
   function closeModal() {
@@ -72,7 +96,25 @@ export function FornecedoresPage() {
   }
 
   const columns: DenseColumn<SupplierItem>[] = [
-    { key: "name", header: "Nome", sortable: true, sortValue: (supplier) => supplier.name, render: (supplier) => <strong>{supplier.name}</strong> },
+    {
+      key: "name",
+      header: "Nome",
+      sortable: true,
+      sortValue: (supplier) => supplier.name,
+      render: (supplier) => {
+        const missing = supplierMissingListFields(supplier);
+        return (
+          <span style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", alignItems: "flex-start" }}>
+            <strong>{supplier.name}</strong>
+            {missing.length > 0 ? (
+              <span title={`Falta: ${missing.join(", ")}`}>
+                <Chip tone="warning">Falta completar</Chip>
+              </span>
+            ) : null}
+          </span>
+        );
+      },
+    },
     {
       key: "document",
       header: "CNPJ/CPF",
@@ -111,8 +153,8 @@ export function FornecedoresPage() {
       render: (supplier) =>
         canUpdate ? (
           <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar fornecedor ${supplier.name}`} onClick={() => openEdit(supplier)}>
-              <Pencil size={14} aria-hidden /> Editar
+            <Button type="button" size="sm" variant="secondary" disabled={openingId === supplier.id} aria-label={`Editar fornecedor ${supplier.name}`} onClick={() => void openEdit(supplier)}>
+              <Pencil size={14} aria-hidden /> {openingId === supplier.id ? "Carregando…" : "Editar"}
             </Button>
           </div>
         ) : (
@@ -144,6 +186,26 @@ export function FornecedoresPage() {
       {error ? (
         <Alert title="Não foi possível carregar os fornecedores" tone="warning">
           {error}
+        </Alert>
+      ) : null}
+
+      {editError ? (
+        <Alert title="Não foi possível abrir a edição" tone="warning">
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" }}>
+            <span>{editError.message}</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const supplier = editError.supplier;
+                setEditError(null);
+                void openEdit(supplier);
+              }}
+            >
+              <RefreshCw size={14} aria-hidden /> Tentar de novo
+            </Button>
+          </div>
         </Alert>
       ) : null}
 

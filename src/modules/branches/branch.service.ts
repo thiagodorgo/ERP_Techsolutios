@@ -74,6 +74,10 @@ export class BranchService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
+    const scope = await this.resolveReadScope(actor);
+    if (!scope.organizationWide) {
+      return this.repository.list({ ...input, scope: { organizationWide: false, branchIds: [...scope.branchIds] } });
+    }
     return this.repository.list(input);
   }
 
@@ -118,10 +122,8 @@ export class BranchService {
   }
 
   async get(actor: BranchActorContext, branchId: string): Promise<Branch> {
-    const branch = await this.repository.findById(actor.tenantId, parseRequiredUuid(branchId, "branchId"));
-    if (!branch) {
-      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
-    }
+    const branch = await this.findBranchOrThrow(actor, branchId);
+    if (!(await this.isReachedByRead(actor, branch))) throw branchNotFound(); // FILIAL:leitura
     return branch;
   }
 
@@ -234,16 +236,13 @@ export class BranchService {
     if (actor.roles.length === 0) {
       throw new BranchError(403, "FORBIDDEN", "role_required", "Role is required.");
     }
-    const logoTenantId = actor.tenantId;
-    const branch = await this.repository.findById(logoTenantId, parseRequiredUuid(branchId, "branchId"));
-    if (!branch) {
-      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
-    }
+    const branch = await this.findBranchOrThrow(actor, branchId);
+    if (!(await this.isReachedByRead(actor, branch))) throw branchNotFound(); // FILIAL:leitura-logo
     if (!branch.logoAttachmentId) {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
     const attachments = await this.resolveAttachments();
-    return attachments.getBranchLogoDownload(logoTenantId, branch.id, branch.logoAttachmentId);
+    return attachments.getBranchLogoDownload(actor.tenantId, branch.id, branch.logoAttachmentId);
   }
 
   async getLogoDownloadByYard(actor: BranchActorContext, rawYardId: string): Promise<AttachmentDownload> {
@@ -254,6 +253,13 @@ export class BranchService {
     const yardLogoTenantId = actor.tenantId;
     const branchId = await this.repository.findYardBranchId(yardLogoTenantId, yardId);
     if (!branchId) {
+      throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
+    }
+    // FILIAL:leitura-logo — o pátio de uma filial fora do alcance responde como o pátio que não existe:
+    // código, razão e mensagem iguais, para não oracularizar a existência de pátio/filial fora do alcance.
+    // Pátio irmão da MESMA filial alcançada segue a regra de quem só tem o pátio lê a filial que o contém.
+    const branch = await this.repository.findById(actor.tenantId, parseRequiredUuid(branchId, "branchId"));
+    if (!branch || !(await this.isReachedByRead(actor, branch))) {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
     return this.getLogoDownload(actor, branchId);
@@ -285,14 +291,52 @@ export class BranchService {
 
   /**
    * O registro para quem vai ESCREVER nele: quem vê a empresa inteira, quem tem a filial dona ou quem tem o próprio registro
-   * gravado no alcance. Ter o pátio não dá a filial. Fora disso, o mesmo 404 do registro que não existe. A leitura não passa
-   * por aqui: a filial e o logotipo são de toda a organização.
+   * gravado no alcance. Ter o pátio não dá a filial. Fora disso, o mesmo 404 do registro que não existe.
    */
   private async getForWrite(actor: BranchActorContext, branchId: string, known?: EffectiveUserAccessScope): Promise<Branch> {
     const scope = known ?? (await this.resolveWriteScope(actor));
-    const branch = await this.get(actor, branchId);
-    if (!this.reaches(scope, branch.id) && !this.reaches(scope, await this.owningFilialId(branch))) throw branchNotFound(); // FILIAL:alcanca
+    const branch = await this.findBranchOrThrow(actor, branchId);
+    if (!(await this.isBranchReached(scope, branch))) throw branchNotFound(); // FILIAL:alcanca
     return branch;
+  }
+
+  /** Existência: o mesmo 404 do registro desconhecido, sem recorte de alcance (o recorte é do chamador). */
+  private async findBranchOrThrow(actor: BranchActorContext, branchId: string): Promise<Branch> {
+    const branch = await this.repository.findById(actor.tenantId, parseRequiredUuid(branchId, "branchId"));
+    if (!branch) {
+      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+    }
+    return branch;
+  }
+
+  /** Leitura (PP-SEG-FILIAL-RECURSO): a filial alcançada — ou o geral da organização — decide; fora, o 404 do inexistente. */
+  private async isReachedByRead(actor: BranchActorContext, branch: Branch): Promise<boolean> {
+    return this.isBranchReached(await this.resolveReadScope(actor), branch);
+  }
+
+  /** O registro é alcançado quando está no alcance ou pende de uma filial alcançada (setor/unidade). */
+  private async isBranchReached(scope: EffectiveUserAccessScope, branch: Branch): Promise<boolean> {
+    if (scope.organizationWide) return true;
+    return this.reaches(scope, branch.id) || this.reaches(scope, await this.owningFilialId(branch));
+  }
+
+  /**
+   * Alcance de LEITURA: o mesmo do serviço de escrita (regra do administrador inclusa) MAIS a filial contida nos pátios
+   * concedidos — direção contrária da escrita, em que ter o pátio não dá a filial. Reusa `resolveActorAccessScope` e
+   * `findYardBranchId` (mesmo resolvedor do `resolveWriteScope`); nenhum resolvedor novo.
+   */
+  private async resolveReadScope(actor: BranchActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) return WHOLE_COMPANY_SCOPE;
+    const rows = await this.accessScopes.listByUserForTenant(actor.userId, actor.tenantId);
+    if (actor.roles.includes("tenant_admin") && !rows.some(isRecordedScope)) return WHOLE_COMPANY_SCOPE; // FILIAL:administrador
+    const scope = await resolveActorAccessScope({ listByUserForTenant: async () => rows }, actor);
+    if (scope.organizationWide || scope.yardIds.size === 0) return scope;
+    const branchIds = new Set(scope.branchIds);
+    for (const yardId of scope.yardIds) {
+      const branchId = await this.repository.findYardBranchId(actor.tenantId, yardId);
+      if (branchId) branchIds.add(branchId);
+    }
+    return { ...scope, branchIds };
   }
 
   // Administrador da organização com pátio ou filial gravados é restrito como qualquer pessoa. Sem alcance gravado, vale

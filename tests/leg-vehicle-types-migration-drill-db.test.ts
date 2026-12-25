@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 
 import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
+import { provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -65,7 +66,7 @@ function yardClassStatements(): string[] {
 async function grants(): Promise<Record<string, string[]>> {
   const db = await getPrisma();
   const rows = (await db.$queryRawUnsafe(
-    `SELECT r.key AS role, p.key AS permission
+    `SELECT DISTINCT r.key AS role, p.key AS permission
        FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id
@@ -145,6 +146,7 @@ if (!connectionString) {
     )) as Array<{ n: number }>;
     assert.equal(count[0]!.n, 2, "vehicle_types:read e vehicle_types:manage existem no banco");
 
+    await provisionMigrationGrants(db, READ_ROLES, grantBodyStatements());
     const map = await grants();
     for (const role of READ_ROLES) {
       const keys = (map[role] ?? []).slice().sort();

@@ -134,6 +134,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
     } else if (g == 'hoje') {
       _soHoje = true;
     }
+    // A lista se atualiza sozinha (#1165/#1173), com o filtro da rota.
     _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
       if (!mounted) return;
       ref.read(workOrderRepositoryProvider).refresh();

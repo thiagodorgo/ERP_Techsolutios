@@ -65,6 +65,8 @@ export type SecondFactorChallenge = {
   purpose: SecondFactorPurpose;
   expiresIn: number;
   methods: readonly ("totp" | "recovery_code")[];
+  // B-SEG-2FA-PASSE (F1) — `tenant_switch` vem de uma sessão já aberta: o cadastro forçado pede a senha.
+  origin?: "login" | "tenant_switch";
 };
 
 export type SecondFactorEnrollment = {

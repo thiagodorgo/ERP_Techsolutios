@@ -118,6 +118,46 @@ export class LocalAuthCredentialRepository {
     });
   }
 
+  // B-SEG-2FA-PASSE (F3) — a leitura da credencial do LOGIN com FOR UPDATE: serializa as tentativas
+  // concorrentes do MESMO par. Cada tentativa bloqueia na linha até a anterior commitar o incremento dela,
+  // então a leitura de `locked_until` é a versão confirmada mais recente — a 6ª chega com a trava já armada e
+  // é recusada em 423 sem conferir a senha (fechando a corrida em que N pedidos paralelos leem a trava solta).
+  // Pré-condição: o GUC de tenant do pátio do login já está posto (RLS, sem bypass), como em findForShareByEmailForTenant.
+  async findByEmailForTenantForUpdate(
+    rawEmail: string,
+    tenantId: string,
+  ): Promise<{
+    id: string;
+    tenant_id: string;
+    user_id: string;
+    email: string;
+    password_hash: string;
+    locked_until: Date | null;
+    must_change_password: boolean;
+    password_updated_at: Date;
+    failed_attempts: number;
+  } | null> {
+    const email = normalizeCredentialEmail(rawEmail);
+    const rows = await this.client.$queryRaw<Array<{
+      id: string;
+      tenant_id: string;
+      user_id: string;
+      email: string;
+      password_hash: string;
+      locked_until: Date | null;
+      must_change_password: boolean;
+      password_updated_at: Date;
+      failed_attempts: number;
+    }>>`
+      SELECT id::text, tenant_id::text, user_id::text, email, password_hash, locked_until,
+             must_change_password, password_updated_at, failed_attempts
+      FROM local_auth_credentials
+      WHERE tenant_id = ${tenantId}::uuid AND email = ${email}
+      FOR UPDATE
+    `;
+    return rows[0] ?? null;
+  }
+
   findByUserForTenant(userId: string, tenantId: string) {
     // Internal auth lookup: intentionally returns password_hash for verification.
     return this.client.localAuthCredential.findUnique({

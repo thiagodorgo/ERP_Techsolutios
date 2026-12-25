@@ -6,6 +6,7 @@ import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { NO_FINANCIAL_REACH, UUID_RE } from "./financial-yard-scope.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -111,6 +112,15 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     `);
     if (first === undefined || others.length + 1 !== ids.length) throw invalidAccountReferenceError();
     return [first, ...others];
+  }
+
+  /**
+   * B-SEG-FINANCEIRO-PATIO (§4.1) — prende a linha da pessoa até o fim da transação. Quem troca concessão trava a mesma
+   * linha: ou já confirmou, e a releitura do alcance a vê, ou espera esta escrita. É sempre a PRIMEIRA trava da fila
+   * (usuário → período → título → cheque → conta → lançamento) e mora aqui pelo mesmo motivo da reserva de contas.
+   */
+  async lockActorForScope(tenantId: string, userId: string): Promise<void> {
+    await this.client.$queryRaw`SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${userId}::uuid FOR SHARE /* fin-patio scope-lock */`;
   }
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
@@ -593,6 +603,8 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
   resolveScope(actor: { readonly tenantId: string; readonly userId: string }) {
     // O alcance EFETIVO, o mesmo da trava por área: com a leitura crua, o administrador sem alcance gravado passaria pela
     // trava e veria o Financeiro vazio.
+    // Id fora do formato não é pessoa cadastrada: não alcança nada, e o valor não vai ao banco.
+    if (!UUID_RE.test(actor.userId)) return Promise.resolve(NO_FINANCIAL_REACH);
     return withTenantRls(this.prismaClient, actor.tenantId, (tx) => readEffectiveReachInTx(tx, actor));
   }
   async assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void> {

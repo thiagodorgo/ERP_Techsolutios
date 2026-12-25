@@ -17,6 +17,8 @@ export type User = {
   readonly teams?: readonly { id: string; name: string; type: string }[];
   readonly status: UserStatus;
   readonly createdAt: string;
+  // B-USUARIOS-POR-PATIO — quem age pode MEXER nesta pessoa (alcance permite; não fala de cargo). Só a lista traz.
+  readonly manageable?: boolean;
 };
 
 export type UsersPagination = {
@@ -34,6 +36,13 @@ export type UsersData = {
   readonly fallbackReason?: string;
   // B-LEG-M11-06 (VOLTA A2) — 401/403 na consulta: a lista sai e não vira "desatualizada".
   readonly forbidden?: boolean;
+  // B-USUARIOS-POR-PATIO — envelope `viewer` da lista: quem age vê a empresa inteira, e quais perfis pode dar.
+  readonly viewer?: UsersViewer;
+};
+
+export type UsersViewer = {
+  readonly wholeCompany: boolean;
+  readonly assignableRoles: string[];
 };
 
 export type UsersStatusFilter = "all" | "active" | "inactive";
@@ -56,9 +65,13 @@ export type UsersApiContext = {
 export type UserCreatePayload = {
   readonly name: string;
   readonly email: string;
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo (só dígitos).
+  readonly cpf: string;
   readonly roles: string[];
   readonly branchIds?: string[];
   readonly status?: UserWritableStatus;
+  // B-USUARIOS-POR-PATIO F2 — o alcance da pessoa na mesma criação (empresa inteira, filial ou pátio).
+  readonly scopes?: readonly UserAccessScopeEntry[];
 };
 
 export type UserUpdatePayload = {
@@ -67,7 +80,7 @@ export type UserUpdatePayload = {
   readonly status?: UserWritableStatus;
 };
 
-export type UserField = "name" | "email" | "roles" | "status" | "scope";
+export type UserField = "name" | "email" | "cpf" | "roles" | "status" | "scope";
 
 // B-J2-M09-07 — escopo de acesso do usuário (pátio, setor/filial, delegacia/órgão, UOP, organização). Contrato do
 // backend (`UserAccessScopeType` = ORGANIZATION | BRANCH | YARD | TEAM | AUTHORITY); ORGANIZATION grava `resourceId: null`.
@@ -107,6 +120,23 @@ export type UserFieldError = {
 export type UserAccessGrantPayload = {
   readonly email: string;
   readonly name: string;
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF também é obrigatório no "dar acesso".
+  readonly cpf: string;
+  // B-USUARIOS-POR-PATIO F2 — "dar acesso" também grava o alcance.
+  readonly scopes?: readonly UserAccessScopeEntry[];
+};
+
+// B-USUARIOS-POR-PATIO F2 — seletor enxuto GET /users/options: só id, nome, situação e se tem equipe.
+export type UserOption = {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
+  readonly hasTeam: boolean;
+};
+
+export type UserOptionsData = {
+  readonly items: readonly UserOption[];
+  readonly source: "api" | "mock" | "fallback" | "forbidden";
 };
 
 // A criação devolve a senha provisória UMA vez, no 201 (`temporaryPassword`). Ela nunca entra na lista de usuários: o

@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 
 import { env } from "../../../config/env.js";
+import { isTransientDbError } from "../../../database/transient-db-error.js";
 import type { Permission } from "../permissions/catalog.js";
 import type { PersistentAuthorizationResult } from "../services/persistent-authorization.service.js";
 import type { AuthenticatedActor as CoreAuthenticatedActor } from "../types/core-saas.types.js";
@@ -90,6 +91,24 @@ export function createPersistentRbacContextMiddleware(
         },
         "authorization context resolution failed",
       );
+
+      // B-500-SERVIDOR-CHEIO — falha TRANSITÓRIA do banco (pool saturado / transação expirada: P2028,
+      // P2034, P2024, 40P01, 40001, 55P03) vira 503 "tente de novo": o servidor está só ocupado, não
+      // quebrado; o cliente não deve tratar como erro definitivo nem deslogar. O resto continua 500
+      // (defeito real). Fail-closed: em nenhum caso o request segue para a rota — sem next() o guard de
+      // permissão nega quando o contexto falta.
+      if (isTransientDbError(error)) {
+        response.setHeader("Retry-After", "2");
+        response.status(503).json({
+          error: {
+            code: "SERVICE_UNAVAILABLE",
+            reason: "authorization_context_busy",
+            message: "O sistema está ocupado. Tente de novo em instantes.",
+          },
+        });
+        return;
+      }
+
       response.status(500).json({
         error: {
           code: "AUTHORIZATION_CONTEXT_ERROR",

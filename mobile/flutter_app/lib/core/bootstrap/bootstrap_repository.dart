@@ -394,7 +394,16 @@ BootstrapSession _parseExpanded(Map<String, dynamic> j) {
     expandedPolicy: expandedPolicy,
     contractMeta: contractMeta,
     syncCursors: syncCursors,
+    mobileAppAllowed: _mobileAppAllowedFrom(j),
   );
+}
+
+/// `access.channel.mobile_app.allowed`; ausente ou de outra forma = `null`.
+bool? _mobileAppAllowedFrom(Map<String, dynamic> j) {
+  if (j['access'] case {'channel': {'mobile_app': {'allowed': final bool v}}}) {
+    return v;
+  }
+  return null;
 }
 
 MobilePolicy _mobilePolicyFromLegacyJson(Map<String, dynamic> j) =>

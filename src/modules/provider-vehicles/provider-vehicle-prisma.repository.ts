@@ -10,52 +10,74 @@ import type {
   ListProviderVehicleResult,
   UpdateProviderVehicleInput,
 } from "./provider-vehicle.types.js";
-import { AUTHORIZATION_EXPIRING_DAYS, ProviderVehicleError, addBusinessDays } from "./provider-vehicle.types.js";
+import {
+  AUTHORIZATION_EXPIRING_DAYS,
+  ProviderVehicleError,
+  addBusinessDays,
+  providerVehicleNotFoundError,
+  supplierNotVisibleError,
+  yardNotFoundError,
+} from "./provider-vehicle.types.js";
 import type { ChildActor, ProviderVehicleRepository } from "./provider-vehicle.repository.js";
-import { resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
+import { resolveSupplierActorAccessInTx, resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
+import { buildSupplierChildParentWhere } from "../suppliers/supplier-access-scope.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard, resolveUserAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class PrismaProviderVehicleRepository implements ProviderVehicleRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateProviderVehicleInput): Promise<ProviderVehicle> {
     try {
-      // B-LEG-M09-03a (D345.3): pré-checagem de placa ATIVA duplicada do mesmo prestador.
-      if (input.supplierId) {
-        const duplicates = await this.findByPlate(input.tenantId, input.supplierId, input.plate);
-        const activeDuplicate = duplicates.find((v) => v.isActive);
-        if (activeDuplicate) {
-          throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
-        }
-      }
+      // Prestador e pátio obrigatórios: o pátio precisa existir na MESMA organização; a filial vem do pátio.
+      const yard = await this.client.yard.findFirst({
+        where: { tenant_id: input.tenantId, id: input.yardId },
+        select: { id: true, branch_id: true },
+      });
+      const actor = { tenantId: input.tenantId, userId: input.actorUserId };
+      // Pátio de outra organização ou fora do alcance de quem cria: o mesmo "não encontrado".
+      if (!yard || !canAccessRequiredYard(await this.reachOf(actor), yard.id)) throw yardNotFoundError();
+      await this.assertSupplierVisible(actor, input.supplierId);
+
+      // #1182: a filial vem do pátio, SEMPRE — filial enviada diferente é recusada (não é gravada).
+      if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
+
+      // Placa única por organização. O índice único parcial garante a CORRIDA no banco; a pré-checagem dá o erro amigável.
+      // #1182: duplicata INATIVA também recusa, com mensagem de reativar (memória e banco fazem igual).
+      const duplicates = await this.findByPlateInTenant(input.tenantId, input.plate);
+      if (duplicates.some((v) => v.isActive)) throw duplicatePlateError();
+      if (duplicates.length > 0) throw inactiveDuplicatePlateError();
 
       const vehicle = await this.client.providerVehicle.create({
         data: {
           tenant_id: input.tenantId,
-          branch_id: input.branchId ?? null,
-          supplier_id: input.supplierId ?? null,
+          branch_id: yard.branch_id ?? null,
+          supplier_id: input.supplierId,
+          yard_id: input.yardId,
           plate: input.plate,
           kind: input.kind,
           is_active: input.isActive ?? true,
-          authorized_until: input.authorizedUntil ?? null,
+          authorized_until: input.authorizedUntil,
+          plate_duplicate_exempt: false,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
       });
       return mapVehicleRecord(vehicle);
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
-      }
+      if (isUniqueViolation(error)) throw duplicatePlateError();
       throw error;
     }
   }
 
   async list(input: ListProviderVehicleInput): Promise<ListProviderVehicleResult> {
     // B-LEG-M09-03a-v (462 §3): visibilidade do prestador pai pela relação, em adição aos filtros próprios.
-    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, { tenantId: input.tenantId, userId: input.actorUserId });
-    const where: Prisma.ProviderVehicleWhereInput = { AND: [buildWhere(input), ...(parent ? [{ supplier: { is: parent } }] : [])] };
+    const visible = await this.visibilityWhere({ tenantId: input.tenantId, userId: input.actorUserId });
+    const where: Prisma.ProviderVehicleWhereInput = { AND: [buildWhere(input), ...visible] };
     const [items, total] = await Promise.all([
       this.client.providerVehicle.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.providerVehicle.count({ where }),
@@ -69,16 +91,15 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
   }
 
   async findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
-    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, actor);
     const vehicle = await this.client.providerVehicle.findFirst({
-      where: { tenant_id: actor.tenantId, id: vehicleId, ...(parent ? { supplier: { is: parent } } : {}) },
+      where: { tenant_id: actor.tenantId, id: vehicleId, AND: await this.visibilityWhere(actor) },
     });
     return vehicle ? mapVehicleRecord(vehicle) : undefined;
   }
 
-  async findByPlate(tenantId: string, supplierId: string, plate: string): Promise<ProviderVehicle[]> {
+  async findByPlateInTenant(tenantId: string, plate: string): Promise<ProviderVehicle[]> {
     const records = await this.client.providerVehicle.findMany({
-      where: { tenant_id: tenantId, supplier_id: supplierId, plate },
+      where: { tenant_id: tenantId, plate },
       orderBy: [{ created_at: "desc" }],
     });
     return records.map(mapVehicleRecord);
@@ -86,20 +107,50 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   async update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined> {
     try {
-      // B-LEG-M09-03a (D345.3): pré-checagem de placa ATIVA duplicada do mesmo prestador
-      // (quando a placa muda ou is_active vai para true).
-      if (input.plate !== undefined || input.isActive === true || input.supplierId !== undefined) {
-        const current = await this.findById(input.tenantId, input.vehicleId);
-        if (!current) return undefined;
-        const targetPlate = input.plate ?? current.plate;
-        const targetSupplierId = input.supplierId !== undefined ? (input.supplierId ?? undefined) : current.supplierId;
-        if (targetSupplierId) {
-          const duplicates = await this.findByPlate(input.tenantId, targetSupplierId, targetPlate);
-          const activeDuplicate = duplicates.find((v) => v.isActive && v.id !== input.vehicleId);
-          if (activeDuplicate) {
-            throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
-          }
-        }
+      // A linha fica travada até o fim da transação: o pátio conferido é o pátio que se grava.
+      await this.client.$queryRaw`
+        SELECT id FROM provider_vehicles
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.vehicleId}::uuid
+        FOR UPDATE`;
+      const current = await this.findById(input.tenantId, input.vehicleId);
+      if (!current) return undefined;
+
+      // Alcance por pátio: o atual e o de destino (fora dele, como inexistente), para qualquer campo. O reboque antigo
+      // sem pátio não é de pátio nenhum: segue só a visibilidade do prestador, como antes.
+      const actor = { tenantId: input.tenantId, userId: input.actorUserId };
+      const reach = await this.reachOf(actor);
+      if (current.yardId && !canAccessRequiredYard(reach, current.yardId)) throw providerVehicleNotFoundError();
+      if (input.supplierId !== undefined && input.supplierId !== current.supplierId) await this.assertSupplierVisible(actor, input.supplierId);
+
+      // Pátio informado: precisa existir e a filial vem SEMPRE dele (diferente é recusada).
+      let derivedBranch: string | null | undefined;
+      if (input.yardId !== undefined) {
+        const yard = await this.client.yard.findFirst({
+          where: { tenant_id: input.tenantId, id: input.yardId },
+          select: { id: true, branch_id: true },
+        });
+        if (!yard || !canAccessRequiredYard(reach, yard.id)) throw yardNotFoundError();
+        if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
+        derivedBranch = yard.branch_id;
+      } else if (input.branchId !== undefined && current.yardId) {
+        // Filial enviada sem pátio: precisa bater com a filial do pátio atual (o legado sem pátio pode completar).
+        const yard = await this.client.yard.findFirst({
+          where: { tenant_id: input.tenantId, id: current.yardId },
+          select: { id: true, branch_id: true },
+        });
+        if (yard && input.branchId !== yard.branch_id) throw branchYardMismatchError();
+      }
+
+      // Placa única por organização: pré-checagem (o índice único parcial garante a corrida). Só conta o que mudou:
+      // reenviar a mesma placa não trava o antigo repetido.
+      const plateChanged = input.plate !== undefined && input.plate !== current.plate;
+      const reactivating = input.isActive === true && !current.isActive;
+      if (plateChanged || reactivating) {
+        const duplicates = await this.findByPlateInTenant(input.tenantId, input.plate ?? current.plate);
+        const others = duplicates.filter((v) => v.id !== input.vehicleId);
+        if (others.some((v) => v.isActive)) throw duplicatePlateError();
+        // Trocar a placa: recusa QUALQUER duplicata (ativa ou inativa); reativar, só uma ATIVA colide.
+        if (plateChanged && others.length > 0) throw inactiveDuplicatePlateError();
       }
 
       const updated = await this.client.providerVehicle.updateManyAndReturn({
@@ -114,9 +165,12 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
         },
         data: compactRecord({
           plate: input.plate,
+          // Placa nova sai da isenção do legado repetido: a trava única volta a valer para a linha.
+          plate_duplicate_exempt: plateChanged ? false : undefined,
           kind: input.kind,
           supplier_id: nullable(input.supplierId),
-          branch_id: nullable(input.branchId),
+          branch_id: input.yardId !== undefined ? derivedBranch : (input.branchId !== undefined ? nullable(input.branchId) : undefined),
+          yard_id: nullable(input.yardId),
           authorized_until: input.authorizedUntil,
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
@@ -124,11 +178,36 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       });
       return updated[0] ? mapVehicleRecord(updated[0]) : undefined;
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
-      }
+      if (isUniqueViolation(error)) throw duplicatePlateError();
       throw error;
     }
+  }
+
+  // Alcance EFETIVO de quem age; ator fora do formato de pessoa não alcança nada.
+  private async reachOf(actor: ChildActor): Promise<EffectiveUserAccessScope> {
+    if (!UUID_RE.test(actor.userId)) return resolveUserAccessScope([]);
+    return readEffectiveReachInTx(this.client as Prisma.TransactionClient, actor);
+  }
+
+  private async assertSupplierVisible(actor: ChildActor, supplierId: string): Promise<void> {
+    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, actor);
+    const supplier = await this.client.supplier.findFirst({
+      where: { AND: [{ tenant_id: actor.tenantId, id: supplierId }, ...(parent ? [parent] : [])] },
+      select: { id: true },
+    });
+    if (!supplier) throw supplierNotVisibleError();
+  }
+
+  // Leitura: o prestador visível (462 §3) e, para quem não é motorista vinculado, o pátio no alcance (o antigo sem pátio
+  // segue só o prestador).
+  private async visibilityWhere(actor: ChildActor): Promise<Prisma.ProviderVehicleWhereInput[]> {
+    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
+    const parent = buildSupplierChildParentWhere(actor, access);
+    const where: Prisma.ProviderVehicleWhereInput[] = parent ? [{ supplier: { is: parent } }] : [];
+    if (access.isLinkedDriver) return where;
+    const reach = await this.reachOf(actor);
+    if (!reach.organizationWide) where.push({ OR: [{ yard_id: null }, { yard_id: { in: [...reach.yardIds] } }] });
+    return where;
   }
 }
 
@@ -151,8 +230,8 @@ export class RlsPrismaProviderVehicleRepository implements ProviderVehicleReposi
     return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findVisibleById(actor, vehicleId));
   }
 
-  findByPlate(tenantId: string, supplierId: string, plate: string): Promise<ProviderVehicle[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findByPlate(tenantId, supplierId, plate));
+  findByPlateInTenant(tenantId: string, plate: string): Promise<ProviderVehicle[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findByPlateInTenant(tenantId, plate));
   }
 
   update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined> {
@@ -221,6 +300,7 @@ function mapVehicleRecord(record: {
   readonly tenant_id: string;
   readonly branch_id: string | null;
   readonly supplier_id: string | null;
+  readonly yard_id?: string | null;
   readonly plate: string;
   readonly kind: string;
   readonly is_active: boolean;
@@ -235,6 +315,7 @@ function mapVehicleRecord(record: {
     tenantId: record.tenant_id,
     branchId: record.branch_id ?? undefined,
     supplierId: record.supplier_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
     plate: record.plate,
     kind: record.kind as ProviderVehicle["kind"],
     isActive: record.is_active,
@@ -248,6 +329,18 @@ function mapVehicleRecord(record: {
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === "P2002";
+}
+
+function duplicatePlateError(): ProviderVehicleError {
+  return new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "Já existe um reboque com esta placa nesta organização.");
+}
+
+function inactiveDuplicatePlateError(): ProviderVehicleError {
+  return new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "inactive_plate_duplicate", "Já existe um reboque inativo com esta placa. Reative o reboque existente em vez de cadastrar outro.");
+}
+
+function branchYardMismatchError(): ProviderVehicleError {
+  return new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "branch_yard_mismatch", "A filial não corresponde ao pátio informado.");
 }
 
 function nullable<T>(value: T | undefined): T | null | undefined {

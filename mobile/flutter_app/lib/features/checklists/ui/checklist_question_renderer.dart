@@ -402,7 +402,7 @@ class _DamageMapBuilder implements ChecklistQuestionWidgetBuilder {
     return OutlinedButton.icon(
       onPressed: null, // navigates to DamageMapScreen — wire-up pending
       icon: const Icon(Icons.car_crash_outlined),
-      label: Text(hasData ? 'Mapa de danos registrado' : 'Abrir mapa de danos'),
+      label: Text(hasData ? 'Mapa de danos registrado' : 'Marcar avaria'),
     );
   }
 }

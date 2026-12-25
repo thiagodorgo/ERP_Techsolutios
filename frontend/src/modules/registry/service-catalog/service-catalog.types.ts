@@ -9,6 +9,9 @@ export type ServiceItem = {
   readonly requiresDestination: boolean;
   readonly estimatedDurationMinutes: number | null;
   readonly basePrice: number | null;
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — ligação "Abre custódia com o perfil". null = não abre custódia.
+  readonly custodyProfileId: string | null;
+  readonly custodyProfileName: string | null;
   readonly status: string;
   readonly isActive: boolean;
   readonly createdAt: string;
@@ -26,6 +29,8 @@ export type ServiceCatalogSource = "api" | "mock" | "fallback";
 export type ServiceCatalogData = {
   readonly items: ServiceItem[];
   readonly pagination: ServiceCatalogPagination;
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — quando false e há serviços, a tela avisa que nenhum ativo abre custódia.
+  readonly hasActiveCustodyLink: boolean;
   readonly source: ServiceCatalogSource;
   readonly fallbackReason?: string;
 };
@@ -56,11 +61,16 @@ export type ServiceItemCreatePayload = {
   readonly requiresDestination?: boolean;
   readonly estimatedDurationMinutes?: number;
   readonly basePrice?: number;
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — null/ausente = "Não abre custódia".
+  readonly custodyProfileId?: string | null;
   readonly status?: string;
   readonly isActive?: boolean;
 };
 
-export type ServiceItemUpdatePayload = Partial<ServiceItemCreatePayload>;
+export type ServiceItemUpdatePayload = Partial<Omit<ServiceItemCreatePayload, "custodyProfileId">> & {
+  // null = "Não abre custódia" (limpa); undefined = deixa como está.
+  readonly custodyProfileId?: string | null;
+};
 
 export type ServiceItemField = keyof ServiceItemCreatePayload;
 

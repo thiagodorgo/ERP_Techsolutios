@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-cadastros-completos-f9-tow-driver-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a chave da tela Cadastro de Guincheiros, na mesma lista da migração 20261225130000, preservando a ordem do catálogo de telas. A chave sozinha não abre nada: menu, rota web e rotas do servidor continuam exigindo tow_drivers:read. Concedida aos três administradores e aos perfis legacy_* principais; o complemento 'veículos autorizados a transportar' NÃO a recebe (não tem tow_drivers).",
+  "decisionRef": "B-CADASTROS-COMPLETOS-F9",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.guincheiros", "after": "screen:registry.providerVehicles" }
+  ]
+}

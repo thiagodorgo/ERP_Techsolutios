@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/auth/auth_notifier.dart';
+import '../core/bootstrap/app_entry_provider.dart';
 import '../core/config/app_config.dart';
 import '../core/location/location_gate.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
@@ -12,6 +14,7 @@ import '../features/auth/login_screen.dart';
 import '../features/auth/auth_models.dart';
 import '../features/auth/second_factor_screen.dart';
 import '../features/auth/splash_screen.dart';
+import '../features/auth/ui/web_only_screen.dart';
 import '../features/authority/domain/authority_session.dart';
 import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_home_screen.dart';
@@ -63,8 +66,18 @@ void _authorityNoopLogout() {}
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
 
+  // B-APP-SO-CAMPO: a resposta do servidor chega depois da sessão; o roteador
+  // reavalia quando ela muda.
+  final webOnly = ValueNotifier<bool>(false);
+  ref.onDispose(webOnly.dispose);
+  ref.listen<bool>(
+    appWebOnlyProvider,
+    (_, value) => webOnly.value = value,
+    fireImmediately: true,
+  );
+
   return GoRouter(
-    refreshListenable: notifier,
+    refreshListenable: Listenable.merge([notifier, webOnly]),
     initialLocation: '/splash',
     redirect: (context, state) {
       final authAsync = ref.read(authStateProvider);
@@ -118,6 +131,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       if (!authState.isAuthenticated) return null;
 
+      // B-APP-SO-CAMPO: quem usa o sistema pela web só tem esta tela, antes do
+      // portão de localização (dele não se captura localização).
+      final isWebOnly = loc == '/web-only';
+      if (ref.read(appWebOnlyProvider)) return isWebOnly ? null : '/web-only';
+      if (isWebOnly) return '/';
+
       final gate = ref.read(locationGateProvider);
       unawaited(ref.read(locationGateProvider.notifier).recheck());
       if (!gate.isOpen) {
@@ -165,6 +184,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const LocationGateScreen(),
       ),
       GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
+      GoRoute(
+        path: '/web-only',
+        builder: (context, state) => const WebOnlyScreen(),
+      ),
       GoRoute(
         path: '/profile',
         builder: (context, state) => const ProfileScreen(),

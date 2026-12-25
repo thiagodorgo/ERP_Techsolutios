@@ -291,4 +291,124 @@ if (!connectionString) {
     assert.equal(switchAfter.status, 403, "depois da troca, a conta religada não alcança mais a casa");
     assert.equal((await login(h, home.tenantId, email, home.password)).status, 200, "a casa segue intacta");
   });
+
+  test("S7·d — trocar a senha fecha o desafio aberto do segundo fator (o passe antigo não completa mfa/verify)", async () => {
+    const h = await harness();
+    const email = `s7d-${Date.now()}@example.com`;
+    const org = await newOrg(h, "d", email, "SenhaAtual123!");
+    const session = await sessionOf(h, org.tenantId, email, org.password);
+
+    const [{ PrismaAccountSecurityRepository }, { AccountSecurityService, AccountSecurityError }, { getAccountSecurityRootSecret }, { createTotpSecret, encryptTotpSecret }] = await Promise.all([
+      import("../src/modules/auth/repositories/account-security.repository.js"),
+      import("../src/modules/auth/services/account-security.service.js"),
+      import("../src/config/env.js"),
+      import("../src/modules/auth/services/account-security.crypto.js"),
+    ]);
+
+    const rootSecret = getAccountSecurityRootSecret();
+    const encrypted = encryptTotpSecret(createTotpSecret(), rootSecret);
+    await h.admin.mfaEnrollment.create({
+      data: {
+        tenant_id: org.tenantId,
+        user_id: org.userId,
+        encrypted_secret: encrypted.encrypted,
+        secret_iv: encrypted.iv,
+        secret_auth_tag: encrypted.authTag,
+        status: "active",
+        verified_at: new Date(),
+        created_by: org.userId,
+        updated_by: org.userId,
+      },
+    });
+
+    const security = new AccountSecurityService(
+      new PrismaAccountSecurityRepository(h.role.client),
+      { isAvailable: () => false, deliverInvitation: async () => {}, deliverPasswordRecovery: async () => {} },
+      rootSecret,
+    );
+
+    const issued = await security.issueLoginChallenge({
+      tenantId: org.tenantId,
+      userId: org.userId,
+      purpose: "verify",
+      origin: "login",
+    });
+
+    const before = await h.admin.mfaLoginChallenge.findFirst({
+      where: { tenant_id: org.tenantId, user_id: org.userId },
+    });
+    assert.ok(before && before.revoked_at === null, "o desafio nasce aberto");
+
+    const changed = await requestJson(h.baseUrl, "/api/v1/auth/password", {
+      method: "POST",
+      headers: bearer(session.access_token),
+      body: { currentPassword: org.password, newPassword: "SenhaNova456!" },
+    });
+
+    assert.equal(changed.status, 200, "a troca de senha é aceita");
+
+    const after = await h.admin.mfaLoginChallenge.findFirst({
+      where: { tenant_id: org.tenantId, user_id: org.userId },
+    });
+    assert.ok(after?.revoked_at instanceof Date, "a troca de senha fecha o desafio aberto na mesma transação");
+
+    await assert.rejects(
+      security.verifyLoginChallenge(issued.challengeToken, "AAAA-BBBB-CCCC-DDDD-EEEE"),
+      (error: unknown) =>
+        error instanceof AccountSecurityError && error.reason === "invalid_or_expired_challenge",
+      "o passe antigo não completa mais a confirmação",
+    );
+  });
+
+  test("S7·e — cadastro forçado vindo da troca de pátio exige a senha atual (sem senha → 400, errada conta, certa devolve o segredo)", async () => {
+    const h = await harness();
+    const email = `s7e-${Date.now()}@example.com`;
+    const org = await newOrg(h, "e", email, "SenhaAtual123!");
+
+    const [{ PrismaAccountSecurityRepository }, { AccountSecurityService }, { getAccountSecurityRootSecret }] = await Promise.all([
+      import("../src/modules/auth/repositories/account-security.repository.js"),
+      import("../src/modules/auth/services/account-security.service.js"),
+      import("../src/config/env.js"),
+    ]);
+
+    const security = new AccountSecurityService(
+      new PrismaAccountSecurityRepository(h.role.client),
+      { isAvailable: () => false, deliverInvitation: async () => {}, deliverPasswordRecovery: async () => {} },
+      getAccountSecurityRootSecret(),
+    );
+
+    const issued = await security.issueLoginChallenge({
+      tenantId: org.tenantId,
+      userId: org.userId,
+      purpose: "enroll",
+      origin: "tenant_switch",
+    });
+
+    const withoutPassword = await requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/enroll", {
+      method: "POST",
+      body: { challengeToken: issued.challengeToken },
+    });
+    assert.equal(withoutPassword.status, 400, "a origem tenant_switch exige a senha");
+    assert.equal(withoutPassword.body.error?.reason, "current_password_required");
+
+    const wrong = await requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/enroll", {
+      method: "POST",
+      body: { challengeToken: issued.challengeToken, password: "SenhaErrada000!" },
+    });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.body.error?.reason, "invalid_credentials");
+
+    const afterWrong = await h.admin.localAuthCredential.findFirst({
+      where: { tenant_id: org.tenantId, user_id: org.userId },
+      select: { failed_attempts: true },
+    });
+    assert.equal(afterWrong?.failed_attempts, 1, "a senha errada no cadastro conta como tentativa");
+
+    const right = await requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/enroll", {
+      method: "POST",
+      body: { challengeToken: issued.challengeToken, password: org.password },
+    });
+    assert.equal(right.status, 201);
+    assert.equal(typeof right.body.data?.secret, "string", "a senha certa devolve o segredo do cadastro");
+  });
 }

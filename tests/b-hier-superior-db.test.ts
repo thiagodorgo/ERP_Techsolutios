@@ -460,12 +460,25 @@ if (!connectionString) {
           await aceita(`gestor da filial ${ato} operador do pátio dela`, tenantId, pelaFilial, (await alvoEm(noA)).id, ato);
           await aceita(`gestor do pátio ${ato} operador do mesmo pátio`, tenantId, peloPatio, (await alvoEm(noA)).id, ato);
 
+          // Quem o gestor não vê responde como quem não existe (B-USUARIOS-POR-PATIO).
           for (const [rotulo, actor, alvo] of [
             ["de outra unidade", pelaFilial, await alvoEm(noB)],
-            ["também de outra unidade", pelaFilial, await alvoEm(noA, noB)],
-            ["da empresa inteira", pelaFilial, await alvoEm(EMPRESA_INTEIRA)],
             ["sem unidade", pelaFilial, await alvoEm()],
             ["da unidade A, por gestor sem unidade", semAlcance, await alvoEm(noA)],
+          ] as const) {
+            const antes = await foto(tenantId);
+            const inventado = randomUUID();
+            const [resposta, inexistente] = [
+              await chamar("PATCH", `/users/${alvo.id}`, actor.headers, corpoDo(ato)),
+              await chamar("PATCH", `/users/${inventado}`, actor.headers, corpoDo(ato)),
+            ];
+            assert.equal(resposta.status, 404, `${ato} operador ${rotulo}: ${JSON.stringify(resposta.body)}`);
+            assert.equal(JSON.stringify(resposta).replaceAll(alvo.id, "ID"), JSON.stringify(inexistente).replaceAll(inventado, "ID"), rotulo);
+            assert.deepEqual(await foto(tenantId), antes, `${ato} operador ${rotulo}: banco intacto`);
+          }
+          for (const [rotulo, actor, alvo] of [
+            ["também de outra unidade", pelaFilial, await alvoEm(noA, noB)],
+            ["da empresa inteira", pelaFilial, await alvoEm(EMPRESA_INTEIRA)],
           ] as const) {
             await recusa(`${ato} operador ${rotulo}`, [tenantId], () =>
               chamar("PATCH", `/users/${alvo.id}`, actor.headers, corpoDo(ato)),

@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 import {
   assertApplicationNamePropagated,
@@ -325,6 +326,7 @@ async function seed(h: Harness, tag: string) {
   const tenant = await h.client.tenant.create({ data: { name: `SAN312a ${mark}`, slug: `san312a-${mark}` } });
   h.tenantIds.push(tenant.id);
   const user = await h.withTenantRls(h.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 12a", email: `${mark}@example.com` } }));
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-SEG-FINANCEIRO-PATIO: título sem pátio só para quem vê a organização
   const account = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialAccount.create({ data: {
     tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true,
   } }));
@@ -363,6 +365,7 @@ async function teardown(h: Harness): Promise<void> {
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       await h.client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from tenants where id=$1::uuid", tenantId);
     }

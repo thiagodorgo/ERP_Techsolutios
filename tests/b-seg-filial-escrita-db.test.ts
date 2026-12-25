@@ -27,6 +27,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 
 import { cleanupIdentityFixture, closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { entrar, novoUsuario, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
@@ -158,6 +159,8 @@ if (!connectionString) {
     await admin.tenant.create({ data: { id: seed.tenantA, name: `Filial A ${tag}`, slug: `seg-filial-a-${tag}`, modules: ["master_data"] } });
     await admin.tenant.create({ data: { id: seed.tenantB, name: `Filial B ${tag}`, slug: `seg-filial-b-${tag}`, modules: ["master_data"] } });
 
+    // Banco só migrado (job sem seed): a própria suíte garante as três chaves, sem sobrescrever o que já existir.
+    for (const key of ["branches:create", "branches:read", "branches:update"]) await ensurePermission(admin, key);
     const permissionRows = (await admin.$queryRawUnsafe(
       "SELECT id, key FROM permissions WHERE key = ANY($1::text[]) ORDER BY key",
       ["branches:create", "branches:read", "branches:update"],

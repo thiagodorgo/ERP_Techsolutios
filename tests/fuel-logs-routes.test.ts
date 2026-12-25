@@ -611,10 +611,14 @@ function seedCoreSaas(service: {
 }
 
 async function createSupplier(baseUrl: string, tenant: Tenant, user: User, name: string): Promise<string> {
+  // Cadastros 2412: a rota de prestador agora exige documento + contato + ≥1 vínculo para QUALQUER autor.
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/index.js");
+  const branch = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(tenant.id, "BRANCH", branch);
   const created = await requestJson(baseUrl, "/api/v1/suppliers", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { name },
+    body: { name, document: "123", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: branch }] },
   });
 
   assert.equal(created.status, 201, `supplier creation failed: ${JSON.stringify(created.body)}`);

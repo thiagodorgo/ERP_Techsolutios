@@ -11,6 +11,7 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M12-02 (M12 §"Feriados") — drill das migrações aditivas do cadastro de feriados, contra o
@@ -53,14 +54,25 @@ function grantBodyStatements(): string[] {
     .filter((s) => s && !/^(BEGIN|COMMIT)$/i.test(s));
 }
 
-async function grants(): Promise<Record<string, string[]>> {
+// Os papéis globais dos grants não existem no job `backend` (só `prisma migrate deploy`, sem seed): a suíte os
+// garante (mesma trava do provisionamento) e re-aplica o corpo de grant da própria migração.
+async function provisionGlobalGrants(roles: readonly string[], statements: readonly string[]): Promise<void> {
+  const db = await getPrisma();
+  for (const key of roles) {
+    await ensureSharedGlobalRole(db, { key });
+  }
+  await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
+}
+
+async function grants(scope: "global" | "organization"): Promise<Record<string, string[]>> {
   const db = await getPrisma();
   const rows = (await db.$queryRawUnsafe(
-    `SELECT r.key AS role, p.key AS permission
+    `SELECT DISTINCT r.key AS role, p.key AS permission
        FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id
       WHERE p.key = ANY($1::text[])
+        AND r.tenant_id IS ${scope === "global" ? "NULL" : "NOT NULL"}
       ORDER BY 1, 2`,
     [...KEYS],
   )) as Array<{ role: string; permission: string }>;
@@ -167,7 +179,8 @@ if (!connectionString) {
     )) as Array<{ n: number }>;
     assert.equal(count[0]!.n, 2, "holidays:read e holidays:manage existem no banco");
 
-    const map = await grants();
+    await provisionGlobalGrants(READ_ROLES, grantBodyStatements());
+    const map = await grants("global");
     for (const role of READ_ROLES) {
       const keys = (map[role] ?? []).slice().sort();
       if ((MANAGE_ROLES as readonly string[]).includes(role)) {
@@ -178,6 +191,12 @@ if (!connectionString) {
     }
     for (const [role, keys] of Object.entries(map)) {
       assert.ok((READ_ROLES as readonly string[]).includes(role), `nenhum grant fora da lista: ${role} ${keys.join(",")}`);
+    }
+    for (const [role, keys] of Object.entries(await grants("organization"))) {
+      for (const key of keys) {
+        const allowed: readonly string[] = GRANTS[key as keyof typeof GRANTS];
+        assert.ok(allowed.includes(role), `nenhum grant de organização fora da lista: ${role} ${key}`);
+      }
     }
   });
 
@@ -222,6 +241,7 @@ if (!connectionString) {
     )) as Array<{ n: number }>;
     assert.equal(count[0]!.n, 1, "screen:registry.holidays existe no banco");
 
+    await provisionGlobalGrants(SCREEN_ROLES, screenGrantBodyStatements());
     const roles = (await screenGrants()).slice().sort();
     assert.deepEqual(roles, [...SCREEN_ROLES].slice().sort(), "distribuição de screen:registry.holidays");
   });

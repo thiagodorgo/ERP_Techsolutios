@@ -82,7 +82,7 @@ export async function switchTenantContext(tenantId: string): Promise<AuthSession
   });
 
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; challenge_token?: string; challenge_expires_in?: number; methods?: readonly ("totp" | "recovery_code")[] } } | null;
+    const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; challenge_token?: string; challenge_expires_in?: number; methods?: readonly ("totp" | "recovery_code")[]; challenge_origin?: string } } | null;
     const challenge = readSecondFactorChallenge(body?.error);
     if (response.status === 401 && challenge) throw new SecondFactorChallengeError(challenge);
     throw new Error(body?.error?.message ?? "Não foi possível trocar de tenant.");

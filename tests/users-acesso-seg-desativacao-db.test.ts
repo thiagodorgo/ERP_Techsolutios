@@ -112,6 +112,13 @@ if (!connectionString) {
       data: { role_id: viewer.id, permission_id: permission.id },
     });
 
+    // B-USUARIOS-POR-PATIO: o "admin" do A3 age de fato como administrador da organização (tenant_admin),
+    // para que o alcance efetivo dele seja a empresa inteira e o updateUser consiga desativar o alvo. Sem
+    // papel nem alcance gravado, quem age não alcança ninguém (falha fechada).
+    const tenantAdmin = await h.admin.role.create({
+      data: { tenant_id: tenant.id, key: "tenant_admin", name: `Tenant Admin ${suffix}`, scope: "tenant" },
+    });
+
     const makeUser = async (label: string) => {
       const user = await h.admin.user.create({
         data: {
@@ -130,6 +137,15 @@ if (!connectionString) {
     };
 
     const adminUser = await makeUser("admin");
+    // Quem escreve só alcança o que está gravado: o autor desta suíte vale pela empresa inteira.
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: tenant.id, user_id: adminUser.id, scope_type: "ORGANIZATION", created_by: adminUser.id, updated_by: adminUser.id },
+    });
+
+    await h.admin.userRoleAssignment.create({
+      data: { tenant_id: tenant.id, user_id: adminUser.id, role_id: tenantAdmin.id },
+    });
+
     const target = await makeUser("alvo");
     const control = await makeUser("controle");
 

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "B-SEG-2FA-PASSE",
+  "reason": "B-SEG-2FA-PASSE (dev2fa-2412): as tres falhas do segundo fator sao fechadas com tres novos pontos de acesso a tabelas FORCE ROW LEVEL SECURITY, todos dentro de transacao com setTenantRlsContext como 1a instrucao e com o where repetindo tenant_id + user_id do par. (1) readEnrollmentRow separa a leitura da matricula (mfa_enrollments) para dentro da transacao travada de runVerifyLoginChallengeAttempt, sob a advisory lock account_security:<tenant>:<user>:mfa (F3: contar erro de codigo sem corrida). (2) registerMfaFailureInTx faz o incremento do contador de erros (mfa_enrollments) com UM UPDATE atomico RETURNING failed_attempts/locked_until, no MESMO tx do runVerifyLoginChallengeAttempt; o resultado vira AccountSecurityError DEPOIS do commit, para o incremento nao ser desfeito. (3) revokeOpenLoginChallenges fecha os desafios de login abertos do par (mfa_login_challenges) na MESMA transacao das 4 portas de troca/redefinicao de senha, sob as travas :mfa e :mfa-login na ordem fixa (F2: o passe de 5 min nao sobrevive a troca de senha); o arquivo novo mfa-login-challenge-revocation.ts existe de proposito para NAO puxar core-saas/repositories/audit-log.repository.js -> database/prisma.js para o grafo de auth/index.js (o teste de rotas anonimas E4-4 deleta DATABASE_URL e reprova). Provado em tests/users-acesso-seg-troca-senha-db.test.ts (S7·d, S7·e) e tests/b-leg-m11-05f-login-second-factor-db.test.ts (T-D4a/d, T-D1b) sob papel NOSUPERUSER NOBYPASSRLS.",
+  "decisionRef": "mandatos/mandato-dev2fa-2412.md; B-SEG-2FA-PASSE",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.readEnrollmentRow\ttx.mfaEnrollment\tmfaEnrollment.findUnique\tmfa_enrollments\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-2FA-PASSE (F3): readEnrollmentRow le a matricula do par (pk tenant_id+user_id) DENTRO da transacao de runVerifyLoginChallengeAttempt, apos setTenantRlsContext e a advisory lock account_security:<tenant>:<user>:mfa; e a MESMA linha que a conferencia do codigo e o incremento do erro precisam ver atomicamente, para o N pedidos paralelos nao lerem locked_until solto. Sem a trava, o teste T-D4d (10 erros concorrentes) conta alem da 5a conferencia."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.registerMfaFailureInTx\ttx\tRAW-SQL($queryRaw)\tmfa_enrollments\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-2FA-PASSE (F3): registerMfaFailureInTx incrementa failed_attempts e arma locked_until (~+15 min) num UNICO UPDATE atomic (WHERE tenant_id+user_id AND status='active', RETURNING failed_attempts/locked_until), no tx de runVerifyLoginChallengeAttempt. O devolve em vez de lancar para o incremento COMITAR antes de o chamador converter em AccountSecurityError second_factor_locked/invalid_mfa_code (lancar dentro do tx desfaria o proprio incremento). Provado em T-D4a/T-D1b (5o erro = 423) e T-D4d (contador trava em 5)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/mfa-login-challenge-revocation.ts\t-.revokeOpenLoginChallenges\ttx.mfaLoginChallenge\tmfaLoginChallenge.updateMany\tmfa_login_challenges\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-2FA-PASSE (F2): revokeOpenLoginChallenges marca revoked_at em todos os desafios abertos do par (WHERE consumed_at: null AND revoked_at: null), depois de setTenantRlsContext(tx, tenantId) e das travas account_security:<tenant>:<user>:mfa e :mfa-login na ordem fixa (serializa com replaceLoginChallenge e savePendingEnrollment). Chamado pelas 4 portas de senha na MESMA transacao; um passe emitido antes da troca/redefinicao vira invalid_or_expired_challenge. Provado em S7·d (POST /auth/password fecha o desafio) sob papel NOSUPERUSER NOBYPASSRLS."
+    }
+  ]
+}

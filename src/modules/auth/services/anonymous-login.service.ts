@@ -14,7 +14,7 @@ import {
 import { normalizeCredentialEmail } from "../repositories/local-auth-credential.repository.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import type {
-  AnonymousCandidateResult,
+  AnonymousCandidateResult, AnonymousLockedRunner,
   LocalAuthLoginService,
 } from "./local-auth-login.service.js";
 import type { LocalAuthLoginResult } from "../types/auth.types.js";
@@ -82,6 +82,9 @@ type AnonymousLoginDeps = {
     email: string,
     auditContext: { readonly ipAddress?: string; readonly userAgent?: string },
   ) => Promise<void>;
+  // B-SEG-2FA-PASSE — com banco, conferir, contar e zerar rodam numa transação travada por família; sem ela
+  // (dublês), as três deps acima são usadas soltas, na mesma ordem.
+  readonly runLocked?: AnonymousLockedRunner;
   readonly verifyPasswordFn?: typeof verifyPassword;
   readonly bucketStore?: TokenBucketStore;
   readonly minLatencyMs?: number;
@@ -172,6 +175,20 @@ export class AnonymousLoginService {
       return this.settle(startMs, { kind: "tenant_id_required" });
     }
 
+    const outcome = this.deps.runLocked
+      ? await this.deps.runLocked(candidates, (operations) => this.decide(input, email, candidates, operations))
+      : await this.decide(input, email, candidates, this.deps);
+
+    return this.settle(startMs, outcome);
+  }
+
+  // Do veredicto à cobrança/zeragem, sobre as operações recebidas.
+  private async decide(
+    input: { readonly password: string; readonly ipAddress?: string; readonly userAgent?: string },
+    email: string,
+    candidates: readonly AnonymousLoginCandidateRef[],
+    operations: Pick<AnonymousLoginDeps, "verifyCandidate" | "finalizeSuccess" | "registerFailure">,
+  ): Promise<AnonymousLoginOutcome> {
     // Estritamente sequencial (S3) — nunca Promise.all: o custo do pior caso é 3 scrypt em série.
     const successes: Array<{
       readonly candidate: AnonymousLoginCandidateRef;
@@ -186,7 +203,7 @@ export class AnonymousLoginService {
     }> = [];
 
     for (const candidate of candidates) {
-      const result = await this.deps.verifyCandidate(
+      const result = await operations.verifyCandidate(
         candidate.tenantId,
         email,
         input.password,
@@ -212,17 +229,17 @@ export class AnonymousLoginService {
       // Fica DEPOIS do laço e ANTES do settle: o piso de 400 ms segue cobrindo a escrita. A
       // corrida benigna entre requisições concorrentes afeta só a distribuição da cobrança, nunca
       // a atomicidade do incremento.
-      if (chargeableFailures.length > 0 && this.deps.registerFailure) {
+      if (chargeableFailures.length > 0 && operations.registerFailure) {
         const [target] = [...chargeableFailures].sort((a, b) => a.failedAttempts - b.failedAttempts);
 
-        await this.deps.registerFailure(target.tenantId, target.credentialId, email, {
+        await operations.registerFailure(target.tenantId, target.credentialId, email, {
           ipAddress: input.ipAddress,
           userAgent: input.userAgent,
         });
       }
 
       // 401 uniforme — inclusive quando algum candidato estava em lock (sem 423 anônimo).
-      return this.settle(startMs, { kind: "invalid" });
+      return { kind: "invalid" };
     }
 
     const sameIdentity = collapsesToOneIdentity(
@@ -230,18 +247,18 @@ export class AnonymousLoginService {
     );
 
     if (successes.length > 1 && !sameIdentity) {
-      return this.settle(startMs, {
+      return {
         kind: "selection_required",
         tenants: successes.map((success) => ({
           id: success.result.tenant.id,
           name: success.result.tenant.name,
         })),
-      });
+      };
     }
 
     const [winner] = successes;
 
-    await this.deps.finalizeSuccess(
+    await operations.finalizeSuccess(
       winner.candidate.tenantId,
       winner.result.credential_id,
       { id: winner.result.user.id, email: winner.result.user.email },
@@ -249,7 +266,7 @@ export class AnonymousLoginService {
       { ipAddress: input.ipAddress, userAgent: input.userAgent },
     );
 
-    return this.settle(startMs, {
+    return {
       kind: "success",
       tenantId: winner.candidate.tenantId,
       login: {
@@ -259,7 +276,7 @@ export class AnonymousLoginService {
         roles: winner.result.roles,
         mustChangePassword: winner.result.mustChangePassword,
       },
-    });
+    };
   }
 
   // Piso de latência constante aplicado a TODOS os desfechos (espelho de

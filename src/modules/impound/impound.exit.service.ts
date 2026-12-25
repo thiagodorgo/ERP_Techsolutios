@@ -3,14 +3,15 @@
 // quitação é DISPENSADA, a apuração NÃO. Guardas que sobrevivem (EM-3b): chargesMissing, noChargesPosted,
 // authorityMissing/recipientMissing (parse da ordem/oficial) + debtCalculated (não zero). Caem
 // reconciliationPending, debtsUnsettled, requirementUnmet. O snapshot reduzido (SEM overAccruedDailyIds) vai
-// no ato; NÃO chamo closeDailies/settle. A transação única (ato+status+evento+vaga+freeze+termo) é do repositório.
+// no ato. T35/EF-2: acumulo as diárias vencidas até a hora do registro (accrue) antes do estado — NÃO quito nem sigo
+// o consume padrão de release. A transação única (ato+status+evento+vaga+freeze+termo) é do repositório.
 import { centsToMoney } from "../charging/charge.validators.js";
-import type { ReleaseChargeState } from "../charging/charge.types.js";
+import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
+import { judicialDebtSnapshot } from "./impound-exit-authorization.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
   ImpoundError,
   assertJudicialExitOrigin,
-  type CanonicalValue,
   type ImpoundActorContext,
   type ImpoundProcess,
   type ImpoundProcessExitResult,
@@ -24,6 +25,10 @@ export type JudicialExitChargeStatePort = (tenantId: string, processId: string, 
 // Port read-only do saldo ABERTO (getPublicSummary: Σ líquido das exigíveis não quitadas, clamp global, centavo
 // exato). É o debt_open_amount do ato — nunca um valor do corpo.
 export type JudicialExitOpenDebtPort = (tenantId: string, processId: string) => Promise<{ totalDueCents: number }>;
+// B-SAIDA-JUDICIAL-MANDADO (T35/EF-2, devlib2b) — a saída apura o que falta até a hora do REGISTRO: acumula as
+// diárias vencidas antes de ler o estado (idempotente, fail-closed). Sem tarifa/serviço de diária, `errors>0` e a
+// saída recusa (409 charges_missing); a dívida existente continua registrada.
+export type JudicialExitAccruePort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
 
 const EXIT_FORWARD_SKEW_MS = 5 * 60_000;
 
@@ -32,6 +37,7 @@ export class ImpoundExitService {
     private readonly repository: Pick<ImpoundRepository, "performJudicialExit">,
     private readonly chargeState: JudicialExitChargeStatePort,
     private readonly openDebt: JudicialExitOpenDebtPort,
+    private readonly accrue: JudicialExitAccruePort,
   ) {}
 
   // O processo já veio resolvido sob o escopo do ator (getWithScope no ImpoundService: 404 cross-tenant/fora do
@@ -47,8 +53,15 @@ export class ImpoundExitService {
       throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_before_entry", "exit_at nao pode anteceder a entrada.");
     }
 
-    // asOf = occurredAt (o instante da saída). Sem cálculo do ledger → 409 sem mutação (charges_missing).
-    const state = await this.chargeState(actor.tenantId, process.id, draft.exitAt);
+    // asOf = a hora do REGISTRO, não a data digitada (T35/EF-2): a data retroativa fica como informação no ato e
+    // não apaga diária. A saída apura o que falta até a hora do registro (como a liberação comum): acumula as
+    // diárias vencidas ANTES de ler o estado. Sem tarifa/serviço de diária a apuração falha → 409 sem mutação.
+    const accrued = await this.accrue(actor.tenantId, process.id, now, actor.userId);
+    if (accrued.errors > 0) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "charges_missing", "Diárias não calculadas: apure o débito antes da saída judicial.");
+    }
+    // Sem cálculo do ledger → 409 sem mutação (charges_missing).
+    const state = await this.chargeState(actor.tenantId, process.id, now);
     if (!state) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "charges_missing", "Débito não apurado: as diárias precisam estar calculadas antes da saída judicial.");
     }
@@ -75,21 +88,8 @@ export class ImpoundExitService {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "debt_not_calculated", "Débito apurado igual a zero: a saída judicial exige débito calculado e não zero.");
     }
 
-    // Snapshot reduzido do ReleaseChargeState (EM-3b): SEM overAccruedDailyIds (IDs internos). Nenhum valor de
-    // linha individual entra. asOf já refletido em state (computado em occurredAt).
-    const debtSnapshot: CanonicalValue = {
-      debtsSettled: state.debtsSettled,
-      reconciliationConsistent: state.reconciliationConsistent,
-      settledTotal: state.settledTotal,
-      persistedDailyCount: state.persistedDailyCount,
-      nDueNow: state.nDueNow,
-      nAccrueAtFreeze: state.nAccrueAtFreeze,
-      dailyShortfall: state.dailyShortfall,
-      exigibleCount: state.exigibleCount,
-      enteredAt: state.enteredAt ? state.enteredAt.toISOString() : null,
-      frozenAt: state.frozenAt ? state.frozenAt.toISOString() : null,
-    };
-
+    // A apuração acima só recusa cedo. O valor e o retrato que ficam no ato são relidos pelo repositório, depois da
+    // trava do processo e na mesma transação (um lançamento confirmado no meio do caminho entra na conta).
     const input: JudicialExitInput = {
       tenantId: actor.tenantId,
       processId: process.id,
@@ -98,9 +98,11 @@ export class ImpoundExitService {
       officerName: draft.officerName,
       officerFunctionalId: draft.officerFunctionalId,
       orderReference: draft.orderReference,
+      orderDocumentId: draft.documentId,
       exitAt: draft.exitAt,
       debtOpenAmount: centsToMoney(totalDueCents),
-      debtSnapshot,
+      debtSnapshot: judicialDebtSnapshot(state),
+      confirmedDebtAmount: draft.confirmedDebtAmount,
       actorId: actor.userId,
       recordedAt: now,
     };
@@ -117,5 +119,6 @@ export async function createDefaultImpoundExitService(repository: Pick<ImpoundRe
     repository,
     (tenantId, processId, now) => chargeService.getReleaseChargeState(tenantId, processId, now),
     (tenantId, processId) => chargeService.getPublicSummary(tenantId, processId),
+    (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
   );
 }

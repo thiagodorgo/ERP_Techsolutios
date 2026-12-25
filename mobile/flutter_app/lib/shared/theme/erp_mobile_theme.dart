@@ -126,6 +126,12 @@ class ErpMobileTheme {
           foregroundColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.disabled) ? c.textoMudo : c.sobreAcao,
           ),
+          // B-MARCA-CONTRASTE (#1172): sem animação de duração do Material 3, a
+          // cor do rótulo anima (200 ms) entre o desabilitado (`textoMudo`) e o
+          // habilitado (`sobreAcao`), e a captura da tela congela o rótulo
+          // cinza sobre amarelo. Zero deixa a cor final imediata (mesma filosofia
+          // do `themeAnimationDuration: Duration.zero` do app).
+          animationDuration: Duration.zero,
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: radius10),

@@ -1,6 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
-import { listUsersFromApi } from "../users/users.service";
+import { listUserOptions } from "../users/users.service";
 import type { NotificationApiContext } from "./notification.types";
 import {
   adaptCentral,
@@ -106,27 +106,22 @@ export async function cancelScheduledNotification(
   return adaptScheduledNotification(readData(raw));
 }
 
-// Picker do Tipo PERSONALIZADA: reusa GET /users (perm users:read no backend). §2.8 — projeta SÓ id + nome,
-// e só usuários ATIVOS (o disparo intersecta com ativos de qualquer forma). listUsersFromApi degrada para
-// fallback vazio em erro/sem-permissão → sinaliza `unavailable` para o dialog exibir a dica honesta.
+// Picker do Tipo PERSONALIZADA: B-USUARIOS-POR-PATIO F2 — reusa GET /users/options (perm users.read), a rota
+// enxuta projetada para seletores. Só id + nome atravessam, e só usuários ATIVOS (o disparo intersecta com ativos
+// de qualquer forma). 401/403/erro → lista vazia com `unavailable` para o dialog exibir a dica honesta.
 export async function listRecipientCandidates(context: NotificationApiContext): Promise<RecipientCandidatesResult> {
   if (isMockMode()) return { items: [], unavailable: false };
 
-  const data = await listUsersFromApi(
-    {
-      token: context.token,
-      tenantId: context.tenantId,
-      branchId: context.branchId,
-      role: context.role,
-      permissions: context.permissions ? [...context.permissions] : undefined,
-    },
-    { limit: 100 },
-  );
+  const data = await listUserOptions({
+    token: context.token,
+    tenantId: context.tenantId,
+    branchId: context.branchId,
+    role: context.role,
+    permissions: context.permissions ? [...context.permissions] : undefined,
+  });
 
-  const items = data.items
-    .filter((user) => user.status === "active")
-    .map((user) => ({ id: user.id, name: user.name }));
-  return { items, unavailable: data.source === "fallback" };
+  const items = data.items.filter((user) => user.active).map((user) => ({ id: user.id, name: user.name }));
+  return { items, unavailable: data.source === "fallback" || data.source === "forbidden" };
 }
 
 function toRequestOptions(context: NotificationApiContext) {

@@ -165,6 +165,8 @@ export type ProjectLegacyM09FoundationInput = {
   readonly departamentoRows?: readonly Readonly<Record<string, unknown>>[];
   readonly userRows?: readonly Readonly<Record<string, unknown>>[];
   readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+  /** B-CADASTROS-COMPLETOS (F7) — de-para motorista (mt_id) → id do pátio de lotação (ERPA), para a virada sem conta de usuário. */
+  readonly towDriverYardMap?: Readonly<Record<string, string>>;
 };
 
 export type LegacyM09FoundationCounters = {

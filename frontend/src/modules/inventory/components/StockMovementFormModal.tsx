@@ -73,6 +73,7 @@ export function StockMovementFormModal({
   workOrders,
   vehicles,
   context,
+  costsVisible,
   initialItemId,
   onClose,
   onSaved,
@@ -81,6 +82,8 @@ export function StockMovementFormModal({
   readonly workOrders: readonly WorkOrderListItem[];
   readonly vehicles: readonly Vehicle[];
   readonly context: InventoryApiContext;
+  /** false = pessoa de um pátio: só registra a entrada de compra (o servidor recusa os outros tipos). */
+  readonly costsVisible: boolean;
   readonly initialItemId?: string;
   readonly onClose: () => void;
   readonly onSaved: (saved?: StockMovement) => void;
@@ -172,7 +175,7 @@ export function StockMovementFormModal({
               onChange={(event) => setType(event.target.value as StockMovementType | "")}
             >
               <option value="">Selecione o tipo…</option>
-              {STOCK_MOVEMENT_TYPE_OPTIONS.map((option) => (
+              {STOCK_MOVEMENT_TYPE_OPTIONS.filter((option) => costsVisible || option.value === "entrada").map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>

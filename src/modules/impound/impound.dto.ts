@@ -16,6 +16,7 @@ import type {
   LegalRestrictionType,
   ListImpoundProcessResult,
   ProcessExit,
+  ExitDocumentEntry,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
@@ -448,8 +449,47 @@ export function toOperationalProfileDto(profile: ProcessOperationalProfile | und
 
 // A5 — dossiê: o processo do M01 (com o documento de remoção do 03 e o lacre corrente) + restrições + perfil
 // operacional. ADITIVO: nenhuma chave existente foi removida ou renomeada (A12).
-export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions = {}) {
+function toExitDocumentDto(document: ExitDocumentEntry, names: ReadonlyMap<string, string>) {
   return {
+    id: document.id,
+    documentType: document.documentType,
+    fileName: document.fileName ?? null,
+    uploadedAt: document.uploadedAt.toISOString(),
+    uploadedByName: document.uploadedBy ? names.get(document.uploadedBy) ?? null : null,
+  };
+}
+
+function toExitViewDto(detail: ImpoundProcessDetail, options: ExitViewDtoOptions) {
+  const names = options.userNames ?? new Map<string, string>();
+  const exit = detail.exitAct;
+  return {
+    ...(detail.exitDocuments ? { exitDocuments: detail.exitDocuments.map((document) => toExitDocumentDto(document, names)) } : {}),
+    ...(exit
+      ? {
+          exitAct: {
+            kind: exit.kind,
+            destinationType: exit.destinationType,
+            destinationLabel: exit.destinationLabel,
+            exitAt: exit.exitAt.toISOString(),
+            reason: exit.reason ?? null,
+            courtCaseNumber: exit.courtCaseNumber ?? null,
+            courtName: exit.courtName ?? null,
+            officerName: exit.officerName ?? null,
+            orderReference: exit.orderReference ?? null,
+            orderDocumentId: exit.orderDocumentId ?? null,
+            document: exit.document ? toExitDocumentDto(exit.document, names) : null,
+            ...(options.chargingRead ? { debtOpenAmount: exit.debtOpenAmount ?? null } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+type ExitViewDtoOptions = { readonly chargingRead?: boolean; readonly userNames?: ReadonlyMap<string, string> };
+
+export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions & ExitViewDtoOptions = {}) {
+  return {
+    ...toExitViewDto(detail, options),
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),
@@ -500,6 +540,8 @@ export function toProcessExitDto(exit: ProcessExit, chargingRead = false) {
           courtName: exit.courtName ?? null,
           officerName: exit.officerName ?? null,
           orderReference: exit.orderReference ?? null,
+          // B-SAIDA-JUDICIAL-MANDADO — o id do mandado anexado; ausente = ato antigo ("sem mandado anexado").
+          orderDocumentId: exit.orderDocumentId ?? null,
           debtOpenAmount: chargingRead ? exit.debtOpenAmount ?? null : null,
           debtSnapshot: redactDebtSnapshot(exit.debtSnapshot, chargingRead),
         }

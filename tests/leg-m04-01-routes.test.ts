@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+
+// Cadastros 2412: a rota de prestador agora exige documento + contato + ≥1 vínculo para QUALQUER autor.
+async function createSupplier(baseUrl: string, headers: Record<string, string>, tenantId: string, body: Record<string, unknown>) {
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/index.js");
+  const branch = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(tenantId, "BRANCH", branch);
+  return requestJson(baseUrl, "/api/v1/suppliers", {
+    method: "POST",
+    headers,
+    body: { phone: "11", accessScopes: [{ type: "BRANCH", resourceId: branch }], ...body },
+  });
+}
+
+// Cadastros 2412: o atalho de fornecedor novo segue a mesma regra (documento, contato e vínculo).
+async function completeSupplierParty(tenantId: string, party: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/index.js");
+  const branch = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(tenantId, "BRANCH", branch);
+  return { phone: "11", accessScopes: [{ type: "BRANCH", resourceId: branch }], ...party };
+}
 
 // B-LEG-M04-01 — contrato HTTP do delta da fundação financeira: cadastro rápido de pessoa no ato
 // (POST /financial-titles com `party` devolve título + entidade), filtro por caixa (account_id), busca
@@ -77,7 +98,11 @@ test("A02-PATCH-vincula-pessoa-sem-criar-outro-titulo: cliente e fornecedor fica
       const patched = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
         method: "PATCH",
         headers,
-        body: { party: { name: scenario.name, document: scenario.document } },
+        body: {
+          party: scenario.partyType === "supplier"
+            ? await completeSupplierParty(seed.tenantA.id, { name: scenario.name, document: scenario.document })
+            : { name: scenario.name, document: scenario.document },
+        },
       });
 
       assert.equal(patched.status, 200);
@@ -230,8 +255,8 @@ test("A02-PATCH cadastro rápido exige read+create do módulo alvo", async () =>
 test("T-14 · fornecedor ambíguo (documento casa >1) → 409 ambiguous_party, não funde", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
-    await requestJson(baseUrl, "/api/v1/suppliers", { method: "POST", headers, body: { name: "Fornecedor Um", document: "55566677788" } });
-    await requestJson(baseUrl, "/api/v1/suppliers", { method: "POST", headers, body: { name: "Fornecedor Dois", document: "55566677788" } });
+    await createSupplier(baseUrl, headers, seed.tenantA.id, { name: "Fornecedor Um", document: "55566677788" });
+    await createSupplier(baseUrl, headers, seed.tenantA.id, { name: "Fornecedor Dois", document: "55566677788" });
     const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
@@ -397,7 +422,7 @@ test("A-SEG-01 · normalização de email igual à do módulo alvo: fornecedor b
     const supplier = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("payable", "supplier", { name: "Fornecedor Email", email: "FORNECEDOR@EXAMPLE.COM" }),
+      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantA.id, { name: "Fornecedor Email", document: "22333444000155", email: "FORNECEDOR@EXAMPLE.COM" })),
     });
     assert.equal(supplier.status, 201);
     const storedSupplier = await requestJson(baseUrl, `/api/v1/suppliers/${supplier.body.party.id}`, { headers });
@@ -442,7 +467,7 @@ test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone
     const supplier = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("payable", "supplier", { name: "Fornecedor Longo", document: "ABC-1234567890", phone: longPhone }),
+      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantA.id, { name: "Fornecedor Longo", document: "ABC-1234567890", phone: longPhone })),
     });
     assert.equal(supplier.status, 201);
     const storedSupplier = await requestJson(baseUrl, `/api/v1/suppliers/${supplier.body.party.id}`, { headers });
@@ -539,14 +564,14 @@ test("A-SEG-02 · fornecedor: duplicata de OUTRA organização não vira ambiguo
     const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
     const document = "55566677788";
     for (const name of ["Fornecedor A1", "Fornecedor A2"]) {
-      const seeded = await requestJson(baseUrl, "/api/v1/suppliers", { method: "POST", headers: headersA, body: { name, document } });
+      const seeded = await createSupplier(baseUrl, headersA, seed.tenantA.id, { name, document });
       assert.equal(seeded.status, 201);
     }
 
     const inB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("payable", "supplier", { name: "Fornecedor B1", document }),
+      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantB.id, { name: "Fornecedor B1", document })),
     });
     assert.equal(inB.status, 201, "as duplicatas de A não podem tornar o documento ambíguo em B");
     assert.equal(inB.body.party.created, true);
@@ -554,17 +579,13 @@ test("A-SEG-02 · fornecedor: duplicata de OUTRA organização não vira ambiguo
     const againInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("payable", "supplier", { name: "Fornecedor B1", document }),
+      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantB.id, { name: "Fornecedor B1", document })),
     });
     assert.equal(againInB.status, 201);
     assert.equal(againInB.body.party.created, false);
     assert.equal(againInB.body.party.id, inB.body.party.id);
 
-    const secondLocal = await requestJson(baseUrl, "/api/v1/suppliers", {
-      method: "POST",
-      headers: headersB,
-      body: { name: "Fornecedor B2", document },
-    });
+    const secondLocal = await createSupplier(baseUrl, headersB, seed.tenantB.id, { name: "Fornecedor B2", document });
     assert.equal(secondLocal.status, 201);
 
     const ambiguousInB = await requestJson(baseUrl, "/api/v1/financial-titles", {

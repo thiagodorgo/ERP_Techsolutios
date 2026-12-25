@@ -24,6 +24,7 @@ class BootstrapSessionCodec {
     'expenseCategories': s.expenseCategories.map(_categoryToJson).toList(),
     'expensePolicy': _expensePolicyToJson(s.expensePolicy),
     'ownerKey': s.ownerKey,
+    'mobileAppAllowed': s.mobileAppAllowed,
   };
 
   static Map<String, Object?> _tenantToJson(TenantContext t) => {
@@ -91,6 +92,7 @@ class BootstrapSessionCodec {
       j['expensePolicy'] as Map<String, dynamic>,
     ),
     ownerKey: j['ownerKey'] as String?,
+    mobileAppAllowed: j['mobileAppAllowed'] as bool?,
   );
 
   static TenantContext _tenantFromJson(Map<String, dynamic> j) => TenantContext(

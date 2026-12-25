@@ -468,7 +468,7 @@ if (!connectionString) {
       `SELECT r.key FROM role_permissions rp
          JOIN roles r ON r.id = rp.role_id
          JOIN permissions p ON p.id = rp.permission_id
-        WHERE p.key = 'fiscal_documents:issue' ORDER BY r.key`,
+        WHERE p.key = 'fiscal_documents:issue' AND r.tenant_id IS NULL ORDER BY r.key`,
     )) as Array<{ key: string }>;
     // Só corre sob RBAC_DB_PARITY=1 (banco semeado): a migração 02a-2 reconcilia tenant_admin/manager/finance,
     // o seed acrescenta a herança global de `super_admin`, e os três `legacy_*` vêm da concessão legada anterior.
@@ -489,7 +489,7 @@ if (!connectionString) {
       const rows = (await client.$queryRawUnsafe(
         `SELECT count(*)::int AS n FROM role_permissions rp
            JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-          WHERE p.key = 'fiscal_documents:issue' AND r.key = $1`,
+          WHERE p.key = 'fiscal_documents:issue' AND r.tenant_id IS NULL AND r.key = $1`,
         role,
       )) as Array<{ n: number }>;
       assert.equal(rows[0]!.n, 0, `o papel canônico ${role} não recebe issue no seed`);

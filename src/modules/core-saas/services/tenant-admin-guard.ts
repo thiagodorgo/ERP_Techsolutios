@@ -1,4 +1,6 @@
-import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError } from "../permissions/catalog.js";
+import type { Prisma } from "@prisma/client";
+
+import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError, TENANT_ASSIGNABLE_ROLES, type TenantAssignableRole } from "../permissions/catalog.js";
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
@@ -61,6 +63,40 @@ export function lastTenantAdminError(): CoreSaasError {
     "last_tenant_admin",
     "The organization must keep at least one active administrator.",
   );
+}
+
+export function lastOrgWideAdminError(): CoreSaasError {
+  return new CoreSaasError(
+    409,
+    "CONFLICT",
+    "last_org_wide_admin",
+    "Esta pessoa é a única que administra a empresa inteira. Dê esse acesso a outra pessoa antes.",
+  );
+}
+
+// B-DEVADMUNICO-2412 (item 1-2) — quem ainda é administrador ATIVO com a empresa inteira. Administrador da
+// organização SEM alcance gravado vale como empresa inteira (o fallback); com pátio/filial/equipe/autoridade
+// gravados, não. ORGANIZATION explícita também conta. A contagem roda DENTRO da transação que já trava a linha
+// da organização, para duas reduções ao mesmo tempo ficarem em fila e o segundo reler o que o primeiro gravou.
+export async function countOtherActiveOrgWideAdmins(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  excludeUserId: string,
+): Promise<number> {
+  const [rows] = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT count(DISTINCT u.id)::int AS count
+    FROM users u
+    JOIN user_role_assignments ura ON ura.tenant_id = u.tenant_id AND ura.user_id = u.id
+    JOIN roles r ON r.id = ura.role_id AND r.key = ${TENANT_ADMIN_ROLE}
+    WHERE u.tenant_id = ${tenantId}::uuid
+      AND u.status = 'active'
+      AND u.id <> ${excludeUserId}::uuid
+      AND (
+        NOT EXISTS (SELECT 1 FROM user_access_scopes s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM user_access_scopes s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id AND s.scope_type = 'ORGANIZATION')
+      )
+  `;
+  return rows?.count ?? 0;
 }
 
 export function actorAssignsTenantAdmin(actorRoles: readonly string[]): boolean {
@@ -135,7 +171,19 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   if (refused !== undefined) throw new RoleAboveActorError(refused);
 }
 
-function targetNotBelowActorError(): CoreSaasError {
+// B-USUARIOS-POR-PATIO F2 — os perfis que o ator PODE dar, pela mesma régua da guarda acima, para a tela só oferecer
+// esses (viewer.assignableRoles). A "Visão da organização" sai da lista (é a rota estreita, nunca a lista de perfis).
+export function assignableRolesFor(actorRoles: readonly string[]): readonly TenantAssignableRole[] {
+  if (actorAssignsTenantAdmin(actorRoles)) {
+    return TENANT_ASSIGNABLE_ROLES.filter((role) => role !== ORGANIZATION_VIEW_ROLE);
+  }
+  const granting = actorRoles.filter((role) => ROLE_GRANTING_ROLES.has(role));
+  if (granting.length === 0) return [];
+  const actorRank = minActorRoleRank(granting);
+  return TENANT_ASSIGNABLE_ROLES.filter((role) => role !== ORGANIZATION_VIEW_ROLE && resetTargetRank([role], []) > actorRank);
+}
+
+export function targetNotManageableError(): CoreSaasError {
   return new CoreSaasError(
     403,
     "FORBIDDEN",
@@ -149,8 +197,9 @@ function targetNotBelowActorError(): CoreSaasError {
 // não sobe a posição. A do alvo é a régua da redefinição de senha: quem cuida de acessos vale como administrador.
 // EXCEÇÃO do gestor de unidade (D-DONO-2212-HIERARQUIA-PELO-CARGO): para quem cuida de acessos na unidade dele, vale o
 // cargo. `reachesAccessManager` diz as condições; sem todas elas, a pessoa segue protegida.
-// Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Trocar um perfil por
-// outro é tirar o antigo. Acrescentar perfil é assunto da guarda de cima. Chamada sem ator é fluxo interno.
+// Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Qualquer mudança no conjunto
+// de perfis conta, inclusive acrescentar (B-USUARIOS-POR-PATIO): ela encerra as sessões da pessoa. Mudar o alcance dela
+// (`changesReach`) segue a mesma régua. Chamada sem ator é fluxo interno.
 export function assertTargetBelowActor(input: {
   readonly actorRoles: readonly string[] | undefined;
   readonly isSelf: boolean;
@@ -159,6 +208,7 @@ export function assertTargetBelowActor(input: {
   readonly changesName: boolean;
   readonly changesStatus: boolean;
   readonly nextRoles: readonly string[] | undefined;
+  readonly changesReach?: boolean;
   // Só o caminho do banco preenche os dois, lidos sob a trava da organização. Ausentes, a exceção não existe.
   readonly actorHeldPermissionKeys?: readonly string[];
   readonly targetWithinActorReach?: boolean;
@@ -166,15 +216,31 @@ export function assertTargetBelowActor(input: {
   const { nextRoles } = input;
   if (input.actorRoles === undefined || input.isSelf) return;
   if (actorAssignsTenantAdmin(input.actorRoles)) return; // HIER-SUP:administrador
-  const removesRole = nextRoles !== undefined && input.currentRoles.some((role) => !nextRoles.includes(role)); // HIER-SUP:tira
-  if (!input.changesName && !input.changesStatus && !removesRole) return; // HIER-SUP:sem-mudanca
+  const changesRoles = nextRoles !== undefined && (input.currentRoles.some((role) => !nextRoles.includes(role)) || nextRoles.some((role) => !input.currentRoles.includes(role))); // HIER-SUP:tira
+  if (!input.changesName && !input.changesStatus && !changesRoles && input.changesReach !== true) return; // HIER-SUP:sem-mudanca
   const actorRank = minTenantRoleRank(input.actorRoles); // HIER-SUP:ator
   if (resetTargetRank(input.currentRoles, input.heldPermissionKeys) > actorRank) return; // HIER-SUP:compara
   if (reachesAccessManager(input, input.actorRoles, actorRank)) return;
-  throw targetNotBelowActorError();
+  throw targetNotManageableError();
 }
 
-export function isUnitManager(actorRoles: readonly string[] | undefined): boolean {
+// O que os PERFIS da pessoa dão, menos o que lhe foi negado. Concessão individual não entra: ela não amplia quem o
+// gestor de unidade pode mudar.
+export function permissionKeysByRole(
+  people: ReadonlyArray<{
+    readonly role_assignments: ReadonlyArray<{ readonly role: { readonly role_permissions: ReadonlyArray<{ readonly permission: { readonly key: string } }> } }>;
+    readonly permission_grants: ReadonlyArray<{ readonly permission: { readonly key: string } }>;
+  }>,
+): string[] {
+  return people.flatMap((person) => {
+    const denied = new Set(person.permission_grants.map(({ permission }) => permission.key));
+    return person.role_assignments
+      .flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key))
+      .filter((key) => !denied.has(key));
+  });
+}
+
+function isUnitManager(actorRoles: readonly string[] | undefined): boolean {
   return actorRoles?.some((role) => ROLE_GRANTING_ROLES.has(role)) ?? false;
 }
 

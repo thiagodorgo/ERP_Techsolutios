@@ -44,26 +44,59 @@ test("[CA-01] especialidades: separa por vírgula, sem repetir, e só valem para
 
   assert.deepEqual(parseWorkshopSpecialties(" Mecânica, elétrica ,MECÂNICA,, Elétrica "), ["Mecânica", "elétrica"]);
 
-  const semOficina = validateSupplier({ name: "X", isWorkshop: false, workshopSpecialties: ["Mecânica"] });
+  // Cadastros 2412: o validador também exige documento + contato + vínculo; estes casos focam só a oficina.
+  const completo = { document: "12345678901", phone: "1123456789", accessScopes: [{ type: "BRANCH", resourceId: "b-1" }] } as const;
+  const semOficina = validateSupplier({ name: "X", ...completo, isWorkshop: false, workshopSpecialties: ["Mecânica"] });
   assert.deepEqual(semOficina.map((error) => error.field), ["workshopSpecialties"]);
 
-  const muitas = validateSupplier({ name: "X", isWorkshop: true, workshopSpecialties: Array.from({ length: 21 }, (_, i) => `E${i}`) });
+  const muitas = validateSupplier({ name: "X", ...completo, isWorkshop: true, workshopSpecialties: Array.from({ length: 21 }, (_, i) => `E${i}`) });
   assert.deepEqual(muitas.map((error) => error.field), ["workshopSpecialties"]);
 
-  assert.deepEqual(validateSupplier({ name: "X", isWorkshop: true, workshopSpecialties: ["Mecânica"] }), []);
+  assert.deepEqual(validateSupplier({ name: "X", ...completo, isWorkshop: true, workshopSpecialties: ["Mecânica"] }), []);
 });
 
 test("[CA-08] campos de oficina só aparecem com suppliers:workshop (escondidos sem a chave)", async () => {
-  const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
-  const supplier = { ...supplierBase, isWorkshop: true, workshopSpecialties: ["Mecânica", "Elétrica"] };
+  // O modal agora usa useYards/useBranches (seletor de vínculo obrigatório), que pedem Auth/Tenant
+  // providers e `window.localStorage`. Em renderToString o useEffect não roda: as listas não buscam nada.
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+        clear: () => storage.clear(),
+      },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => true,
+    },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { getElementById: () => null, createElement: () => ({ click() {} }) },
+  });
 
-  const semChave = renderToString(<SupplierFormModal supplier={supplier} context={{}} onClose={() => undefined} onSaved={() => undefined} />);
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
+  const supplier = { ...supplierBase, isWorkshop: true, workshopSpecialties: ["Mecânica", "Elétrica"] } as never;
+
+  const render = (props: Record<string, unknown>) =>
+    renderToString(
+      <AuthProvider>
+        <TenantProvider>
+          <SupplierFormModal supplier={supplier} context={{}} onClose={() => undefined} onSaved={() => undefined} {...props} />
+        </TenantProvider>
+      </AuthProvider>,
+    );
+
+  const semChave = render({});
   assert.equal(semChave.includes("É oficina"), false);
   assert.equal(semChave.includes("Especialidades da oficina"), false);
 
-  const comChave = renderToString(
-    <SupplierFormModal supplier={supplier} context={{}} canManageWorkshop onClose={() => undefined} onSaved={() => undefined} />,
-  );
+  const comChave = render({ canManageWorkshop: true });
   assert.equal(comChave.includes("É oficina"), true);
   assert.equal(comChave.includes("Especialidades da oficina"), true);
   assert.equal(comChave.includes("Mecânica, Elétrica"), true);

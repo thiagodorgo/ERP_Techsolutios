@@ -216,6 +216,9 @@ test("T-10 frontend ResetSecondFactorFlow: confirmar->done com contagens, erro e
   assert.equal(hasButton(create.container, /Redefinir senha/), false, "T-10-criação: sem o botão de senha tampouco");
   await create.unmount();
 
+  // B-USUARIOS-POR-PATIO F2 — a criação já carrega as listas do "Onde a pessoa trabalha" ao abrir; zera o contador
+  // para medir SÓ a edição (que continua preguiçosa: mostrar o botão não acorda o servidor).
+  serve();
   const edit = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => assert.fail("o formulário não fecha"), onSaved: () => assert.fail("não salvou") }));
   const trigger = button(edit.container, /^Redefinir 2º fator$/);
   assert.equal(trigger.getAttribute("aria-label"), "Redefinir o 2º fator de Carlos Guincheiro", "T-10-rótulo acessível");

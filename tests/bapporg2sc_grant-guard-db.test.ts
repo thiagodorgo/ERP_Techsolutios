@@ -73,6 +73,8 @@ if (!connectionString) {
 
     try {
       await h.admin.userCreationLog.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
+      // B-USUARIOS-POR-PATIO F2 — o alcance gravado na concessão referencia `users`: sai antes da fixture.
+      await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
       await h.admin.economicGroupMember.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
       await h.admin.economicGroup.deleteMany({ where: { id: { in: h.groupIds } } });
       await cleanupIdentityFixture(h.admin, h.tenantIds);
@@ -614,7 +616,7 @@ if (!connectionString) {
       const actor = await newTenantAdmin(h, tenantId, `sc-${tag}-adm-${randomHex(4)}@example.com`);
       const outcome = await service
         .grantUserAccess(
-          { tenantId, name: "Técnico do grupo", email },
+          { tenantId, name: "Técnico do grupo", email, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] },
           { tenantId, userId: actor.id, roles: ["tenant_admin"], permissions: [], explicitPermissions: false },
         )
         .then(

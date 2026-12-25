@@ -5,6 +5,7 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toServiceCatalogDto, toServiceCatalogListDto } from "./service-catalog.dto.js";
 import type { ServiceCatalogService } from "./service-catalog.service.js";
+import { ServiceCatalogError, type ServiceCatalog } from "./service-catalog.types.js";
 
 export type ServiceCatalogServiceResolver = () => Promise<ServiceCatalogService>;
 
@@ -22,7 +23,15 @@ export class ServiceCatalogController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.create(actor, request.body ?? {});
+    let item: ServiceCatalog;
+    try {
+      item = await service.create(actor, request.body ?? {});
+    } catch (error) {
+      if (error instanceof ServiceCatalogError && error.details !== undefined) {
+        return this.custodyLinkErrorResult(error);
+      }
+      throw error;
+    }
 
     await recordRequestAuditBestEffort(request, {
       action: "service_catalog.created",
@@ -32,6 +41,7 @@ export class ServiceCatalogController {
       severity: "info",
       metadata: {
         name: item.name,
+        custodyProfileId: item.custodyProfileId ?? null,
       },
     });
 
@@ -53,7 +63,19 @@ export class ServiceCatalogController {
   async update(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const item = await service.update(actor, readRouteParam(request.params.serviceId), body);
+    const serviceId = readRouteParam(request.params.serviceId);
+    // Audit "antes e depois" da ligação de custódia (D-DONO-2312-CHAMADO-SERVICO-RECIBO): a leitura do
+    // "antes" é feita aqui para não mudar a assinatura do serviço; o "depois" sai do próprio retorno.
+    const before = await service.get(actor, serviceId);
+    let item: ServiceCatalog;
+    try {
+      item = await service.update(actor, serviceId, body);
+    } catch (error) {
+      if (error instanceof ServiceCatalogError && error.details !== undefined) {
+        return this.custodyLinkErrorResult(error);
+      }
+      throw error;
+    }
 
     const deactivating = body.is_active === false || body.isActive === false;
 
@@ -63,18 +85,30 @@ export class ServiceCatalogController {
       resourceId: item.id,
       outcome: "success",
       severity: "info",
-      metadata: deactivating
-        ? {
-            name: item.name,
-            isActive: item.isActive,
-          }
-        : {
-            name: item.name,
-          },
+      metadata: {
+        name: item.name,
+        ...(deactivating ? { isActive: item.isActive } : {}),
+        custodyProfileBefore: before.custodyProfileId ?? null,
+        custodyProfileAfter: item.custodyProfileId ?? null,
+      },
     });
 
     return {
       data: toServiceCatalogDto(item),
+    };
+  }
+
+  private custodyLinkErrorResult(error: ServiceCatalogError) {
+    return {
+      status: error.statusCode,
+      body: {
+        error: {
+          code: error.code,
+          reason: error.reason,
+          message: error.message,
+          details: error.details,
+        },
+      },
     };
   }
 

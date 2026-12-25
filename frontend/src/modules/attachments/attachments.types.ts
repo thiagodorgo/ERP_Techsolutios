@@ -24,6 +24,8 @@ export type AttachmentView = {
   readonly status: AttachmentStatus;
   // Caminho opaco de download servido pelo backend (sem storage key). Só usável quando status=stored.
   readonly downloadPath: string | null;
+  // B-SAIDA-JUDICIAL-MANDADO — tipo do documento de custódia (metadata.documentType), exposto pelo DTO; null se ausente.
+  readonly documentType: string | null;
   // §11.2 — a UI exibe o NOME (resolvido no backend); o UUID de quem enviou nunca é renderizado.
   readonly uploadedByName?: string;
   readonly uploadedAt: string; // "dd/mm HH:mm" em America/Sao_Paulo (formatado pelo adapter); "—" se ausente

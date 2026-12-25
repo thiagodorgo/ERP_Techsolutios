@@ -71,7 +71,7 @@ test("suppliers rotula a situação em PT-BR MASCULINO (Ativo/Inativo) e formata
   assert.equal(formatSupplierDate(null), "—");
 });
 
-test("suppliers valida nome obrigatório, documento, e-mail, telefone e limites de categoria/observações", async () => {
+test("suppliers valida nome, documento, contato e vínculo obrigatórios + limites (CA-F12-4)", async () => {
   const { validateSupplier } = await import("../src/modules/registry/suppliers/suppliers.adapter");
 
   const errors = validateSupplier({ name: "", document: "123", email: "invalido", phone: "12" });
@@ -80,13 +80,37 @@ test("suppliers valida nome obrigatório, documento, e-mail, telefone e limites 
   assert.ok(fields.includes("document")); // < 11 caracteres
   assert.ok(fields.includes("email"));
   assert.ok(fields.includes("phone")); // < 8 caracteres
+  assert.ok(fields.includes("accessScopes")); // vínculo obrigatório
+
+  // Documento E contato (telefone OU e-mail) são obrigatórios — só o nome não passa mais (CA-F12-4).
+  assert.ok(validateSupplier({ name: "Auto Peças Silva" }).some((e) => e.field === "document"));
+  assert.ok(
+    validateSupplier({ name: "OK", email: "a@b.example", accessScopes: [{ type: "YARD", resourceId: "yard-1" }] }).some(
+      (e) => e.field === "document",
+    ),
+  );
+  assert.ok(
+    validateSupplier({ name: "OK", document: "12.345.678/0001-90", accessScopes: [{ type: "YARD", resourceId: "yard-1" }] }).some(
+      (e) => e.field === "phone",
+    ),
+  );
+  // E-mail satisfaz o contato; telefone curto continua inválido.
+  assert.deepEqual(
+    validateSupplier({
+      name: "OK",
+      document: "12.345.678/0001-90",
+      email: "contato@silva.example",
+      accessScopes: [{ type: "YARD", resourceId: "yard-1" }],
+      phone: "12",
+    }).map((e) => e.field),
+    ["phone"],
+  );
 
   assert.ok(validateSupplier({ name: "x".repeat(161) }).some((e) => e.field === "name"));
   assert.ok(validateSupplier({ name: "OK", category: "c".repeat(81) }).some((e) => e.field === "category"));
   assert.ok(validateSupplier({ name: "OK", notes: "n".repeat(2001) }).some((e) => e.field === "notes"));
 
-  // Payload mínimo válido: só o nome. Completo também passa.
-  assert.equal(validateSupplier({ name: "Auto Peças Silva" }).length, 0);
+  // Payload completo passa.
   assert.equal(
     validateSupplier({
       name: "Auto Peças Silva",
@@ -96,6 +120,7 @@ test("suppliers valida nome obrigatório, documento, e-mail, telefone e limites 
       address: "Rua das Oficinas, 100",
       category: "Peças",
       notes: "Entrega em 24h",
+      accessScopes: [{ type: "YARD", resourceId: "yard-1" }],
     }).length,
     0,
   );

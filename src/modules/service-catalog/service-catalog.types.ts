@@ -22,6 +22,10 @@ export type ServiceCatalog = {
   readonly basePrice?: number;
   readonly freeAllowance?: number;
   readonly quantityCap?: number;
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — perfil de custódia que a OS de remoção concluída abre
+  // (coluna aditiva custody_profile_id, já existente). undefined = "não abre custódia".
+  readonly custodyProfileId?: string;
+  readonly custodyProfileName?: string;
   readonly status: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
@@ -43,6 +47,9 @@ export type ListServiceCatalogResult = {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — a tela avisa quando NENHUM serviço ativo abre custódia.
+  // Autoritativo (independe da janela de paginação): contagem real no banco, não inferência do cliente.
+  readonly hasActiveCustodyLink: boolean;
 };
 
 export type CreateServiceCatalogInput = Omit<
@@ -50,6 +57,7 @@ export type CreateServiceCatalogInput = Omit<
   "id" | "isActive" | "createdAt" | "updatedAt"
 > & {
   readonly isActive?: boolean;
+  readonly custodyProfileId?: string;
 };
 
 export type UpdateServiceCatalogInput = Partial<
@@ -71,6 +79,8 @@ export type UpdateServiceCatalogInput = Partial<
 > & {
   readonly tenantId: string;
   readonly serviceId: string;
+  // null = limpar a ligação ("Não abre custódia"); undefined = deixar como está; string = ligar ao perfil.
+  readonly custodyProfileId?: string | null;
 };
 
 export class ServiceCatalogError extends Error {
@@ -79,6 +89,9 @@ export class ServiceCatalogError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    // Fechado: só o NOME do serviço que já detém a ligação (cadastro da própria organização) — nunca
+    // id estranho, tenant ou outro texto livre. Espelha o padrão `details` de ImpoundError.
+    readonly details?: { readonly existingServiceName?: string },
   ) {
     super(message);
     this.name = "ServiceCatalogError";
