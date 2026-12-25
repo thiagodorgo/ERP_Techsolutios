@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/network/connectivity_repository.dart';
@@ -399,19 +401,61 @@ class DetalheOsEtapas extends StatelessWidget {
     return Container(
       key: const Key('detalhe-os-etapas'),
       color: c.superficie,
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var i = 0; i < steps.length; i++) ...[
-            if (i > 0) const SizedBox(width: 4),
-            Expanded(child: _DetalheOsEtapa(step: steps[i])),
-          ],
-        ],
+      padding: const EdgeInsets.fromLTRB(8, 14, 8, 12),
+      child: LayoutBuilder(
+        builder: (context, limites) {
+          // Cada coluna recebe a largura da sua maior palavra, para nenhuma
+          // sair partida; se a soma não couber, todas encolhem por igual.
+          final escala = MediaQuery.textScalerOf(context);
+          final estilo = DefaultTextStyle.of(context).style;
+          double maiorPalavra(WorkOrderStepInfo step) {
+            var maior = 0.0;
+            for (final palavra in step.label.split(' ')) {
+              final medida = TextPainter(
+                text: TextSpan(
+                  text: palavra,
+                  style: estilo.merge(_estiloDaEtapa(c, step)),
+                ),
+                textDirection: Directionality.of(context),
+                textScaler: escala,
+              )..layout();
+              maior = math.max(maior, medida.width);
+              medida.dispose();
+            }
+            return maior.ceilToDouble();
+          }
+
+          final larguras = [for (final step in steps) maiorPalavra(step)];
+          final livre = limites.maxWidth - 3.0 * (steps.length - 1);
+          final soma = larguras.fold(0.0, (a, b) => a + b);
+          final fator = math.min(1.0, livre / soma);
+          final sobra = math.max(0.0, livre - soma) / steps.length;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < steps.length; i++) ...[
+                if (i > 0) const SizedBox(width: 3),
+                SizedBox(
+                  width: larguras[i] * fator + sobra,
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: escala.scale(1) * fator,
+                    child: _DetalheOsEtapa(step: steps[i]),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
 }
+
+TextStyle _estiloDaEtapa(PsCores c, WorkOrderStepInfo step) => TextStyle(
+  fontSize: PsMedidas.letra13,
+  fontWeight: step.isActive ? FontWeight.w700 : c.peso(FontWeight.w500),
+  color: step.isActive ? c.texto : c.textoMudo,
+);
 
 class _DetalheOsEtapa extends StatelessWidget {
   const _DetalheOsEtapa({required this.step});
@@ -428,7 +472,7 @@ class _DetalheOsEtapa extends StatelessWidget {
           height: 6,
           width: double.infinity,
           decoration: BoxDecoration(
-            color: cheio ? c.acao : c.superficie2,
+            color: cheio ? c.texto : c.superficie2,
             borderRadius: BorderRadius.circular(3),
           ),
         ),
@@ -438,13 +482,7 @@ class _DetalheOsEtapa extends StatelessWidget {
           textAlign: TextAlign.center,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: PsMedidas.letra13,
-            fontWeight: step.isActive
-                ? FontWeight.w700
-                : c.peso(FontWeight.w500),
-            color: step.isActive ? c.texto : c.textoMudo,
-          ),
+          style: _estiloDaEtapa(c, step),
         ),
       ],
     );

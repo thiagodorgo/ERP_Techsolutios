@@ -933,7 +933,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
 
   /// A "OS da vez": a primeira já em andamento; sem nenhuma, a próxima
   /// (agendada/despachada); na falta, a primeira da lista. Determinístico pela
-  /// hora marcada. É o destaque amarelo do cartão (tLista `.os.ja`).
+  /// hora marcada. É o destaque neutro do cartão (tLista `.os.ja`).
   WorkOrder? _osDaVez(List<WorkOrder> orders) {
     if (orders.isEmpty) return null;
     int by(WorkOrder a, WorkOrder b) {
@@ -1134,7 +1134,7 @@ class _ListHeader extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Chip de filtro (ativo azul sólido, como no protótipo)
+// Chip de filtro com destaque neutro do tema.
 // ---------------------------------------------------------------------------
 
 class _FilterChip extends StatelessWidget {
@@ -1160,10 +1160,10 @@ class _FilterChip extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: PsMedidas.toqueMinimo),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? c.acao : c.superficie,
+          color: active ? c.texto : c.superficie,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? c.acao : c.textoMudo,
+            color: active ? c.texto : c.textoMudo,
             width: active ? 1.5 : c.larguraBorda,
           ),
         ),
@@ -1175,7 +1175,7 @@ class _FilterChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: PsMedidas.letra14,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                color: active ? c.sobreAcao : c.texto,
+                color: active ? c.superficie : c.texto,
               ),
             ),
             if (count != null) ...[
@@ -1185,7 +1185,7 @@ class _FilterChip extends StatelessWidget {
                 style: TextStyle(
                   fontSize: PsMedidas.letra13,
                   fontWeight: FontWeight.w600,
-                  color: active ? c.sobreAcao : c.textoMudo,
+                  color: active ? c.superficie : c.textoMudo,
                 ),
               ),
             ],
@@ -1257,12 +1257,12 @@ class _OsCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // A hora, na coluna da esquerda (amarela quando é a vez).
+              // A hora, na coluna da esquerda, destacada quando é a vez.
               Container(
                 key: daVez ? const Key('lista-os-da-vez') : null,
                 width: 62,
                 decoration: BoxDecoration(
-                  color: daVez ? c.acao : c.superficie2,
+                  color: daVez ? c.texto : c.superficie2,
                   border: Border(
                     right: BorderSide(color: c.borda, width: c.larguraBorda),
                   ),
@@ -1270,13 +1270,21 @@ class _OsCard extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      hora,
-                      style: TextStyle(
-                        fontSize: PsMedidas.letra18,
-                        fontWeight: FontWeight.w800,
-                        color: daVez ? c.sobreAcao : c.texto,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    // Com letra grande a hora encolhe, em vez de partir.
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          hora,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: PsMedidas.letra18,
+                            fontWeight: FontWeight.w800,
+                            color: daVez ? c.superficie : c.texto,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
                     ),
                   ],

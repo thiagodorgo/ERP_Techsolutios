@@ -24,6 +24,16 @@ import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/detalhe_os_view.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:flutter/rendering.dart';
+import '../../capturas/captura_helper.dart'
+    show
+        loadRoboto,
+        loadMaterialIcons,
+        capturaKey,
+        capturasDir,
+        fixarTela,
+        capturar;
 import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -160,7 +170,297 @@ Widget _etapas(WorkOrder wo, {ThemeData? theme, double textScale = 1.0}) {
   );
 }
 
+/// Os botões do tema não nomeiam fonte; no teste isso vira a fonte de blocos.
+/// Só a captura usa isto.
+ThemeData _comFonteNosBotoes(ThemeData t) {
+  ButtonStyle com(ButtonStyle? s) {
+    final base = s?.textStyle?.resolve(<WidgetState>{}) ?? const TextStyle();
+    return (s ?? const ButtonStyle()).copyWith(
+      textStyle: WidgetStatePropertyAll(base.copyWith(fontFamily: 'Roboto')),
+    );
+  }
+
+  return t.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: com(t.filledButtonTheme.style),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: com(t.elevatedButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: com(t.outlinedButtonTheme.style),
+    ),
+  );
+}
+
 void main() {
+  group('Capturas das telas de OS a 130%', () {
+    final skip = capturasDir == null;
+    setUpAll(() async {
+      if (skip) return;
+      await loadRoboto();
+      await loadMaterialIcons();
+    });
+    final temas = <String, ThemeData>{
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'alto-contraste': ErpMobileTheme.highContrast(),
+    };
+    for (final tema in temas.entries.map(
+      (e) => MapEntry(e.key, _comFonteNosBotoes(e.value)),
+    )) {
+      testWidgets('lista ${tema.key}', skip: skip, (t) async {
+        fixarTela(t, const Size(390, 812));
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: capturaKey,
+            child: _wrap(
+              [
+                _wo(
+                  '1042',
+                  status: WorkOrderStatus.enRoute,
+                  serviceType: WorkOrderServiceType.tow,
+                  scheduledAt: DateTime(2026, 12, 25, 10),
+                ),
+                _wo('1043', serviceType: WorkOrderServiceType.provider),
+              ],
+              theme: tema.value,
+              textScale: 1.3,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await capturar(t, 'lista-${tema.key}-390-130', pixelRatio: 1);
+      });
+      testWidgets('detalhe ${tema.key}', skip: skip, (t) async {
+        fixarTela(t, const Size(390, 812));
+        final props = DetalheOsViewProps(
+          wo: _wo(
+            '1042',
+            status: WorkOrderStatus.dispatched,
+            serviceType: WorkOrderServiceType.tow,
+          ),
+          now: DateTime(2026, 12, 25, 10),
+          onBack: () {},
+          onMap: () {},
+          acao: DetalheOsAcao.iniciar,
+          onAcao: () {},
+          historico: const [],
+          localizacao: const SizedBox.shrink(),
+        );
+        final router = GoRouter(
+          initialLocation: '/work-orders/1042',
+          routes: [
+            GoRoute(
+              path: '/work-orders/:id',
+              builder: (_, _) => DetalheOsView(props: props),
+            ),
+          ],
+        );
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: capturaKey,
+            child: MaterialApp.router(
+              debugShowCheckedModeBanner: false,
+              theme: tema.value,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(1.3)),
+                child: child!,
+              ),
+              routerConfig: router,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await capturar(t, 'detalhe-${tema.key}-390-130', pixelRatio: 1);
+      });
+    }
+  });
+  group('Cores B na lista e etapas', () {
+    setUpAll(loadRoboto);
+    final temas = <String, ThemeData>{
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'alto contraste': ErpMobileTheme.highContrast(),
+    };
+    for (final tema in temas.entries) {
+      for (final largura in [360.0, 390.0]) {
+        testWidgets('Conclusão em uma linha a 130% ${tema.key} $largura', (
+          t,
+        ) async {
+          t.view.physicalSize = Size(largura, 812);
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.reset);
+          await t.pumpWidget(
+            _etapas(
+              _wo(
+                'a',
+                status: WorkOrderStatus.dispatched,
+                serviceType: WorkOrderServiceType.tow,
+              ),
+              theme: tema.value,
+              textScale: 1.3,
+            ),
+          );
+          await t.pumpAndSettle();
+          final render = t.renderObject<RenderParagraph>(
+            find.text('Conclusão'),
+          );
+          // A 390 a letra fica nos 130% pedidos; a 360 as seis palavras não
+          // cabem lado a lado e a trilha encolhe por igual, no máximo a 120%.
+          final escala = render.textScaler.scale(100) / 100;
+          expect(escala, greaterThanOrEqualTo(largura >= 390 ? 1.299 : 1.2));
+          final painter = TextPainter(
+            text: render.text,
+            textDirection: TextDirection.ltr,
+            textScaler: render.textScaler,
+          )..layout(maxWidth: render.size.width);
+          expect(painter.computeLineMetrics().length, 1);
+          painter.dispose();
+        });
+      }
+      for (final largura in [360.0, 390.0]) {
+        for (final servico in [
+          WorkOrderServiceType.tow,
+          WorkOrderServiceType.provider,
+        ]) {
+          testWidgets('nenhuma etapa cortada a 130% ${tema.key} $largura '
+              '${servico.name}', (t) async {
+            t.view.physicalSize = Size(largura, 812);
+            t.view.devicePixelRatio = 1;
+            addTearDown(t.view.reset);
+            await t.pumpWidget(
+              _etapas(
+                _wo(
+                  'a',
+                  status: WorkOrderStatus.dispatched,
+                  serviceType: servico,
+                ),
+                theme: tema.value,
+                textScale: 1.3,
+              ),
+            );
+            await t.pumpAndSettle();
+            final textos = find.descendant(
+              of: find.byKey(const Key('detalhe-os-etapas')),
+              matching: find.byType(RichText),
+            );
+            expect(textos, findsWidgets);
+            for (final el in textos.evaluate()) {
+              final r = el.renderObject! as RenderParagraph;
+              final rotulo = r.text.toPlainText();
+              expect(
+                r.textScaler.scale(100) / 100,
+                greaterThanOrEqualTo(1.2),
+                reason: 'letra encolhida demais: $rotulo',
+              );
+              expect(r.didExceedMaxLines, isFalse, reason: rotulo);
+              for (final palavra in rotulo.split(' ')) {
+                final medida = TextPainter(
+                  text: TextSpan(text: palavra, style: r.text.style),
+                  textDirection: TextDirection.ltr,
+                  textScaler: r.textScaler,
+                )..layout();
+                expect(
+                  medida.width,
+                  lessThanOrEqualTo(r.size.width + 0.5),
+                  reason: 'palavra partida: $palavra',
+                );
+                medida.dispose();
+              }
+            }
+          });
+        }
+        testWidgets('hora do cartão em uma linha a 130% ${tema.key} $largura', (
+          t,
+        ) async {
+          t.view.physicalSize = Size(largura, 812);
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.reset);
+          await t.pumpWidget(
+            _wrap(
+              [
+                _wo(
+                  'a',
+                  status: WorkOrderStatus.enRoute,
+                  scheduledAt: DateTime(2026, 12, 25, 10),
+                ),
+              ],
+              theme: tema.value,
+              textScale: 1.3,
+            ),
+          );
+          await t.pumpAndSettle();
+          final r = t.renderObject<RenderParagraph>(find.text('10:00'));
+          final caixas = r.getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 5),
+          );
+          expect(caixas.map((c) => c.top.round()).toSet().length, 1);
+        });
+      }
+      testWidgets('sem amarelo na trilha e texto ativo legível ${tema.key}', (
+        t,
+      ) async {
+        await t.pumpWidget(
+          _etapas(
+            _wo(
+              'a',
+              status: WorkOrderStatus.dispatched,
+              serviceType: WorkOrderServiceType.tow,
+            ),
+            theme: tema.value,
+          ),
+        );
+        await t.pumpAndSettle();
+        final c = tema.value.extension<PsCores>()!;
+        final etapa = find.byKey(const Key('detalhe-os-etapas'));
+        final containers = t.widgetList<Container>(
+          find.descendant(of: etapa, matching: find.byType(Container)),
+        );
+        for (final item in containers) {
+          final decoracao = item.decoration;
+          if (decoracao is BoxDecoration) {
+            expect(decoracao.color, isNot(c.acao));
+          }
+        }
+        final tinta = t.widget<Text>(find.text('Início')).style!.color!;
+        final a = tinta.computeLuminance();
+        final b = c.superficie.computeLuminance();
+        final contraste = a > b ? (a + .05) / (b + .05) : (b + .05) / (a + .05);
+        expect(contraste, greaterThanOrEqualTo(4.5));
+      });
+      testWidgets(
+        'amarelo apenas na ação, não nos filtros ou cartão ${tema.key}',
+        (t) async {
+          await t.pumpWidget(
+            _wrap([
+              _wo('a', status: WorkOrderStatus.enRoute),
+            ], theme: tema.value),
+          );
+          await t.pumpAndSettle();
+          final c = tema.value.extension<PsCores>()!;
+          final chip = find
+              .ancestor(
+                of: find.text('Todas'),
+                matching: find.byType(Container),
+              )
+              .first;
+          final destaque = find.byKey(const Key('lista-os-da-vez'));
+          for (final alvo in [chip, destaque]) {
+            final decoracao =
+                t.widget<Container>(alvo).decoration! as BoxDecoration;
+            expect(decoracao.color, isNot(c.acao));
+          }
+          final fab = t.widget<FloatingActionButton>(
+            find.byType(FloatingActionButton),
+          );
+          expect(fab.backgroundColor, c.acao);
+        },
+      );
+    }
+  });
   group('Lista — contagem nos filtros de situação', () {
     testWidgets('cada chip traz o rótulo e o número de OS do grupo', (t) async {
       await t.pumpWidget(
