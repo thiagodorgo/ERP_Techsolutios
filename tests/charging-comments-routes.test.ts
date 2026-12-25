@@ -21,7 +21,7 @@ const path = (id: string) => `/api/v1/impound-processes/${id}/charge-comments`;
 const read = ["charging:read", "screen:impound_charges"];
 const create = ["charging:create", "screen:impound_charges"];
 
-test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, RBAC e DTO", async () => {
+test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, RBAC e DTO", async (t) => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetChargeCommentsForTests();
@@ -117,9 +117,20 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
     fiscal.seedDocumentForTests({ id: fiscalId, tenantId: a!, processId: processA2.id, chargeId: charge.id,
       number: noteNumber } as FiscalDocument);
     assert.equal((await fiscal.findById(a!, fiscalId))?.number, noteNumber);
+    const fiscalReads = [
+      t.mock.method(fiscal, "loadProcessContext"),
+      t.mock.method(fiscal, "findById"),
+      t.mock.method(fiscal, "findByCharge"),
+      t.mock.method(fiscal, "findLatestTerminalByCharge"),
+      t.mock.method(fiscal, "listByProcessIds"),
+      t.mock.method(fiscal, "listPaginated"),
+    ];
     const ownNote = await call("POST", path(processA2.id), a!, create, { body: noteNumber, chargeId: charge.id });
     assert.equal(ownNote.status, 201);
-    assert.equal(ownNote.body.data.body, noteNumber);
+    assert.equal(ownNote.body.data.body, "•••• 0006");
+    const noteComments = await getMemoryChargeCommentListForTerm()(a!, processA2.id);
+    assert.equal(noteComments.find((item) => item.id === ownNote.body.data.id)?.body, "•••• 0006");
+    for (const read of fiscalReads) assert.equal(read.mock.callCount(), 0);
 
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
