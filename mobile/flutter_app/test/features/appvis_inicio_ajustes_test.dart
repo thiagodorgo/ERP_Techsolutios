@@ -4,6 +4,9 @@ import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.da
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
@@ -24,7 +27,11 @@ import '../capturas/captura_helper.dart' show loadRoboto;
 const _session = BootstrapSession(
   activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
   enabledModules: [],
-  permissions: PermissionSet({'work_orders:read', 'expense_report:create'}),
+  permissions: PermissionSet({
+    'work_orders:read',
+    'work_orders:status',
+    'expense_report:create',
+  }),
   user: AuthenticatedUser(
     userId: 'u1',
     email: 'ana.exemplo@teste.local',
@@ -52,6 +59,9 @@ Widget _app(
   ThemeData tema,
   double scale, {
   BootstrapSession session = _session,
+  List<WorkOrder>? ordens,
+  List<SyncAction> fila = const [],
+  List<WorkOrderEvidence> fotos = const [],
 }) {
   final router = GoRouter(
     routes: [
@@ -62,17 +72,26 @@ Widget _app(
       ),
     ],
   );
+  final ordensLocais = InMemoryWorkOrderLocalStore(
+    ordens ??
+        [
+          _os('1', WorkOrderStatus.enRoute, SyncStatus.synced),
+          _os('2', WorkOrderStatus.scheduled, SyncStatus.pending),
+        ],
+  );
+  for (final foto in fotos) {
+    ordensLocais.saveEvidence(foto);
+  }
   return ProviderScope(
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => session),
-      workOrderLocalStoreProvider.overrideWithValue(
-        InMemoryWorkOrderLocalStore([
-          _os('1', WorkOrderStatus.enRoute, SyncStatus.synced),
-          _os('2', WorkOrderStatus.scheduled, SyncStatus.pending),
-        ]),
+      workOrderLocalStoreProvider.overrideWithValue(ordensLocais),
+      checklistLocalStoreProvider.overrideWithValue(
+        InMemoryChecklistLocalStore(),
       ),
+      currentSyncUserIdProvider.overrideWithValue('u1'),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
-      syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore()),
+      syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore(fila)),
     ],
     child: MaterialApp.router(
       theme: tema,
@@ -156,6 +175,138 @@ void main() {
       findsOneWidget,
     );
   });
+  final enviada = [_os('1', WorkOrderStatus.scheduled, SyncStatus.synced)];
+  final pendencias = {
+    'despesa na fila': (
+      [
+        SyncAction(
+          clientActionId: 'despesa-1',
+          tenantId: 't1',
+          userId: 'u1',
+          type: 'expense_report.create',
+          payload: const {'local_id': 'despesa-local-1'},
+          status: SyncStatus.pending,
+          createdAt: _hoje,
+        ),
+      ],
+      const <WorkOrderEvidence>[],
+    ),
+    'foto sem subir': (
+      const <SyncAction>[],
+      [
+        WorkOrderEvidence(
+          localId: 'foto-1',
+          serverId: 'srv-foto-1',
+          workOrderLocalId: '1',
+          tenantId: 't1',
+          fileName: 'foto.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 3,
+          captureSource: 'camera',
+          syncStatus: SyncStatus.synced,
+          localBlobRef: 'blob-1',
+          createdAt: _hoje,
+        ),
+      ],
+    ),
+  };
+  for (final entry in pendencias.entries) {
+    testWidgets('não diz Tudo enviado com ${entry.key}', (t) async {
+      await t.pumpWidget(
+        _app(
+          ErpMobileTheme.light(),
+          1,
+          ordens: enviada,
+          fila: entry.value.$1,
+          fotos: entry.value.$2,
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Tudo enviado'), findsNothing);
+      expect(find.text('1 a enviar'), findsOneWidget);
+    });
+  }
+  testWidgets('sem pendência nenhuma diz Tudo enviado', (t) async {
+    await t.pumpWidget(_app(ErpMobileTheme.light(), 1, ordens: enviada));
+    await t.pumpAndSettle();
+    expect(find.text('Tudo enviado'), findsOneWidget);
+  });
+  testWidgets('sem work_orders:status oferece abrir a OS, não continuar', (
+    t,
+  ) async {
+    const soLeitura = BootstrapSession(
+      activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
+      enabledModules: [],
+      permissions: PermissionSet({'work_orders:read'}),
+      user: AuthenticatedUser(
+        userId: 'u1',
+        email: 'pessoa@exemplo.test',
+        tenantRole: 'operator',
+        tenantRoles: ['operator'],
+        scope: 'tenant',
+      ),
+    );
+    await t.pumpWidget(_app(ErpMobileTheme.light(), 1, session: soLeitura));
+    await t.pumpAndSettle();
+    expect(find.text('Continuar'), findsNothing);
+    expect(find.text('Iniciar'), findsNothing);
+    expect(find.widgetWithText(PsPrimaryButton, 'Abrir OS'), findsOneWidget);
+  });
+  for (final grupo in ['hoje', 'a-enviar']) {
+    testWidgets('trocar o chip solta o filtro que veio de grupo=$grupo', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final antiga = WorkOrder(
+        localId: '9',
+        tenantId: 't1',
+        code: 'OS-9',
+        title: 'Remoção antiga',
+        customerName: 'Cliente de exemplo',
+        serviceAddress: 'Rua Exemplo, 1',
+        status: WorkOrderStatus.scheduled,
+        priority: WorkOrderPriority.normal,
+        syncStatus: SyncStatus.synced,
+        createdAt: DateTime(2020),
+        scheduledAt: DateTime(2020),
+      );
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            bootstrapSessionProvider.overrideWith((_) async => _session),
+            workOrderLocalStoreProvider.overrideWithValue(
+              InMemoryWorkOrderLocalStore([antiga]),
+            ),
+            checklistLocalStoreProvider.overrideWithValue(
+              InMemoryChecklistLocalStore(),
+            ),
+            syncActionStoreProvider.overrideWithValue(
+              InMemorySyncActionStore(),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: ErpMobileTheme.light(),
+            routerConfig: GoRouter(
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (_, _) => WorkOrderListScreen(grupoInicial: grupo),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('OS-9'), findsNothing);
+      await t.tap(find.text('Todas').first);
+      await t.pumpAndSettle();
+      expect(find.text('OS-9'), findsOneWidget);
+    });
+  }
   test('texto de situação em rota', () {
     expect(WorkOrderStatus.enRoute.label, 'A caminho');
   });

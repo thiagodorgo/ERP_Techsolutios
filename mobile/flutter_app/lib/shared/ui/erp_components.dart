@@ -151,6 +151,8 @@ class OperationalStatusChip extends StatelessWidget {
       'warning' => context.psCores.atencao,
       'danger' => context.psCores.erro,
       'info' => context.psCores.informacao,
+      'local' => context.psCores.noLocal,
+      'purple' => context.psCores.pendente,
       _ => context.psCores.pendente,
     };
 

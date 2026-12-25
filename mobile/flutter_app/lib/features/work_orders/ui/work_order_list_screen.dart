@@ -559,7 +559,12 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                               .where((o) => g.matches(o.status))
                               .length,
                           active: _group == g,
-                          onTap: () => setState(() => _group = g),
+                          // Trocar o chip também solta o filtro que veio da rota.
+                          onTap: () => setState(() {
+                            _group = g;
+                            _soHoje = false;
+                            _soPendentesEnvio = false;
+                          }),
                         ),
                       ],
                     ],
