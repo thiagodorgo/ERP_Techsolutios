@@ -218,7 +218,8 @@ export class AccountSecurityError extends Error {
       | "inactive_account"
       | "delivery_unavailable"
       | "delivery_rate_limited"
-      | "invitation_not_pending",
+      | "invitation_not_pending"
+      | "account_security_unavailable",
     readonly statusCode: number,
   ) {
     super(reason);
