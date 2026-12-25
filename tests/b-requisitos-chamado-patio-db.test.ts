@@ -388,7 +388,7 @@ assert.deepEqual(recusa(await chamar(m, "POST", "/authority-units", { kind: "ORG
     await m.h.admin.$transaction(async (tx) => {
       await tx.$executeRaw`LOCK TABLE authority_removal_requests IN SHARE ROW EXCLUSIVE MODE`;
       pedido = pedir(m, credencialId, primeira);
-      await esperar("INSERT INTO authority_removal_requests", "o pedido, já com o pátio escolhido");
+      await esperar("UPDATE authority_removal_requests r SET status", "o pedido, já com o pátio escolhido");
       pelaTela = chamar(m, "PATCH", `/yards/${daVez}`, { active: false });
       await esperar("FOR NO KEY UPDATE", "a desativação pela tela, esperando o pedido");
       porFora = desativar();
