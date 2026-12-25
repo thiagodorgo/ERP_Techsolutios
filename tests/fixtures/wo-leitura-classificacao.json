@@ -257,6 +257,12 @@
   "GET /api/v1/financial-titles/next-document": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-yard-stamps/batches/:batchId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-yard-stamps/pending": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fines": {
     "classe": "NAO-ALCANCADA"
   },

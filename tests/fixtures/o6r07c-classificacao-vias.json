@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 178
+  "n": 180
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 85
+  "n": 86
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -572,6 +572,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-titles/next-document": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-yard-stamps/batches/:batchId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-yard-stamps/pending": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2371,6 +2379,22 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-yard-stamps/batches": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches/:batchId/apply": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches/:batchId/exclude": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches/:batchId/undo": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/fines": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3353,7 +3377,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 93
+  "n": 94
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

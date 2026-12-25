@@ -157,6 +157,8 @@ model Tenant {
   financial_entries                         FinancialEntry[]
   financial_settlement_batches              FinancialSettlementBatch[]
   financial_cash_sessions                   FinancialCashSession[]
+  financial_yard_stamp_batches              FinancialYardStampBatch[]
+  financial_yard_stamp_items                FinancialYardStampItem[]
   cheques                                   Cheque[]
   tags                                      Tag[]
   vehicle_types                             VehicleType[]
@@ -3249,6 +3251,56 @@ model FinancialSettlementBatch {
   @@unique([tenant_id, actor_user_id, client_action_id], map: "financial_settlement_batches_tenant_actor_action_active_key")
   @@index([tenant_id, yard_id, created_at])
   @@map("financial_settlement_batches")
+}
+
+// B-SEG-FINANCEIRO-CARIMBO (F1) — LOTE da marcação de pátio do dinheiro que já existia sem pátio.
+// mode/status são validados na aplicação (os CHECKs vivem só no SQL da migration 20261225200000,
+// padrão da casa). former_account_confirmations guarda a decisão da pessoa do §3.2 (conta antiga),
+// sem criar vínculo novo. RLS ENABLE+FORCE só no SQL da migration.
+model FinancialYardStampBatch {
+  id                           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String    @db.Uuid
+  mode                         String // certain|manual (app-level)
+  status                       String    @default("draft") // draft|applied|undone (app-level)
+  created_by                   String?   @db.Uuid
+  applied_by                   String?   @db.Uuid
+  applied_at                   DateTime? @db.Timestamptz(6)
+  undone_by                    String?   @db.Uuid
+  undone_at                    DateTime? @db.Timestamptz(6)
+  undo_reason                  String?
+  former_account_confirmations Json      @default("[]") @db.JsonB
+  created_at                   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  items                        FinancialYardStampItem[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status, created_at])
+  @@map("financial_yard_stamp_batches")
+}
+
+// B-SEG-FINANCEIRO-CARIMBO (F1) — UMA linha de lote por registro da família. family_id é a raiz da
+// família (title_id para famílias de título; cheque_id para cheque sem título; entry_id para avulso).
+// proposed_yard_id NULL = "geral da empresa". O índice parcial "um registro só applied uma vez" vive
+// só no SQL da migration (padrão da casa para unique parcial).
+model FinancialYardStampItem {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  batch_id         String    @db.Uuid
+  family_id        String    @db.Uuid
+  type             String // title|cheque|entry (app-level)
+  record_id        String    @db.Uuid
+  proposed_yard_id String?   @db.Uuid // NULL = "geral da empresa"
+  origin           String // manual_settlement|work_order_title|title_propagation|reversal|cheque_settlement
+  proof            Json      @default("{}") @db.JsonB // só ids (nunca valor, nome ou texto livre)
+  status           String    @default("proposed") // proposed|excluded|applied|changed|undone|kept
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  batch            FinancialYardStampBatch @relation(fields: [tenant_id, batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, batch_id])
+  @@map("financial_yard_stamp_items")
 }
 
 // B-J4 — caixa do dia: um aberto por pátio e conta. Só dinheiro físico entra nele.
