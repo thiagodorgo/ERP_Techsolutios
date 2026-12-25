@@ -1,5 +1,6 @@
 import '../telemetry/telemetry_local_store.dart';
 import 'field_location_store.dart';
+import 'location_buffer_owner_store.dart';
 import 'location_consent_api.dart';
 import 'location_consent_store.dart';
 
@@ -19,7 +20,9 @@ class LocationConsentSync {
     required FieldLocationStore Function() fieldLocationStore,
     required TelemetryLocalStore Function() telemetryStore,
     Object? Function()? currentSession,
-  }) : _store = store,
+    LocationBufferOwnerStore? bufferOwner,
+  }) : _bufferOwner = bufferOwner,
+       _store = store,
        _currentOwner = currentOwner,
        _api = api,
        _fieldLocationStore = fieldLocationStore,
@@ -32,6 +35,8 @@ class LocationConsentSync {
   final FieldLocationStore Function() _fieldLocationStore;
   final TelemetryLocalStore Function() _telemetryStore;
   final Object? Function() _currentSession;
+  final LocationBufferOwnerStore? _bufferOwner;
+  Future<bool> _claims = Future.value(true);
 
   Future<bool>? _inFlight;
   DateTime? _supersededProfileAt;
@@ -54,11 +59,33 @@ class LocationConsentSync {
   ///
   /// Resíduo declarado (CR17R2-09 (c)): sem dono resolvível, uma decisão de
   /// outro dono que ficou pendente no aparelho não segura o lote.
-  Future<bool> settleDecision(String tenantId) {
+  Future<bool> settleDecision(String tenantId) async {
     final owner = _currentOwner();
-    if (owner == null) return Future.value(true);
-    if (owner.tenantId != tenantId) return Future.value(false);
+    if (owner == null) return true;
+    if (owner.tenantId != tenantId) return false;
+    if (_bufferOwner != null && !await claimBuffer(tenantId)) return false;
     return _inFlight ??= _drain(owner).whenComplete(() => _inFlight = null);
+  }
+
+  /// Outra pessoa no mesmo aparelho não herda posição: o que ficou guardado e
+  /// não saiu é de quem estava antes e é apagado antes de qualquer envio desta.
+  /// `false`: não deu para conferir, e nada de posição sai.
+  Future<bool> claimBuffer(String tenantId) {
+    final marks = _bufferOwner;
+    if (marks == null) return Future.value(true);
+    return _claims = _claims.then((_) async {
+      final owner = _currentOwner();
+      if (owner == null || owner.tenantId != tenantId) return false;
+      try {
+        final previous = await marks.readBufferOwner(tenantId);
+        if (previous == owner.userId) return true;
+        if (previous != null) await _discardUnsentWithLocation(tenantId);
+        await marks.writeBufferOwner(tenantId, owner.userId);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
   }
 
   /// `settleDecision` e "concedido e confirmado pela organização".

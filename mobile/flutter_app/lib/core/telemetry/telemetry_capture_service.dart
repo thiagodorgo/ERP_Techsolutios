@@ -63,6 +63,7 @@ class TelemetryCaptureService {
     this.appVersion = kAppVersion,
     this.heartbeatInterval = const Duration(seconds: 60),
     this.distanceFilterMeters = 25,
+    this.onHeartbeatQueued,
   }) : _store = store,
        _deviceLocationProvider = deviceLocationProvider,
        _consentStore = consentStore,
@@ -81,6 +82,9 @@ class TelemetryCaptureService {
   final String appVersion;
   final Duration heartbeatInterval;
   final double distanceFilterMeters;
+
+  /// Chamado depois de guardar uma posição, para ela sair logo.
+  final void Function()? onHeartbeatQueued;
 
   Timer? _timer;
   bool _active = false;
@@ -220,6 +224,7 @@ class TelemetryCaptureService {
     await _store.enqueue(event);
     _lastLat = fix.latitude;
     _lastLng = fix.longitude;
+    onHeartbeatQueued?.call();
     return TelemetryCaptureResult.queued(event);
   }
 

@@ -1,3 +1,4 @@
+import 'location_buffer_owner_store.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -508,7 +509,8 @@ abstract class _OwnerScopedConsentStore
 ///
 /// A chave antiga do APARELHO (`erp.location.manual_capture_consent`) não vale
 /// e é apagada na primeira leitura (P2).
-class SecureLocationConsentStore extends _OwnerScopedConsentStore {
+class SecureLocationConsentStore extends _OwnerScopedConsentStore
+    implements LocationBufferOwnerStore {
   SecureLocationConsentStore(
     this._storage, {
     required super.ownerResolver,
@@ -517,6 +519,16 @@ class SecureLocationConsentStore extends _OwnerScopedConsentStore {
   });
 
   static const _legacyKey = 'erp.location.manual_capture_consent';
+
+  String _bufferKey(String tenantId) => 'erp.location.buffer_owner.$tenantId';
+
+  @override
+  Future<String?> readBufferOwner(String tenantId) =>
+      _storage.read(key: _bufferKey(tenantId));
+
+  @override
+  Future<void> writeBufferOwner(String tenantId, String userId) =>
+      _storage.write(key: _bufferKey(tenantId), value: userId);
 
   final FlutterSecureStorage _storage;
   bool _legacyCleared = false;

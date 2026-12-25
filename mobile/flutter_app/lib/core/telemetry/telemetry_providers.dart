@@ -1,9 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'dart:async';
+
 import '../auth/auth_notifier.dart';
 import '../bootstrap/bootstrap_repository.dart';
 import '../local_db/database_provider.dart';
 import '../location/location_consent_store.dart';
+import '../sync/auto_sync_coordinator.dart';
 import '../sync/sync_providers.dart';
 import 'telemetry_api.dart';
 import 'telemetry_capture_service.dart';
@@ -61,6 +64,9 @@ final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
             .permissions
             .contains('field_location:send') ??
         false,
+    onHeartbeatQueued: () => unawaited(
+      ref.read(autoSyncCoordinatorProvider.notifier).sendPositions(),
+    ),
   );
 });
 

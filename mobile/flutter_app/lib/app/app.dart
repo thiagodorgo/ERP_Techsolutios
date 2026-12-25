@@ -7,6 +7,7 @@ import 'router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/network/connectivity_bridge.dart';
+import '../core/location/location_consent_providers.dart';
 import '../core/location/location_gate.dart';
 import '../core/sync/auto_sync_coordinator.dart';
 import '../core/telemetry/telemetry_capture_service.dart';
@@ -28,6 +29,8 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   String? _captureOwner;
   TelemetryCaptureService? _activeCapture;
   String? _captureTenant;
+  Timer? _pendingTimer;
+  bool _sendsPositions = false;
 
   @override
   void initState() {
@@ -78,6 +81,19 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     _foreground = true;
     _reconcileCapture();
     _recordConnect();
+    _syncNow();
+  }
+
+  /// Passada completa (o coordinator ignora sessão nula e passada em curso).
+  /// Quem não envia localização só dispara a passada se a fila tiver algo.
+  void _syncNow() {
+    if (_activeCapture == null) return;
+    final coordinator = ref.read(autoSyncCoordinatorProvider.notifier);
+    unawaited(
+      _sendsPositions
+          ? coordinator.triggerManual()
+          : coordinator.syncIfPending(positions: false),
+    );
   }
 
   /// APP_CONNECT (de-dup por estado no serviço).
@@ -92,6 +108,8 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   void _stopCapture() {
+    _pendingTimer?.cancel();
+    _pendingTimer = null;
     _activeCapture?.stop();
     _activeCapture = null;
     _captureOwner = null;
@@ -120,18 +138,33 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       _stopCapture();
       return;
     }
-    final owner =
-        '$sessionKey|${bootstrap.permissions.contains('field_location:send')}';
+    final sends = bootstrap.permissions.contains('field_location:send');
+    final owner = '$sessionKey|$sends';
     final capture = ref.read(telemetryCaptureServiceProvider);
     if (_captureOwner == owner && identical(_activeCapture, capture)) return;
     _stopCapture();
     // A captura só NASCE com o app aberto; minimizado, a que existe segue.
     if (!_foreground) return;
     _captureOwner = owner;
+    _sendsPositions = sends;
     _captureTenant = session.user.tenantId;
     _activeCapture = capture;
+    // As posições guardadas de outra pessoa não saem nesta sessão.
+    unawaited(
+      ref.read(locationConsentSyncProvider).claimBuffer(session.user.tenantId),
+    );
     capture.start(_activeTenantId);
     _recordConnect();
+    _pendingTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(
+        ref.read(autoSyncCoordinatorProvider.notifier).syncIfPending(),
+      ),
+    );
+    // Depois do login: a fila que já existia sai sem toque.
+    scheduleMicrotask(() {
+      if (mounted) _syncNow();
+    });
   }
 
   void _onBackgrounded({required bool emitDisconnect}) {
