@@ -15,7 +15,7 @@ import {
 // -----------------------------------------------------------------------------------------------
 // B-CADASTROS-COMPLETOS (F3, T-07 · CA-F3-3) — grupo de outra organização é TRANSPARENTE.
 // Pela rota (papel NOSUPERUSER NOBYPASSRLS): a lista da organização A não traz o grupo de B, e o
-// detalhe/edição de um grupo de B respondem 404 uniforme. Pelo repositório CRU com client
+// a edição de um grupo de B responde 404 uniforme. Pelo repositório CRU com client
 // BYPASSRLS: o filtro explícito `yardGroupTenantScope` (além da RLS) mantém o grupo de B invisível
 // — a mutação M-07 (remover o filtro) faz o vazamento morrer aqui, mesmo sem RLS.
 // -----------------------------------------------------------------------------------------------
@@ -90,16 +90,12 @@ if (!connectionString) {
     if (h) await desmontarSessaoReal(h);
   });
 
-  test("lista da organização A não traz o grupo de B; detalhe e edição de B são 404 uniforme", async () => {
+  test("lista da organização A não traz o grupo de B; edição de B é 404 uniforme", async () => {
     const lista = await chamar(deA, "GET", "/yard-groups");
     assert.equal(lista.status, 200);
     const ids = (lista.corpo.data as Json[]).map((g) => g.id);
     assert.ok(ids.includes(grupoA), "o próprio grupo aparece");
     assert.ok(!ids.includes(grupoB), "o grupo alheio não vaza na lista");
-
-    const detalhe = await chamar(deA, "GET", `/yard-groups/${grupoB}`);
-    assert.equal(detalhe.status, 404, JSON.stringify(detalhe.corpo));
-    assert.equal(detalhe.corpo.error.reason, "not_found");
 
     const edicao = await chamar(deA, "PATCH", `/yard-groups/${grupoB}`, { name: "Roubado" });
     assert.equal(edicao.status, 404, JSON.stringify(edicao.corpo));

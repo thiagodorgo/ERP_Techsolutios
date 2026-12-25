@@ -66,13 +66,6 @@ export class YardGroupService {
     return this.repository.list(actor.tenantId);
   }
 
-  async get(actor: YardActorContext, groupId: string): Promise<YardGroup> {
-    await this.requireOrganizationWide(actor);
-    const group = await this.repository.findById(actor.tenantId, groupId);
-    if (!group) throw yardGroupNotFound();
-    return group;
-  }
-
   async create(actor: YardActorContext, body: RawRecord): Promise<YardGroup> {
     await this.requireOrganizationWide(actor);
     const name = parseYardGroupName(body.name);
