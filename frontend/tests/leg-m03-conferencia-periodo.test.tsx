@@ -725,7 +725,7 @@ test("divergente, adiantado, nada cobrado, dia pago duas vezes e sem tarifa", as
 // F2 de B-PAGOU-PARA-DIARIA: quem pagou tudo no sistema antigo. O servidor decide; a tela mostra o que ele devolveu.
 const answerOf = (call: Call) => new URL(call.url, "http://x").searchParams.get("other_charges");
 const effectText = (root: MiniDomNode) => text(root).replace(/\s+/g, " ");
-const NOTICES = /limite|tarifa|já lançad|O ERP cobra|volta a cobrar/i;
+const NOTICES = /limite de|falta tarifa|o ERP cobra a partir|volta a cobrar|nenhuma diária do ERP/i;
 
 test("T-09 a conferência mostra quitado no antigo e nenhum aviso de limite", async () => {
   // [último dia da parada, texto]: pagamento em 15/06, antes ou depois do último dia cobrado.
