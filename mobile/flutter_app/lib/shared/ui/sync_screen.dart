@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/bootstrap/bootstrap_repository.dart';
+import '../../core/evidence/evidence_upload_gate.dart';
 import '../../core/network/api_contracts.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../core/sync/auto_sync_coordinator.dart';
@@ -44,6 +46,23 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     );
     await queue.update(resolved);
     await ref.read(syncResolutionSideEffectsProvider).apply(action, resolved);
+    if (mounted) setState(() => _reloadKey++);
+  }
+
+  Future<void> _retryExpenseCollision(SyncAction action) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final queued = await ref
+        .read(expenseConflictRecoveryProvider)
+        .retry(action);
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          queued
+              ? 'Despesa guardada para envio. A confirmação aparecerá após sincronizar.'
+              : 'Não foi possível confirmar esta despesa no relatório. Ela continua guardada. Confira a conexão e procure suporte.',
+        ),
+      ),
+    );
     if (mounted) setState(() => _reloadKey++);
   }
 
@@ -122,6 +141,27 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     if (mounted) setState(() => _reloadKey++);
   }
 
+  /// Reenvia o registro da foto (mesma chave: o servidor não duplica). O aceite
+  /// limpa o código antigo e o arquivo sobe; a recusa aparece na fila.
+  Future<void> _retryPhoto(SyncAction action) async {
+    final queue = ref.read(syncQueueRepositoryProvider);
+    final userId = ref.read(currentSyncUserIdProvider);
+    for (final fresh in await queue.actionsForTenant(action.tenantId)) {
+      if (fresh.clientActionId != action.clientActionId) continue;
+      if (fresh.status != SyncStatus.synced || !isOwnedBy(fresh, userId)) break;
+      await queue.update(
+        fresh.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          clearProcessedAt: true,
+        ),
+      );
+    }
+    if (mounted) setState(() => _reloadKey++);
+  }
+
   Future<void> _discardLegacy(SyncAction action) async {
     final queue = ref.read(syncQueueRepositoryProvider);
     SyncAction? fresh;
@@ -176,18 +216,20 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   Widget build(BuildContext context) {
     final networkStatus = ref.watch(networkStatusProvider);
     final autoSync = ref.watch(autoSyncCoordinatorProvider);
-    final session = ref
-        .watch(bootstrapSessionProvider)
-        .maybeWhen(data: (v) => v, orElse: () => null);
+    final sessionState = ref.watch(bootstrapSessionProvider);
+    final session = sessionState.maybeWhen(data: (v) => v, orElse: () => null);
     final queue = ref.watch(syncQueueRepositoryProvider);
     final userId = ref.watch(currentSyncUserIdProvider);
     final channelOff = ref.watch(expenseSyncChannelOffProvider);
     SyncPresentation present(SyncAction a) =>
         presentSyncAction(a, expenseChannelOff: channelOff);
 
-    final online =
-        networkStatus == NetworkStatus.online ||
-        networkStatus == NetworkStatus.unknown;
+    final (networkLabel, networkTone) = switch (networkStatus) {
+      NetworkStatus.online => ('Online', PillTone.done),
+      NetworkStatus.offline => ('Offline', PillTone.danger),
+      NetworkStatus.checking => ('Verificando conexão', PillTone.warning),
+      NetworkStatus.unknown => ('Conexão desconhecida', PillTone.neutral),
+    };
 
     return ErpScaffold(
       showAppBar: false,
@@ -197,18 +239,38 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
           // conectividade Online/Offline.
           MobileScreenHeader(
             title: 'Sincronização',
-            trailing: MobilePill(
-              label: online ? 'Online' : 'Offline',
-              tone: online ? PillTone.done : PillTone.danger,
-            ),
+            trailing: MobilePill(label: networkLabel, tone: networkTone),
           ),
           Expanded(
             child: FutureBuilder<List<SyncAction>>(
               key: ValueKey(_reloadKey),
               future: session == null
-                  ? Future.value(const <SyncAction>[])
+                  ? null
                   : queue.actionsForTenant(session.activeTenant.tenantId),
               builder: (context, snapshot) {
+                if (sessionState.hasError || snapshot.hasError) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Não foi possível carregar a fila.'),
+                        TextButton(
+                          onPressed: () {
+                            if (sessionState.hasError) {
+                              ref.invalidate(bootstrapSessionProvider);
+                            }
+                            setState(() => _reloadKey++);
+                          },
+                          child: const Text('Tentar novamente'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                if (session == null ||
+                    snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: Text('Carregando fila...'));
+                }
                 final actions = snapshot.data ?? const <SyncAction>[];
                 final part = partitionByUser(actions, userId);
                 final othersAwaiting = part.others
@@ -233,11 +295,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 
                 return RefreshIndicator(
                   onRefresh: () async {
-                    if (session != null) {
-                      await ref
-                          .read(autoSyncCoordinatorProvider.notifier)
-                          .triggerManual();
-                    }
+                    await ref
+                        .read(autoSyncCoordinatorProvider.notifier)
+                        .triggerManual();
                     if (mounted) setState(() => _reloadKey++);
                   },
                   child: ListView(
@@ -297,7 +357,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               onLeft: () {},
                               onRight: () => _chooseYard(c),
                             )
-                          else if (isWorkOrderCreationWithoutServerVersion(c))
+                          else if (isCreationWithoutServerVersion(c))
                             _ConflictCard(
                               action: c,
                               keyPrefix: 'conflict',
@@ -307,14 +367,34 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                   'Envio não confirmado · ${_domainLabel(c.type)}',
                               body: _creationConflictBody(
                                 c,
-                                _kCreationNotConfirmed,
+                                ExpenseSyncActionTypes.supported.contains(
+                                      c.type,
+                                    )
+                                    ? _kExpenseNotConfirmed
+                                    : c.type == WorkOrderSyncActionTypes.create
+                                    ? _kCreationNotConfirmed
+                                    : _kRecordNotConfirmed,
                               ),
                               leftLabel: '',
                               rightLabel: 'Enviar de novo',
                               showLeft: false,
                               onLeft: () {},
                               onRight: () =>
-                                  _resolveConflict(c, ConflictChoice.keepMine),
+                                  ExpenseSyncActionTypes.supported.contains(
+                                        c.type,
+                                      ) &&
+                                      const {
+                                        'payload_mismatch',
+                                        'legacy_payload_unverifiable',
+                                        'receipt_unverifiable',
+                                        'receipt_ambiguous',
+                                        'action_owned_by_other_actor',
+                                      }.contains(c.lastErrorCode)
+                                  ? _retryExpenseCollision(c)
+                                  : _resolveConflict(
+                                      c,
+                                      ConflictChoice.keepMine,
+                                    ),
                             )
                           else
                             _ConflictCard(
@@ -353,7 +433,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 : '${_actionLabel(s.type)}: o envio não foi '
                                       'confirmado em ${s.retryCount} tentativas. '
                                       'Tentar de novo devolve este item à fila.'
-                                      '${canDiscardSyncAction(s.type) ? ' Descartar encerra sem novo envio.' : ' Despesas não podem ser descartadas: o lançamento fica guardado até ser enviado.'}',
+                                      '${canDiscardSyncAction(s.type) ? ' Descartar encerra sem novo envio.' : _nonDiscardableMessage(s.type)}',
                             leftLabel: 'Descartar',
                             rightLabel: 'Tentar de novo',
                             showLeft: canDiscardSyncAction(s.type),
@@ -404,6 +484,15 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                         ),
                         const SizedBox(height: 12),
                       ],
+
+                      // ── Fotos guardadas cujo arquivo não foi enviado ──────────
+                      _UnsentPhotos(
+                        tenantId: session.activeTenant.tenantId,
+                        actions: actions,
+                        userId: userId,
+                        onAssume: (a) => _assumeLegacy(a, userId!),
+                        onRetry: _retryPhoto,
+                      ),
 
                       // ── Lançamentos legados sem usuário ─────────────────────────
                       if (legacyAwaiting.isNotEmpty) ...[
@@ -466,7 +555,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 body: blockedOtherEmployeeExpense
                                     ? '${_actionLabel(l.type)} — Lançamento de outro usuário: só ele pode assumir.'
                                     : '${_actionLabel(l.type)}: lançamento gravado antes da separação por usuário. '
-                                          '${canDiscard ? 'Assumir vincula ao seu usuário; Descartar encerra sem novo envio.' : 'Despesas não podem ser descartadas: toque Assumir para vincular ao seu usuário.'}',
+                                          '${canDiscard ? 'Assumir vincula ao seu usuário; Descartar encerra sem novo envio.' : _legacyNonDiscardableMessage(l.type)}',
                                 leftLabel: 'Descartar',
                                 rightLabel: 'Assumir',
                                 showLeft: canDiscard,
@@ -493,7 +582,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 
                       // ── Primary action ────────────────────────────────────────────
                       FilledButton.icon(
-                        onPressed: autoSync.isRunning || session == null
+                        onPressed: autoSync.isRunning
                             ? null
                             : () => ref
                                   .read(autoSyncCoordinatorProvider.notifier)
@@ -555,8 +644,36 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   }
 }
 
+const _kExpenseNotConfirmed =
+    'O servidor não confirmou esta despesa. Ela continua guardada neste aparelho. Confira o relatório antes de enviar de novo.';
+
 const _kCreationNotConfirmed =
     'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
+
+const _kRecordNotConfirmed =
+    'O servidor não confirmou este registro. Ele continua guardado neste aparelho.';
+
+/// Fatia A — texto do cartão encalhado quando a ação não oferece "Descartar".
+String _nonDiscardableMessage(String type) =>
+    type == WorkOrderSyncActionTypes.create
+    ? ' Esta OS não pode ser descartada: fica guardada neste aparelho até ser enviada.'
+    : ' Despesas não podem ser descartadas: o lançamento fica guardado até ser enviado.';
+
+/// Fatia A — texto do cartão legado (sem dono) quando a criação de OS não oferece "Descartar".
+String _legacyNonDiscardableMessage(String type) =>
+    type == WorkOrderSyncActionTypes.create
+    ? ' Esta OS não pode ser descartada: toque Assumir para vinculá-la ao seu usuário.'
+    : ' Despesas não podem ser descartadas: toque Assumir para vincular ao seu usuário.';
+
+/// B-FOTO-PRESA (#1165) — foto de OS sem id remoto ainda não pode subir; ela
+/// continua guardada como pendente e a tela explica o motivo sem termo técnico.
+String? _pendingPhotoReason(SyncAction action) {
+  if (action.type != EvidenceSyncActionTypes.workOrderPhoto) return null;
+  if (action.status != SyncStatus.pending) return null;
+  final workOrderId = action.payload['work_order_id'];
+  if (workOrderId is String && workOrderId.trim().isNotEmpty) return null;
+  return 'Aguardando a confirmação da OS para enviar a foto.';
+}
 
 /// Diz QUAL OS está no cartão (título e cliente digitados pela pessoa) e o motivo.
 String _creationConflictBody(SyncAction action, String reason) {
@@ -565,6 +682,94 @@ String _creationConflictBody(SyncAction action, String reason) {
       if (action.payload[key] case final String text when text.isNotEmpty) text,
   ].join(' · ');
   return os.isEmpty ? reason : '$os. $reason';
+}
+
+String? _unsentPhotoText(String? code) => switch (code) {
+  photoWaitingRecord => 'Aguardando o envio dos dados desta foto.',
+  photoUnclaimed =>
+    'Foto gravada sem usuário. Se foi você quem tirou, toque Assumir para enviar.',
+  photoOtherUser => 'Foto de outro usuário: será enviada quando ele entrar.',
+  photoDiscarded => 'Envio descartado. A foto continua neste aparelho.',
+  photoCheckRecord =>
+    'O envio desta foto precisa ser confirmado. Toque Tentar de novo.',
+  photoRecordMissing || photoUnreadable || 'LOCAL_STATUS_INVALID' =>
+    'Não foi possível enviar esta foto. Ela continua neste aparelho; avise o suporte.',
+  _ => null,
+};
+
+/// Uma linha por foto com envio pulado: o motivo e, quando há, a saída.
+class _UnsentPhotos extends ConsumerWidget {
+  const _UnsentPhotos({
+    required this.tenantId,
+    required this.actions,
+    required this.userId,
+    required this.onAssume,
+    required this.onRetry,
+  });
+
+  final String tenantId;
+  final List<SyncAction> actions;
+  final String? userId;
+  final void Function(SyncAction) onAssume;
+  final void Function(SyncAction) onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // A leitura fica dentro do futuro: armazenamento indisponível vira aviso,
+    // nunca derruba a Sincronização.
+    return FutureBuilder(
+      future: () async {
+        return ref.read(workOrderLocalStoreProvider).loadAllEvidence();
+      }(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Text('Não foi possível conferir as fotos guardadas.');
+        }
+        final rows = <Widget>[];
+        for (final item in snapshot.data ?? const []) {
+          if (item.tenantId != tenantId ||
+              item.uploadStatus == SyncStatus.synced) {
+            continue;
+          }
+          final text = _unsentPhotoText(item.uploadErrorCode);
+          if (text == null) continue;
+          final action = photoActionFor(item, actions);
+          VoidCallback? onTap;
+          var label = '';
+          if (action != null && action.status == SyncStatus.synced) {
+            if (item.uploadErrorCode == photoUnclaimed &&
+                canAssumeLegacyAction(action, userId)) {
+              label = 'Assumir';
+              onTap = () => onAssume(action);
+            } else if (item.uploadErrorCode == photoCheckRecord &&
+                isOwnedBy(action, userId)) {
+              label = 'Tentar de novo';
+              onTap = () => onRetry(action);
+            }
+          }
+          rows.add(
+            Card(
+              key: Key('unsent-photo-${item.localId}'),
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.photo_outlined, size: 18),
+                title: const Text(
+                  'Foto da OS não enviada',
+                  style: TextStyle(fontSize: 13),
+                ),
+                subtitle: Text(text, style: const TextStyle(fontSize: 11)),
+                trailing: onTap == null
+                    ? null
+                    : TextButton(onPressed: onTap, child: Text(label)),
+              ),
+            ),
+          );
+        }
+        return Column(children: rows);
+      },
+    );
+  }
 }
 
 // ── Conflict card (resolucao manual) ─────────────────────────────────────────
@@ -1004,13 +1209,23 @@ class _ActionRow extends StatelessWidget {
               _formatDate(action.createdAt),
               style: const TextStyle(fontSize: 11),
             ),
+            if (_pendingPhotoReason(action) case final String motivo)
+              Text(
+                motivo,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: context.psCores.textoMudo,
+                ),
+              ),
             if (action.lastSafeError != null && !awaiting)
               Text(
                 // O texto guardado pode citar a "Versão do gestor", que esta criação não tem.
                 isYardChoiceConflict(action)
                     ? yardConflictText(action)
-                    : isWorkOrderCreationWithoutServerVersion(action)
-                    ? _kCreationNotConfirmed
+                    : isCreationWithoutServerVersion(action)
+                    ? (ExpenseSyncActionTypes.supported.contains(action.type)
+                          ? _kExpenseNotConfirmed
+                          : _kCreationNotConfirmed)
                     : action.lastSafeError!,
                 style: TextStyle(
                   fontSize: 11,

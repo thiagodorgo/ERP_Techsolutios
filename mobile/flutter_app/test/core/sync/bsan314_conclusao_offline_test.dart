@@ -212,6 +212,7 @@ void main() {
         ),
         evidenceBinaryUploadServiceProvider.overrideWithValue(
           EvidenceBinaryUploadService(
+            canUpload: (_) async => true,
             store: InMemoryWorkOrderLocalStore(),
             blobStore: InMemoryEvidenceBlobStore(),
             api: const PendingEvidenceUploadApi(),

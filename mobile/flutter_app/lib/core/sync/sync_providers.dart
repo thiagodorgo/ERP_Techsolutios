@@ -1,3 +1,4 @@
+import '../bootstrap/bootstrap_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -6,6 +7,7 @@ import '../../features/auth/auth_models.dart';
 import '../evidence/evidence_blob_store.dart';
 import '../evidence/evidence_sync.dart';
 import '../evidence/evidence_upload.dart';
+import '../evidence/evidence_upload_gate.dart';
 import '../local_db/database_provider.dart';
 import '../local_db/drift_work_order_local_store.dart';
 import '../local_db/drift_sync_action_store.dart';
@@ -18,6 +20,7 @@ import '../location/location_consent_providers.dart';
 import '../location/location_consent_store.dart';
 import '../network/api_contracts.dart';
 import '../../features/work_orders/data/work_order_local_store.dart';
+import '../../features/work_orders/domain/work_order_models.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/expenses/data/expense_sync_entity_updater.dart';
@@ -33,6 +36,7 @@ import 'sync_queue_repository.dart';
 import 'sync_queue_reclaim_service.dart';
 import 'sync_replay_service.dart';
 import 'expense_receipt_sync.dart';
+import 'expense_conflict_recovery.dart';
 import 'inventory_sync_replay_service.dart';
 import 'sync_user_scope.dart';
 import '../auth/session_http_client.dart';
@@ -60,6 +64,30 @@ final currentSyncUserIdProvider = Provider<String?>((ref) {
   final sub = auth.session?.user.sub.trim();
   if (sub == null || sub.isEmpty) return null;
   return sub;
+});
+
+final expenseConflictRecoveryProvider = Provider<ExpenseConflictRecovery>((
+  ref,
+) {
+  final config = ref.watch(authenticatedApiConfigProvider);
+  final sessionKey = ref.watch(sessionKeyProvider);
+  final dio = config.accessToken == null || sessionKey == null
+      ? null
+      : sessionHttpClient(ref, config);
+  return ExpenseConflictRecovery(
+    queue: ref.watch(syncQueueRepositoryProvider),
+    client: dio,
+    allowed: (action) {
+      final auth = ref.read(authStateProvider).asData?.value;
+      final session = auth?.session;
+      return sessionKey != null &&
+          ref.read(sessionKeyProvider) == sessionKey &&
+          auth?.isAuthenticated == true &&
+          session != null &&
+          session.user.sub == action.userId &&
+          session.user.tenantId == action.tenantId;
+    },
+  );
 });
 
 final syncActionFactoryProvider = Provider<SyncActionFactory>(
@@ -217,16 +245,23 @@ final workOrderSyncBatchApiProvider = Provider<WorkOrderSyncBatchApi>((ref) {
   return DioWorkOrderSyncBatchApi(sessionHttpClient(ref, config));
 });
 
-final workOrderSyncReplayServiceProvider = Provider<WorkOrderSyncReplayService>(
-  (ref) {
-    final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
-    return WorkOrderSyncReplayService(
-      queue: ref.watch(replaySyncQueueRepositoryProvider),
-      api: ref.watch(workOrderSyncBatchApiProvider),
-      entityUpdater: buildWorkOrderSyncEntityUpdater(store),
-    );
-  },
-);
+final workOrderSyncReplayServiceProvider = Provider<WorkOrderSyncReplayService>((
+  ref,
+) {
+  final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
+  final queue = ref.watch(replaySyncQueueRepositoryProvider);
+  return WorkOrderSyncReplayService(
+    queue: queue,
+    api: ref.watch(workOrderSyncBatchApiProvider),
+    entityUpdater: buildWorkOrderSyncEntityUpdater(store, queue: queue),
+    canRecoverCreation: (action) =>
+        isOwnedBy(action, ref.read(syncQueueOwnerIdProvider)),
+    // Fatia B — foto antiga (sem `local_id`) de OS criada sem internet: o aceite
+    // da criação resolve o `workOrderLocalId` pelo `local_evidence_id` no store.
+    evidenceLocalResolver: (localEvidenceId) async =>
+        (await store.findEvidence(localEvidenceId))?.workOrderLocalId,
+  );
+});
 
 final inventorySyncBatchApiProvider = Provider<InventorySyncBatchApi>((ref) {
   final config = ref.watch(authenticatedApiConfigProvider);
@@ -263,8 +298,9 @@ final workOrderConflictResolutionServiceProvider =
     });
 
 WorkOrderSyncEntityUpdater buildWorkOrderSyncEntityUpdater(
-  WorkOrderLocalStore store,
-) {
+  WorkOrderLocalStore store, {
+  SyncQueueRepository? queue,
+}) {
   return (action, result, status) async {
     final rawLocalId = action.payload['local_id'];
     if (rawLocalId is! String || rawLocalId.trim().isEmpty) return;
@@ -272,7 +308,39 @@ WorkOrderSyncEntityUpdater buildWorkOrderSyncEntityUpdater(
     final localId = rawLocalId.trim();
     final orders = await store.loadWorkOrders();
     for (final current in orders) {
-      if (current.localId != localId) continue;
+      if (current.localId != localId || current.tenantId != action.tenantId) {
+        continue;
+      }
+
+      // A recuperação recebe a criação já sincronizada. Nunca sobrescreve um
+      // id que já existe nem apaga o selo de alterações posteriores pendentes.
+      if (action.status == SyncStatus.synced &&
+          action.type == WorkOrderSyncActionTypes.create) {
+        if (current.serverId != null && current.serverId!.trim().isNotEmpty) {
+          return;
+        }
+        final pending = queue == null
+            ? <SyncAction>[]
+            : await queue.actionsForTenant(action.tenantId);
+        final hasLaterWork = pending.any(
+          (other) =>
+              other.clientActionId != action.clientActionId &&
+              other.status != SyncStatus.synced &&
+              other.payload['local_id'] == localId &&
+              (other.type.startsWith('work_order.') ||
+                  other.type.startsWith('work_order_material.')),
+        );
+        await store.saveWorkOrder(
+          current.copyWith(
+            serverId: result.resultRef,
+            syncStatus:
+                !hasLaterWork && current.syncStatus == SyncStatus.pending
+                ? SyncStatus.synced
+                : current.syncStatus,
+          ),
+        );
+        return;
+      }
 
       final next = switch (status) {
         SyncStatus.synced => current.copyWith(
@@ -403,10 +471,38 @@ final expenseReceiptSyncServiceProvider = Provider<ExpenseReceiptSyncService>(
 );
 
 final evidenceBinaryUploadServiceProvider =
-    Provider<EvidenceBinaryUploadService>(
-      (ref) => EvidenceBinaryUploadService(
+    Provider<EvidenceBinaryUploadService>((ref) {
+      final owner = ref.watch(currentSyncUserIdProvider);
+      final sessionKey = ref.watch(sessionKeyProvider);
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      bool sameSession(WorkOrderEvidence item) =>
+          ref.mounted &&
+          owner != null &&
+          sessionKey != null &&
+          ref.read(currentSyncUserIdProvider) == owner &&
+          ref.read(sessionKeyProvider) == sessionKey &&
+          ref
+                  .read(bootstrapSessionProvider)
+                  .asData
+                  ?.value
+                  .activeTenant
+                  .tenantId ==
+              item.tenantId;
+      return EvidenceBinaryUploadService(
         store: DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider)),
         blobStore: ref.watch(evidenceBlobStoreProvider),
         api: ref.watch(evidenceUploadApiProvider),
-      ),
-    );
+        canUpload: (item) async {
+          if (!sameSession(item)) return false;
+          final actions = await queue.actionsForTenant(item.tenantId);
+          if (!sameSession(item)) return false;
+          return photoUploadBlockReason(item, actions, owner) == null;
+        },
+        skipReason: (item) async {
+          if (!sameSession(item)) return null;
+          final actions = await queue.actionsForTenant(item.tenantId);
+          if (!sameSession(item)) return null;
+          return photoUploadBlockReason(item, actions, owner);
+        },
+      );
+    });
