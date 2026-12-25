@@ -101,9 +101,8 @@ class _EntryChargeSheetState extends State<EntryChargeSheet> {
       if (!mounted) return;
       if (error.statusCode == 403) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.safeMessage)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.safeMessage)));
         return;
       }
       setState(() {

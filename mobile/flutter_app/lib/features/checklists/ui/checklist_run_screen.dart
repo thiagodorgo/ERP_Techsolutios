@@ -1,4 +1,6 @@
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_medidas.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -9,10 +11,13 @@ import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/api_error.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import '../../work_orders/data/work_order_repository.dart';
+import '../../work_orders/domain/work_order_models.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import '../domain/signature_image.dart';
+import 'checklist_partes.dart';
 import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -36,6 +41,10 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
   Map<String, MobileChecklistAnswer> _answers = {};
   final Map<String, TextEditingController> _controllers = {};
   bool _completing = false;
+
+  /// F2 — a parte aberta (coleta e entrega). Trocar de parte não mexe nas
+  /// respostas: elas ficam neste mesmo `State`.
+  int _parte = 0;
 
   ChecklistRepository? _lastRepo;
   Future<_RunData>? _runFuture;
@@ -114,7 +123,24 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       correction: correction,
       blockedNotice: blockedNotice,
       awaitingSend: awaitingSend,
+      workOrder: _atendida(),
     );
+  }
+
+  /// A OS já carregada no aparelho, só para mostrar o veículo. Sem ela o cartão
+  /// simplesmente não aparece.
+  WorkOrder? _atendida() {
+    if (!mounted) return null;
+    try {
+      return ref.read(workOrderRepositoryProvider).findById(widget.workOrderId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _irPara(int parte) {
+    FocusScope.of(context).unfocus();
+    setState(() => _parte = parte);
   }
 
   /// B-LEG-M02-10c — resolver o conflito e reenviar sem perda: o trabalho que
@@ -174,9 +200,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _completing = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Erro ao concluir: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Erro ao concluir: $e')));
       }
     }
   }
@@ -296,7 +321,73 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   .length;
         final vehicleType = _vehicleTypeFromAnswers(schema);
 
-        return ErpScaffold(
+        final grupos = vistoriaUsaPartes(widget.kind)
+            ? agruparPartes(fields)
+            : const <GrupoVistoria>[];
+        final emPartes = grupos.isNotEmpty;
+        final parte = emPartes ? _parte.clamp(0, grupos.length - 1) : 0;
+        final ultima = !emPartes || parte == grupos.length - 1;
+        final visiveis = emPartes ? grupos[parte].campos : fields;
+
+        final concluir = FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(PsMedidas.botaoPrincipal),
+          ),
+          onPressed: _canComplete(schema) && !_completing
+              ? () => _doComplete(repo, runId, schema)
+              : null,
+          child: Text(_completing ? 'Concluindo...' : 'Concluir checklist'),
+        );
+
+        Widget cartaoDoCampo(MobileChecklistField field) => _FieldCard(
+          field: field,
+          answer: _answers[field.id],
+          ctrl: _ctrl(field.id),
+          checklistId: widget.checklistId,
+          runId: runId,
+          kind: widget.kind,
+          vehicleType: vehicleType,
+          onAnswer: (answer) => _onAnswer(repo, runId, answer),
+          pickAndAttach: (fieldId, source) =>
+              _doPickAndAttach(repo, runId, fieldId, source),
+          attachSignature: (fieldId, bytes) =>
+              _attachSignature(repo, runId, fieldId, bytes),
+        );
+
+        final veiculo = data.workOrder;
+        final itens = <Widget>[
+          if (emPartes) ...[
+            VistoriaParteIndicador(
+              atual: parte,
+              total: grupos.length,
+              rotulo: grupos[parte].parte.rotulo,
+            ),
+            if (grupos[parte].parte == ParteVistoria.veiculo &&
+                veiculo != null &&
+                VistoriaVeiculoCard.temDados(
+                  veiculo.attendedVehiclePlateMasked,
+                  veiculo.attendedVehicleModel,
+                  veiculo.attendedVehicleColor,
+                ))
+              VistoriaVeiculoCard(
+                placa: veiculo.attendedVehiclePlateMasked,
+                modelo: veiculo.attendedVehicleModel,
+                cor: veiculo.attendedVehicleColor,
+              ),
+          ],
+          for (final field in visiveis) cartaoDoCampo(field),
+          if (!emPartes)
+            Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
+        ];
+
+        final faltando = [
+          for (final grupo in grupos)
+            for (final f in grupo.campos)
+              if (f.required && !(_answers[f.id]?.hasValue ?? false))
+                '${f.label} (${grupo.parte.rotulo})',
+        ];
+
+        final tela = ErpScaffold(
           showAppBar: false,
           body: Column(
             children: [
@@ -341,9 +432,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                           child: Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.errorContainer,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .errorContainer,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Row(
@@ -352,18 +443,18 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                                 Icon(
                                   Icons.error_outline,
                                   size: 20,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onErrorContainer,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     data.blockedNotice!,
                                     style: TextStyle(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onErrorContainer,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onErrorContainer,
                                     ),
                                   ),
                                 ),
@@ -379,9 +470,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                               Icon(
                                 Icons.cloud_off,
                                 size: 16,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                               const SizedBox(width: 6),
                               Expanded(
@@ -400,45 +491,44 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 ),
               Expanded(
                 child: ListView.separated(
+                  // Cada parte começa do topo, com os seus próprios cartões.
+                  key: ValueKey('vistoria-parte-$parte'),
                   padding: const EdgeInsets.all(16),
-                  itemCount: fields.length + 1,
+                  itemCount: itens.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    if (i == fields.length) {
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: FilledButton(
-                          onPressed: _canComplete(schema) && !_completing
-                              ? () => _doComplete(repo, runId, schema)
-                              : null,
-                          child: Text(
-                            _completing
-                                ? 'Concluindo...'
-                                : 'Concluir checklist',
-                          ),
-                        ),
-                      );
-                    }
-                    final field = fields[i];
-                    return _FieldCard(
-                      field: field,
-                      answer: _answers[field.id],
-                      ctrl: _ctrl(field.id),
-                      checklistId: widget.checklistId,
-                      runId: runId,
-                      kind: widget.kind,
-                      vehicleType: vehicleType,
-                      onAnswer: (answer) => _onAnswer(repo, runId, answer),
-                      pickAndAttach: (fieldId, source) =>
-                          _doPickAndAttach(repo, runId, fieldId, source),
-                      attachSignature: (fieldId, bytes) =>
-                          _attachSignature(repo, runId, fieldId, bytes),
-                    );
-                  },
+                  itemBuilder: (_, i) => itens[i],
                 ),
               ),
+              if (emPartes)
+                VistoriaRodape(
+                  falta: ultima && faltando.isNotEmpty
+                      ? 'Falta preencher: ${faltando.join(', ')}'
+                      : null,
+                  botao: ultima
+                      ? concluir
+                      : FilledButton.icon(
+                          key: const Key('vistoria-avancar'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(
+                              PsMedidas.botaoPrincipal,
+                            ),
+                          ),
+                          onPressed: () => _irPara(parte + 1),
+                          icon: Icon(grupos[parte + 1].parte.icone),
+                          label: Text(grupos[parte + 1].parte.acao),
+                        ),
+                ),
             ],
           ),
+        );
+
+        // "Voltar" (do aparelho ou do topo) volta uma parte antes de sair.
+        return PopScope(
+          canPop: parte == 0,
+          onPopInvokedWithResult: (saiu, _) {
+            if (!saiu) _irPara(parte - 1);
+          },
+          child: tela,
         );
       },
     );
@@ -458,6 +548,7 @@ class _RunData {
     this.correction,
     this.blockedNotice,
     this.awaitingSend = false,
+    this.workOrder,
   });
 
   final MobileChecklistSchema schema;
@@ -473,6 +564,9 @@ class _RunData {
   final YardCorrectionInfo? correction;
   final String? blockedNotice;
   final bool awaitingSend;
+
+  /// F2 — a OS atendida, quando já está no aparelho.
+  final WorkOrder? workOrder;
 }
 
 /// B-LEG-M02-10c — a vistoria corrigida (Q6=A: a gestão reabre, o campo
@@ -856,9 +950,8 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
         const SizedBox(height: 12),
         Text(
           'Vista do veículo',
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1255,9 +1348,8 @@ class _SignatureField extends StatelessWidget {
         if (deliveryMode) ...[
           Text(
             'Assinatura de quem recebeu',
-            style: Theme.of(
-              context,
-            ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
         ],

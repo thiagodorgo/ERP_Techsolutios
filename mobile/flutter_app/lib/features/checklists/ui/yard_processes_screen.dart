@@ -171,9 +171,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              sent
-                  ? 'Esta vistoria já foi concluída e enviada.'
-                  : 'Vistoria concluída, aguardando envio. Ela será enviada quando a conexão voltar.',
+              sent ? 'Esta vistoria já foi concluída e enviada.' : 'Vistoria concluída, aguardando envio. Ela será enviada quando a conexão voltar.',
             ),
           ),
         );
@@ -190,8 +188,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       if (!mounted) return;
       setState(() {
         _preparing = false;
-        _prepareError =
-            'Não foi possível preparar a vistoria. Verifique a conexão e tente de novo.';
+        _prepareError = 'Não foi possível preparar a vistoria. Verifique a conexão e tente de novo.';
       });
     }
   }

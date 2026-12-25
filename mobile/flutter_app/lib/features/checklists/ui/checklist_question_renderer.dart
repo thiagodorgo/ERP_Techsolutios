@@ -86,9 +86,8 @@ class _QuestionShell extends StatelessWidget {
           RichText(
             text: TextSpan(
               text: question.label,
-              style: DefaultTextStyle.of(
-                context,
-              ).style.copyWith(fontWeight: FontWeight.w600, fontSize: 14),
+              style: DefaultTextStyle.of(context).style
+                  .copyWith(fontWeight: FontWeight.w600, fontSize: 14),
               children: [
                 if (question.required)
                   TextSpan(
