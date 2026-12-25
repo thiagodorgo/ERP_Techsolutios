@@ -21,6 +21,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../core/sync/sync_stalled_resolver.dart';
+import '../../../core/sync/sync_user_scope.dart';
 import '../../../core/telemetry/telemetry_providers.dart';
 import '../../checklists/data/checklist_local_store.dart';
 import '../../checklists/data/checklist_repository.dart';
@@ -441,25 +442,33 @@ class WorkOrderRepository extends ChangeNotifier {
     _orders = refreshed.where((o) => o.tenantId == tenantId).toList();
   }
 
-  /// Fatia A — reconciliação da fila antiga: uma criação de OS que foi descartada
-  /// (`synced` + `DISCARDED_BY_TECHNICIAN`) ANTES desta correção volta para a fila
-  /// (`pending`) SE a OS ainda estiver no aparelho. Reusa a MESMA `client_action_id`
-  /// (uma OS só no servidor) e preserva dono e conteúdo do envio.
+  /// Recupera descarte histórico do dono atual ou sem dono (que continua
+  /// legado até ser assumido). Se a linha foi purgada, recria apenas os dados
+  /// presentes na ação, antes de reabrir a chave. Dados insuficientes: intacta.
   Future<void> _resurrectDiscardedWorkOrderCreations() async {
     final tenantId = _session.activeTenant.tenantId;
-    final localIds = <String>{
-      for (final row in await _localStore.loadWorkOrders())
-        if (row.tenantId == tenantId) row.localId,
+    final rows = <String, WorkOrder>{
+      for (final row in await _localStore.loadWorkOrders()) row.localId: row,
     };
-    if (localIds.isEmpty) return;
     for (final action in await _syncQueue.actionsForTenant(tenantId)) {
-      if (action.type != WorkOrderSyncActionTypes.create) continue;
-      if (action.status != SyncStatus.synced ||
-          action.lastErrorCode != syncDiscardedErrorCode) {
+      if (action.type != WorkOrderSyncActionTypes.create ||
+          action.status != SyncStatus.synced ||
+          action.lastErrorCode != syncDiscardedErrorCode ||
+          (_normalized(action.userId) != null &&
+              !isOwnedBy(action, _session.user.userId))) {
         continue;
       }
-      final localId = action.payload['local_id'];
-      if (localId is! String || !localIds.contains(localId.trim())) continue;
+      final rawId = action.payload['local_id'];
+      if (rawId is! String || _normalized(rawId) != rawId) continue;
+      final localId = rawId.trim();
+      final existing = rows[localId];
+      if (existing != null && existing.tenantId != tenantId) continue;
+      if (existing == null) {
+        final restored = _workOrderFromDiscardedAction(action, localId);
+        if (restored == null) continue;
+        await _localStore.saveWorkOrder(restored);
+        rows[localId] = restored;
+      }
       await _syncQueue.update(
         action.copyWith(
           status: SyncStatus.pending,
@@ -470,6 +479,56 @@ class WorkOrderRepository extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  WorkOrder? _workOrderFromDiscardedAction(SyncAction action, String localId) {
+    String? field(String key) {
+      final value = action.payload[key];
+      return value is String && value.trim().isNotEmpty ? value : null;
+    }
+
+    final code = field('code');
+    final title = field('title');
+    final customer = field('customer_name');
+    final address = field('service_address');
+    final priorityName = field('priority');
+    final createdRaw = field('created_at');
+    final created = createdRaw == null ? null : DateTime.tryParse(createdRaw);
+    if (code == null ||
+        title == null ||
+        customer == null ||
+        address == null ||
+        priorityName == null ||
+        created == null) {
+      return null;
+    }
+    WorkOrderPriority? priority;
+    for (final candidate in WorkOrderPriority.values) {
+      if (candidate.name == priorityName) priority = candidate;
+    }
+    if (priority == null) return null;
+    final rawScheduled = action.payload['scheduled_at'];
+    if (rawScheduled != null && rawScheduled is! String) return null;
+    final scheduled = rawScheduled == null
+        ? null
+        : DateTime.tryParse(rawScheduled as String);
+    if (rawScheduled != null && scheduled == null) return null;
+    final rawChecklist = action.payload['checklist_id'];
+    if (rawChecklist != null && rawChecklist is! String) return null;
+    return WorkOrder(
+      localId: localId,
+      tenantId: action.tenantId,
+      code: code,
+      title: title,
+      customerName: customer,
+      serviceAddress: address,
+      status: WorkOrderStatus.scheduled,
+      priority: priority,
+      syncStatus: SyncStatus.pending,
+      createdAt: created,
+      scheduledAt: scheduled,
+      checklistId: rawChecklist as String?,
+    );
   }
 
   Future<WorkOrder?> _reloadRow(String localId) async {

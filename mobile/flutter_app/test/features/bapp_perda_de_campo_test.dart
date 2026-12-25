@@ -74,6 +74,140 @@ SyncAction _createAction({
 void main() {
   group('Fatia A — criação de OS nunca é descartada', () {
     test(
+      'OS descartada e já purgada é restaurada do payload do dono, com a mesma chave',
+      () async {
+        final queue = InMemorySyncQueueRepository();
+        final store = InMemoryWorkOrderLocalStore();
+        final original =
+            _createAction(
+              status: SyncStatus.synced,
+              lastErrorCode: syncDiscardedErrorCode,
+            ).copyWith(
+              payload: const {
+                'local_id': 'wo-local-1',
+                'code': 'OS-local-9',
+                'title': ' serviço ',
+                'customer_name': 'cliente',
+                'service_address': 'endereço',
+                'priority': 'high',
+                'created_at': '2026-06-11T00:00:45.000Z',
+              },
+            );
+        await queue.enqueue(original);
+        final repo = WorkOrderRepository(
+          session: s,
+          syncQueue: queue,
+          actionFactory: SyncActionFactory(currentUserId: () => 'u'),
+          localStore: store,
+          allowSeedOrders: false,
+        );
+        await repo.load();
+        final restored = (await store.loadWorkOrders()).single;
+        expect(restored.localId, 'wo-local-1');
+        expect(restored.title, ' serviço ');
+        expect(restored.createdAt, DateTime.utc(2026, 6, 11, 0, 0, 45));
+        expect(restored.customerName, 'cliente');
+        expect(restored.serviceAddress, 'endereço');
+        expect(restored.priority, WorkOrderPriority.high);
+        expect(restored.syncStatus, SyncStatus.pending);
+        final saved = (await queue.actionsForTenant('org')).single;
+        expect(saved.clientActionId, original.clientActionId);
+        expect(saved.status, SyncStatus.pending);
+        expect(saved.userId, 'u');
+        expect(saved.payload, original.payload);
+      },
+    );
+
+    test(
+      'descarte sem dono volta à fila legada sem atribuir ou enviar',
+      () async {
+        final queue = InMemorySyncQueueRepository();
+        final store = InMemoryWorkOrderLocalStore();
+        final legacy =
+            _createAction(
+              userId: null,
+              status: SyncStatus.synced,
+              lastErrorCode: syncDiscardedErrorCode,
+            ).copyWith(
+              payload: const {
+                'local_id': 'wo-local-1',
+                'code': 'OS-local-9',
+                'title': 'serviço',
+                'customer_name': 'cliente',
+                'service_address': 'endereço',
+                'priority': 'normal',
+                'created_at': '2026-06-11T00:00:00.000Z',
+              },
+            );
+        await queue.enqueue(legacy);
+        final repo = WorkOrderRepository(
+          session: s,
+          syncQueue: queue,
+          actionFactory: SyncActionFactory(currentUserId: () => 'u'),
+          localStore: store,
+          allowSeedOrders: false,
+        );
+        await repo.load();
+        final saved = (await queue.actionsForTenant('org')).single;
+        expect(saved.status, SyncStatus.pending);
+        expect(saved.userId, isNull);
+        expect(saved.payload, legacy.payload);
+        expect((await store.loadWorkOrders()).single.localId, 'wo-local-1');
+        final scoped = UserScopedSyncQueueRepository(
+          queue: queue,
+          currentUserId: () => 'u',
+        );
+        expect(await scoped.pendingForTenant('org'), isEmpty);
+      },
+    );
+
+    test(
+      'recuperação não inventa dados nem restaura OS de outro dono',
+      () async {
+        final queue = InMemorySyncQueueRepository();
+        final store = InMemoryWorkOrderLocalStore();
+        await queue.enqueue(
+          _createAction(
+            status: SyncStatus.synced,
+            lastErrorCode: syncDiscardedErrorCode,
+          ),
+        );
+        await queue.enqueue(
+          _createAction(
+            clientActionId: 'outro',
+            localId: 'wo-local-2',
+            userId: 'outro',
+            status: SyncStatus.synced,
+            lastErrorCode: syncDiscardedErrorCode,
+          ).copyWith(
+            payload: const {
+              'local_id': 'wo-local-2',
+              'code': 'OS-local-2',
+              'title': 't',
+              'customer_name': 'c',
+              'service_address': 'r',
+              'priority': 'normal',
+            },
+          ),
+        );
+        final repo = WorkOrderRepository(
+          session: s,
+          syncQueue: queue,
+          actionFactory: SyncActionFactory(currentUserId: () => 'u'),
+          localStore: store,
+          allowSeedOrders: false,
+        );
+        await repo.load();
+        expect(await store.loadWorkOrders(), isEmpty);
+        expect(
+          (await queue.actionsForTenant(
+            'org',
+          )).every((a) => a.status == SyncStatus.synced),
+          isTrue,
+        );
+      },
+    );
+    test(
       'A1 canDiscard recusa criação; despesa segue recusada; status_update segue descartável',
       () {
         expect(canDiscardSyncAction(WorkOrderSyncActionTypes.create), isFalse);
