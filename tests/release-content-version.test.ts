@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  ALL_CONTENT,
+  RECIPIENT_GROUP,
+  TRANSPORT_GROUP,
+  ReleaseVersionConflictError,
+  assertReleaseFresh,
+  planContentWrite,
+  releaseVersionToken,
+  sameValue,
+  staleFields,
+} from "../src/modules/release/release-version.js";
+import type { ImpoundRelease } from "../src/modules/release/release.types.js";
+
+// B-LIBERACAO-VERSAO (F1) — fatia de função pura da regra de versão, comum a memória e Prisma. As provas
+// de rota (T-01/T-03/T-05/T-06/T-07 por HTTP) e de corrida no banco (T-02/T-04/T-14/T-15) ficam nas suítes
+// de integração e -db; aqui fica o contrato da função pura que as duas suítes exercitam.
+
+function release(overrides: Partial<ImpoundRelease> = {}): ImpoundRelease {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    tenantId: "22222222-2222-4222-8222-222222222222",
+    processId: "33333333-3333-4333-8333-333333333333",
+    kind: "STANDARD",
+    status: "IN_PROGRESS",
+    contentVersion: 1,
+    fieldVersions: {},
+    createdAt: new Date("2026-12-25T00:00:00.000Z"),
+    updatedAt: new Date("2026-12-25T00:00:00.000Z"),
+    ...overrides,
+  };
+}
+
+test("planContentWrite recusa gravação de outra pessoa com os campos que mudaram", () => {
+  const current = release({ contentVersion: 5, fieldVersions: { recipientPhone: { v: 5, by: "outra-pessoa" } } });
+  try {
+    planContentWrite(current, { recipientPhone: "(11) 90000-0000" }, `${current.id}:4`, RECIPIENT_GROUP, { id: "eu", readsPersonal: true });
+    assert.fail("deveria recusar a versão velha");
+  } catch (error) {
+    assert.ok(error instanceof ReleaseVersionConflictError, String(error));
+    assert.equal(error.reason, "release_version_stale");
+    assert.equal(error.currentVersion, `${current.id}:5`);
+    assert.deepEqual([...error.changedFields], ["recipientPhone"]);
+  }
+});
+
+test("planContentWrite deixa repetir a própria gravação só com leitura de dado pessoal e nada mudado", () => {
+  const current = release({ contentVersion: 5, recipientPhone: "(11) 90000-0000", fieldVersions: { recipientPhone: { v: 5, by: "eu" } } });
+  // Quem lê dado pessoal e repete o próprio valor: 200 sem gravar (null), versão não sobe.
+  assert.equal(planContentWrite(current, { recipientPhone: "(11) 90000-0000" }, `${current.id}:4`, RECIPIENT_GROUP, { id: "eu", readsPersonal: true }), null);
+  // Quem NÃO lê dado pessoal: 409 mesmo na própria gravação (não pode comparar o valor).
+  assert.throws(
+    () => planContentWrite(current, { recipientPhone: "(11) 90000-0000" }, `${current.id}:4`, RECIPIENT_GROUP, { id: "eu", readsPersonal: false }),
+    (error: unknown) => error instanceof ReleaseVersionConflictError,
+  );
+});
+
+test("planContentWrite sobe a versão e carimba só os campos enviados", () => {
+  const current = release({ contentVersion: 2, fieldVersions: {} });
+  const plan = planContentWrite(current, { recipientPhone: "(11) 90000-0000", transportMode: "CONVENIADO" }, `${current.id}:2`, RECIPIENT_GROUP, { id: "eu", readsPersonal: true });
+  assert.ok(plan);
+  assert.equal(plan.contentVersion, 3);
+  assert.deepEqual(plan.fieldVersions.recipientPhone, { v: 3, by: "eu" });
+  assert.equal(plan.fieldVersions.transportMode, undefined, "transporte não pertence ao cartão de quem retira");
+});
+
+test("planContentWrite sem campo nenhum não sobe a versão", () => {
+  const current = release({ contentVersion: 7, fieldVersions: {} });
+  assert.equal(planContentWrite(current, {}, `${current.id}:7`, RECIPIENT_GROUP, { id: "eu", readsPersonal: true }), null);
+});
+
+test("conflito é por cartão: transporte velho não conflita com mudança em quem retira", () => {
+  const current = release({ contentVersion: 6, fieldVersions: { recipientPhone: { v: 6, by: "outra-pessoa" } } });
+  const plan = planContentWrite(current, { transportMode: "THIRD_PARTY" }, `${current.id}:5`, TRANSPORT_GROUP, { id: "eu", readsPersonal: false });
+  assert.ok(plan, "o cartão do transporte não enxerga a mudança do cartão de quem retira");
+  assert.equal(plan.contentVersion, 7);
+});
+
+test("staleFields: número do futuro → versão obrigatória; id de outra liberação → release_replaced", () => {
+  const current = release({ contentVersion: 3, fieldVersions: {} });
+  assert.throws(
+    () => staleFields(current, `${current.id}:4`, ALL_CONTENT),
+    (error: unknown) => error instanceof Error && "reason" in error && error.reason === "release_version_required",
+  );
+  assert.throws(
+    () => assertReleaseFresh(current, "99999999-9999-4999-8999-999999999999:1", ALL_CONTENT),
+    (error: unknown) => error instanceof Error && "reason" in error && error.reason === "release_replaced",
+  );
+});
+
+test("assertReleaseFresh sem versão (chamada interna) não recusa", () => {
+  const current = release({ contentVersion: 9, fieldVersions: {} });
+  assert.doesNotThrow(() => assertReleaseFresh(current, undefined, ALL_CONTENT));
+});
+
+test("sameValue trata null/undefined como iguais e datas por instante", () => {
+  assert.equal(sameValue(null, undefined), true);
+  assert.equal(sameValue(undefined, null), true);
+  assert.equal(sameValue("a", "a"), true);
+  assert.equal(sameValue("a", "b"), false);
+  assert.equal(sameValue(new Date("2026-12-25T00:00:00.000Z"), new Date("2026-12-25T00:00:00.000Z")), true);
+  assert.equal(sameValue(new Date("2026-12-25T00:00:00.000Z"), new Date("2026-12-25T00:00:01.000Z")), false);
+  assert.equal(sameValue(null, "b"), false);
+});
+
+test("releaseVersionToken carrega o id e a versão", () => {
+  assert.equal(releaseVersionToken(release({ contentVersion: 5 })), "11111111-1111-4111-8111-111111111111:5");
+});
+
+test("o grupo de quem retira cobre todos os campos digitados do cartão", () => {
+  const esperados = [
+    "recipientPartyId", "recipientName", "recipientDocument", "recipientRelationship",
+    "invoiceRecipientRole", "releaseDateInformed", "recipientPhone", "recipientPostalCode",
+    "recipientStreet", "recipientNumber", "recipientComplement", "recipientNeighborhood",
+    "recipientCity", "recipientState",
+  ];
+  assert.deepEqual([...RECIPIENT_GROUP].sort(), [...esperados].sort());
+  assert.deepEqual([...TRANSPORT_GROUP], ["transportMode", "carrierPlate"]);
+  assert.equal(new Set(ALL_CONTENT).size, ALL_CONTENT.length, "sem campo repetido entre os cartões");
+});
+
+// A função pura nunca vaza valor de dado pessoal: o conflito devolve só nomes de campo e o token.
+test("ReleaseVersionConflictError expõe versão e nomes de campo, nunca valor", () => {
+  const current = release({ contentVersion: 5, fieldVersions: { recipientPhone: { v: 5, by: "outra-pessoa" } }, recipientPhone: "(11) 99999-9999" });
+  try {
+    assertReleaseFresh(current, `${current.id}:4`, RECIPIENT_GROUP);
+    assert.fail("deveria ter recusado");
+  } catch (error) {
+    assert.ok(error instanceof ReleaseVersionConflictError);
+    assert.deepEqual([...error.changedFields], ["recipientPhone"], "só nomes de campo");
+    assert.equal(JSON.stringify(error.changedFields).includes("(11) 99999-9999"), false, "valor não pode vazar nos campos");
+    assert.equal(error.currentVersion.includes("(11) 99999-9999"), false, "valor não pode vazar no token");
+    assert.equal(error.reason, "release_version_stale");
+  }
+});
