@@ -1524,6 +1524,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    if (findActiveSoldRound(this.attemptsFor(input.tenantId, input.processId)) !== undefined) {
+      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_already_sold", "An effective auction sale cannot be withdrawn.");
+    }
     await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
@@ -1544,6 +1547,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   async withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) return { withdrawn: false, lotIds: [] };
+    // Arremate vigente (não superado por inadimplência): o lote fica como está — espelha o repositório Prisma.
+    if (findActiveSoldRound(this.attemptsFor(input.tenantId, input.processId)) !== undefined) return { withdrawn: false, lotIds: [] };
     const isAuctionSituation = process.status === "AUCTION_ELIGIBLE" || process.status === "AUCTION_PREP";
     const lotIds = this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
     if (isAuctionSituation) {

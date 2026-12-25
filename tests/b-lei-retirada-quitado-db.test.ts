@@ -311,6 +311,95 @@ if (!connectionString) {
     assert.deepEqual(defaultedResult.lotIds, [defaultedLot]);
   });
 
+  // Arremate e quitação disputam a MESMA trava (a linha do processo). Uma transação fica aberta com a trava, a outra é
+  // observada esperando no banco e só então a primeira confirma: quem espera tem de enxergar o que foi confirmado.
+  test("T-12 arremate e retirada ao mesmo tempo: quem espera a trava enxerga o que a outra confirmou", async () => {
+    const { client, roleName } = await ephemeralRole();
+    const { setTenantRlsContext } = await import("../src/database/rls.js");
+    type Tx = Parameters<Parameters<typeof withTenantRls>[2]>[0];
+    const inTx = <T>(tenantId: string, work: (tx: Tx) => Promise<T>): Promise<T> =>
+      client.$transaction(async (tx) => {
+        await setTenantRlsContext(tx, tenantId);
+        return work(tx);
+      }, { timeout: 60_000, maxWait: 30_000 });
+    const waitingForLock = async (): Promise<boolean> => {
+      for (let i = 0; i < 200; i += 1) {
+        const rows = await admin.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = ${roleName} AND wait_event_type = 'Lock'`;
+        if (rows[0].n === 1) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    };
+    // Roda `first` até o fim sem confirmar, solta `second`, prova que `second` espera a trava e só então confirma `first`.
+    const race = async <A, B>(tenantId: string, first: (tx: Tx) => Promise<A>, second: (tx: Tx) => Promise<B>) => {
+      let release!: () => void;
+      let ready!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const done = new Promise<void>((resolve) => { ready = resolve; });
+      const holder = inTx(tenantId, async (tx) => {
+        const value = await first(tx);
+        ready();
+        await gate;
+        return value;
+      });
+      await Promise.race([done, holder]);
+      const waiter = inTx(tenantId, second);
+      const settled = Promise.allSettled([holder, waiter]);
+      const waited = await waitingForLock();
+      release();
+      const [a, b] = await settled;
+      assert.equal(waited, true, "a segunda transação espera a trava da primeira");
+      return [a, b] as const;
+    };
+    const arrange = async () => {
+      const tenantId = await createTenant();
+      const userId = await createUser(tenantId);
+      const processId = await createProcess(tenantId, await createProfile(tenantId), "LOTTED");
+      // Entrada há 2 h: nenhuma diária devida, então o registro do arremate não depende de cobrança em atraso.
+      const [{ entered_at: enteredAt }] = await admin.$queryRawUnsafe<Array<{ entered_at: Date }>>(
+        "UPDATE impound_processes SET entered_at = date_trunc('milliseconds', now() - interval '2 hour') WHERE id = $1::uuid RETURNING entered_at", processId,
+      );
+      const eventId = await createEvent(tenantId, userId, "(now() AT TIME ZONE 'America/Sao_Paulo')::date");
+      const lotId = await createLot(tenantId, eventId, processId, userId);
+      await admin.$executeRawUnsafe(
+        `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, created_by, updated_by)
+         VALUES ($1::uuid, $2::uuid, 'REMOVAL', 1, 100.00, 100.00, now(), $3::uuid, $3::uuid)`, tenantId, processId, userId,
+      );
+      await admin.$executeRawUnsafe(
+        `INSERT INTO auction_edicts (tenant_id, process_id, round_number, classification, appraisal_amount, min_bid_amount, edict_reference, published_at, business_days, status)
+         VALUES ($1::uuid, $2::uuid, 1, 'CONSERVED', 200, 100, 'EDITAL-T12', now(), 15, 'LOTTED')`, tenantId, processId,
+      );
+      const now = new Date();
+      const sell = (tx: Tx) => new PrismaAuctionRepository(tx).recordSaleAtomic({
+        tenantId, processId, eventId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "150.00",
+        saleNoteReference: "NOTA-T12", actorId: userId, occurredAt: now, debtSnapshotAmount: "0.00", debtSnapshotAt: now,
+        chargeBasis: { expectedDailyCount: 0, enteredAt, frozenAt: now },
+      });
+      const withdraw = (tx: Tx) => new PrismaAuctionRepository(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId: userId, occurredAt: now });
+      const soldCount = async () => (await admin.$queryRawUnsafe<Array<{ n: number }>>(
+        "SELECT count(*)::int AS n FROM auction_attempts WHERE tenant_id = $1::uuid AND outcome = 'SOLD'", tenantId))[0].n;
+      return { tenantId, processId, lotId, sell, withdraw, soldCount };
+    };
+
+    // (a) O arremate segura a trava: a retirada espera, enxerga a venda confirmada e não toca o lote.
+    const a = await arrange();
+    const [saleA, withdrawA] = await race(a.tenantId, a.sell, a.withdraw);
+    assert.equal(saleA.status, "fulfilled", String((saleA as PromiseRejectedResult).reason));
+    assert.deepEqual(withdrawA, { status: "fulfilled", value: { withdrawn: false, lotIds: [] } });
+    assert.equal((await lotRow(a.lotId)).withdrawn_at, null, "lote arrematado segue intacto");
+    assert.equal(await processStatus(a.processId), "AUCTIONED");
+    assert.equal(await a.soldCount(), 1);
+
+    // (b) A retirada segura a trava: o arremate espera, enxerga o lote retirado e é recusado sem gravar venda.
+    const b = await arrange();
+    const [withdrawB, saleB] = await race(b.tenantId, b.withdraw, b.sell);
+    assert.deepEqual(withdrawB, { status: "fulfilled", value: { withdrawn: true, lotIds: [b.lotId] } });
+    assert.equal(saleB.status, "rejected", "o arremate de lote retirado é recusado");
+    assert.equal((saleB as PromiseRejectedResult).reason?.reason, "LOT_NOT_IN_EVENT");
+    assert.equal(await b.soldCount(), 0, "nenhuma venda gravada");
+  });
+
   test("T-09 outra organização e outro pátio: 404 e nenhum lote alterado", async () => {
     await ephemeralRole();
     const tenantA = await createTenant();
