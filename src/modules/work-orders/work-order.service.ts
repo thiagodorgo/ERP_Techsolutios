@@ -35,6 +35,17 @@ import {
   type CheckinListDescription,
   type CheckinVerdict,
 } from "./work-order.checkin.js";
+import {
+  WORK_ORDER_YARD_REASON_MAX,
+  yardChangeClosedError,
+  yardChangeFieldForbiddenError,
+  yardChangeReasonError,
+  yardExpectedRequiredError,
+  yardFilterForbiddenError,
+  type ChangeWorkOrderYardResult,
+} from "./work-order-yard-change.js";
+import type { AuditRequestContext } from "../core-saas/audit/audit-request-context.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
 import { canonicalTowIntakeHash, parseTowIntakeV1, TOW_INTAKE_VERSION, type TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
@@ -548,8 +559,12 @@ export class WorkOrderService {
     // B-SEG-OS-PATIO — quem não foi recortado pela atribuição é recortado pelos pátios dele, salvo a empresa inteira.
     const yardRead = assignedToActor ? undefined : await this.yardReadScopeFor(actor);
 
+    const yardPendingOnly = parseYardFilter(query.yard);
+    if (yardPendingOnly) await this.assertMayListYardPending(actor);
+
     return this.repository.list({
       ...input,
+      ...(yardPendingOnly ? { yardPendingOnly } : {}),
       ...(assignedToActor ? { assignedToActor } : {}),
       ...(yardRead ? { yardRead } : {}),
       ...(openOnly ? { openOnly } : {}),
@@ -1320,6 +1335,55 @@ export class WorkOrderService {
     if (workOrderIds.length === 0) return new Set();
     const { items } = await this.repository.list({ tenantId, workOrderIds, yardRead, limit: workOrderIds.length, offset: 0 });
     return new Set(items.map((item) => item.id));
+  }
+
+  /**
+   * B-REQUISITOS-DE-CRIACAO (F3) — completar (OS de antes, sem pátio) ou trocar o pátio responsável. Quem alcança: o pátio
+   * atual (senão o 404 da inexistente) e o novo (senão 422); OS sem pátio, só a empresa inteira. Completar não pede motivo e
+   * vale em qualquer situação; trocar pede, e a OS encerrada não troca. O veículo não muda de lugar.
+   */
+  async changeYard(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+    body: RawRecord,
+    audit: AuditRequestContext = {},
+  ): Promise<ChangeWorkOrderYardResult> {
+    if (actorMutatesAssignedOnly(actor)) throw yardChangeFieldForbiddenError(); // OS-PATIO-F3:campo
+    const yardId = parseRequiredUuid(String(body.yard_id ?? ""), "yardId").toLowerCase();
+    if (body.expected_yard_id === undefined) throw yardExpectedRequiredError();
+    const expected =
+      body.expected_yard_id === null ? null : parseRequiredUuid(String(body.expected_yard_id), "expectedYardId").toLowerCase();
+    const reason = optionalString(body.reason)?.trim().slice(0, WORK_ORDER_YARD_REASON_MAX) || undefined;
+    const input = { tenantId: actor.tenantId, workOrderId: parseRequiredUuid(workOrderId, "workOrderId"), actorUserId: actor.userId, yardId };
+
+    return this.repository.runYardChangeUnit(input, async (unit) => {
+      const current = unit.workOrder;
+      if (!current) throw workOrderNotFoundError();
+      const reach = unit.reach ?? (await this.references.resolveCreationReach?.({ tenantId: actor.tenantId, userId: actor.userId }));
+      const currentYardId = current.yard?.id ?? null;
+      if (reach && !(currentYardId ? canAccessRequiredYard(reach, currentYardId) : reach.organizationWide)) {
+        throw workOrderNotFoundError(); // OS-PATIO-F3:alcance-atual
+      }
+      if (currentYardId !== expected) return { kind: "yard_changed", currentYard: current.yard }; // OS-PATIO-F3:esperado
+      if (currentYardId === yardId) return { kind: "ok", workOrder: await unit.read(), changed: false }; // OS-PATIO-F3:mesmo
+      if (unit.newYardRefusal) throw unit.newYardRefusal; // OS-PATIO-F3:alcance-novo
+      if (!unit.reach && reach && !canAccessRequiredYard(reach, yardId)) throw yardNotAvailableError();
+      if (currentYardId) {
+        if (!reason) throw yardChangeReasonError(); // OS-PATIO-F3:motivo
+        if (WORK_ORDER_TERMINAL_STATUSES.includes(current.status)) throw yardChangeClosedError(); // OS-PATIO-F3:encerrada
+      }
+      const workOrder = await unit.write({ fromYardId: currentYardId, toYardId: yardId, ...(reason ? { reason } : {}), audit });
+      return { kind: "ok", workOrder, changed: true };
+    });
+  }
+
+  /** F3 — "vê a empresa inteira" é a mesma conta da criação. Em memória não há alcance gravado: só o papel de campo fica de fora. */
+  private async assertMayListYardPending(actor: WorkOrderActorContext): Promise<void> {
+    const resolver = this.references.resolveCreationReach;
+    const wholeCompany = resolver
+      ? (await resolver({ tenantId: actor.tenantId, userId: actor.userId })).organizationWide // OS-PATIO-F3:filtro
+      : env.CORE_SAAS_PERSISTENCE !== "prisma" && !actorReadsAssignedOnly(actor);
+    if (!wholeCompany) throw yardFilterForbiddenError();
   }
 
   async update(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
@@ -3235,6 +3299,12 @@ const ACTIVE_YARDS_PAGE = 500;
 
 function parseYardId(body: RawRecord): string | undefined {
   return parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")?.toLowerCase();
+}
+
+function parseYardFilter(value: unknown): boolean {
+  if (value === undefined || value === "") return false;
+  if (value === "none") return true;
+  throw new WorkOrderError(400, "WORK_ORDER_FILTER_INVALID", "invalid_yard_filter", "yard only accepts none.");
 }
 
 function yardScopeUnavailableError(reason: "scope_resolver_unavailable" | "scope_resolution_failed"): WorkOrderError {

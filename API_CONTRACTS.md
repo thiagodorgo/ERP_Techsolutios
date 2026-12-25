@@ -664,6 +664,7 @@ colidir com o router base.
 | PATCH | `/work-orders/:workOrderId` | `work_orders:update` | Atualiza OS. **B-O6R-07a (Ω6R-SEC-002):** ator que só alcança a OS por papel de CAMPO muta apenas a OS **atribuída a ele** (`assigned_operator_id` = perfil de operador do ator); OS de outro ou sem atribuição → **403 `not_assigned_to_actor`** — nunca 404, que segue reservado a cross-tenant. Papéis de gestão/despacho seguem tenant-wide. Cumpre `RBAC_MATRIX.md:45` (`field_technician = execute/update-assigned`), que o 200 anterior contrariava. **B-SAN3-26:** quem não é SÓ base (tem `field_technician`/`technician`, ou papel fora das duas listas do check-in) não muda a placa do veículo atendido: corpo cujo `service_details` resulta numa placa normalizada diferente da atual (trocar, omitir, `plate: null`, `plate: ""`, ou pôr placa onde não havia) → **403 `checkin_reference_not_editable`**. Mudança só de forma (`"abc-1d23"` no lugar de `"ABC1D23"`) passa. |
 | PATCH | `/work-orders/:workOrderId/status` | `work_orders:status` | Transição de status. **Mesmo guard de escopo por objeto do `PATCH /work-orders/:id`** (403 `not_assigned_to_actor`). **B-SAN3-14:** `completed` com vistoria de ENTREGA em andamento (fase `delivery`, situação `in_progress`) → **422 `WORK_ORDER_UNPROCESSABLE` / `delivery_checklist_pending`**, "Conclua a vistoria de entrega antes de concluir a OS."; falha da leitura das vistorias também recusa (fail-closed). A entrega concluída, concluída com divergência (`pending_acknowledgement`) ou cancelada não segura; a OS sem vistoria de entrega conclui como antes. **B-SAN3-26 (item 53) — o destino `on_site` ("No local") exige o veredito de check-in** (§3.5.2). |
 | PATCH | `/work-orders/:workOrderId/checklists` | `field_dispatch:create` | Ajusta o **conjunto de vistorias** da OS antes do envio ao técnico (§3.5.1). |
+| PATCH | `/work-orders/:workOrderId/yard` | `work_orders:update` | Completa ou troca o pátio responsável (§3.5.0). |
 | PATCH | `/work-orders/:workOrderId/mileage` | `work_orders:mileage_correct` | Correção de quilometragem. |
 | POST | `/work-orders/:workOrderId/cancel` | `work_orders:cancel` | Cancela OS (integridade atômica/terminal-guard). |
 | POST | `/work-orders/:workOrderId/duplicate` | `work_orders:create` | Duplica OS. |
@@ -800,6 +801,22 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   ação volta com `payload.yard_id` e o mesmo `client_action_id`. O recibo é durável e gravado com a OS: reenvio igual →
   `already_applied` com a mesma OS, inclusive depois de reinício (sem `server_state` se a pessoa já não enxerga a OS);
   outro conteúdo → `idempotency_payload_mismatch`; chave de outra pessoa → `action_owned_by_other_actor`, sem dizer a OS.
+
+- **Completar e trocar (F3):** `PATCH /work-orders/:workOrderId/yard`, corpo `{ "yard_id", "expected_yard_id", "reason" }`.
+  `expected_yard_id` é o pátio que a pessoa via (`null` = sem pátio) e a falta dele é 400. Quem só tem papel de campo → 403
+  `work_order_yard_office_only`. OS com pátio: a pessoa precisa alcançar o atual (senão o 404 da inexistente) e o novo (senão
+  422 `yard_not_available`). OS sem pátio: só quem vê a empresa inteira; os demais, 404. Atual diferente do esperado → 409
+  `yard_changed`, com `error.currentYard` (`{ id, name }` ou `null`). Completar dispensa motivo e vale em qualquer situação;
+  trocar exige `reason` (422 `yard_change_reason_required`, até 500 caracteres) e é recusado em OS concluída ou cancelada
+  (409 `yard_change_closed_work_order`). Mesmo pátio → 200 sem evento. Grava na mesma transação a OS, o evento
+  `work_order_yard_changed` (de, para, motivo, autor) e a auditoria `work_order.yard_changed` (só os ids, sem o texto do
+  motivo). 503 `work_order_yard_busy`: nada foi gravado. A troca não move o veículo, e o chamado do órgão mantém o pátio da
+  abertura.
+- **Lista sem pátio:** `GET /work-orders?yard=none` devolve só as OS sem pátio gravado, com `total`; só quem vê a empresa
+  inteira (403 `yard_filter_requires_whole_company`). Outro valor → 400. Nas OS sem pátio gravado, a lista e o detalhe trazem
+  `yardPending: true` e, se a unidade do órgão tem pátio padrão, `suggestedYard` (`{ id, name }`), que só informa.
+- **Unidade que troca o pátio padrão:** na mesma transação, as OS dela sem pátio gravado recebem o padrão anterior, com evento.
+- **Rastreio do portal:** mostra o pátio gravado na OS; só sem ele, o padrão da unidade.
 
 #### 3.5.1 Conjunto de vistorias da OS (CHECKLIST P1 PR-04c-A)
 
