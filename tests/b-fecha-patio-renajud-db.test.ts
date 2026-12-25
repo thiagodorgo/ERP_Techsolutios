@@ -14,7 +14,7 @@ import type { Prisma } from "@prisma/client";
 import type { ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import { buildApplicationName, captureSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import type { EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { authorizedExit, exitAuthorization } from "./helpers/exit-authorization.js";
+import { authorizedExit, exitAuthorization, judicialMandado } from "./helpers/exit-authorization.js";
 
 const baseUrl = process.env.DATABASE_URL;
 
@@ -712,9 +712,10 @@ if (!baseUrl) {
     const id = await processIn(org, "ACTIVE_CUSTODY");
     await assign(org, id, A.spots[0]!);
     await renajud(org, id);
+    const { document_id: mandado } = await judicialMandado({ tenantId: org.tenantId }, id, admin);
     assert.equal(await outcomeOf(impound().performJudicialExit({
       tenantId: org.tenantId, processId: id, courtCaseNumber: "0001234-56.2026.8.26.0100", courtName: "1a Vara Civel", officerName: "Oficial",
-      officerFunctionalId: "FUNC-123", orderReference: "Oficio 123/2026", exitAt: new Date(), debtOpenAmount: "150.00", debtSnapshot: {},
+      officerFunctionalId: "FUNC-123", orderReference: "Oficio 123/2026", orderDocumentId: mandado, exitAt: new Date(), debtOpenAmount: "150.00", debtSnapshot: {},
       actorId: org.userId, recordedAt: new Date(),
     })), "passou");
     assert.equal((await processRow(id)).status, "RELEASED_BY_COURT");

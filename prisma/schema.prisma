@@ -2171,6 +2171,7 @@ model Attachment {
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
   authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
+  judicial_order_exits ProcessExit[]   @relation("ProcessExitOrderDocument")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -5629,10 +5630,13 @@ model ProcessExit {
   authorization_issuer_name   String?
   authorization_issuer_body   String?
   same_person_reason          String?
+  // B-SAIDA-JUDICIAL-MANDADO — o mandado da ordem judicial; NULL = ato antigo ("sem mandado anexado, antes da regra").
+  order_document_id           String? @db.Uuid
 
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   authorization_document Attachment? @relation("ProcessExitAuthorizationDocument", fields: [tenant_id, authorization_document_id], references: [tenant_id, id], onDelete: Restrict, map: "process_exits_authorization_document_fkey")
+  order_document   Attachment? @relation("ProcessExitOrderDocument", fields: [tenant_id, order_document_id], references: [tenant_id, id], onDelete: Restrict, map: "process_exits_order_document_fkey")
   destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
   auction_pickups  AuctionPickup[]
 
@@ -5643,6 +5647,7 @@ model ProcessExit {
   @@index([tenant_id, exit_at])
   @@index([tenant_id, destination_yard_id])
   @@index([tenant_id, authorization_document_id])
+  @@index([tenant_id, order_document_id])
   @@map("process_exits")
 }
 

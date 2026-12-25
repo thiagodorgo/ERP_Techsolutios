@@ -279,7 +279,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD do processo sob impound:read/
   // create/update; a FSM sob impound:transition; GET .../verify recomputa a cadeia. assignSpot/recepção/vistoria
   // = superfície HTTP de PR-06.
-  app.use("/api/v1", attachAuthenticatedActor(), createImpoundRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createImpoundRouter(undefined, undefined, undefined, undefined, undefined, undefined, undefined, resolveUserName));
   // Ω5P PR-07 — Motor de diárias (I4) + ledger de encargos. Router NOVO sob /api/v1 (git add src/app.ts, senão CI
   // route_not_found). GET .../charges (ledger) + .../charges/statement (memória de cálculo) sob charging:read;
   // POST .../charges (REMOVAL/ADDITIONAL/ADJUSTMENT manual) sob charging:create. A DIÁRIA é acumulada pelo job

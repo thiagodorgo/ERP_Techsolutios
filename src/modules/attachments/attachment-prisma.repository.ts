@@ -128,6 +128,11 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         select: { id: true },
       });
       if (exited) throw attachmentSupportsRelease(); // EXIT_KEEPS_ITS_DOCUMENT
+      const judicialExit = await this.client.processExit.findFirst({
+        where: { tenant_id: tenantId, order_document_id: attachmentId },
+        select: { id: true },
+      });
+      if (judicialExit) throw attachmentSupportsRelease(); // JUDICIAL_EXIT_KEEPS_ITS_MANDADO
     }
     // Delete LÓGICO (RN-ANEXO-05): carimba deleted_at; a row persiste mas some dos reads.
     const deletedAt = new Date();

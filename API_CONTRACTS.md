@@ -2513,3 +2513,17 @@ muda o veículo de pátio pela vaga depois da chegada.
   de outro pátio e o veículo já chegou. Em remoção, primeira vaga e vaga do mesmo pátio não mudam. 409 `process_left_yard` em
   `/spot`: o veículo já saiu para outro destino.
 - `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` também para o documento de um ato de saída.
+
+# Saída do veículo — débito conferido e documentos pela ficha
+
+Nenhuma rota e nenhuma permissão nova.
+
+- `POST …/exits` e `POST …/judicial-exit` aceitam `confirmed_debt_amount` (opcional; decimal com até duas casas): o valor que a
+  pessoa conferiu na tela. Se o saldo lido sob a trava for outro, 409 `exit_debt_changed` e nada é gravado; formato inválido é
+  400 `confirmed_debt_amount_invalid`. Na saída judicial, saldo e retrato são relidos depois da trava do processo.
+- `GET /api/v1/impound-processes/:processId` (`impound:read`, mesmo recorte de pátio):
+  - `exitDocuments[]` `{ id, documentType, fileName, uploadedAt, uploadedByName }`: ofícios e mandados guardados desta passagem.
+    Só para quem registra a saída (`impound:transition` com `release:approve` ou `release:process`) e com o veículo no pátio.
+    Campo ausente é falta de acesso, não lista vazia. Não dá acesso ao conteúdo do arquivo.
+  - `exitAct`: o ato gravado, só para quem registra aquele tipo de saída (a judicial também para
+    `impound:read_judicial_removals`), com `document`; `debtOpenAmount` só com `charging:read` (senão o campo não vem).

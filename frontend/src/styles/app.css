@@ -583,6 +583,18 @@
   flex: 1;
 }
 
+/* B-SAIDA-JUDICIAL-MANDADO (cap1177) — a janela "Registrar saída" tem muitos campos: em 1366x768 e 924x540 o corpo rola,
+   mas o rodapé (Cancelar/Registrar) não pode sumir — o botão fica à vista sem rolar (regra do dono). Fica pregado no pé
+   da área visível do modal, com fundo sólido para o conteúdo não transparecer. */
+.ui-modal--lg .exit-process-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface-panel);
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-8);
+  z-index: 1;
+}
+
 /* Ω-VID PR-09 (junta cognição-visual) — o dossiê tem até 8 abas; em viewport estreito (~96vw) a faixa de abas
    (.ui-tabs = inline-flex sem overflow) estouraria e daria scroll-x ao CORPO inteiro (empurrando o sticky-head).
    Escopado ao modal grande: a FAIXA rola sozinha (como o padrão do cloud-billing), o corpo não. */
@@ -9485,6 +9497,31 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .exit-documents-props dt { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; }
 .exit-documents-props dd { margin: 0; color: var(--text-primary); font-size: var(--text-sm); }
 /* fim B-LEG-M08-06b */
+
+/* B-SAIDA-SEM-AUTORIZACAO — janela da saída em paisagem: campos lado a lado (3 colunas largas, 2 estreitas),
+   lista de documentos com altura limitada e rolagem só dela, e rodapé de botões SEMPRE visível (só o miolo rola). */
+.exit-process-fields { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+.exit-process-fields .exit-field-full { grid-column: 1 / -1; }
+.exit-process-documents { max-height: 180px; overflow-y: auto; display: grid; gap: 4px; padding-right: 4px; }
+.exit-process-footer { position: sticky; bottom: 0; z-index: 1; margin-top: 8px; padding-top: 8px; background: var(--surface-panel); border-top: 1px solid var(--border-subtle); display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+/* B-SAIDA-JUDICIAL-MANDADO (cap1177) — o cabeçalho (subtítulo + escolha do tipo) e o débito da ordem judicial ficam
+   pregados no topo da área visível do modal: o débito apurado aparece SEMPRE, sem rolar, nas duas larguras; só o miolo
+   (campos + lista) rola. O rodapé continua pregado no pé. */
+.exit-process-head { position: sticky; top: 0; z-index: 2; background: var(--surface-panel); padding-bottom: 4px; }
+.exit-process-miolo { display: grid; gap: 8px; padding: 8px 0; }
+/* Erro de campo com a cor de erro (não a cinza de ajuda): borda e mensagem ficam na cor crítica quando o campo é
+   inválido (aria-invalid). Escopado à janela de saída para não mudar o resto do sistema. */
+[data-modal="registrar-saida"] .ui-field .ui-input[aria-invalid="true"] { border-color: var(--border-critical); }
+[data-modal="registrar-saida"] .ui-field .ui-input[aria-invalid="true"] ~ small { color: var(--color-status-danger); }
+@media (max-width: 1100px) {
+  .exit-process-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* B-SAIDA-JUDICIAL-MANDADO (cap1177) — em telas baixas (1366x768 e 924x540) a lista explicativa "O que vai acontecer"
+   cede para caber tudo acima da dobra: débito, campos, mandados e rodapé ficam à vista SEM rolar (mandato item 4). Em
+   1440x900 a lista continua (sobra altura). Só o miolo rola em 924, com cabeçalho (débito) e rodapé pregados. */
+@media (max-height: 800px) {
+  [data-modal="registrar-saida"] .exit-process-miolo ul[aria-label="O que vai acontecer"] { display: none !important; }
+}
 
 /* ===== B-LEG-M06-01 (01c) — Leilões (/patios/leiloes), 3 aparências. Só tokens; nenhum hex (catraca de cores). ===== */
 .pat-btn--perigo { color: var(--color-status-danger); border-color: color-mix(in srgb, var(--color-status-danger) 40%, var(--border-subtle)); }
