@@ -15,7 +15,13 @@ export type StampActor = {
 export type StampRecordRef = {
   readonly type: StampItemType;
   readonly recordId: string;
+  /** Resumo (hash) do registro no momento da leitura; ausente quando ele não existe ou foi apagado. */
+  readonly state?: string;
 };
+
+export function stampRecordKey(item: StampRecordRef): string {
+  return `${item.type}:${item.recordId}`;
+}
 
 /** Agrupa as linhas da família por `type` (title|cheque|entry). Via `Map.get`, sem `x.type === y` de propósito:
  *  o censo 07c lê `.type` como despacho de tipo de ação e reprovaria a comparação dinâmica. */
@@ -67,6 +73,8 @@ export type StoredStampBatch = {
   readonly id: string;
   readonly mode: "certain" | "manual";
   readonly status: StampStatus;
+  /** Criação do rascunho, no relógio do banco: corte do "registro novo ligado à família". */
+  readonly createdAt: Date;
   /** Carimbo da aplicação (null enquanto em rascunho); usado pelo desfazer como corte de "usado depois". */
   readonly appliedAt: Date | null;
   readonly items: readonly StoredStampItem[];
@@ -79,7 +87,7 @@ export type CreateBatchResult = {
   readonly families: readonly StampFamily[];
 };
 
-/** Resultado do apply: o que foi — e o que não foi — gravado. */
+/** Resultado do apply. `changed` só vem preenchido em lote antigo: hoje a mudança recusa o lote inteiro (409). */
 export type ApplyBatchResult = {
   readonly batchId: string;
   readonly applied: readonly string[];
@@ -88,10 +96,14 @@ export type ApplyBatchResult = {
   readonly replayed: boolean;
 };
 
+/** Por que a família não voltou ao vazio: ganhou registro, o título mudou ou um lançamento foi conciliado. */
+export type StampUsedReason = "linked_record_after" | "title_changed_after" | "reconciled_after";
+
 export type UndoBatchResult = {
   readonly batchId: string;
   readonly undone: readonly string[];
   readonly kept: readonly string[];
+  readonly keptReasons: ReadonlyArray<{ readonly familyId: string; readonly reason: StampUsedReason }>;
 };
 
 export class FinancialYardStampError extends Error {
@@ -127,6 +139,10 @@ export function accountNotLinkedToYard(families: readonly { readonly familyId: s
 
 export function batchAlreadyApplied(): FinancialYardStampError {
   return stampError(409, "batch_already_applied", "O lote ainda não está pronto para aplicar ou já foi aplicado.");
+}
+
+export function batchOutdated(familyIds: readonly string[]): FinancialYardStampError {
+  return stampError(409, "batch_outdated", "Os registros mudaram depois da conferência e nada foi gravado. Simule de novo.", { families: familyIds });
 }
 
 export function batchNotDraft(): FinancialYardStampError {

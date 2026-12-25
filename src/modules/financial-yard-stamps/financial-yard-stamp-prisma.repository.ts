@@ -6,7 +6,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls, withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
 import { groupStampItemsByType, stampTimeoutError } from "./financial-yard-stamp.types.js";
-import type { StampActor, StampFamily, StampOrigin, StampRecordRef, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
+import type { StampActor, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
 
 const STAMP_BATCH_BUDGET: TenantRlsBudget = { maxWait: 5_000, timeout: 20_000, lockTimeoutMs: 10_000, statementTimeoutMs: 15_000 };
 
@@ -43,7 +43,7 @@ export class FinancialYardStampPrismaRepository {
           record_id: item.recordId,
           proposed_yard_id: family.yardId,
           origin: family.origin,
-          proof: family.proof as Prisma.InputJsonValue,
+          proof: { ...family.proof, ...(item.state ? { recordState: item.state } : {}) } as Prisma.InputJsonValue,
           status: "proposed" as const,
         })),
       );
@@ -59,7 +59,7 @@ export class FinancialYardStampPrismaRepository {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const batch = await tx.financialYardStampBatch.findFirst({
         where: { tenant_id: tenantId, id: batchId },
-        select: { id: true, mode: true, status: true, applied_at: true, former_account_confirmations: true },
+        select: { id: true, mode: true, status: true, created_at: true, applied_at: true, former_account_confirmations: true },
       });
       if (!batch) return null;
       const rows = await tx.financialYardStampItem.findMany({
@@ -70,6 +70,7 @@ export class FinancialYardStampPrismaRepository {
         id: batch.id,
         mode: batch.mode as "certain" | "manual",
         status: batch.status as StoredStampBatch["status"],
+        createdAt: batch.created_at,
         appliedAt: batch.applied_at,
         items: rows.map((row) => ({
           id: row.id,
@@ -93,8 +94,8 @@ export class FinancialYardStampPrismaRepository {
       select: { id: true, mode: true, status: true },
     });
     if (!batch) return null;
-    const locked = await tx.$queryRaw<Array<{ id: string; status: string; mode: string; applied_at: Date | null }>>`
-      SELECT id, status, mode, applied_at FROM financial_yard_stamp_batches
+    const locked = await tx.$queryRaw<Array<{ id: string; status: string; mode: string; created_at: Date; applied_at: Date | null }>>`
+      SELECT id, status, mode, created_at, applied_at FROM financial_yard_stamp_batches
       WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid
       FOR UPDATE
     `;
@@ -109,6 +110,7 @@ export class FinancialYardStampPrismaRepository {
       id: row.id,
       mode: row.mode as "certain" | "manual",
       status: row.status as StoredStampBatch["status"],
+      createdAt: row.created_at,
       appliedAt: row.applied_at,
       items: items.map((item) => ({
         id: item.id,
@@ -218,50 +220,56 @@ export class FinancialYardStampPrismaRepository {
     `;
   }
 
-  /** A família foi usada DEPOIS do lote? Entrada/cheque/histórico gravados depois, ou conciliação depois.
+  /** A família foi usada depois? Devolve o motivo, ou `null`.
+   *  `linkedSince` corta o registro NOVO ligado à família: baixa, cheque, estorno, compensação ou devolução. É a criação
+   *  do rascunho, não a hora da aplicação: as duas pontas saem do relógio do banco, e o que já existia ao aplicar está
+   *  no lote (senão o aplicar teria recusado). A devolução não tem título nem estorno; só o cheque aponta para ela.
+   *  `changedSince` corta o que a aplicação carimba (histórico do título e conciliação).
    *  Sem `tenant_id` de propósito: as três tabelas têm FORCE RLS, e o GUC já fixa a organização da transação. */
-  async usedAfter(tx: Prisma.TransactionClient, family: StampFamily, appliedAt: Date | null): Promise<boolean> {
-    const titleIds = family.items.filter((item) => item.type === "title").map((item) => item.recordId);
-    const entryIds = family.items.filter((item) => item.type === "entry").map((item) => item.recordId);
-    const chequeIds = family.items.filter((item) => item.type === "cheque").map((item) => item.recordId);
+  async usedAfter(tx: Prisma.TransactionClient, family: StampFamily, linkedSince: Date, changedSince: Date | null): Promise<StampUsedReason | null> {
+    const byType = groupStampItemsByType(family.items);
+    const idsOf = (type: string) => (byType.get(type) ?? []).map((item) => item.recordId);
+    const titleIds = idsOf("title");
+    const entryIds = idsOf("entry");
+    const chequeIds = idsOf("cheque");
+    const linked = await tx.$queryRaw<Array<{ id: string }>>`
+      WITH family_cheque AS (
+        SELECT c.id, c.created_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
+        WHERE c.deleted_at IS NULL
+          AND (c.id = ANY(${chequeIds}::uuid[]) OR c.title_id = ANY(${titleIds}::uuid[])
+            OR c.cleared_entry_id = ANY(${entryIds}::uuid[]) OR c.bounce_entry_id = ANY(${entryIds}::uuid[]))
+      )
+      SELECT fc.id FROM family_cheque fc WHERE fc.created_at > ${linkedSince}
+      UNION ALL
+      SELECT e.id FROM financial_entries e
+      WHERE e.deleted_at IS NULL
+        AND (e.title_id = ANY(${titleIds}::uuid[])
+          OR e.reversal_of = ANY(${entryIds}::uuid[])
+          OR e.id IN (SELECT fc.cleared_entry_id FROM family_cheque fc UNION SELECT fc.bounce_entry_id FROM family_cheque fc))
+        AND e.created_at > ${linkedSince} -- gravado depois
+      LIMIT 1
+    `;
+    if (linked.length > 0) return "linked_record_after";
     if (titleIds.length > 0) {
-      const rows = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT e.id FROM financial_entries e
-        WHERE e.deleted_at IS NULL
-          AND e.title_id IN (${Prisma.join(titleIds.map((id) => Prisma.sql`${id}::uuid`))})
-          AND e.created_at > ${appliedAt} -- gravado depois
-        LIMIT 1
-      `;
-      if (rows.length > 0) return true;
       const history = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM financial_title_changes
-        WHERE title_id IN (${Prisma.join(titleIds.map((id) => Prisma.sql`${id}::uuid`))})
-          AND occurred_at > ${appliedAt}
+        WHERE title_id = ANY(${titleIds}::uuid[])
+          AND occurred_at > ${changedSince}
         LIMIT 1
       `;
-      if (history.length > 0) return true;
+      if (history.length > 0) return "title_changed_after";
     }
     if (entryIds.length > 0) {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM financial_entries
         WHERE deleted_at IS NULL
-          AND id IN (${Prisma.join(entryIds.map((id) => Prisma.sql`${id}::uuid`))})
-          AND (reconciled_at > ${appliedAt} OR created_at > ${appliedAt})
+          AND id = ANY(${entryIds}::uuid[])
+          AND reconciled_at > ${changedSince}
         LIMIT 1
       `;
-      if (rows.length > 0) return true;
+      if (rows.length > 0) return "reconciled_after";
     }
-    if (chequeIds.length > 0) {
-      const rows = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM cheques
-        WHERE deleted_at IS NULL
-          AND id IN (${Prisma.join(chequeIds.map((id) => Prisma.sql`${id}::uuid`))})
-          AND (created_at > ${appliedAt})
-        LIMIT 1
-      `;
-      if (rows.length > 0) return true;
-    }
-    return false;
+    return null;
   }
 
   /** Marca a SITUAÇÃO das linhas do lote. */

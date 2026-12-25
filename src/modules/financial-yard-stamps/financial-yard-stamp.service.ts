@@ -11,6 +11,7 @@ import {
   manualSettlementFamilies,
   propagationByTitle,
   reversalFamilies,
+  withRecordStates,
   workOrderTitleFamilies,
   yardsOfAccount,
   type YardStampEvidenceContext,
@@ -21,9 +22,11 @@ import {
   batchAlreadyApplied,
   batchNotFound,
   batchNotDraft,
+  batchOutdated,
   groupStampItemsByType,
   organizationScopeRequired,
   stampError,
+  stampRecordKey,
   tooManyFamilies,
   undoReasonRequired,
   type ApplyBatchResult,
@@ -31,6 +34,7 @@ import {
   type StampActor,
   type StampFamily,
   type StampRecordRef,
+  type StampUsedReason,
   type StoredStampBatch,
   type StoredStampItem,
   type UndoBatchResult,
@@ -38,12 +42,8 @@ import {
 
 const MAX_FAMILIES = 100;
 
-type FamilyOutcome =
-  | { readonly kind: "applied"; readonly family: StampFamily }
-  | { readonly kind: "changed"; readonly family: StampFamily };
-
 type UndoOutcome =
-  | { readonly kind: "kept"; readonly family: StampFamily }
+  | { readonly kind: "kept"; readonly family: StampFamily; readonly reason: StampUsedReason }
   | { readonly kind: "undone"; readonly family: StampFamily };
 
 export class FinancialYardStampService {
@@ -134,24 +134,18 @@ export class FinancialYardStampService {
       // 2. Prende títulos, cheques e lançamentos por id (a ordem da baixa).
       await this.repository.lockFamilyRecords(tx, actor.tenantId, batch.items.flatMap((item) => [{ type: item.type, recordId: item.recordId }]));
 
-      // 3. Refaz a prova de cada família dentro da transação.
-      const freshFamilies = await this.assembleFamilies({ tx, tenantId: actor.tenantId });
-      const freshById = new Map(freshFamilies.map((family) => [family.familyId, family]));
+      // 3. Refaz a prova de cada família dentro da transação. Se uma só mudou desde a conferência, nada é gravado.
+      const proposed = groupByFamily(batch.items.filter((item) => item.status === "proposed"));
+      const families = await this.assertAsReviewed({ tx, tenantId: actor.tenantId }, batch, proposed);
 
       const formerAccounts: FormerAccountConfirmation[] = [];
-      const proposed = groupByFamily(batch.items.filter((item) => item.status === "proposed"));
-      const decisions: FamilyOutcome[] = [];
-      for (const family of proposed) {
-        decisions.push(await this.decideFamily(tx, actor, batch.mode, family, freshById.get(family.familyId), raw, formerAccounts));
-      }
+      for (const family of families) await this.assertAccounts(tx, actor, batch.mode, family, raw, formerAccounts);
 
       // 4. Grava só onde o pátio ainda está vazio.
       const applied: string[] = [];
       let count = 0;
       let sumCents = 0;
-      for (const decision of decisions) {
-        if (decision.kind === "changed") continue;
-        const family = decision.family;
+      for (const family of families) {
         for (const type of ["title", "cheque", "entry"] as const) {
           const rows = recordsOf(family, type);
           const expected = rows.filter((row) => row.yardId !== null).length;
@@ -164,17 +158,12 @@ export class FinancialYardStampService {
         await this.repository.updateItemsStatus(tx, actor.tenantId, batchId, "applied", [family.familyId]);
       }
 
-      const changed = decisions.filter((decision) => decision.kind === "changed").map((decision) => decision.family.familyId);
-      for (const familyId of changed) {
-        await this.repository.updateItemsStatus(tx, actor.tenantId, batchId, "changed", [familyId]);
-      }
-
       // 5. Histórico do título e trilha (quantidade e soma) — o repositório grava o registro de trilha.
       const appliedAt = new Date();
       await this.repository.setBatchApplied(tx, actor.tenantId, batchId, actor.userId, formerAccounts, sumCents, count, appliedAt);
-      await this.recordTitleHistory(tx, actor, decisions, appliedAt);
+      await this.recordTitleHistory(tx, actor, families, appliedAt);
 
-      return { batchId, applied, changed, kept: [], replayed: false };
+      return { batchId, applied, changed: [], kept: [], replayed: false };
     });
   }
 
@@ -189,12 +178,16 @@ export class FinancialYardStampService {
       if (!batch) throw batchNotFound();
       if (batch.status !== "applied") throw batchNotDraft();
       const applied = groupByFamily(batch.items.filter((item) => item.status === "applied"));
+      // Prende a família antes de conferir o uso: a devolução em curso termina primeiro e aparece na conferência.
+      await this.repository.lockFamilyRecords(tx, actor.tenantId, applied.flatMap((family) => family.items));
       const undone: string[] = [];
       const kept: string[] = [];
+      const keptReasons: Array<{ readonly familyId: string; readonly reason: StampUsedReason }> = [];
       for (const family of applied) {
         const outcome = await this.undoFamily(tx, actor.tenantId, batch, family);
         if (outcome.kind === "kept") {
           kept.push(family.familyId);
+          keptReasons.push({ familyId: family.familyId, reason: outcome.reason });
           await this.repository.updateItemsStatus(tx, actor.tenantId, batchId, "kept", [family.familyId]);
         } else {
           undone.push(family.familyId);
@@ -202,7 +195,7 @@ export class FinancialYardStampService {
         }
       }
       await this.repository.setBatchUndone(tx, actor.tenantId, batchId, actor.userId, reason);
-      return { batchId, undone, kept };
+      return { batchId, undone, kept, keptReasons };
     });
   }
 
@@ -212,7 +205,8 @@ export class FinancialYardStampService {
     batch: StoredStampBatch,
     family: StampFamily,
   ): Promise<UndoOutcome> {
-    if (await this.repository.usedAfter(tx, family, batch.appliedAt)) return markKept(family); // usado depois
+    const used = await this.repository.usedAfter(tx, family, batch.createdAt, batch.appliedAt);
+    if (used) return { kind: "kept", family, reason: used }; // usado depois
     for (const type of ["title", "cheque", "entry"] as const) {
       await this.repository.undoRecords(tx, tenantId, type, recordsOf(family, type));
     }
@@ -223,22 +217,31 @@ export class FinancialYardStampService {
   // A MESMA montagem do simular e do aplicar: prova por origem + fechamento da família.
   // -------------------------------------------------------------------------
   private async assembleFamilies(ctx: YardStampEvidenceContext): Promise<StampFamily[]> {
-    const roots = [
-      ...(await manualSettlementFamilies(ctx)),
-      ...(await workOrderTitleFamilies(ctx)),
-    ].filter((family) => family.yardId !== null);
-
+    const { families: settlements, refused: refusedBySettlement, movedWorkOrderTitles } = await manualSettlementFamilies(ctx);
+    const refused = new Set(refusedBySettlement);
     const byFamily = new Map<string, MutableFamily>();
-    for (const root of roots) {
-      byFamily.set(root.familyId, mutable(root));
+    for (const root of settlements) {
+      const family = byFamily.get(root.familyId);
+      if (!family) {
+        byFamily.set(root.familyId, mutable(root));
+      } else if (family.yardId !== root.yardId) {
+        refused.add(stampRecordKey({ type: "title", recordId: root.familyId })); // dois recebimentos, dois pátios
+      } else {
+        // Vários recebimentos do mesmo título: uma família só; a que tem conta antiga manda conferir.
+        byFamily.set(root.familyId, mutable({ ...(family.certain ? root : family), items: [...family.items, ...root.items] }));
+      }
     }
-    if (byFamily.size === 0) return roots;
+    // O balcão é a origem mais específica: onde ele decidiu, o título de OS não entra.
+    for (const root of await workOrderTitleFamilies(ctx, movedWorkOrderTitles)) {
+      if (!byFamily.has(root.familyId)) byFamily.set(root.familyId, mutable(root));
+    }
+    if (byFamily.size === 0) return [];
 
     const titleIds = [...byFamily.keys()];
     const resolvedEntries = new Map<string, { readonly yardId: string; readonly familyId: string }>();
     const resolvedCheques = new Map<string, { readonly yardId: string; readonly familyId: string }>();
     for (const row of await propagationByTitle(ctx, titleIds)) {
-      const family = byFamily.get(row.title_id);
+      const family = row.title_id ? byFamily.get(row.title_id) : undefined;
       if (!family) continue;
       family.items.push({ type: row.type, recordId: row.record_id });
       const yardId = family.yardId;
@@ -254,24 +257,38 @@ export class FinancialYardStampService {
       const family = byFamily.get(extra.familyId);
       if (family) for (const item of extra.items) family.items.push(item);
     }
-    return [...byFamily.values()].map((family) => frozen(family));
+    const certain = [...byFamily.values()]
+      .map((family) => frozen(family))
+      .filter((family) => !family.items.some((item) => refused.has(stampRecordKey(item)))); // recusa final
+    return withRecordStates(ctx, certain);
   }
 
-  private async decideFamily(
+  /** O lote só grava o que a pessoa conferiu: os mesmos registros, com o mesmo valor e o mesmo pátio. */
+  private async assertAsReviewed(ctx: YardStampEvidenceContext, batch: StoredStampBatch, proposed: readonly StampFamily[]): Promise<StampFamily[]> {
+    const fresh = batch.mode === "manual" ? await withRecordStates(ctx, proposed) : await this.assembleFamilies(ctx);
+    const freshById = new Map(fresh.map((family) => [family.familyId, family]));
+    const outdated: string[] = [];
+    for (const family of proposed) {
+      if (!sameEvidence(family, freshById.get(family.familyId))) outdated.push(family.familyId); // prova na hora
+      else if (batch.mode === "manual") {
+        // À mão não há prova a refazer: o registro novo ligado à família aparece pela criação do rascunho.
+        const used = await this.repository.usedAfter(ctx.tx, family, batch.createdAt, batch.createdAt);
+        if (used && used !== "reconciled_after") outdated.push(family.familyId);
+      }
+    }
+    if (outdated.length > 0) throw batchOutdated(outdated);
+    return proposed.map((family) => freshById.get(family.familyId)!);
+  }
+
+  private async assertAccounts(
     tx: Prisma.TransactionClient,
     actor: StampActor,
     mode: "certain" | "manual",
-    proposed: StampFamily,
-    fresh: StampFamily | undefined,
+    family: StampFamily,
     body: Record<string, unknown>,
     formerAccounts: FormerAccountConfirmation[],
-  ): Promise<FamilyOutcome> {
-    if (mode !== "manual") {
-      if (!sameEvidence(proposed, fresh)) return markChanged(proposed); // prova na hora
-    }
-
-    const targetYard = mode === "manual" ? proposed.yardId : (fresh?.yardId ?? proposed.yardId);
-    const unlinked = await this.unlinkedAccounts(tx, actor.tenantId, proposed, targetYard);
+  ): Promise<void> {
+    const unlinked = await this.unlinkedAccounts(tx, actor.tenantId, family, family.yardId);
     if (mode === "manual") {
       if (unlinked.length > 0) throw accountNotLinkedToYard(unlinked); // conta a mao
     } else if (unlinked.length > 0) {
@@ -280,7 +297,6 @@ export class FinancialYardStampService {
         formerAccounts.push({ accountId: item.accountId, yardId: item.yardId, reason: String(body.justification).trim() });
       }
     }
-    return { kind: "applied", family: mode === "manual" ? proposed : (fresh ?? proposed) };
   }
 
   private async unlinkedAccounts(
@@ -316,7 +332,7 @@ export class FinancialYardStampService {
       const result: StampFamily[] = [];
       for (const record of records as Array<Record<string, unknown>>) {
         const type = record.type === "cheque" ? "cheque" : record.type === "entry" ? "entry" : "title";
-        const recordId = String(record.record_id ?? record.recordId ?? "");
+        const recordId = String(record.record_id ?? record.recordId ?? "").toLowerCase();
         if (!recordId || seen.has(`${type}:${recordId}`)) continue;
         seen.add(`${type}:${recordId}`);
         const rawYard = record.yard_id ?? record.yardId;
@@ -337,21 +353,21 @@ export class FinancialYardStampService {
           occurredAt: null,
         });
       }
-      return result;
+      return withRecordStates({ tx, tenantId: actor.tenantId }, result);
     });
   }
 
-  private async recordTitleHistory(tx: Prisma.TransactionClient, actor: StampActor, decisions: readonly FamilyOutcome[], appliedAt: Date): Promise<void> {
-    for (const decision of decisions) {
-      if (decision.kind !== "applied" || !decision.family.yardId) continue;
-      for (const item of decision.family.items) {
+  private async recordTitleHistory(tx: Prisma.TransactionClient, actor: StampActor, families: readonly StampFamily[], appliedAt: Date): Promise<void> {
+    for (const family of families) {
+      if (!family.yardId) continue;
+      for (const item of family.items) {
         if (item.type !== "title") continue;
         await tx.financialTitleChange.create({
           data: {
             tenant_id: actor.tenantId,
             title_id: item.recordId,
             kind: "updated",
-            changes: { yard_id: [null, decision.family.yardId] } as Prisma.InputJsonValue,
+            changes: { yard_id: [null, family.yardId] } as Prisma.InputJsonValue,
             actor_user_id: actor.userId,
             occurred_at: appliedAt,
           },
@@ -391,7 +407,8 @@ function mutable(family: StampFamily): MutableFamily {
 }
 
 function frozen(family: MutableFamily): StampFamily {
-  return { ...family, items: [...family.items] };
+  // Um registro alcançado por dois caminhos (título e cheque, por exemplo) entra uma vez só.
+  return { ...family, items: [...new Map(family.items.map((item) => [stampRecordKey(item), item])).values()] };
 }
 
 function recordsOf(family: StampFamily, type: "title" | "cheque" | "entry"): Array<{ readonly recordId: string; readonly yardId: string | null }> {
@@ -427,8 +444,9 @@ function readUndoReason(raw: Record<string, unknown>): string {
 }
 
 function sameEvidence(proposed: StampFamily, fresh: StampFamily | undefined): boolean {
-  if (!fresh) return false;
-  return fresh.yardId !== null && fresh.yardId === proposed.yardId;
+  if (!fresh || fresh.yardId !== proposed.yardId) return false;
+  const picture = (family: StampFamily) => family.items.map((item) => `${stampRecordKey(item)}:${item.state ?? ""}`).sort().join();
+  return picture(fresh) === picture(proposed); // mesmos registros e valores
 }
 
 let defaultService: Promise<FinancialYardStampService> | undefined;
@@ -439,14 +457,6 @@ export function createDefaultFinancialYardStampService(): Promise<FinancialYardS
     return new FinancialYardStampService(await createPrismaFinancialYardStampRepository());
   })();
   return defaultService;
-}
-
-function markChanged(family: StampFamily): FamilyOutcome {
-  return { kind: "changed", family };
-}
-
-function markKept(family: StampFamily): UndoOutcome {
-  return { kind: "kept", family };
 }
 
 function groupByFamily(items: readonly StoredStampItem[]): StampFamily[] {
@@ -462,7 +472,7 @@ function groupByFamily(items: readonly StoredStampItem[]): StampFamily[] {
     unlinkedAccountId: null,
     origin: group[0]!.origin,
     proof: group[0]!.proof,
-    items: group.map((item) => ({ type: item.type, recordId: item.recordId })),
+    items: group.map((item) => ({ type: item.type, recordId: item.recordId, state: item.proof.recordState })),
     certain: group[0]!.status === "applied",
     reason: null,
     amountCents: 0,
