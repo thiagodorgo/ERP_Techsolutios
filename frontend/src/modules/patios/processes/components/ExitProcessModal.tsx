@@ -162,6 +162,8 @@ export function ExitProcessModal({
   const samePersonRef = useRef<HTMLTextAreaElement>(null);
   const [reason, setReason] = useState("");
   const [documents, setDocuments] = useState<readonly CustodyDocumentOption[]>([]);
+  const [documentsError, setDocumentsError] = useState<null | "forbidden" | "error">(null);
+  const [loadingOtherDocuments, setLoadingOtherDocuments] = useState(true);
   const [attachType, setAttachType] = useState<"oficio" | "mandado">("oficio");
   const [uploading, setUploading] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -186,11 +188,16 @@ export function ExitProcessModal({
   useEffect(() => {
     if (kind !== "other") return;
     let cancelled = false;
+    setLoadingOtherDocuments(true);
+    setDocumentsError(null);
     listCustodyDocuments(context, process.id).then((items) => {
       if (!cancelled) setDocuments(items);
-    }).catch(() => {
-      if (!cancelled) setDocuments([]);
-    });
+    }).catch((error: unknown) => {
+      if (!cancelled) {
+        setDocuments([]);
+        setDocumentsError(error instanceof ApiError && error.status === 403 ? "forbidden" : "error");
+      }
+    }).finally(() => { if (!cancelled) setLoadingOtherDocuments(false); });
     return () => {
       cancelled = true;
     };
@@ -216,7 +223,7 @@ export function ExitProcessModal({
     () => ({ token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role }),
     [context.token, context.tenantId, context.branchId, context.role],
   );
-  const { items: attachments, loading: loadingDocuments, refresh: refreshDocuments } = useEntityAttachments(attachmentsContext, "custody_document", process.id);
+  const { items: attachments, loading: loadingDocuments, forbidden: documentsForbidden, source: documentsSource, refresh: refreshDocuments } = useEntityAttachments(attachmentsContext, "custody_document", process.id);
   const mandados = useMemo(() => attachments.filter((item) => item.status === "stored" && item.documentType === "mandado"), [attachments]);
 
   async function attachMandado(file: File | undefined): Promise<void> {
@@ -346,9 +353,15 @@ export function ExitProcessModal({
     setAttachError(null);
     try {
       const saved = await uploadAttachment(context, "custody_document", process.id, file, undefined, undefined, attachType);
-      const items = await listCustodyDocuments(context, process.id);
-      setDocuments(items);
-      if (saved) setDocumentId(saved.id);
+      // A falha de releitura não significa que o upload falhou.
+      try {
+        const items = await listCustodyDocuments(context, process.id);
+        setDocuments(items);
+        setDocumentsError(null);
+        if (saved) setDocumentId(saved.id);
+      } catch (error) {
+        setDocumentsError(error instanceof ApiError && error.status === 403 ? "forbidden" : "error");
+      }
     } catch (error) {
       setAttachError(attachErrorMessage(error));
     } finally {
@@ -394,7 +407,13 @@ export function ExitProcessModal({
   const documentPicker = (
     <fieldset className="pat-ab-detail-note" style={{ border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 12, margin: 0 }} data-documento-picker="">
       <legend style={{ fontWeight: 700, padding: "0 4px" }}>Documento guardado do veículo *</legend>
-      {offeredDocuments.length === 0 ? (
+      {loadingOtherDocuments ? (
+        <p style={{ margin: 0 }}>Procurando os documentos guardados…</p>
+      ) : documentsError === "forbidden" ? (
+        <p role="alert" style={{ margin: 0 }}>Você não tem acesso aos documentos deste veículo.</p>
+      ) : documentsError ? (
+        <p role="alert" style={{ margin: 0 }}>Não foi possível carregar os documentos. Tente novamente.</p>
+      ) : offeredDocuments.length === 0 ? (
         <p style={{ margin: 0 }}>Nenhum documento guardado para este veículo. Anexe o arquivo que autoriza a saída.</p>
       ) : (
         <div className="exit-process-documents" data-lista-documentos="">
@@ -500,6 +519,10 @@ export function ExitProcessModal({
       <legend style={{ fontWeight: 700, padding: "0 4px" }}>Mandado judicial *</legend>
       {loadingDocuments ? (
         <p style={{ margin: 0 }}>Procurando os documentos guardados…</p>
+      ) : documentsForbidden ? (
+        <p role="alert" style={{ margin: 0 }}>Você não tem acesso aos documentos deste veículo.</p>
+      ) : documentsSource === "fallback" ? (
+        <p role="alert" style={{ margin: 0 }}>Não foi possível carregar os documentos. Tente novamente.</p>
       ) : mandados.length === 0 ? (
         <p style={{ margin: 0 }}>Nenhum mandado guardado para este veículo. {canAttach ? "Anexe o arquivo do mandado da ordem." : "Peça a quem pode anexar o mandado."}</p>
       ) : (

@@ -719,18 +719,14 @@ export async function registerOtherDestinationExit(
 /** Documento guardado do veículo oferecido para escolher na saída: o tipo (ofício/mandado) vem do metadado do anexo. */
 export async function listCustodyDocuments(context: ProcessesApiContext, processId: string): Promise<CustodyDocumentOption[]> {
   if (isMockMode() || !processId) return [];
-  try {
-    const query = `?entityType=${encodeURIComponent("custody_document")}&entityId=${encodeURIComponent(processId)}`;
-    const response = await apiRequest<unknown>(`/attachments${query}`, context);
-    const rows = readAttachmentsList(response);
-    return rows.flatMap((row): CustodyDocumentOption[] => {
-      const id = typeof row.id === "string" && row.id ? row.id : "";
-      if (!id || row.status !== "stored") return [];
-      return [{ id, documentType: readCustodyDocumentType(row), uploadedAt: String(row.uploadedAt ?? ""), uploadedByName: typeof row.uploadedByName === "string" && row.uploadedByName ? row.uploadedByName : null }];
-    });
-  } catch {
-    return []; // erro de leitura → lista vazia honesta (D-007); quem confere o documento é o servidor.
-  }
+  const query = `?entityType=${encodeURIComponent("custody_document")}&entityId=${encodeURIComponent(processId)}`;
+  const response = await apiRequest<unknown>(`/attachments${query}`, context);
+  const rows = readAttachmentsList(response);
+  return rows.flatMap((row): CustodyDocumentOption[] => {
+    const id = typeof row.id === "string" && row.id ? row.id : "";
+    if (!id || row.status !== "stored") return [];
+    return [{ id, documentType: readCustodyDocumentType(row), uploadedAt: String(row.uploadedAt ?? ""), uploadedByName: typeof row.uploadedByName === "string" && row.uploadedByName ? row.uploadedByName : null }];
+  });
 }
 
 function readAttachmentsList(response: unknown): ReadonlyArray<Record<string, unknown>> {

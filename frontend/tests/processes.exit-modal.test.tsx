@@ -71,6 +71,7 @@ const MANDADO = { id: "mand-1", entityType: "custody_document", entityId: PROCES
 
 type Call = { readonly method: string; readonly url: string; readonly body: Record<string, unknown> | null };
 const calls: Call[] = [];
+let attachmentsReadStatus = 200;
 let response: { status: number; body: unknown } = { status: 201, body: {} };
 let statementResponse: { status: number; body: unknown } = { status: 200, body: { data: { processId: PROCESS.id, currency: "BRL", lines: [], total: "410.00", paidTotal: "0.00", balance: "410.00" } } };
 let custodyDocuments: ReadonlyArray<{ id: string; documentType?: string; uploadedAt?: string; uploadedByName?: string | null; status?: string }> = [];
@@ -120,6 +121,7 @@ function installFetch() {
     });
     if (url.startsWith("/attachments")) {
       if ((init?.method ?? "GET") === "POST") return json(200, { data: { id: "doc-novo", entityType: "custody_document", entityId: PROCESS.id, status: "stored" } });
+      if (attachmentsReadStatus !== 200) return json(attachmentsReadStatus, { error: { code: "ERR", reason: "forbidden", message: "x" } });
       return json(200, { items: attachmentsItems() });
     }
     if (url === `/impound-processes/${PROCESS.id}/charges/statement`) return json(statementResponse.status, statementResponse.body);
@@ -130,7 +132,8 @@ function installFetch() {
 
 type Mounted = { container: MiniDomNode; done: unknown[]; refreshCount: () => number; unmount: () => Promise<void> };
 
-async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttach?: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C"; canReadDebt?: boolean }): Promise<Mounted> {
+async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttach?: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C"; canReadDebt?: boolean; attachmentsStatus?: number }): Promise<Mounted> {
+  attachmentsReadStatus = props.attachmentsStatus ?? 200;
   installFetch();
   const done: unknown[] = [];
   let refreshCount = 0;
@@ -759,6 +762,22 @@ test("recusa por débito relê o extrato e mostra saldo novo, sem afirmar que na
       assert.equal(reads.length, mode === "no-permission" ? 0 : 1, "só consulta valor para quem pode ler");
     } finally {
       await m.unmount();
+    }
+  }
+});
+
+test("documentos: recusa e falha de leitura nunca são apresentadas como lista vazia", async () => {
+  for (const kind of ["other", "judicial"] as const) {
+    for (const status of [403, 503]) {
+      const m = await mount({ canOther: true, canJudicial: true, canAttach: false, debtBalance: STATEMENT_BALANCE, initialKind: kind, attachmentsStatus: status });
+      try {
+        const content = text(m.container);
+        if (status === 403) assert.match(content, /não tem acesso aos documentos/i, `${kind}: 403`);
+        else assert.match(content, /não foi possível carregar os documentos/i, `${kind}: falha de rede`);
+        assert.doesNotMatch(content, /nenhum documento guardado|nenhum mandado guardado/i, `${kind}: erro não prova ausência`);
+      } finally {
+        await m.unmount();
+      }
     }
   }
 });
