@@ -1223,6 +1223,19 @@
     }
   },
   "internos": {
+    "authorityRemovalTriage": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/authority-removals/:callId/merge",
+        "POST /api/v1/authority-removals/:callId/receive"
+      ],
+      "falta": null,
+      "motivo": "junção e aceite de um pedido do órgão que já existe; a OS do aceite só nasce com proprietário, placa, modelo, cor, pátio e serviço (422 triage_incomplete, provado em tests/b-triagem-aceite-db.test.ts)"
+    },
     "geographicCode": {
       "classe": "INTERNO",
       "exige": [],
