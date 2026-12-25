@@ -232,6 +232,8 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                     ),
                     children: [
                       _UserCard(
+                        nome: session.user.name,
+                        email: session.user.email,
                         funcao: roleLabel(session.user.tenantRole),
                         online: online,
                         pendentesEnvio: aEnviar.length,
@@ -456,12 +458,16 @@ class _HomeShortcut extends StatelessWidget {
 
 class _UserCard extends StatelessWidget {
   const _UserCard({
+    required this.nome,
+    required this.email,
     required this.funcao,
     required this.online,
     required this.pendentesEnvio,
     required this.lastPulledAt,
   });
 
+  final String? nome;
+  final String email;
   final String funcao;
   final bool online;
   final int pendentesEnvio;
@@ -476,8 +482,15 @@ class _UserCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
+    final nomeExibido = nome?.trim() ?? '';
+    final partes = nomeExibido.split(RegExp(r'\s+'));
+    final iniciais = nomeExibido.isEmpty
+        ? null
+        : (partes.first.characters.first +
+                  (partes.length > 1 ? partes.last.characters.first : ''))
+              .toUpperCase();
     return PsCard(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         children: [
           Padding(
@@ -492,35 +505,60 @@ class _UserCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   alignment: Alignment.center,
-                  child: Icon(Icons.person_outline, color: c.texto),
+                  child: iniciais == null
+                      ? Icon(Icons.person_outline, color: c.texto)
+                      : Text(
+                          iniciais,
+                          style: TextStyle(
+                            color: c.texto,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (nomeExibido.isNotEmpty)
+                        Text(
+                          nomeExibido,
+                          style: TextStyle(
+                            fontSize: PsMedidas.letra16,
+                            fontWeight: FontWeight.w700,
+                            color: c.texto,
+                          ),
+                        ),
                       Text(
                         funcao,
                         style: TextStyle(
-                          fontSize: PsMedidas.letra16,
+                          fontSize: PsMedidas.letra14,
                           fontWeight: FontWeight.w700,
                           color: c.texto,
                         ),
                       ),
+                      Text(
+                        email,
+                        style: TextStyle(
+                          fontSize: PsMedidas.letra13,
+                          color: c.texto,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      PsSituationLabel(
+                        online ? 'Online' : 'Sem internet',
+                        tone: online ? PillTone.done : PillTone.warning,
+                      ),
                     ],
                   ),
-                ),
-                PsSituationLabel(
-                  online ? 'Online' : 'Sem internet',
-                  tone: online ? PillTone.done : PillTone.warning,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 14),
-            padding: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.only(top: 8),
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: c.borda)),
             ),

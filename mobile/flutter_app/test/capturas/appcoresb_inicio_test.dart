@@ -40,6 +40,7 @@ BootstrapSession _session() => const BootstrapSession(
   user: AuthenticatedUser(
     userId: 'operador-7',
     email: 'beatriz.lima@org-exemplo.app',
+    name: 'Beatriz Lima',
     tenantRole: 'field_technician',
     tenantRoles: ['field_technician'],
     scope: 'tenant',

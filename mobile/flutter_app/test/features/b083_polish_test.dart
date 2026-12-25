@@ -573,7 +573,7 @@ void main() {
   // ── 8. HomeScreen — greeting + next OS + RDV ────────────────────────────
 
   group('HomeScreen — melhorias B083', () {
-    testWidgets('23. cartão mostra função sem expor email do usuário', (
+    testWidgets('23. cartão mostra função e email sem inventar nome', (
       tester,
     ) async {
       await tester.pumpWidget(_wrapExp(HomeScreen(session: _sessionFull)));
@@ -581,7 +581,8 @@ void main() {
 
       // Sem nome na sessão, não usar o prefixo do e-mail como nome.
       expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.textContaining('tecnico'), findsNothing);
+      expect(find.text(_sessionFull.user.email), findsOneWidget);
+      expect(find.text('tecnico'), findsNothing);
     });
 
     testWidgets('24. proxima OS aparece quando ha OS do tenant', (
