@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   InMemoryServiceCatalogRepository,
   type ServiceCatalogRepository,
@@ -67,6 +68,7 @@ export class ServiceCatalogService {
 
   async create(actor: ServiceCatalogActorContext, body: RawRecord): Promise<ServiceCatalog> {
     const complete = completeService(body);
+    assertCreationRequirements("serviceCatalog", { category: complete.category, type: complete.serviceType, pricing_mode: complete.pricingMode, is_vehicle_service: complete.isVehicleService });
     const service = await this.repository.create({
       ...complete,
       tenantId: actor.tenantId,

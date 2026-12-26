@@ -46,6 +46,8 @@
     "phone": "Telefone",
     "plate": "Placa",
     "price": "Preço",
+    "pricing_mode": "Modalidade de preço",
+    "is_vehicle_service": "É serviço de veículo?",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
     "registration_number": "Número de registro",
@@ -555,7 +557,9 @@
       "classe": "CADASTRO",
       "exige": [
         "category",
-        "type"
+        "type",
+        "pricing_mode",
+        "is_vehicle_service"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/service-catalog/service-catalog.service.ts",
@@ -566,14 +570,7 @@
       "rotas": [
         "POST /api/v1/service-catalog"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "categoria/tipo/preço ou tarifa (linha 24); ainda não cobrados pelo servidor: category, type"
-      },
-      "naoCobrados": [
-        "category",
-        "type"
-      ]
+      "falta": null
     },
     "priceTable": {
       "classe": "CADASTRO",
