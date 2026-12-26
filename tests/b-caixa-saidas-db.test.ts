@@ -217,7 +217,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     service.reverse(actor, replay.id, { reason: "Correção necessária" }),
   ]);
   assert.equal(reversals.filter((item) => item.status === "fulfilled").length, 1);
-  assert.equal(reversals.filter((item) => item.status === "rejected" && item.reason.reason === "cash_out_reverse_use_cashier").length, 1);
+  assert.equal(reversals.filter((item) => item.status === "rejected" && item.reason.reason === "already_reversed").length, 1);
   const counters = await admin.financialEntry.findMany({ where: { tenant_id: org.tenantId, reversal_of: originalId } });
   assert.equal(counters.length, 1);
   assert.equal(counters[0]?.direction, "in");
