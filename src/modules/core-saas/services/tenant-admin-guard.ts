@@ -99,6 +99,40 @@ export async function countOtherActiveOrgWideAdmins(
   return rows?.count ?? 0;
 }
 
+// B-DEVADMUNICO-2412 (P-VOTOS-2512-39) — derrubar pelo grupo a última pessoa que ainda administra a organização
+// (qualquer alcance) deixaria a empresa sem administrador ATIVO: a MESMA regra do updateUser (`last_tenant_admin`).
+// Responde `true` só quando o alvo é administrador ativo AGORA e nenhum outro administrador ativo sobra. A presença
+// do alvo e a contagem dos outros saem num único SELECT: o chamador (endGrant) já travou a linha da organização, e
+// as duas quedas ao mesmo tempo ficam em fila — a segunda relê o que a primeira gravou.
+export async function isLastActiveTenantAdmin(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await tx.$queryRaw<Array<{ target_is_admin: boolean; others: number }>>`
+    SELECT
+      EXISTS (
+        SELECT 1
+        FROM users u
+        JOIN user_role_assignments ura ON ura.tenant_id = u.tenant_id AND ura.user_id = u.id
+        JOIN roles r ON r.id = ura.role_id AND r.key = ${TENANT_ADMIN_ROLE}
+        WHERE u.tenant_id = ${tenantId}::uuid
+          AND u.id = ${userId}::uuid
+          AND u.status = 'active'
+      ) AS target_is_admin,
+      (
+        SELECT count(DISTINCT u.id)::int
+        FROM users u
+        JOIN user_role_assignments ura ON ura.tenant_id = u.tenant_id AND ura.user_id = u.id
+        JOIN roles r ON r.id = ura.role_id AND r.key = ${TENANT_ADMIN_ROLE}
+        WHERE u.tenant_id = ${tenantId}::uuid
+          AND u.status = 'active'
+          AND u.id <> ${userId}::uuid
+      ) AS others
+  `;
+  return row?.target_is_admin === true && row?.others === 0;
+}
+
 export function actorAssignsTenantAdmin(actorRoles: readonly string[]): boolean {
   return actorRoles.includes(TENANT_ADMIN_ROLE) || actorRoles.some((role) => isPlatformRole(role));
 }
