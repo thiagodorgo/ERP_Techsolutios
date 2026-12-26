@@ -125,3 +125,20 @@ test("T-16: token de plataforma é recusado pelo app antes do gate de módulo", 
     }
   } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
 });
+
+test("CEN-ROTA: papéis de campo não alcançam nenhuma das seis rotas", async () => {
+  const h = await setup();
+  try {
+    const root = `/payouts/yards/${h.yard.id}`;
+    const routes: ReadonlyArray<readonly [string, string]> = [
+      ["GET", `${root}/recipients`], ["POST", `${root}/recipients`],
+      ["POST", `${root}/recipients/${randomUUID()}/confirm-account`],
+      ["GET", `${root}/rules?scope=YARD`], ["POST", `${root}/rules`],
+      ["POST", `${root}/rules/${randomUUID()}/activate`],
+    ];
+    for (const role of ["field_technician", "technician"]) for (const [method, path] of routes) {
+      const response = await h.request(role, path, method, method === "POST" ? {} : undefined);
+      assert.equal(response.status, 403, `${role} ${method} ${path}`);
+    }
+  } finally { await h.close(); }
+});
