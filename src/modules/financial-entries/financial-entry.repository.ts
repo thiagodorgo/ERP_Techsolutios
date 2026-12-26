@@ -317,7 +317,7 @@ export function cashOutReverseBlockedError(): FinancialEntryError {
 }
 
 export function cashDrawerInsufficientError(): FinancialEntryError {
-  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_drawer_insufficient", "Saldo insuficiente no caixa para este estorno.");
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_drawer_insufficient", "Saldo insuficiente no caixa para esta operação.");
 }
 
 export function cashOutReasonInvalidError(): FinancialEntryError {
