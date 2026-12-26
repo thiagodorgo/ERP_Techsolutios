@@ -156,7 +156,8 @@ export interface AuctionEventRepository {
   addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
   // B-LEG-M06-02: inclusão em massa com snapshot de saldo — transacional, idempotente, lock em ordem
   addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
-    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }>;
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>,
+    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null }): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }>;
   // B-LEG-M06-02: retorna evento + processos ACTIVE_CUSTODY para elegibilidade (leitura paginada, opcionalmente filtrada)
   getEventForEligible(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined>;
   listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<AuctionLotListResult>;
@@ -304,7 +305,8 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   // B-LEG-M06-02: inclusão em massa — tudo-ou-nada (transacional em memória: validação antes do insert)
   async addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
-    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }> {
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>,
+    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null }): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }> {
     const event = await this.get(tenantId, eventId);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
@@ -327,7 +329,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const now = new Date();
     for (const pid of toCreate) {
       const snap = snapshots.get(pid);
-      const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId: pid, classification: null, legacyClassificationLabel: null,
+      const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId: pid, classification: single?.classification ?? null, legacyClassificationLabel: single?.legacyLabel ?? null,
         status: "PLANNED", createdBy: actorId, updatedBy: actorId,
         balanceSnapshot: snap?.balanceSnapshot ?? null, balanceAsOf: snap?.balanceAsOf ?? null, balanceAsOfSource: snap?.balanceAsOfSource ?? null,
         createdAt: now, updatedAt: now };

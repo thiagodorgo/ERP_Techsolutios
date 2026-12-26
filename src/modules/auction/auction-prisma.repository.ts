@@ -2012,7 +2012,8 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
 
   // B-LEG-M06-02: inclusão em massa — tudo-ou-nada, FOR UPDATE em ordem de uuid (evita deadlock)
   addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
-    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>) {
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>,
+    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null }) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       // 1. Lock do evento
       const lockedEvent = await tx.$queryRaw<Array<{ status: string; auction_on: Date }>>`
@@ -2048,7 +2049,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
           ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(snap.balanceAsOf) ? `${snap.balanceAsOf}T00:00:00.000Z` : snap.balanceAsOf)
           : null;
         const row = await tx.auctionLot.create({ data: { tenant_id: tenantId, event_id: eventId, process_id: pid,
-          classification: null, legacy_classification_label: null, created_by: actorId, updated_by: actorId,
+          classification: single?.classification ?? null, legacy_classification_label: single?.legacyLabel ?? null, created_by: actorId, updated_by: actorId,
           balance_snapshot: snap?.balanceSnapshot != null ? new Prisma.Decimal(snap.balanceSnapshot) : null,
           balance_as_of: balanceAsOf,
           balance_as_of_source: snap?.balanceAsOfSource ?? null } });

@@ -240,3 +240,16 @@ test("B-LEG-M06-02: motivo de filial divergente é event_branch_mismatch", async
   const result = await svc.listEligible(WITH_PROJECT, event.id, { offset: 0, limit: 50, process_id: pid });
   assert.deepEqual(result.items[0].reasons, ["event_branch_mismatch"]);
 });
+
+test("CA-03/04: avulso recusa inapto e erro de saldo, grava a projeção do apto", async () => {
+  const repo = repoOf();
+  const event = await eventOf(repo);
+  const process_id = randomUUID();
+  const include = (service: ReturnType<typeof serviceOf>) => service.addLot(WITH_PROJECT, event.id, { process_id });
+  await assert.rejects(include(serviceOf(repo, [], okPort)), /not eligible/);
+  const eligible = [candidate(process_id)];
+  await assert.rejects(include(serviceOf(repo, eligible, async () => { throw new Error("saldo indisponível"); })));
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+  const result = await include(serviceOf(repo, eligible, okPort));
+  assert.equal(result.lot.balanceSnapshot, "987.65");
+});

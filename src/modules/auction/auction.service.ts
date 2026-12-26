@@ -1742,17 +1742,14 @@ export class AuctionEventService {
     return this.repository.cancel(actor.tenantId, parseRequiredUuid(eventId, "eventId"), actor.userId, expectedVersion(body), requiredReason(body));
   }
   async addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
-    const id = parseRequiredUuid(eventId, "eventId");
-    const event = await this.repository.getEventForEligible(actor.tenantId, id);
-    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
-    const auctionOn = event.auctionOn.toISOString().slice(0, 10);
-    if (auctionDateIsPast(auctionOn, new Date(), "America/Sao_Paulo")) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
-    }
     const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
-    return this.repository.addLot(actor.tenantId, id, parseRequiredUuid(body.process_id, "process_id"),
-      actor.userId, parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel), legacyLabel);
+    const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] }, {
+      classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel),
+      legacyLabel,
+    });
+    return result.items[0]!;
   }
+
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     if (!await this.repository.get(actor.tenantId, id)) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
@@ -1861,6 +1858,11 @@ export class AuctionEventService {
   // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
   // Inclui múltiplos processos em um único evento, com snapshot de saldo, tudo-ou-nada (addLots no repo).
   async addLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody): Promise<AddLotsResult> {
+    return this.includeLots(actor, eventId, body);
+  }
+
+  private async includeLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody,
+    single?: { classification: ReturnType<typeof mapLegacyAuctionClassification>; legacyLabel: string | null }): Promise<AddLotsResult> {
     if (!this.balanceSnapshot) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Balance snapshot port not configured.");
     }
@@ -1933,7 +1935,7 @@ export class AuctionEventService {
       snapMap.set(pid, await snapshotBalanceForLot(this.balanceSnapshot!, actor.tenantId, pid, auctionOnStr, actor));
     }
 
-    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap);
+    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, single);
   }
 
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {

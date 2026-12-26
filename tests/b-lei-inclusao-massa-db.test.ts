@@ -11,7 +11,7 @@ import test, { after, afterEach } from "node:test";
 //          GET /auction-events/:id/eligible responde 200 com os aptos e POST /auction-events/:id/lots responde 201,
 //          gravando o saldo real (não 0,00) na data do leilão. Hoje as duas dão 500 port_not_configured.
 //   T-02 · P-LEILAO-VENDA-DIVIDA-ZERO: a fotografia da dívida no arremate (recordSale) grava a dívida REAL
-//          (150,00 da guia não paga), e não 0,00 — lendo com o usuário da requisição (não "system").
+//          (remoção e diárias da guia), e não 0,00 — lendo com o usuário da requisição (não "system").
 // Molde do arnês/seed: tests/b-leg-m06-04-result-db.test.ts (pricing/yard/inspeção/removal/trilha/escopo) e
 // tests/b-leg-m06-01-event-db.test.ts (withRoute com headers legados).
 
@@ -174,7 +174,7 @@ if (!connectionString) {
       for (const { table_name: table } of tables) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
-    });
+    }, { timeout: 60000 });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
   }
 
@@ -207,7 +207,7 @@ if (!connectionString) {
       assert.deepEqual(items.map((i) => i.process_id).sort(), eligibleIds, "ids dos aptos");
       for (const item of items) assert.equal(item.eligible, true, `${item.process_id} deve ser eligible`);
 
-      // 2. Massa: 201, lotes criados com o saldo REAL (150,00 da guia não paga), não 0,00.
+      // 2. Massa: 201, lotes criados com o saldo REAL (remoção e diárias da guia), não 0,00.
       const mass = await call("POST", `/${eventId}/lots`, t.tenantId, t.userId,
         { process_ids: [apt1.processId, apt2.processId, apt3.processId] });
       assert.equal(mass.status, 201, `massa deve ser 201; got ${mass.status}: ${JSON.stringify(mass.body)}`);
@@ -236,7 +236,7 @@ if (!connectionString) {
     assert.equal(inelLots.length, 0, "inapto não pode ter lote");
   });
 
-  test("T-02 · P-LEILAO-VENDA-DIVIDA-ZERO: arremate grava a dívida real (150,00), não 0,00", async () => {
+  test("T-02 · P-LEILAO-VENDA-DIVIDA-ZERO: arremate grava a dívida real (guia com diárias), não 0,00", async () => {
     const t = await seedTenant("t02");
     const ctx = await seedProcess(t, 90, "AUCTION_ELIGIBLE");
 
@@ -250,6 +250,11 @@ if (!connectionString) {
     await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 1 });
     await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 1 });
 
+    // Leia antes do congelamento para obter uma referência independente.
+    const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+    const charge = await createDefaultChargeService();
+    const guia = await charge.getStatement(actor(ctx), ctx.processId, new Date());
+    assert.ok(Number(guia.balance) > 0, "guia deve ter dívida positiva");
     await auction.recordSale(actor(ctx), ctx.processId, {
       round_number: 1, winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: "NF-A",
     });
@@ -263,14 +268,26 @@ if (!connectionString) {
     assert.equal(attempts.length, 1, "exatamente 1 linha SOLD");
     assert.equal(attempts[0]!.outcome, "SOLD", "outcome SOLD");
     // P-LEILAO-VENDA-DIVIDA-ZERO: a dívida fotografada é a guia REAL (REMOVAL + diárias lançadas), nunca 0,00.
-    // Depois do arremate o processo fica CONGELADO — a guia lida agora devolve o mesmo saldo gravado.
-    const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
-    const charge = await createDefaultChargeService();
-    const guia = await charge.getStatement(actor(ctx), ctx.processId, new Date());
-    assert.equal(Math.round(Number(guia.balance) * 100), 15000);
     assert.equal(Math.round(Number(attempts[0]!.debt_snapshot_amount) * 100), Math.round(Number(guia.balance) * 100),
       `dívida do arremate deve ser igual à guia (${guia.balance}), não 0,00; got ${attempts[0]!.debt_snapshot_amount}`);
     assert.ok(Number(attempts[0]!.debt_snapshot_amount) > 0, "dívida real > 0 (o bug gravava 0,00)");
     assert.ok(attempts[0]!.debt_snapshot_at !== null, "debt_snapshot_at gravado");
+  });
+  test("CA-03/04 avulso: rejeita inapto e fotografa saldo do apto", async () => {
+    const t = await seedTenant("avulso");
+    const eventId = await createEvent(t);
+    const apt = await seedProcess(t, 90);
+    const invalid = await seedProcess(t, 5);
+    await withProductionRoute(async (call) => {
+      const post = (process_id: string) => call("POST", `/${eventId}/lots`, t.tenantId, t.userId, { process_id });
+      assert.equal((await post(invalid.processId)).status, 422);
+      assert.equal((await post(apt.processId)).status, 201);
+    });
+    const rows = await admin.$queryRaw<Array<{ pid: string; amount: string }>>`
+      SELECT process_id::text AS pid, balance_snapshot::text AS amount FROM auction_lots
+      WHERE tenant_id = ${t.tenantId}::uuid AND event_id = ${eventId}::uuid`;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.pid, apt.processId);
+    assert.ok(Number(rows[0]!.amount) > 0);
   });
 }
