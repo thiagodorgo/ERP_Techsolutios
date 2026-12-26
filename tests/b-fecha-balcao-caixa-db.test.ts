@@ -901,7 +901,7 @@ after(async () => {
           await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
         }
         await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'origin'`);
-      });
+      }, { maxWait: 30_000, timeout: 200_000 });
     }
     await cleanupIdentityFixture(h.admin, h.tenantIds);
   } finally {
@@ -909,4 +909,4 @@ after(async () => {
     await h.admin.$disconnect();
     cached = null;
   }
-}, { timeout: 60_000 });
+}, { timeout: 240_000 });

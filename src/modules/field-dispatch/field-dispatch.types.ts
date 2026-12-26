@@ -232,11 +232,9 @@ export type TransitionFieldDispatchInput = {
   readonly expected: FieldDispatchTransitionExpected;
   readonly patch: FieldDispatchTransitionPatch;
   readonly event: FieldDispatchEventDraft;
-  readonly validateOnly?: boolean;
 };
 
 export type FieldDispatchTransitionResult =
-  | { readonly kind: "noop" }
   | { readonly kind: "ok"; readonly dispatch: FieldDispatch; readonly event: FieldDispatchEvent }
   | { readonly kind: "conflict" }
   | { readonly kind: "not_found" };
