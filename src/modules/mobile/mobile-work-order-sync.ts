@@ -270,7 +270,7 @@ async function processAction(
       if (!actor.permissions.includes("field_dispatch:update")) {
         throw routeError(403, "FORBIDDEN", "permission_required", "The dispatch update permission is required.");
       }
-      if (!["arrived", "in_service", "completed"].includes(String(action.payload.status))) {
+      if (typeof action.payload.status !== "string" || !["arrived", "in_service", "completed"].includes(action.payload.status)) {
         throw routeError(400, "BAD_REQUEST", "invalid_stage", "The dispatch stage is invalid.");
       }
       parseRequiredString(action.payload.dispatch_id, "dispatch_id");

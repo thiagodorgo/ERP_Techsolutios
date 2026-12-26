@@ -49,3 +49,9 @@ test("reenvio da etapa consulta o serviço durável novamente", async () => {
   assert.equal(calls, 2);
   assert.equal(replay.summary.already_applied, 1);
 });
+
+test("sync de etapa rejeita status que não é texto", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "status-array", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: ["arrived"] } }] }, async () => ({} as never));
+  assert.equal(result.rejected[0]?.error?.reason, "invalid_stage");
+});
