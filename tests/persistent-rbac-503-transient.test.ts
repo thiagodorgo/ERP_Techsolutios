@@ -77,7 +77,7 @@ test("T-500-01 falha transitória P2028 vira 503 com Retry-After e texto de tent
 });
 
 test("T-500-02 todos os códigos transitórios da lista fechada caem no 503 sem chamar next", async () => {
-  const codes = ["P2028", "P2034", "P2024", "40P01", "40001", "55P03"];
+  const codes = ["P2028", "P2034", "P2024", "40P01", "40001", "55P03", "53300"];
 
   for (const code of codes) {
     const h = await runMiddleware({ code, message: "db transient" });
@@ -137,4 +137,29 @@ test("T-500-06 violação de unicidade P2002 é determinística: 500 sem Retry-A
       message: "Unable to resolve authorization context.",
     },
   });
+});
+
+// P-VOTOS-2512-41 (n5erro500d-2512, medição local 26/12) — servidor CHEIO de verdade: com o Postgres no
+// limite de conexões, a criação de conexão nova é recusada com SQLSTATE 53300 (pg: "sorry, too many
+// clients already"). É contenção que o tempo resolve (o servidor está vivo e atendendo quem já conectou),
+// NÃO "banco caído" (ECONNREFUSED/P1001 seguem 500, decisão do dono de 13/11). Sem este código na lista
+// fechada, a recusa virava 500 AUTHORIZATION_CONTEXT_ERROR — o sintoma intermitente sob carga do voto.
+test("T-500-07 criação de conexão recusada com 53300 (servidor cheio) vira 503, não 500", async () => {
+  const h = await runMiddleware({ code: "53300", severity: "FATAL", message: "sorry, too many clients already" });
+
+  assert.equal(h.nextCalls, 0);
+  assert.equal(h.status, 503);
+  assert.equal(h.headers["Retry-After"], "2");
+  assert.deepEqual(h.body, {
+    error: {
+      code: "SERVICE_UNAVAILABLE",
+      reason: "authorization_context_busy",
+      message: "O sistema está ocupado. Tente de novo em instantes.",
+    },
+  });
+
+  // A mesma recusa enrolada pelo driver adapter (forma meta.driverAdapterError.cause.code, como o T-500-05).
+  const aninhado = await runMiddleware({ meta: { driverAdapterError: { cause: { code: "53300", originalCode: "53300" } } } });
+  assert.equal(aninhado.nextCalls, 0);
+  assert.equal(aninhado.status, 503);
 });

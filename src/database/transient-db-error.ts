@@ -13,6 +13,10 @@
 //   P2034  conflito de escrita / impasse (wrapper Prisma)
 //   P2024  pool esgotado esperando conexão
 //   40P01  deadlock_detected · 40001 serialization_failure · 55P03 lock_not_available
+//   53300  too_many_connections — o SERVIDOR recusou CRIAR conexão enquanto a demanda dura (pg: "sorry,
+//          too many clients already"; medido em 26/12 sob saturação: P-VOTOS-2512-41). É contenção que o
+//          tempo resolve, não "banco caído": ECONNREFUSED/P1001 (servidor inacessível) seguem 500
+//          (decisão do dono de 13/11).
 export const TRANSIENT_DB_CODES: ReadonlySet<string> = new Set([
   "P2028",
   "P2034",
@@ -20,6 +24,7 @@ export const TRANSIENT_DB_CODES: ReadonlySet<string> = new Set([
   "40P01",
   "40001",
   "55P03",
+  "53300",
 ]);
 
 /**
