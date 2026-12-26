@@ -629,6 +629,8 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
   if (clientActionId === undefined) return undefined;
   const dueDate = body.payment_due_date ?? body.paymentDueDate;
   const defaultDueDate = deriveBusinessDate(parseFueledAt(body.fueled_at ?? body.fueledAt));
+  const paymentMode = body.payment_mode ?? body.paymentMode;
+  const defaultPaymentMode = parseStationType(body.station_type ?? body.stationType, DEFAULT_STATION_TYPE) === "internal" ? "internal" : "on_account";
 
   return {
     clientActionId: clientActionId.toLowerCase(),
@@ -649,7 +651,7 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       stockItemId: parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId"),
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
-      paymentMode: (body.payment_mode ?? body.paymentMode) as string | undefined,
+      paymentMode: paymentMode === defaultPaymentMode ? undefined : paymentMode as string | undefined,
       paymentDueDate: dueDate === defaultDueDate ? undefined : dueDate as string | undefined,
     }),
   };

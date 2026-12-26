@@ -107,6 +107,14 @@ test("[F1] reenvio com vencimento padrão explícito corresponde ao omitido", as
   assert.equal(replay.fuelLog.id, first.fuelLog.id);
 });
 
+test("[F1] reenvio com forma padrão explícita corresponde à omitida", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T12:00:00Z", liters: 40, total_value: 200, odometer: 1400, client_action_id: randomUUID() };
+  const first = await service.create(actor, body);
+  const replay = await service.create(actor, { ...body, payment_mode: "on_account" });
+  assert.equal(replay.fuelLog.id, first.fuelLog.id);
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,
