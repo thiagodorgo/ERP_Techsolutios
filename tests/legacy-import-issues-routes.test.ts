@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { LegacyImportIssuesController } from "../src/modules/legacy-import/legacy-import-issues.controller.js";
 import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import type { LegacyImportIssueCode } from "../src/modules/legacy-import/legacy-import-issues.types.js";
 import type { LegacyImportIssueRepository, ResolveLegacyImportIssueInput } from "../src/modules/legacy-import/legacy-import-issues.repository.js";
@@ -33,7 +34,15 @@ test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem ch
   try {
     const response = await fetch(`${base}/api/v1/legacy-import/issues`, { headers });
     assert.equal(response.status, 200);
-    const serialized = JSON.stringify(await response.json());
+    const body = await response.json();
+    assert.deepEqual(body.summary, { total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 0 });
+    assert.equal(body.data.length, 1);
+    const filtered = await fetch(`${base}/api/v1/legacy-import/issues?issue_code=TEST_ROW`, { headers });
+    assert.equal(filtered.status, 200);
+    const filteredBody = await filtered.json();
+    assert.deepEqual(filteredBody.data, []);
+    assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0 });
+    const serialized = JSON.stringify(body);
     assert.match(serialized, /opaque-reference/);
     for (const forbidden of ["payload", "source_key\"", "tenant_id", "base64", "storage_key"]) {
       assert.equal(serialized.includes(forbidden), false, forbidden);
@@ -104,19 +113,32 @@ async function startIssueApp(core: CoreSaasRegistry, repository: RouteIssueRepos
 
 class RouteIssueRepository implements LegacyImportIssueRepository {
   writes = 0;
+  private readonly batchId = randomUUID();
   constructor(
     private readonly tenantId: string,
     private readonly issueCode: LegacyImportIssueCode = "DATE_IMPOSSIBLE",
   ) {}
-  async list(tenantId: string) {
+  async list(tenantId: string, filters: import("../src/modules/legacy-import/legacy-import-issues.repository.js").LegacyImportIssueListFilters = {}) {
     assert.equal(tenantId, this.tenantId);
     const now = new Date();
+    if ((filters.batchId && filters.batchId !== this.batchId) || (filters.issueCode && filters.issueCode !== this.issueCode) || (filters.state && filters.state !== "open")) return [];
     return [{
-      id: randomUUID(), tenant_id: tenantId, import_batch_id: randomUUID(), source_table: "veiculos",
+      id: randomUUID(), tenant_id: tenantId, import_batch_id: this.batchId, source_table: "veiculos",
       source_key_ref: "opaque-reference", issue_code: this.issueCode, severity: "review", state: "open",
       reason: "Data inválida preservada para decisão humana.", resolution_note: null, resolved_by: null,
       resolved_at: null, created_by: null, updated_by: null, created_at: now, updated_at: now,
-    }] as never;
+    }];
+  }
+  async summary(tenantId: string, filters: import("../src/modules/legacy-import/legacy-import-issues.repository.js").LegacyImportIssueListFilters) {
+    const issues = await this.list(tenantId, filters);
+    const selected = issues.filter((issue: { import_batch_id: string; issue_code: string; state: string }) =>
+      (!filters.batchId || issue.import_batch_id === filters.batchId) &&
+      (!filters.issueCode || issue.issue_code === filters.issueCode) &&
+      (!filters.state || issue.state === filters.state));
+    return { total: selected.length, byCode: selected.length ? [{ issueCode: this.issueCode, count: selected.length }] : [], unidentifiedVehicles: 0 };
+  }
+  async listWithSummary(tenantId: string, filters: import("../src/modules/legacy-import/legacy-import-issues.repository.js").LegacyImportIssueListFilters) {
+    return { data: await this.list(tenantId, filters), summary: await this.summary(tenantId, filters) };
   }
   async countOpenBlockingIssues() { return 0; }
   async resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput) {
@@ -135,3 +157,11 @@ class RouteIssueRepository implements LegacyImportIssueRepository {
     } as never;
   }
 }
+
+test("F5: a resposta da lista oferece resumo de contagens", async () => {
+  const service = new LegacyImportIssuesService(new RouteIssueRepository("tenant-synthetic"));
+  const actor = { tenantId: "tenant-synthetic", userId: "user-synthetic", permissions: ["legacy_import:read", "legacy_import:read_holds"] } as never;
+  const controller = new LegacyImportIssuesController(async () => service);
+  const result = await controller.list({ tenantContext: actor, query: {} } as never);
+  assert.ok("summary" in result, "resumo ausente");
+});

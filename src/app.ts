@@ -39,7 +39,7 @@ import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries
 import { createFieldLocationRouter } from "./modules/field-location/index.js";
 import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
-import { createFuelLogRouter } from "./modules/fuel-logs/index.js";
+import { createDefaultFuelLogService, createFuelLogRouter } from "./modules/fuel-logs/index.js";
 import { createMaintenanceOrderRouter } from "./modules/maintenance-orders/index.js";
 import { createFineRouter } from "./modules/fines/index.js";
 import { createInsurancePolicyRouter } from "./modules/insurance-policies/index.js";
@@ -55,6 +55,8 @@ import { createServiceCatalogRouter } from "./modules/service-catalog/index.js";
 import { createPriceTableRouter } from "./modules/price-tables/index.js";
 import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardGroupRouter, createYardRouter } from "./modules/yard/index.js";
+import { createPayoutRouter } from "./modules/payouts/payout.routes.js";
+import { rejectPlatformIdentities } from "./modules/payouts/payout-platform-identity.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
 import { createAuthorityCredentialRouter, createAuthorityRemovalQueueRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
@@ -83,6 +85,7 @@ import { createFinancialTitleRouter } from "./modules/financial-titles/index.js"
 import { createFinancialEntryRouter, createFinancialSettlementBatchRouter, createFinancialSettlementRouter } from "./modules/financial-entries/index.js";
 import { createFinancialPeriodCloseRouter } from "./modules/financial-period-closes/index.js";
 import { createFinancialCashSessionRouter, createYardCashSessionRouter } from "./modules/financial-cash-sessions/index.js";
+import { createCashOutRouter } from "./modules/financial-cash-sessions/cash-out.routes.js";
 import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialYardStampRouter } from "./modules/financial-yard-stamps/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
@@ -91,6 +94,7 @@ import { createFiscalRouter } from "./modules/fiscal/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
 import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
 import { createCepRouter } from "./modules/registry/geo/index.js";
+import { createGeoRouter } from "./modules/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
@@ -196,6 +200,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-SAN3-18 (item 16) — o gate de módulo: recusa (403) toda chamada com JWT a uma área que a organização do ator não
   // contratou, e toda rota sem classe. Montado UMA vez, depois de /auth e antes da primeira montagem de organização.
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.
+  // A identidade de plataforma é recusada por esta superfície antes do gate de módulo.
+  app.use("/api/v1/payouts/yards/:yardId", attachAuthenticatedActor(), rejectPlatformIdentities);
   app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));
   // B-DEPLOY-ACESSOS-INICIAIS (F6) — quem não vê a empresa inteira não entra em área que ainda não separa por pátio. A
   // classe de cada rota está em src/modules/navigation/yard-areas.ts. O ator já foi posto na linha de cima.
@@ -254,7 +260,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-ASS-04 · F9 — a organização vê a própria assinatura (núcleo, sem módulo; sem nenhum valor em dinheiro).
   app.use("/api/v1", attachAuthenticatedActor(), createSubscriptionBillingTenantRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleRouter());
-  app.use("/api/v1", attachAuthenticatedActor(), createFuelLogRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFuelLogRouter(() => createDefaultFuelLogService(service)));
   app.use("/api/v1", attachAuthenticatedActor(), createMaintenanceOrderRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFineRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createInsurancePolicyRouter(service));
@@ -269,6 +275,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob yard:read/create/update; a ocupação
   // (allocate/vacate/move) é serviço interno em PR-01 (superfície HTTP dirigida pela autoridade = PR-06).
   app.use("/api/v1", attachAuthenticatedActor(), createYardRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter());
   // B-CADASTROS-COMPLETOS (F3) — grupo de pátios (sem rota de apagar), mesma família yard de permissões.
   app.use("/api/v1", attachAuthenticatedActor(), createYardGroupRouter());
   // Ω5P PR-02 — Perfis normativos (parametrização nacional: prazos legais, diária, teto, checklist de liberação).
@@ -349,6 +356,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialYardStampRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialCashSessionRouter());
   // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão (/yard-cash-sessions/*): abrir/fechar delegam ao B-J4 (E4).
+  app.use("/api/v1", attachAuthenticatedActor(), createCashOutRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createYardCashSessionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialSettlementRouter());
   // Ω4-6 — Fechamento de período (/financial-periods/*). Rotas próprias (não colidem com título/lançamento);
@@ -369,6 +377,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeoRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createDocumentTypeRouter());

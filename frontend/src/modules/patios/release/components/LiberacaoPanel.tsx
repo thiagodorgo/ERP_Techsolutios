@@ -45,6 +45,7 @@ import { ReciboQuitacao } from "./ReciboQuitacao";
 import { RecibosQuitacaoPanel } from "./RecibosQuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
 import { ResumoLiberacao } from "./ResumoLiberacao";
+import { RetiradorModal, type RetiradorFailure } from "./RetiradorModal";
 import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
 
 // Ω5P PR-11 — painel de Liberação I5 (inserido no dossiê após a Guia de débitos, aditivo/merge-safe). Orquestra
@@ -62,7 +63,7 @@ const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repe
 const fitColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
 
 // Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
-type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo";
+type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo" | "inicio" | "completar";
 
 export async function saveRequirementAndReload({
   code,
@@ -160,6 +161,9 @@ function ProcessReleasePanel({
   const [revertError, setRevertError] = useState<string | null>(null);
   const [settleResult, setSettleResult] = useState<RegisteredSettlement | null>(null);
   const [settleOpen, setSettleOpen] = useState(false);
+  const [recipientOpen, setRecipientOpen] = useState(false);
+  // A recusa do último envio da janela de quem retira, para ela apontar o campo.
+  const refusalRef = useRef<RetiradorFailure | null>(null);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
   // As duas chaves da rota dos recibos. Sem elas, nenhuma chamada sai e nada aparece.
   const canPrintReceipt = can("impound:read") && can("screen:financial_receipt_detail"); // RECEIPT_LIST_GATE
@@ -212,7 +216,8 @@ function ProcessReleasePanel({
       return { saved: true };
     } catch (err) {
       const refused = err instanceof ReleaseActionError && err.status >= 400 && err.status < 500;
-      if (!refused && (scope === "conclusao" || scope === "reparo" || scope === "geral")) {
+      if (!refused && (scope === "conclusao" || scope === "reparo" || scope === "geral" || scope === "inicio")) {
+        refusalRef.current = { reason: null, message: "A resposta do servidor não chegou. O que você informou continua aqui." };
         setLostAnswerAt(new Date().toISOString());
         await reload(true);
         onDone();
@@ -228,9 +233,10 @@ function ProcessReleasePanel({
         ? releaseStaleMessage(changed.changedFields)
         : err instanceof ReleaseActionError
           ? err.message
-          : isCard(scope)
+          : isCard(scope) || scope === "completar"
             ? "A resposta do servidor não chegou. O que você informou continua aqui: salve de novo."
             : "Não foi possível concluir a ação de liberação.";
+      refusalRef.current = { reason: err instanceof ReleaseActionError ? err.reason : null, message };
       setActionError({ scope, message, reason: err instanceof ReleaseActionError ? err.reason : null });
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
@@ -273,7 +279,17 @@ function ProcessReleasePanel({
   }
   const settleUnanswered = canSettle && !settleOpen && readPendingSettlement(pendingSettlementKey(activeContext?.tenantId, session?.user.id, process.id)) !== null;
 
-  const handleStart = () => void run("geral", () => startRelease(context, process.id));
+  async function sendRecipient(scope: "inicio" | "completar", action: () => Promise<unknown>): Promise<RetiradorFailure | null> {
+    refusalRef.current = null;
+    const { saved } = await run(scope, action);
+    if (!saved) return refusalRef.current;
+    setRecipientOpen(false);
+    return null;
+  }
+  // Liberação aberta antes de o servidor exigir quem retira: completa-se aqui. A saída para reparo não entra.
+  const recipientIncomplete =
+    stage === "standard" && release !== null && [release.recipientName, release.recipientPhone, release.recipientStreet, release.recipientNumber, release.recipientCity, release.recipientState].some((item) => !item);
+  const recipientWindow = recipientOpen && (stage === "start" || recipientIncomplete);
   const reread = () => reload(true);
   const handleRecipient = (input: RecipientInput) => run("quem-retira", async () => applyRelease(await setRecipient(context, process.id, input)));
   const handleTransport = (input: TransportInput) => run("transporte", async () => applyRelease(await setTransport(context, process.id, input)));
@@ -456,8 +472,8 @@ function ProcessReleasePanel({
             <p style={subtitle}>Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
             {canTransition && legacyBilledOpen ? (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
-                <Button type="button" onClick={handleStart} disabled={busy || outcomeUnknown || renajudActive} aria-label="Iniciar liberação">
-                  <Unlock size={15} aria-hidden /> {busy ? "Iniciando…" : "Iniciar liberação"}
+                <Button type="button" onClick={() => setRecipientOpen(true)} disabled={busy || outcomeUnknown || renajudActive} aria-label="Iniciar liberação">
+                  <Unlock size={15} aria-hidden /> Iniciar liberação
                 </Button>
               </div>
             ) : canTransition ? (
@@ -466,6 +482,15 @@ function ProcessReleasePanel({
               <EmptyState title="Somente leitura" detail="Você não tem permissão para iniciar a liberação deste processo." />
             )}
           </>
+        ) : null}
+
+        {recipientIncomplete && canProcess ? (
+          <Alert title="Faltam dados de quem retira" tone="warning">
+            Esta liberação foi aberta sem todos os dados.{" "}
+            <Button type="button" size="sm" variant="secondary" onClick={() => setRecipientOpen(true)}>
+              Completar quem retira
+            </Button>
+          </Alert>
         ) : null}
 
         {stage === "for_repair_prep" ? (
@@ -605,6 +630,25 @@ function ProcessReleasePanel({
           <TransporteLiberacao processId={process.id} context={context} release={release} savedCheck={savedCarrier} canProcess={canProcess} readOnly busy={busy} error={null} onSave={handleTransport} />
           <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>
+      ) : null}
+
+      {recipientWindow ? (
+        <RetiradorModal
+          processId={process.id}
+          context={context}
+          vehicle={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
+          release={stage === "start" ? null : release}
+          canReadPersonal={canReadPersonal}
+          busy={busy}
+          blocked={outcomeUnknown || (stage === "start" && (renajudActive || !legacyBilledOpen || !canTransition))}
+          notice={lostAnswerAt ? (outcomeUnknown ? "A resposta do servidor não chegou: não dá para saber se a liberação foi aberta." : "A resposta não chegou e a situação foi lida de novo. Tente outra vez.") : errorIn(stage === "start" ? "inicio" : "completar")}
+          onSubmit={(input) =>
+            stage === "start"
+              ? sendRecipient("inicio", () => startRelease(context, process.id, input))
+              : sendRecipient("completar", async () => applyRelease(await setRecipient(context, process.id, { ...input, expectedVersion: release?.version ?? "" })))
+          }
+          onClose={() => setRecipientOpen(false)}
+        />
       ) : null}
 
       {settleOpen && canSettle ? (

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -204,7 +205,7 @@ test("T-08 start no PRÓPRIO pátio (alçada YARD concedida) grava normalmente",
   setMemoryReleaseTermAccessScopesForTests(yardOnlyScope(yardA.id));
   const service = createMemoryReleaseService();
   const allowed: Actor = { tenantId: TENANT, userId: randomUUID() };
-  const started = await service.start(allowed, pa.processId, { recipient_name: "Fulano de Tal" });
+  const started = await service.start(allowed, pa.processId, { ...recipientForStart, recipient_name: "Fulano de Tal" });
   assert.equal(started.release.status, "IN_PROGRESS");
 });
 

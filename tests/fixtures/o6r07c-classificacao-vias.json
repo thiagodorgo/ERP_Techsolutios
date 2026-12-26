@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 185
+  "n": 190
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 88
+  "n": 90
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -98,6 +98,18 @@
  "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
   "classe": "MIDDLEWARE",
   "n": 2
+ },
+ "MIDDLEWARE /api/v1/payouts/yards/:yardId · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 2
+ },
+ "MIDDLEWARE /api/v1/payouts/yards/:yardId · rejectPlatformIdentities": {
+  "classe": "MIDDLEWARE",
+  "n": 2
+ },
+ "MIDDLEWARE /api/v1/payouts/yards/:yardId · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
  },
  "MIDDLEWARE /api/v1/platform · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -640,6 +652,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/fuel-logs/:id/payable": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geo/address-suggestions": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1231,6 +1247,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/payouts/yards/:yardId/recipients": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/yards/:yardId/rules": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/billing/credits": {
   "classe": "LEITURA",
   "n": 1
@@ -1767,6 +1791,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/yard-cash-sessions/cash-out-limit": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/yard-cash-sessions/cash-outs/pending": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/yard-cash-sessions/history": {
   "classe": "LEITURA",
   "n": 1
@@ -2063,6 +2095,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/users/me/personal-data": {
+  "classe": "N",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/vehicle-identities/:identityId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2104,6 +2140,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/yard-areas/:areaId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/yard-cash-sessions/cash-out-limit": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3047,6 +3087,22 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/payouts/yards/:yardId/recipients": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/yards/:yardId/rules": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/credits/:creditId/apply": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3367,7 +3423,23 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve": {
+  "classe": "LOTE",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3396,6 +3468,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/impound-processes/:processId/inspection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/impound-processes/:processId/service-order-link": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3465,7 +3541,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 97
+  "n": 100
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
@@ -3529,6 +3605,10 @@
  },
  "ROTEADOR /api/v1/webhooks/billing": {
   "classe": "ROTEADOR",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · field_dispatch.status_change": {
+  "classe": "DESPACHO·ALVO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/work-order-actions · work_order.approval_request": {

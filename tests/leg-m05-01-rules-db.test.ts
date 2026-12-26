@@ -20,6 +20,7 @@ import {
 } from "./helpers/pg-barrier.js";
 
 const connectionString = process.env.DATABASE_URL;
+const organizationScope = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
 let prismaPromise: Promise<PrismaClient> | undefined;
 
 function getPrisma(): Promise<PrismaClient> {
@@ -50,6 +51,8 @@ if (!connectionString) {
           const actor = fixture.actorA;
           const baseService = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const recipient = await createConfirmedRecipient(
             baseService,
@@ -90,6 +93,8 @@ if (!connectionString) {
                 throw new Error("sentinela_depois_do_archive");
               },
             }),
+            () => new Date(),
+            organizationScope,
           );
 
           await assert.rejects(
@@ -128,6 +133,8 @@ if (!connectionString) {
           const actor = fixture.actorA;
           const normalService = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const recipient = await createConfirmedRecipient(
             normalService,
@@ -178,6 +185,8 @@ if (!connectionString) {
                 }
               },
             }),
+            () => new Date(),
+            organizationScope,
           );
           const first = captureSettled(
             blockedService.activateDraftRule(actor, draftA.id, {
@@ -242,6 +251,8 @@ if (!connectionString) {
         async () => {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const recipientOtherYard = await service.createRecipient(
             fixture.actorA,
@@ -261,6 +272,8 @@ if (!connectionString) {
 
           const tenantBService = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const recipientB = await tenantBService.createRecipient(
             fixture.actorB,
@@ -304,6 +317,8 @@ if (!connectionString) {
         async () => {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const pending = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardEligibility,
@@ -406,6 +421,8 @@ if (!connectionString) {
         async () => {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const recipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardOrder,
@@ -472,6 +489,8 @@ if (!connectionString) {
         async () => {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
+            () => new Date(),
+            organizationScope,
           );
           const recipient = await createConfirmedRecipient(
             service,
@@ -799,6 +818,7 @@ async function runActivationRace(
   const service = new PayoutService(
     new RlsPrismaPayoutRepository(role.client),
     clock,
+    organizationScope,
   );
   const recipient = await createConfirmedRecipient(service, actor, yardId);
   if (options.withPriorActive) {
@@ -838,6 +858,7 @@ async function runActivationRace(
       },
     }),
     clock,
+    organizationScope,
   );
   const late = captureSettled(
     lateService.activateDraftRule(actor, draftLate.id, { reason: "troca atrasada" }),

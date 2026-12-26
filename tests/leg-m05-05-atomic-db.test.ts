@@ -70,7 +70,9 @@ async function organization() {
      VALUES ($1::uuid, 'synthetic', '1', '1', '1', 'finance') RETURNING id`, tenant,
   ))[0]!.id;
   const sourceSystem = `m05-atomic-${suffix}`;
-  const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
+  const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock, {
+    async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+  });
   const actor = { tenantId: tenant, userId: user };
   const profiles: string[] = [];
   for (const [index, yard] of yards.entries()) {

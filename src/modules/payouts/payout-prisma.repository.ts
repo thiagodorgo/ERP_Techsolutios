@@ -79,9 +79,10 @@ export class PrismaPayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
     const updated = await this.client.payoutRecipient.updateMany({
-      where: { tenant_id: tenantId, id: recipientId },
+      where: { tenant_id: tenantId, id: recipientId, ...(expectedYardId === undefined ? {} : { yard_id: expectedYardId }) },
       data: {
         status: "ACTIVE",
         ...(paymentAccountRef === undefined
@@ -228,6 +229,16 @@ export class PrismaPayoutRepository {
         updated_at: occurredAt,
       },
     });
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorId,
+        action: "payout_rule.activate",
+        entity: "payout_rule",
+        entity_id: created.id,
+        metadata: { hasReason: true },
+      },
+    });
     return mapRule(created);
   }
 
@@ -356,9 +367,25 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
   createRecipient(
     input: CreatePayoutRecipientRecord,
   ): Promise<PayoutRecipient> {
-    return withTenantRls(this.client, input.tenantId, (tx) =>
-      new PrismaPayoutRepository(tx, this.faults).createRecipient(input),
-    );
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const recipient = await new PrismaPayoutRepository(tx, this.faults).createRecipient(input);
+      await tx.auditLog.create({
+        data: {
+          tenant_id: input.tenantId,
+          actor_user_id: input.actorId,
+          action: "payout_recipient.create",
+          entity: "payout_recipient",
+          entity_id: recipient.id,
+          metadata: {
+            before: null,
+            after: { status: recipient.status, account_confirmed: recipient.accountConfirmedAt != null },
+            reason: null,
+            outcome: "success",
+          },
+        },
+      });
+      return recipient;
+    });
   }
 
   confirmRecipientAccount(
@@ -367,16 +394,30 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
-    return withTenantRls(this.client, tenantId, (tx) =>
-      new PrismaPayoutRepository(tx, this.faults).confirmRecipientAccount(
-        tenantId,
-        recipientId,
-        paymentAccountRef,
-        actorId,
-        occurredAt,
-      ),
-    );
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const recipient = await new PrismaPayoutRepository(tx, this.faults).confirmRecipientAccount(
+        tenantId, recipientId, paymentAccountRef, actorId, occurredAt, expectedYardId,
+      );
+      if (!recipient) return undefined;
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          actor_user_id: actorId,
+          action: "payout_recipient.account_confirm",
+          entity: "payout_recipient",
+          entity_id: recipient.id,
+          metadata: {
+            before: null,
+            after: { status: recipient.status, account_confirmed: recipient.accountConfirmedAt != null },
+            reason: null,
+            outcome: "success",
+          },
+        },
+      });
+      return recipient;
+    });
   }
 
   findRecipient(
@@ -391,10 +432,31 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     );
   }
 
+  listRecipientsForYard(tenantId: string, yardId: string): Promise<PayoutRecipient[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.payoutRecipient.findMany({
+        where: { tenant_id: tenantId, yard_id: yardId },
+        orderBy: [{ created_at: "asc" }, { id: "asc" }],
+      });
+      return rows.map(mapRecipient);
+    });
+  }
+
   createDraftRule(input: CreatePayoutDraftRecord): Promise<PayoutRule> {
-    return withTenantRls(this.client, input.tenantId, (tx) =>
-      new PrismaPayoutRepository(tx, this.faults).createDraftRule(input),
-    );
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const rule = await new PrismaPayoutRepository(tx, this.faults).createDraftRule(input);
+      await tx.auditLog.create({
+        data: {
+          tenant_id: input.tenantId,
+          actor_user_id: input.actorId,
+          action: "payout_rule.create",
+          entity: "payout_rule",
+          entity_id: rule.id,
+          metadata: { hasReason: true },
+        },
+      });
+      return rule;
+    });
   }
 
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined> {

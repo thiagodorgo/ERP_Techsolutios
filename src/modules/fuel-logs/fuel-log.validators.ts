@@ -257,7 +257,7 @@ export type FuelLogFingerprintInput = {
   readonly vehicleId: string;
   readonly operatorId?: string;
   readonly workOrderId?: string;
-  readonly fueledAt: Date;
+  readonly fueledAt?: Date;
   readonly fuelType: string;
   readonly liters: number;
   readonly totalValue: number;
@@ -269,6 +269,8 @@ export type FuelLogFingerprintInput = {
   readonly stockItemId?: string;
   readonly notes?: string;
   readonly isActive: boolean;
+  readonly paymentMode?: string;
+  readonly paymentDueDate?: string;
 };
 
 /**
@@ -282,7 +284,7 @@ export function buildFuelLogFingerprint(input: FuelLogFingerprintInput): string 
     vehicleId: input.vehicleId.toLowerCase(),
     operatorId: input.operatorId?.toLowerCase() ?? null,
     workOrderId: input.workOrderId?.toLowerCase() ?? null,
-    fueledAt: input.fueledAt.toISOString(),
+    fueledAt: input.fueledAt?.toISOString() ?? null,
     fuelType: input.fuelType,
     liters: String(input.liters),
     totalValue: String(input.totalValue),
@@ -294,6 +296,8 @@ export function buildFuelLogFingerprint(input: FuelLogFingerprintInput): string 
     stockItemId: input.stockItemId?.toLowerCase() ?? null,
     notes: input.notes ?? null,
     isActive: input.isActive,
+    ...(input.paymentMode === undefined ? {} : { paymentMode: input.paymentMode }),
+    ...(input.paymentDueDate === undefined ? {} : { paymentDueDate: input.paymentDueDate }),
   });
 
   return createHash("sha256").update(canonical).digest("hex");

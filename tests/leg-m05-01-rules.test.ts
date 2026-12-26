@@ -8,6 +8,8 @@ import {
   PayoutService,
 } from "../src/modules/payouts/index.js";
 
+const organizationScope = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
+
 const actor = (tenantId: string) => ({ tenantId, userId: randomUUID() });
 
 test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continua ausente", async () => {
@@ -15,6 +17,7 @@ test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continu
   const service = new PayoutService(
     repository,
     () => new Date("2026-12-11T12:00:00.000Z"),
+    organizationScope,
   );
   const tenantId = randomUUID();
   const yardId = randomUUID();
@@ -70,7 +73,7 @@ test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continu
 
 test("T-08: campos mortos do legado não ativam nem importam regra operacional", async () => {
   const repository = new InMemoryPayoutRepository();
-  const service = new PayoutService(repository);
+  const service = new PayoutService(repository, () => new Date(), organizationScope);
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
@@ -112,7 +115,7 @@ test("T-08 A-05: repositório em memória só ativa rascunho em DRAFT, como o do
   const repository = new InMemoryPayoutRepository();
   let tick = 0;
   const clock = () => new Date(Date.parse("2026-12-11T12:00:00.000Z") + ++tick * 1000);
-  const service = new PayoutService(repository, clock);
+  const service = new PayoutService(repository, clock, organizationScope);
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);

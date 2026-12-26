@@ -643,7 +643,13 @@ export async function cleanupIdentityFixture(
   await adminClient.role.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await adminClient.userCreationLog.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await adminClient.user.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
-  await adminClient.tenant.deleteMany({ where: { id: { in: [...tenantIds] } } });
+  // O medidor de uso roda em outra suíte e pode gravar uso destas organizações durante a limpeza. Com a linha da
+  // organização travada, gravação nova espera; o uso já gravado sai e a organização sai na mesma transação.
+  await adminClient.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM tenants WHERE id = ANY(${tenantIds}::uuid[]) ORDER BY id FOR UPDATE`;
+    await tx.$executeRaw`DELETE FROM cloud_usage_events WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+    await tx.tenant.deleteMany({ where: { id: { in: [...tenantIds] } } });
+  }, { maxWait: 30_000, timeout: 60_000 });
 }
 
 export async function getBaseUrl(server: Server): Promise<string> {

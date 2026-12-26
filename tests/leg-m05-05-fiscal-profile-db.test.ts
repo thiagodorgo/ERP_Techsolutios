@@ -113,7 +113,9 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
       target_model: "Yard", target_id: yardA, relation_type: "1:1", import_batch_id: batch,
     },
   });
-  const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
+  const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock, {
+    async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+  });
   const actor = { tenantId: tenantA, userId: userA };
   const recipient = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yardA, displayName: "Recebedor sintético", paymentAccountRef: "conta-opaca-a" });
   await payouts.confirmRecipientAccount(actor, recipient.id);

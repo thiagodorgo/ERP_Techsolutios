@@ -68,6 +68,11 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   "Yard.financial_entries",
   "FinancialSettlementBatch.entries",
   "FinancialCashSession.entries",
+  // B-CAIXA-SAIDAS — as duas pontas da saída de caixa (migração 20261229113100). O DONO do desfazer é `cash_out`, pelo campo
+  // `cash_out_request_id` do lançamento: `delete` e `reverse` recusam. Estas relações só espelham as FKs RESTRICT, e o
+  // pagamento só grava `entry_id` depois de conferir que o lançamento carrega o mesmo pedido.
+  "CashOutRequest.entry",
+  "CashOutRequest.financial_entries",
 ]);
 
 type ParsedModel = { readonly name: string; readonly fields: readonly ParsedField[] };

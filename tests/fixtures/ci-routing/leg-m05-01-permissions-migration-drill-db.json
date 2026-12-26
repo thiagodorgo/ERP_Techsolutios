@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-01-permissions-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exige PostgreSQL para executar migration de permissões duas vezes e conferir grants exatos e rollback."
+}

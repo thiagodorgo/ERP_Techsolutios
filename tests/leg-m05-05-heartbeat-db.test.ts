@@ -70,7 +70,9 @@ async function organization() {
      VALUES ($1::uuid, 'synthetic', '1', '1', '1', 'finance') RETURNING id`, tenant,
   ))[0]!.id;
   const sourceSystem = `m05-heartbeat-${suffix}`;
-  const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
+  const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock, {
+    async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+  });
   const actor = { tenantId: tenant, userId: user };
   for (const [index, yard] of yards.entries()) {
     await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio da carga ${index + 1}`);

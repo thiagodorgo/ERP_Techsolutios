@@ -1,9 +1,17 @@
 import type { FinancialEntryActorContext } from "../financial-entries/financial-entry.types.js";
 
+export type CashOutDisplay = {
+  readonly cashOutRequestId?: string;
+  readonly cashOutKind?: string;
+  readonly destination?: string;
+  readonly requestedBy?: string;
+  readonly cashOutReceiptId?: string;
+};
+
 /** B-PAGINA-DO-CAIXA F1 — um movimento do dia (quitação, estorno, outra entrada ou outra saída em dinheiro). */
 export type YardCashMovementKind = "settlement" | "reversal" | "other_in" | "other_out";
 
-export type YardCashMovementRow = {
+export type YardCashMovementRow = CashOutDisplay & {
   readonly id: string;
   readonly at: Date;
   readonly yardId: string;
@@ -114,7 +122,7 @@ export type CashSessionFlows = {
 };
 
 /** B-FECHA-BALCAO-CAIXA C1a — linha de recibo do detalhe do caixa do balcão. */
-export type CounterReceiptRow = {
+export type CounterReceiptRow = CashOutDisplay & {
   readonly id: string;
   readonly amountCents: bigint;
   readonly occurredAt: Date;

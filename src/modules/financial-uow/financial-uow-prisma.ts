@@ -4,7 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
-import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx } from "../financial-entries/financial-entry-prisma.repository.js";
+import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx, assertCashDrawerBalanceTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import { PrismaFinancialAbatementRepository } from "../financial-entries/financial-abatement-prisma.repository.js";
 import {
@@ -35,6 +35,10 @@ export function createFinancialUowContextForTx(
 ): FinancialUowContext {
   const entries = new PrismaFinancialEntryRepository(tx);
   return {
+    isFleetManagedFuelLog: async (sourceId) => {
+      const fuel = await tx.fuelLog.findFirst({ where: { tenant_id: tenantId, id: sourceId }, select: { is_active: true, payment_mode: true } });
+      return !!fuel && fuel.is_active && fuel.payment_mode !== "not_informed";
+    },
     titles: new PrismaFinancialTitleRepository(tx),
     // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
     // DO NOTHING espera o vencedor e o rollback desfaz lançamento e parcelas juntos.
@@ -52,6 +56,7 @@ export function createFinancialUowContextForTx(
     suppliers: new PrismaSupplierRepository(tx, rootClient),
     reserveLedgerAccounts: (accountIds) => entries.reserveLedgerAccounts(tenantId, accountIds),
     lockCashSessionIfOpen: (cashSessionId) => lockCashSessionIfOpenTx(tx, tenantId, cashSessionId),
+    assertCashDrawerBalance: (cashSessionId, amount) => assertCashDrawerBalanceTx(tx, tenantId, cashSessionId, amount),
     assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
     // B-SEG-FINANCEIRO-PATIO — primeiro a trava da pessoa, depois a releitura do alcance efetivo na mesma transação.
     lockActorYardScope: async (userId) => {

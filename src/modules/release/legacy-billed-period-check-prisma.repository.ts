@@ -1,15 +1,23 @@
+import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls, withTenantRlsBudget } from "../../database/rls.js";
 import { localDateStr } from "../charging/charge.accrual.js";
+import { capBaseFor } from "../charging/charge.item-terms.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "../charging/charge.process-access.js";
-import { confirmLegacyPaidStop } from "../charging/charge.repository.js";
+import { confirmLegacyPaidStop, dailyNetCents } from "../charging/charge.repository.js";
 import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { PrismaServiceCatalogRepository } from "../service-catalog/service-catalog-prisma.repository.js";
+import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
+import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
+import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { resolveTariff } from "../tariffs/tariff-resolution.js";
+import { resolveCheckedItem } from "./legacy-billed-period-check-item.js";
 import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import {
@@ -33,7 +41,7 @@ import {
   normalizeChargeDescription,
   noteRequiredError,
   type LegacyCheckBody,
-  type LegacyOtherChargeItem,
+  type LegacyTypedChargeItem,
   type LegacyOtherChargesAnswer,
 } from "./legacy-billed-period-check.validators.js";
 import {
@@ -86,6 +94,16 @@ const REGISTER_BUDGET = { maxWait: 5_000, timeout: 60_000, lockTimeoutMs: 20_000
 const ACTIVE_RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
 
 /** A pessoa pagou no ERP dias que o antigo também recebeu: a correção não anda até a devolução. */
+export class LegacyCatalogChargeAlreadyPostedError extends ReleaseError {
+  readonly existingChargeId: string;
+  readonly existingCharge: { readonly id: string; readonly service_catalog_id: string; readonly quantity: string; readonly total_amount: string };
+  constructor(line: ProcessCharge) {
+    super(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_catalog_charge_already_posted", "Este serviço já foi lançado. Marque o item existente; para corrigir a quantidade, troque o item, nunca some.");
+    this.existingChargeId = line.id;
+    this.existingCharge = { id: line.id, service_catalog_id: line.serviceCatalogId!, quantity: line.informedQuantity ?? line.quantity, total_amount: line.totalAmount };
+  }
+}
+
 export class LegacyDaysSettledError extends ReleaseError {
   readonly nextStep = "manual_refund" as const;
   constructor(readonly days: readonly string[]) {
@@ -102,11 +120,17 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   const charges = new PrismaChargeRepository(tx);
   const locked = await readProcessForCheck(tx, input.tenantId, input.processId, { forUpdate: true }); // LEGACY_CHECK_LOCK
   await assertChargeProcessInScopeInTx(tx, input.actor, locked); // LEGACY_CHECK_SCOPE
-  const postsTypedItems = (input.otherCharges?.newItems.length ?? 0) > 0; // TYPED_AMOUNT_UNDER_LOCK
+  const postsTypedItems = input.otherCharges?.newItems.some((item) => !("serviceCatalogId" in item)) ?? false; // TYPED_AMOUNT_UNDER_LOCK
   if (postsTypedItems) await assertOrganizationWideTx(tx, input.actor);
 
+  if (input.evidenceHash !== undefined) {
+    if (!await canReadFinancialEvidenceTx(tx, input.actor)) throw new ReleaseError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
+    const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: input.processId }, select: { source_key: true } });
+    const evidence = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { integrity_sha256: true } }) : null;
+    if (input.evidenceHash !== evidence?.integrity_sha256) throw new ReleaseError(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_billed_period_evidence_changed", "A evidência mudou; atualize a revisão.");
+  }
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
-  if (!origin.legacyMapped) throw notMappedError(origin); // LEGACY_CHECK_P2
+  if (!origin.legacyMapped) throw notMappedError(origin);
   if (await isReleaseActive(tx, input.tenantId, input.processId, locked.status)) throw releaseActiveError();
   if (locked.enteredAt === null) throw entryMissingError(); // LEGACY_CHECK_ENTRY
 
@@ -131,7 +155,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
     const stopDay = await paidStopDayTx(tx, input, lines, context.timezone);
     const toReverse = stopDay === null ? dailiesCoveredByLegacy(lines, through) : standingDailies(lines); // LEGACY_PAID_STOP_REVERSES_ALL
     reversedDailies = await reverseCoveredDailies(charges, input, toReverse);
-    otherChargeIds = await settleOtherCharges(tx, charges, input, lines);
+    otherChargeIds = await settleOtherCharges(tx, charges, input, lines, context, { ...locked, enteredAt: locked.enteredAt });
   }
 
   const check = await tx.legacyBilledPeriodCheck.create({
@@ -205,6 +229,8 @@ async function settleOtherCharges(
   charges: PrismaChargeRepository,
   input: RegisterLegacyCheckInput,
   lines: readonly ProcessCharge[],
+  context: AccrualContext,
+  locked: ProcessForCheck & { readonly enteredAt: Date },
 ): Promise<readonly string[]> {
   const standing = standingOtherCharges(lines);
   const previous = await tx.legacyBilledPeriodCheck.findMany({
@@ -218,19 +244,82 @@ async function settleOtherCharges(
     if (stillOpen.length > 0) throw otherChargesStillOpenError();
     return [];
   }
-  assertOtherChargesAreNew(answer, standing);
+  await assertNoMixedChargeDuplicates(tx, input.tenantId, answer, standing, lines);
+  assertOtherChargesAreNew(answer, standing, lines);
   const postedIds: string[] = [];
-  for (const item of answer.newItems) postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+  const catalog = new PrismaServiceCatalogRepository(tx);
+  const priceTables = new PrismaPriceTableRepository(tx);
+  const tariffs = new PrismaTariffRepository(tx);
+  for (const item of answer.newItems) {
+    if (!("serviceCatalogId" in item)) {
+      postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+      continue;
+    }
+    const resolved = await resolveCheckedItem(item, {
+      tenantId: input.tenantId, processId: input.processId, profileId: locked.profile_id, context,
+      enteredAt: locked.enteredAt, actorId: input.actor.userId, now: input.now, capBase: capBaseFor(lines, item.serviceCatalogId),
+    }, {
+      findService: (tenantId, serviceId) => catalog.findById(tenantId, serviceId),
+      resolveTariff: (query) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query),
+      lockTariff: async (tariff) => {
+        // SHARE também bloqueia publicação/entrada de nova tabela ou tarifa, não só edição da linha já resolvida.
+        // A trava é por tabela (compartilhada entre conferências), global: escritores aguardam o commit.
+        void tariff;
+        await tx.$executeRaw`LOCK TABLE price_tables, tariffs IN SHARE MODE`;
+      },
+    });
+    postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);
+  }
   return [...new Set([...stillOpen, ...answer.existingChargeIds, ...postedIds])];
 }
 
-function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: readonly ProcessCharge[]): void {
+// Compara nomes lidos no banco sob a trava do processo, inclusive entre conferências.
+async function assertNoMixedChargeDuplicates(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  answer: LegacyOtherChargesAnswer,
+  standing: readonly ProcessCharge[],
+  lines: readonly ProcessCharge[],
+): Promise<void> {
+  const manualNew = answer.newItems.filter((item): item is LegacyTypedChargeItem => !("serviceCatalogId" in item));
+  const catalogNew = answer.newItems.flatMap((item) => "serviceCatalogId" in item ? [item.serviceCatalogId] : []);
+  const catalogStanding = lines.filter((line) => {
+    if (!line.serviceCatalogId || (line.kind !== "ADDITIONAL" && line.kind !== "REMOVAL")) return false;
+    const net = dailyNetCents(line.id, lines);
+    const reversed = lines.some((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id && other.clientActionId === undefined);
+    return net > 0 || (net === 0 && !reversed);
+  });
+  const manualStanding = standing.filter((line) => !line.serviceCatalogId);
+  if ((manualNew.length === 0 || catalogNew.length + catalogStanding.length === 0) &&
+      (catalogNew.length === 0 || manualStanding.length === 0)) return;
+  const ids = [...new Set([...catalogNew, ...catalogStanding.flatMap((line) => line.serviceCatalogId ? [line.serviceCatalogId] : [])])];
+  const services = await tx.serviceCatalog.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, name: true } });
+  const names = new Map(services.map((service) => [service.id, normalizeChargeDescription(service.name)]));
+  const newCatalogNames = new Set(catalogNew.map((id) => names.get(id)).filter((name): name is string => name !== undefined));
+  const allCatalogNames = new Set([...newCatalogNames, ...catalogStanding.map((line) => names.get(line.serviceCatalogId!)).filter((name): name is string => name !== undefined)]);
+  if (manualNew.some((item) => allCatalogNames.has(normalizeChargeDescription(item.description))) ||
+      manualStanding.some((line) => newCatalogNames.has(normalizeChargeDescription(line.description)))) {
+    throw invalid("legacy_mixed_charge_repeated", "Este serviço já aparece como cobrança manual ou do catálogo. Use a quantidade do serviço e corrija o item existente.");
+  }
+}
+
+function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: readonly ProcessCharge[], lines: readonly ProcessCharge[]): void {
+  for (const item of answer.newItems) {
+    if (!("serviceCatalogId" in item)) continue;
+    const existing = lines.find((line) => {
+      if ((line.kind !== "REMOVAL" && line.kind !== "ADDITIONAL") || line.serviceCatalogId !== item.serviceCatalogId) return false;
+      const net = dailyNetCents(line.id, lines);
+      const hasReversal = lines.some((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id && other.clientActionId === undefined);
+      return net > 0 || (net === 0 && !hasReversal);
+    });
+    if (existing) throw new LegacyCatalogChargeAlreadyPostedError(existing);
+  }
   const standingIds = new Set(standing.map((line) => line.id));
   if (answer.existingChargeIds.some((id) => !standingIds.has(id))) {
     throw invalid("existing_charge_invalid", "Marque só cobranças deste processo que ainda estão valendo: reboque ou adicional, com valor maior que zero.");
   }
   const taken = new Set(standing.map((line) => (line.kind === "REMOVAL" ? "reboque" : normalizeChargeDescription(line.description))));
-  if (answer.newItems.some((item) => item.kind === "ADDITIONAL" && taken.has(normalizeChargeDescription(item.description)))) {
+  if (answer.newItems.some((item) => !("serviceCatalogId" in item) && item.kind === "ADDITIONAL" && taken.has(normalizeChargeDescription(item.description)))) {
     throw conflict(
       "legacy_other_charge_already_posted",
       "Esta cobrança já está lançada no processo. Marque-a na lista das já lançadas; se for outra, use uma descrição diferente.",
@@ -238,7 +327,7 @@ function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: re
   }
 }
 
-function toManualCharge(item: LegacyOtherChargeItem, input: RegisterLegacyCheckInput): CreateManualChargeInput {
+function toManualCharge(item: LegacyTypedChargeItem, input: RegisterLegacyCheckInput): CreateManualChargeInput {
   return {
     tenantId: input.tenantId,
     processId: input.processId,
@@ -299,6 +388,14 @@ async function assertOrganizationWideTx(tx: Prisma.TransactionClient, actor: Cha
   if (!scope.organizationWide) throw legacyFinancialScopeError();
 }
 
+async function canReadFinancialEvidenceTx(tx: Prisma.TransactionClient, actor: ChargeActorContext): Promise<boolean> {
+  if (!actor.permissions.includes("legacy_archive:read_financial")) return false;
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) }, actor,
+  );
+  return scope.organizationWide;
+}
+
 async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource> {
   const { tenantId } = actor;
   const process = await readProcessForCheck(tx, tenantId, processId, { forUpdate: false });
@@ -328,11 +425,18 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     checkedAt: check.checked_at,
     checkedByName: names.get(check.checked_by) ?? null,
   }));
+  let evidence = null;
+  if (await canReadFinancialEvidenceTx(tx, actor)) {
+    const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId }, select: { source_key: true } });
+    const record = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { payload: true, integrity_sha256: true } }) : null;
+    evidence = projectReviewEvidence(record?.integrity_sha256 ?? null, record?.payload);
+  }
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
   return {
     status,
     block,
     history,
+    evidence,
     legacy: { paidOn: await readLegacyPaidOnTx(tx, tenantId, processId) },
     lines: await charges.listCharges({ tenantId, processId }),
     context,
@@ -350,7 +454,6 @@ function queueBaseSql(tenantId: string, scope: EffectiveUserAccessScope): Prisma
     SELECT ip.id, ip.tenant_id, ip.vehicle_plate, NULLIF(concat_ws(' ', ip.vehicle_brand, ip.vehicle_model), '') AS vehicle,
            ip.yard_id, y.name AS yard_name, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
            CASE
-             WHEN map.hit IS NULL THEN 'promoted'
              WHEN chk.status = 'divergent' THEN 'divergent'
              WHEN chk.status = 'confirmed' AND chk.other_charges IS NOT NULL THEN 'confirmed'
              ELSE 'pending'

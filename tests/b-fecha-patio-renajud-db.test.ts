@@ -15,6 +15,7 @@ import type { ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import { buildApplicationName, captureSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import type { EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { authorizedExit, exitAuthorization, judicialMandado } from "./helpers/exit-authorization.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const baseUrl = process.env.DATABASE_URL;
 
@@ -208,7 +209,7 @@ if (!baseUrl) {
     assert.equal(await outcomeOf(service.start(actor, randomUUID(), {})), NOT_FOUND, "processo inexistente");
     assert.equal(await outcomeOf(service.start(actor, otherYard, {})), NOT_FOUND, "pátio fora do acesso, com Renajud");
     assert.equal(await outcomeOf(service.start(actor, neighbour, {})), RELEASE, "controle: este tem Renajud");
-    assert.equal(await outcomeOf(service.start(actor, free, {})), "passou", "Renajud da organização B e do vizinho não travam");
+    assert.equal(await outcomeOf(service.start(actor, free, { ...recipientForStart })), "passou", "Renajud da organização B e do vizinho não travam");
     assert.equal((await processRow(free)).status, "RELEASE_IN_PROGRESS");
   });
 

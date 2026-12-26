@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { createLogger } from "../../infra/logging/logger.js";
-import { canAccessRequiredYard, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveEffectiveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { NotificationService } from "../notifications/notification.service.js";
 
@@ -63,7 +63,7 @@ export function readYardApprovers(client: PrismaClient): YardApproversReader {
       const recipientUserIds: string[] = [];
       for (const { id: userId } of approvers) {
         if (input.excludeUserId && userId === input.excludeUserId) continue; // NOTICE_SKIPS_THE_APPROVER
-        const scope = await resolveActorAccessScope(
+        const scope = await resolveEffectiveActorAccessScope(
           { listByUserForTenant: (id, tenantId) => resolveCanonicalUserAccessScopes(tx, id, tenantId) },
           { tenantId: input.tenantId, userId },
         );

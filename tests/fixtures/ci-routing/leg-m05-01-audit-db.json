@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-01-audit-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exige PostgreSQL real e papel sem bypass para testar escrita e rollback de auditoria de repasse na mesma transação."
+}

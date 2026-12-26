@@ -37,7 +37,12 @@ export type PersistedUserAccessScope = {
 };
 
 export interface UserAccessScopeReader {
+  readEffectiveReachForTenant?(userId: string, tenantId: string): Promise<EffectiveUserAccessScope>;
   listByUserForTenant(userId: string, tenantId: string): Promise<readonly PersistedUserAccessScope[]>;
+}
+
+export async function resolveEffectiveActorAccessScope(reader: UserAccessScopeReader, actor: { readonly userId: string; readonly tenantId: string }): Promise<EffectiveUserAccessScope> {
+  return reader.readEffectiveReachForTenant ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId) : resolveActorAccessScope(reader, actor);
 }
 
 export async function resolveActorAccessScope(

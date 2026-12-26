@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-popup-dados-pessoais-t13",
+  "reason": "D-T13-2612-LOTE-15: consultas autorizadas da janela de dados pessoais.",
+  "decisionRef": "D-T13-2612-LOTE-15",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.service.ts\t-.prepareSession\ttx.localAuthCredential\tlocalAuthCredential.findFirst\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: prepareSession recebe a transação com a organização definida; lê só a exigência de troca de senha da própria pessoa, por tenant_id e user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.service.ts\t-.prepareSession\ttx.userRoleAssignment\tuserRoleAssignment.findMany\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: prepareSession recebe a transação com a organização definida; lê só os papéis da própria pessoa, por tenant_id e user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.service.ts\t-.prepareSession\ttx.userRoleAssignment\tuserRoleAssignment.findMany.select.role\troles\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: prepareSession lê só a chave do papel atribuído à própria pessoa, na mesma consulta filtrada por tenant_id e user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.store.ts\t-.personalDataStatusInTransaction\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×2",
+      "reason": "D-T13-2612-LOTE-15: personalDataStatusInTransaction recebe a transação com a organização definida; lê a situação cadastral e grava o bloqueio só da própria pessoa, por tenant_id e id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.store.ts\t-.personalDataStatusInTransaction\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×2",
+      "reason": "D-T13-2612-LOTE-15: personalDataStatusInTransaction grava a trilha do início do prazo e do bloqueio com tenant_id da própria organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.store.ts\t-.personalDataStatusInTransaction\ttx.user\tuser.updateMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: personalDataStatusInTransaction inicia o prazo só da própria pessoa, por id e tenant_id."
+    }
+  ]
+}

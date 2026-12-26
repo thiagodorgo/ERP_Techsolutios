@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -335,7 +336,7 @@ test("(iii) retorno: dossiê RETURNED + partial-unique liberado (start padrão a
   assert.equal(spotsAfterRealloc.find((s) => s.id === spot2.id)?.status, "OCCUPIED", "realocado em vaga diferente");
 
   // a liberação PADRÃO passa a poder abrir (restituição definitiva pelo caminho do PR-10a):
-  const started = await release.start(who, ctx.processId, { recipient_name: "R" });
+  const started = await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.release.status, "IN_PROGRESS");
   assert.equal(started.release.kind, "STANDARD");
@@ -361,7 +362,7 @@ test("(iv) débitos diferidos: saída p/ reparo SUCEDE com débito EM ABERTO (�
 
   // restituição DEFINITIVA (reapresentação→padrão) BLOQUEIA enquanto o débito não é quitado:
   await release.returnFromRepair(who, ctx.processId);
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL", ...(await attachReleaseDocument(who, ctx.processId)) });
   await expectReason(release.consume(who, ctx.processId), "release_debts_unsettled");
@@ -389,7 +390,7 @@ test("(v) frozen_at NULL durante todo o reparo (saída + retorno); só o caminho
   assert.equal((await impound.findProcessById(tenantId, ctx.processId))?.frozenAt, undefined, "retorno NÃO congela");
 
   // só a abertura da restituição definitiva (salto A do PR-10a) aplica T_stop:
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.ok((await impound.findProcessById(tenantId, ctx.processId))?.frozenAt, "T_stop só na restituição definitiva (RELEASE_IN_PROGRESS)");
 });
@@ -412,7 +413,7 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
   await release.returnFromRepair(who, ctx.processId);
 
   // caminho padrão (I5): abre a liberação; o checklist do perfil é snapshot no start.
-  const started = await release.start(who, ctx.processId, { recipient_name: "R" });
+  const started = await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.checks.length, 1, "checklist do perfil snapshot na abertura (I9)");
   await quitFull(charge, tenantId, ctx.processId, who);
@@ -440,7 +441,7 @@ test("(vii) verify: cadeia permanece valid após saída p/ reparo + retorno + re
 
   await exitForRepair(release, who, ctx.processId, { recipientName: "T", deadlineDays: 30 });
   await release.returnFromRepair(who, ctx.processId);
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL", ...(await attachReleaseDocument(who, ctx.processId)) });

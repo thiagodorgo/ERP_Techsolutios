@@ -287,8 +287,18 @@ if (!url) {
     }
   });
 
-  test("saidas db: comum e so promovido do arquivo saem como antes, inclusive por ordem judicial", async () => {
-    for (const origin of ["common", "promoted"] as const) {
+  test("saidas db: promovido pendente bloqueia saidas e nao altera o processo", async () => {
+    const promoted = await seed("promoted");
+    const before = await snapshot(promoted);
+    await assert.rejects(lockedOtherDestination(promoted.id), reasonIs("legacy_billed_period_unconfirmed"));
+    await assert.rejects(lockedJudicial(promoted.id), reasonIs("legacy_billed_period_unconfirmed"));
+    assert.deepEqual(await snapshot(promoted), before);
+    await confer(promoted.id, "confirmed", localDay(new Date()));
+    assert.equal((await otherDestination(promoted.id)).process.status, "TRANSFERRED_OUT");
+  });
+
+  test("saidas db: comum sai como antes, inclusive por ordem judicial", async () => {
+    for (const origin of ["common"] as const) {
       const leaving = await seed(origin);
       assert.equal((await otherDestination(leaving.id)).process.status, "TRANSFERRED_OUT", origin);
       assert.equal(await dailies(leaving.id), 6, "a saída lança os dias vencidos de todo veículo: eles entram na dívida gravada");

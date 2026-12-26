@@ -24,6 +24,7 @@ import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.servic
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { contatoEmail } from "./helpers/pessoa-completa.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -266,7 +267,7 @@ test("T-M02-14-04: liberação preserva os portões próprios sem exigir vistori
   const charge = createMemoryChargeService();
   const who = actor(tenantId);
 
-  const started = await release.start(who, ctx.processId, { recipient_name: "Fulano de Tal" });
+  const started = await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "Fulano de Tal" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.release.status, "IN_PROGRESS");
   assert.equal(started.checks.length, 1);
@@ -307,13 +308,13 @@ test("(ii) already_in_progress + freeze_retroactive (salto A)", async () => {
   // already_in_progress
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
-  await release.start(who, ctx.processId, {});
-  await expectReason(release.start(who, ctx.processId, {}), "release_already_in_progress");
+  await release.start(who, ctx.processId, recipientForStart);
+  await expectReason(release.start(who, ctx.processId, recipientForStart), "release_already_in_progress");
 
   // freeze_retroactive: DAILYs cujo período termina depois de now (t0 recente + diárias injetadas).
   const ctx2 = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 3600_000) });
   await accrueDailies(tenantId, ctx2.processId, 3);
-  await expectReason(release.start(who, ctx2.processId, {}), "release_freeze_retroactive");
+  await expectReason(release.start(who, ctx2.processId, recipientForStart), "release_freeze_retroactive");
 });
 
 test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, authority, recipient)", async () => {
@@ -326,7 +327,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   const recon = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 40 * MS_PER_DAY), cap: "THIRTY_DAYS_LEGACY" });
   await seedMemoryTariff(tenantId, recon.dailyServiceCatalogId, 40);
   await accrueDailies(tenantId, recon.processId, 35);
-  await release.start(who, recon.processId, { recipient_name: "R" });
+  await release.start(who, recon.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, recon.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who, recon.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, recon.processId)) });
   await expectReason(release.consume(who, recon.processId), "release_reconciliation_pending");
@@ -335,7 +336,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   const debts = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
   await seedMemoryTariff(tenantId, debts.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, debts.processId);
-  await release.start(who, debts.processId, { recipient_name: "R" });
+  await release.start(who, debts.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, debts.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who, debts.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, debts.processId)) });
   await expectReason(release.consume(who, debts.processId), "release_debts_unsettled");
@@ -347,7 +348,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   });
   await seedMemoryTariff(tenantId, req.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, req.processId);
-  await release.start(who, req.processId, { recipient_name: "R" });
+  await release.start(who, req.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, req.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, req.processId, who);
   await release.approve(who, req.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, req.processId)) });
@@ -357,7 +358,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   const auth = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
   await seedMemoryTariff(tenantId, auth.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, auth.processId);
-  await release.start(who, auth.processId, { recipient_name: "R" });
+  await release.start(who, auth.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, auth.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, auth.processId, who);
   await expectReason(release.consume(who, auth.processId), "release_authority_missing");
@@ -366,7 +367,9 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   const recip = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
   await seedMemoryTariff(tenantId, recip.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, recip.processId);
-  await release.start(who, recip.processId, {});
+  await release.start(who, recip.processId, recipientForStart);
+  // Registro anterior à virada, que ainda não tinha nome de quem retira.
+  (getMemoryReleaseRepositoryForTests() as unknown as { releases: Array<{ recipientName?: string }> }).releases.at(-1)!.recipientName = undefined;
   await quitFull(charge, tenantId, recip.processId, who);
   await release.approve(who, recip.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, recip.processId)) });
   await expectReason(release.consume(who, recip.processId), "release_recipient_missing");
@@ -381,7 +384,7 @@ test("(iii) estorno: over-accrual → ADJUSTMENT negativo → Σledger=teto → 
   const charge = createMemoryChargeService();
   const who = actor(tenantId);
 
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const settle1 = await quitFull(charge, tenantId, ctx.processId, who);
   assert.equal(settle1.receipt.estornoCount, 5, "5 diárias sobre-acumuladas estornadas");
@@ -429,7 +432,7 @@ test("(iii-M1) insider posta ADJUSTMENT parcial (−0,01) na DAILY sobre-acumula
   });
 
   // M1: por VALOR (líquido = 30 − 0,01 = 29,99 ≠ 0) → NÃO consistente.
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const stateBefore = await charge.getReleaseChargeState(tenantId, ctx.processId);
   assert.equal(stateBefore?.reconciliationConsistent, false, "ADJUSTMENT parcial NÃO reconcilia (líquido≠0)");
@@ -469,7 +472,7 @@ test("(iv) recipiente + comprovante entrada/saída persistidos", async () => {
   const charge = createMemoryChargeService();
   const who = actor(tenantId);
 
-  await release.start(who, ctx.processId, {});
+  await release.start(who, ctx.processId, recipientForStart);
   await release.setRecipient(who, ctx.processId, { recipient_name: "Maria Silva", recipient_document: "***", recipient_relationship: "OWNER", recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
@@ -491,7 +494,7 @@ test("(vi) verify: cadeia permanece valid após SETTLEMENT + estorno + RELEASE",
   const charge = createMemoryChargeService();
   const who = actor(tenantId);
 
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
@@ -514,7 +517,7 @@ test("(viii) approve idempotente: 2ª aprovação = no-op (mantém authorityAppr
   const release = createMemoryReleaseService();
   const who = actor(tenantId);
 
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const first = await release.approve(who, ctx.processId, { authority_reference: "A-1", ...(await attachReleaseDocument(who, ctx.processId)) });
   assert.equal(first.status, "AUTHORIZED");
@@ -540,7 +543,9 @@ test("erro na retirada (terceiro sem autorização) não grava retirada nem pape
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   const release = createMemoryReleaseService();
   const who = actor(tenantId);
-  await release.start(who, ctx.processId, {});
+  await release.start(who, ctx.processId, recipientForStart);
+  // Retrato anterior à virada, preservado para verificar a atomicidade da recusa.
+  (getMemoryReleaseRepositoryForTests() as unknown as { releases: Array<{ recipientName?: string }> }).releases.at(-1)!.recipientName = undefined;
 
   const stranger = await createMemoryPartyService().create(
     { tenantId, userId: who.userId, roles: ["tenant_admin"], permissions: ["parties:create", "parties:read"] } as never,

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-caixa-gaveta-t13",
+  "reason": "D-T13-2612-CAIXA-CARGA-3: acessos autorizados pelo dono.",
+  "decisionRef": "D-T13-2612-CAIXA-CARGA-3",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-entry-prisma.repository.ts\t-.assertCashDrawerBalanceTx\tclient\tRAW-SQL($queryRaw)\tfinancial_cash_sessions\tPARAMETRO(client)\t×1",
+      "reason": "D-T13-2612-CAIXA-CARGA-3: lê a sessão de caixa da própria organização antes de saída ou estorno."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-entry-prisma.repository.ts\t-.assertCashDrawerBalanceTx\tclient\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(client)\t×1",
+      "reason": "D-T13-2612-CAIXA-CARGA-3: soma os lançamentos da sessão na própria organização para a gaveta não ficar negativa."
+    }
+  ]
+}

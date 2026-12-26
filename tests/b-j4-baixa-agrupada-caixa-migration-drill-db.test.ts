@@ -126,7 +126,12 @@ if (!connectionString) {
   });
 
   test("T-J4-12 [volta] [carga] desce, sobe de novo e cria um vínculo por pátio com conta", async () => {
-    await run(rollback());
+    // B-CAIXA-SAIDAS nasce depois e depende do caixa: na base descartável, a mais nova desce primeiro.
+    await run([
+      `ALTER TABLE financial_entries DROP COLUMN cash_out_request_id`,
+      `DROP TABLE cash_out_requests`,
+      ...rollback(),
+    ]);
     assert.deepEqual(await created(), [], "a volta não desfez tudo");
 
     const seeded: string[] = [];

@@ -483,6 +483,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     const updated: FinancialTitle = {
       ...current,
       ...definedFields({
+        partyType: input.partyType,
         partyId: input.partyId,
         partyName: input.partyName,
         document: input.document,
@@ -491,6 +492,8 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         costCenterId: input.costCenterId,
         financialCategoryId: input.financialCategoryId,
         amount: input.amount,
+        issueDate: input.issueDate,
+        competencia: input.competencia,
         dueDate: input.dueDate,
         accountId: input.accountId,
         // B-LEG-M04-02b (§3.6) — origem e forma editáveis (ausente = não muda).

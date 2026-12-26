@@ -16,7 +16,6 @@ import { legacyHoldIssueLabel } from "../frontend/src/modules/legacy-archive/leg
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
-import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const SOURCES = ["patios", "patio_split", "itens_planilha_setor_split", "pessoas"] as const;
 const COUNTS = { patios: 40, patio_split: 9, itens_planilha_setor_split: 9, pessoas: 40 } as const;
@@ -271,9 +270,10 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   const tenantId = "00000000-0000-4000-8000-0000000000e1";
   const yardId = "00000000-0000-4000-8000-0000000000e2";
   const actor = { tenantId, userId: "00000000-0000-4000-8000-0000000000e3" };
-  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const repository = new InMemoryPayoutRepository();
-  const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"));
+  const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"), {
+    async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+  });
   const first = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 1" });
   await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 2" });
   const run = async () => {

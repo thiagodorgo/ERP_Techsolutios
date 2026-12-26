@@ -629,7 +629,7 @@ async function routeExpenseDestination(
     });
     let fuelLog: Awaited<ReturnType<FuelLogService["create"]>>["fuelLog"];
     try {
-      ({ fuelLog } = await fuelLogService.create(
+      ({ fuelLog } = await fuelLogService.createFromExpenseReport(
         { tenantId: input.tenantId, userId: input.actorUserId, roles: [], permissions: [] },
         {
           vehicle_id: vehicleId,

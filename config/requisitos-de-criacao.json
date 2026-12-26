@@ -1,6 +1,12 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "recipient_name": "Nome de quem retira",
+    "recipient_phone": "Telefone de quem retira",
+    "recipient_street": "Rua",
+    "recipient_number": "Número",
+    "recipient_city": "Cidade",
+    "recipient_state": "UF",
     "access_scopes": "Áreas de acesso",
     "account_id": "Conta financeira",
     "address": "Endereço",
@@ -26,6 +32,7 @@
     "coverage": "Cobertura",
     "cpf": "CPF",
     "default_yard_id": "Pátio padrão",
+    "display_name": "Nome do recebedor",
     "document": "Documento",
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
@@ -44,11 +51,14 @@
     "number": "Número",
     "operator": "Operador",
     "party_id": "Pessoa",
+    "percentage": "Percentual",
     "phone": "Telefone",
     "plate": "Placa",
     "price": "Preço",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
+    "reason": "Motivo",
+    "recipient_id": "Recebedor",
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
@@ -81,13 +91,66 @@
       "rotas": ["POST /api/v1/commissions/policies"],
       "falta": null
     },
-    "payoutRecipient": {
+    "impoundRelease": {
       "classe": "CADASTRO",
-      "exige": ["yard_id", "name", "effective_from"],
-      "conferidoEm": { "arquivo": "src/modules/payouts/payout.service.ts", "funcao": "createRecipient" },
+      "exige": [
+        "recipient_name",
+        "recipient_phone",
+        "recipient_street",
+        "recipient_number",
+        "recipient_city",
+        "recipient_state"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/release/release.service.ts",
+        "funcao": "start"
+      },
       "tela": null,
-      "teste": "tests/b-cadsem-recebedor.test.ts",
-      "rotas": [],
+      "teste": "tests/b-cadsem-liberacao-retirador-start.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/release/start"
+      ],
+      "falta": null
+    },
+    "payoutRecipient": {
+      "classe": "FILHO",
+      "exige": [
+        "yard_id",
+        "display_name",
+        "effective_from"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "createRecipient"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-req-campos-cobrados.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/recipients"
+      ],
+      "falta": {
+        "bloco": "B-LEG-M05-01",
+        "nota": "a conta de pagamento é opcional ao criar: o recebedor nasce pendente e não recebe repasse até a confirmação, que a exige; falta o dono dizer se a conta passa a ser exigida já na criação"
+      }
+    },
+    "payoutRule": {
+      "classe": "FILHO",
+      "exige": [
+        "yard_id",
+        "recipient_id",
+        "scope",
+        "percentage",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "createDraftRule"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-req-campos-cobrados.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/rules"
+      ],
       "falta": null
     },
     "tenant": {
@@ -1884,6 +1947,36 @@
       "falta": null,
       "motivo": "linha do lote de marcação de pátio: aponta um título, cheque ou lançamento que já existe, com o pátio proposto e a prova; não é cadastro de negócio"
     },
+    "payoutRecipientAccountConfirmation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "confirmRecipientAccount"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-rules.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account"
+      ],
+      "falta": null,
+      "motivo": "confirma a conta de um recebedor que já existe; sem conta informada o servidor recusa, e nenhum cadastro novo nasce aqui"
+    },
+    "payoutRuleActivation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "activateDraftRule"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-rules.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate"
+      ],
+      "falta": null,
+      "motivo": "ativa uma regra de repasse já gravada como rascunho; exige o motivo e recebedor com conta confirmada, e não cria cadastro"
+    },
     "reenvioConviteAdministrador": {
       "classe": "INTERNO",
       "exige": [],
@@ -1907,6 +2000,24 @@
       ],
       "falta": null,
       "motivo": "link de uso único que o servidor gera para uma credencial já cadastrada; a rota só reenvia para o e-mail gravado e não recebe dado de cadastro"
+    },
+    "cashOutRequest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-cash-sessions/cash-out-payment.service.ts",
+        "funcao": "register"
+      },
+      "tela": null,
+      "teste": "tests/b-caixa-saidas-payment.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse"
+      ],
+      "falta": null,
+      "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras três rotas agem sobre a saída que já existe"
     }
   },
   "semCriterio": [
@@ -1964,7 +2075,6 @@
     "MODELO impoundProcessDocument",
     "MODELO impoundReceivedDocument",
     "MODELO impoundReentry",
-    "MODELO impoundRelease",
     "MODELO impoundSettlementReversal",
     "MODELO impoundVoidAction",
     "MODELO intakeInspectionVersion",
@@ -1984,7 +2094,6 @@
     "MODELO partyKind",
     "MODELO partyMergeEvent",
     "MODELO passwordRecoveryChallenge",
-    "MODELO payoutRule",
     "MODELO portalAccessLog",
     "MODELO processCharge",
     "MODELO processChargeComment",
@@ -2162,7 +2271,6 @@
     "ROTA POST /api/v1/impound-processes/:processId/release/legacy-billed-period",
     "ROTA POST /api/v1/impound-processes/:processId/release/recipient",
     "ROTA POST /api/v1/impound-processes/:processId/release/revert",
-    "ROTA POST /api/v1/impound-processes/:processId/release/start",
     "ROTA POST /api/v1/impound-processes/:processId/release/transport",
     "ROTA POST /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse",
     "ROTA POST /api/v1/impound-processes/:processId/spot",

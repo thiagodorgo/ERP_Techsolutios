@@ -13,12 +13,14 @@ import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authent
 import type { AccrualContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { ImpoundError } from "../src/modules/impound/impound.types.js";
 import {
+  LegacyCatalogChargeAlreadyPostedError,
   LegacyDaysSettledError,
   registerLegacyCheckInTx,
   type LegacyCheckRepository,
   type RegisterLegacyCheckInput,
 } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
 import { parseLegacyPaidOn, type LegacyCheckReviewSource } from "../src/modules/release/legacy-billed-period-check.dto.js";
+import { resolveCheckedItem, CheckedItemPriceChangedError } from "../src/modules/release/legacy-billed-period-check-item.js";
 import { LegacyBilledPeriodCheckService } from "../src/modules/release/legacy-billed-period-check.service.js";
 import { assertLegacyThroughDay, legacyCheckDays, parseLegacyCheckBody } from "../src/modules/release/legacy-billed-period-check.validators.js";
 import { createReleaseRouter } from "../src/modules/release/release.routes.js";
@@ -57,12 +59,13 @@ function line(overrides: Partial<ProcessCharge>): ProcessCharge {
 
 // ── serviço e rota ──────────────────────────────────────────────────────────────────────────────────────────────
 type Call = RegisterLegacyCheckInput;
-function fakeService(options: { scope?: "ORGANIZATION" | "YARD"; review?: Partial<LegacyCheckReviewSource>; accrue?: () => Promise<{ examined: boolean; accrued: number; errors: number }>; refuse?: Error } = {}) {
+function fakeService(options: { scope?: "ORGANIZATION" | "YARD"; review?: Partial<LegacyCheckReviewSource>; accrue?: () => Promise<{ examined: boolean; accrued: number; errors: number }>; refuse?: Error; checkItem?: (input: Call) => Promise<void> } = {}) {
   const calls: Call[] = [];
   const repository: LegacyCheckRepository = {
     register: async (input) => {
       calls.push(input);
       if (options.refuse) throw options.refuse;
+      if (options.checkItem) await options.checkItem(input);
       return { id: randomUUID(), status: input.status, legacyBilledThrough: input.legacyBilledThrough, checkedAt: input.now, reversedDailies: 0 };
     },
     review: async () => ({ status: "pending", block: null, history: [], legacy: { paidOn: "2026-06-15" }, lines: [], context: context(), ...options.review }),
@@ -107,6 +110,45 @@ const ROUTES = [
   ["GET", `/impound-processes/${PROCESS}/release/legacy-billed-period/review`, undefined],
   ["GET", "/impound-processes/legacy-billed-periods/queue", undefined],
 ] as const;
+
+test("conferencia aceita item de catalogo sem permitir valor digitado", async () => {
+  const { service, calls } = fakeService({ scope: "YARD" });
+  const body = confirmed({ other_charges: { answer: "posted", new_items: [
+    { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 },
+  ] } });
+  await withApi(service, async (call) => {
+    const response = await call("POST", `/impound-processes/${PROCESS}/release/legacy-billed-period`, headers("manager", "charging:settle,release:process"), body);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("catalogo: valor digitado no novo formato e recusado", () => {
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [
+    { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500, amount: "1.00" },
+  ] } })), reasonIs("unexpected_field", 422));
+});
+
+test("catalogo: preco visto deve ser inteiro em centavos", () => {
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [
+    { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 45.5 },
+  ] } })), (error: unknown) => (error as { statusCode?: number }).statusCode === 422);
+});
+
+test("catalogo: resposta HTTP de preço alterado informa centavos atuais", async () => {
+  const { service } = fakeService({ scope: "YARD", refuse: new CheckedItemPriceChangedError(4500) });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "1", seen_unit_price_cents: 4000 }] } });
+    const response = await call("POST", `/impound-processes/${PROCESS}/release/legacy-billed-period`, headers("manager", "charging:settle,release:process"), body);
+    assert.deepEqual([response.status, response.body.error.reason, response.body.error.current_unit_price_cents], [409, "catalog_price_changed", 4500]);
+  });
+});
+
+test("catalogo: quantidade e preço precisam ter formato válido", () => {
+  const check = (quantity: unknown, price: unknown) => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity, seen_unit_price_cents: price }] } }));
+  for (const value of [undefined, "0", "-1", "1.234", "x"]) assert.throws(() => check(value, 4500), reasonIs("invalid_quantity", 422));
+  for (const value of [undefined, -1, 45.5, "4500", Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => check("1", value), reasonIs("invalid_seen_price", 422));
+});
 
 test("registro: duas chaves e organizacao inteira", async () => {
   const whole = fakeService();
@@ -233,7 +275,7 @@ test("revisao nunca mostra o valor do leilao", async () => {
   await withApi(service, async (call) => {
     const { status, body } = await call("GET", `${ROUTES[1][1]}?through=2026-06-14`, headers("manager", ALL));
     assert.equal(status, 200, JSON.stringify(body));
-    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "currentPaidStop", "effect", "entryDay", "history", "lastCapDay", "legacy", "otherCharges", "status", "today"]);
+    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "currentPaidStop", "effect", "entryDay", "evidence", "history", "lastCapDay", "legacy", "otherCharges", "status", "suggestion", "today"]);
     assert.deepEqual(body.data.legacy, { paidOn: "2026-06-15", paidOnIssue: null, items: null });
     assert.equal(JSON.stringify(body).includes("9999"), false);
     assert.deepEqual(body.data.otherCharges, [{ id: removal.id, kind: "REMOVAL", kindLabel: "Reboque", description: "Reboque", amount: "150.00", settled: false }]);
@@ -290,6 +332,7 @@ function fakeTx(options: { mapped?: boolean; promoted?: boolean; enteredAt?: Dat
     historicalLink: { count: async () => (options.promoted ? 1 : 0) },
     impoundRelease: { count: async () => options.releases ?? 0 },
     processCharge: { findMany: async () => charges },
+    serviceCatalog: { findMany: async () => [{ id: CATALOG, name: "Distância especial" }] },
     legacyBilledPeriodCheck: {
       findFirst: async () => checks.at(-1) ?? null,
       findMany: async () => checks,
@@ -301,7 +344,7 @@ function fakeTx(options: { mapped?: boolean; promoted?: boolean; enteredAt?: Dat
     ...parseLegacyCheckBody(body), tenantId: TENANT, processId: PROCESS, now: NOW,
     actor: { tenantId: TENANT, userId: USER, roles: ["manager"], permissions: [] } as never,
   });
-  return { checks, audits, register };
+  return { checks, audits, charges, register };
 }
 
 test("registro: segunda pessoa recebe 409", async () => {
@@ -321,12 +364,13 @@ test("registro: segunda pessoa recebe 409", async () => {
   assert.equal(JSON.stringify(db.audits).includes("recibo conferido"), false, "o motivo não vai para a auditoria");
 });
 
-test("registro: promovido fica fechado ate a P2", async () => {
+test("registro: promovido pode ser conferido e comum e recusado", async () => {
   const promoted = fakeTx({ mapped: false, promoted: true });
-  await assert.rejects(promoted.register(confirmed()), reasonIs("legacy_billed_period_promoted_undecided", 409));
+  assert.equal((await promoted.register(confirmed())).status, "confirmed");
   const common = fakeTx({ mapped: false });
   await assert.rejects(common.register(confirmed()), reasonIs("legacy_billed_period_not_applicable", 409));
-  for (const db of [promoted, common]) assert.deepEqual([db.checks.length, db.audits.length], [0, 0]);
+  assert.deepEqual([promoted.checks.length, promoted.audits.length], [1, 1]);
+  assert.deepEqual([common.checks.length, common.audits.length], [0, 0]);
 });
 
 test("registro: sem data de entrada recusa", async () => {
@@ -344,4 +388,108 @@ test("registro: liberacao aberta ou processo encerrado recusa", async () => {
   }
   // Fora para reparo, a custódia não acabou: a conferência continua possível.
   assert.equal((await fakeTx({ status: "RELEASED_FOR_REPAIR" }).register(confirmed())).status, "confirmed");
+});
+
+
+test("catálogo: reenviar serviço em pé recusa e identifica cobrança existente", async () => {
+  const db = fakeTx();
+  const chargeId = randomUUID();
+  db.charges.push({ id: chargeId, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL",
+    description: "Distância", quantity: "2.00", unit_amount: "45.00", total_amount: "90.00", currency: "BRL",
+    service_catalog_id: CATALOG, informed_quantity: "2.00", franchise_applied: null, cap_applied: null, cap_base_quantity: null,
+    created_at: NOW, updated_at: NOW });
+  const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "3", seen_unit_price_cents: 4500 }] } });
+  await assert.rejects(db.register(body), (error: unknown) => {
+    const e = error as { statusCode?: number; reason?: string; existingChargeId?: string };
+    return e.statusCode === 409 && e.reason === "legacy_catalog_charge_already_posted" && e.existingChargeId === chargeId;
+  });
+  assert.equal(db.charges.length, 1);
+  assert.equal(db.checks.length, 0);
+});
+
+test("catálogo: limite de quantidade da coluna é aplicado na rota", async () => {
+  const { service, calls } = fakeService({ scope: "YARD" });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "10000000000.00", seen_unit_price_cents: 4500 }] } });
+    const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
+    assert.equal(response.status, 422);
+    assert.match(response.body.error.message, /9999999999\.99/);
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("catálogo: o mesmo serviço não é aceito duas vezes no envio", () => {
+  const item = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [item, { ...item, quantity: "3" }] } })), reasonIs("legacy_catalog_charge_repeated", 409));
+});
+
+test("catálogo: item lançado a zero pela franquia também não é reenviado", async () => {
+  const db = fakeTx();
+  const id = randomUUID();
+  db.charges.push({ id, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "Franquia", quantity: "0.00", unit_amount: "45.00", total_amount: "0.00", currency: "BRL", service_catalog_id: CATALOG, informed_quantity: "1.00", franchise_applied: "1.00", cap_applied: "0.00", cap_base_quantity: "0.00", created_at: NOW, updated_at: NOW });
+  const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 }] } });
+  await assert.rejects(db.register(body), (error: unknown) => (error as { reason?: string; existingChargeId?: string }).reason === "legacy_catalog_charge_already_posted" && (error as { existingChargeId?: string }).existingChargeId === id);
+  assert.equal(db.charges.length, 1);
+});
+
+
+test("catálogo: conflito HTTP devolve item já lançado para correção", async () => {
+  const existing = line({ kind: "ADDITIONAL", serviceCatalogId: CATALOG, informedQuantity: "2.00", totalAmount: "90.00" });
+  const { service } = fakeService({ scope: "YARD", refuse: new LegacyCatalogChargeAlreadyPostedError(existing) });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "3", seen_unit_price_cents: 4500 }] } });
+    const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
+    assert.equal(response.status, 409);
+    assert.deepEqual(response.body.error.existing_charge, { id: existing.id, service_catalog_id: CATALOG, quantity: "2.00", total_amount: "90.00" });
+  });
+});
+
+
+test("catálogo: total que não cabe no banco responde 422 pela rota", async () => {
+  const { service } = fakeService({ scope: "YARD", checkItem: async (input) => {
+    const item = input.otherCharges!.newItems[0]!;
+    assert.ok("serviceCatalogId" in item);
+    await resolveCheckedItem(item, { tenantId: TENANT, processId: PROCESS, profileId: randomUUID(), context: context(), enteredAt: ENTRY, actorId: USER, now: NOW }, {
+      findService: async () => ({ id: CATALOG, tenantId: TENANT, name: "Distância", isActive: true, status: "active" }) as never,
+      resolveTariff: async () => ({ id: randomUUID(), tenantId: TENANT, priceTableId: randomUUID(), serviceCatalogId: CATALOG, unitPrice: 45, currency: "BRL", billingMode: "DISTANCE" }) as never,
+    });
+  } });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "9999999999.99", seen_unit_price_cents: 4500 }] } });
+    const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
+    assert.deepEqual([response.status, response.body.error.reason], [422, "item_total_out_of_range"]);
+    assert.match(response.body.error.message, /9999999999\.99/);
+  });
+});
+
+
+test("duplicidade: manual e catálogo no mesmo pedido usa nome do banco", async () => {
+  const db = fakeTx();
+  const manual = { kind: "ADDITIONAL", description: "  DISTANCIA   especial ", amount: "90.00" };
+  const catalog = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
+  for (const items of [[manual, catalog], [catalog, manual]]) {
+    await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: items } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
+    assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [0, 0, 0]);
+  }
+});
+
+test("duplicidade: manuais normalizados no mesmo pedido são recusados", () => {
+  const items = [{ kind: "ADDITIONAL", description: "Taxa Especial", amount: "90.00" }, { kind: "ADDITIONAL", description: " taxa   especiál ", amount: "90.00" }];
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: items } })), reasonIs("other_charges_repeated", 422));
+});
+
+test("duplicidade: catálogo não relança manual anterior com nome equivalente", async () => {
+  const db = fakeTx();
+  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: " DISTANCIA  especial ", quantity: "1.00", unit_amount: "90.00", total_amount: "90.00", currency: "BRL", created_at: NOW, updated_at: NOW });
+  const item = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
+  await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
+  assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);
+});
+
+test("duplicidade: manual não relança catálogo anterior com nome equivalente", async () => {
+  const db = fakeTx();
+  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "outra descrição gravada", service_catalog_id: CATALOG, quantity: "2.00", unit_amount: "45.00", total_amount: "90.00", currency: "BRL", created_at: NOW, updated_at: NOW });
+  const item = { kind: "ADDITIONAL", description: "distancia especial", amount: "90.00" };
+  await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
+  assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);
 });

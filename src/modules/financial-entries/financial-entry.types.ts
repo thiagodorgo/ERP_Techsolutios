@@ -37,6 +37,7 @@ export type FinancialEntry = {
   readonly yardId?: string;
   readonly settlementBatchId?: string;
   readonly cashSessionId?: string;
+  readonly cashOutRequestId?: string;
   readonly direction: string;
   readonly amount: number;
   readonly currency: string;
@@ -81,6 +82,7 @@ export type CreateFinancialEntryInput = {
   readonly titleId?: string;
   readonly yardId?: string;
   readonly settlementBatchId?: string;
+  readonly cashOutRequestId?: string;
   // B-J4 — reservas que a unidade do lote já fez (uma vez por lote). Uso interno: nenhuma rota preenche. Sem isto, a
   // escrita em dinheiro trava sozinha o caixa aberto do pátio e da conta; ninguém de fora escolhe o caixa.
   readonly reserved?: LedgerReservation;

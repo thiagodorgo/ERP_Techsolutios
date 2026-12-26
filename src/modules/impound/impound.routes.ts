@@ -322,6 +322,13 @@ export function createImpoundRouter(
       sendResult(response, await controller.update(request));
     }),
   );
+  router.put(
+    "/impound-processes/:processId/service-order-link",
+    requirePermission(IMPOUND_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.linkServiceOrder(request));
+    }),
+  );
   // Timeline de eventos (read-only, append-only na origem). Paths de 3 segmentos — sem colisão com :processId.
   router.get(
     "/impound-processes/:processId/events",

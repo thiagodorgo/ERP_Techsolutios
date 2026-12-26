@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 // B-LEG-M02-05 (vfd-013) — drill da migração que acrescenta 'invalidated' à regra `attachments_status_check`.
 // (1) No banco migrado, a regra aceita os cinco estados e recusa um estado fora da lista.
@@ -87,9 +88,10 @@ if (!connectionString) {
     }
 
     // Prefixo 1 aplicado na tabela REAL e quebrado: a regra da tabela real volta intacta (nunca fica sem regra).
+    // Sob a trava comum do catálogo: a concessão de permissão feita por outra suíte na mesma tabela disputaria a linha dela (XX000).
     const realBefore = await statusCheckDefinition("attachments");
     await assert.rejects(
-      db.$transaction(async (tx) => {
+      withRoleCatalogLock(db, async (tx) => {
         await tx.$executeRawUnsafe(statements[0]);
         const [{ count }] = (await tx.$queryRawUnsafe(
           `SELECT count(*)::int AS count FROM pg_constraint WHERE conname = 'attachments_status_check'

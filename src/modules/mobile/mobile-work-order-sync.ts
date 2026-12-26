@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
+import { createDefaultFieldDispatchService, type FieldDispatchService } from "../field-dispatch/field-dispatch.service.js";
 import { createDefaultNotificationService, type NotificationService } from "../notifications/notification.service.js";
 import type { ApprovalRepository } from "../work-orders/approval.repository.js";
 import { toWorkOrderDto } from "../work-orders/work-order.dto.js";
@@ -62,11 +63,13 @@ type MobileWorkOrderActionResult = {
 export type MobileWorkOrderSyncDeps = {
   readonly approvals?: (unit: Pick<ApprovalRepository, "request">) => Promise<Pick<ApprovalRepository, "request">>;
   readonly notifications?: () => Promise<Pick<NotificationService, "createNotification">>;
+  readonly dispatches?: () => Promise<Pick<FieldDispatchService, "changeStageFromMobile">>;
 };
 
 type ResolvedMobileWorkOrderSyncDeps = {
   readonly approvals: (unit: Pick<ApprovalRepository, "request">) => Promise<Pick<ApprovalRepository, "request">>;
   readonly notifications: () => Promise<Pick<NotificationService, "createNotification">>;
+  readonly dispatches: () => Promise<Pick<FieldDispatchService, "changeStageFromMobile">>;
 };
 
 type MobileWorkOrderSyncReceipt = {
@@ -118,6 +121,7 @@ export async function syncMobileWorkOrderActions(
   const resolvedDeps: ResolvedMobileWorkOrderSyncDeps = {
     approvals: deps.approvals ?? (async (unit) => unit),
     notifications: deps.notifications ?? createDefaultNotificationService,
+    dispatches: deps.dispatches ?? (async () => createDefaultFieldDispatchService(await (await import("../core-saas/core-saas-runtime.js")).createCoreSaasService())),
   };
   const accepted: MobileWorkOrderActionResult[] = [];
   const rejected: MobileWorkOrderActionResult[] = [];
@@ -129,7 +133,7 @@ export async function syncMobileWorkOrderActions(
     const receiptKey = buildReceiptKey(actor, action.client_action_id);
     const existingReceipt = syncReceipts.get(receiptKey);
 
-    if (existingReceipt) {
+    if (existingReceipt && action.type !== "field_dispatch.status_change" && mayReplayCachedAction(actor, action.type)) {
       if (existingReceipt.fingerprint !== fingerprint) {
         conflicts.push(buildIdempotencyConflict(action, existingReceipt.result));
         continue;
@@ -148,7 +152,7 @@ export async function syncMobileWorkOrderActions(
     const result = await processAction(service, actor, action, resolvedDeps);
 
     if (result.status === "accepted") {
-      syncReceipts.set(receiptKey, {
+      if (action.type !== "field_dispatch.status_change") syncReceipts.set(receiptKey, {
         fingerprint,
         result,
       });
@@ -209,14 +213,27 @@ function assertSyncActor(actor: AuthenticatedActor | undefined): asserts actor i
     throw routeError(403, "FORBIDDEN", "role_required", "Role is required.");
   }
 
-  if (!hasAnyPermission(actor, ["work_orders:create", "work_orders:status", "work_orders:assign"])) {
+  if (!hasAnyPermission(actor, ["work_orders:create", "work_orders:status", "work_orders:assign", "field_dispatch:update"])) {
     throw routeError(
       403,
       "FORBIDDEN",
       "permission_required",
-      "One of these permissions is required: work_orders:create, work_orders:status, work_orders:assign.",
+      "One of these permissions is required: work_orders:create, work_orders:status, work_orders:assign, field_dispatch:update.",
     );
   }
+}
+
+// O envelope também aceita apenas permissão de despacho. Nunca devolva o estado de um recibo de OS
+// antes de confirmar que a permissão da própria ação continua vigente. A pré-entrada tem guardas e
+// escopo próprios no serviço e deve passar por ele novamente, não pelo cache do processo.
+function mayReplayCachedAction(actor: AuthenticatedActor, type: string): boolean {
+  if (type === WORK_ORDER_CREATE_ACTION_TYPE) return actor.permissions.includes("work_orders:create");
+  if (type === "work_order.assign") return actor.permissions.includes("work_orders:assign");
+  if (type === "work_order.approval_request") return actor.permissions.includes(APPROVAL_REQUEST_PERMISSION);
+  if (type === "work_order.mileage" || type === "work_order.unable_to_start" || type === "work_order.status_change") {
+    return actor.permissions.includes("work_orders:status");
+  }
+  return false;
 }
 
 function parseSyncRequest(body: unknown): {
@@ -266,6 +283,26 @@ async function processAction(
   deps: ResolvedMobileWorkOrderSyncDeps,
 ): Promise<MobileWorkOrderActionResult> {
   try {
+    if (action.type === "field_dispatch.status_change") {
+      if (!actor.permissions.includes("field_dispatch:update")) {
+        throw routeError(403, "FORBIDDEN", "permission_required", "The dispatch update permission is required.");
+      }
+      if (typeof action.payload.status !== "string" || !["arrived", "in_service", "completed"].includes(action.payload.status)) {
+        throw routeError(400, "BAD_REQUEST", "invalid_stage", "The dispatch stage is invalid.");
+      }
+      const dispatchId = parseRequiredString(action.payload.dispatch_id, "dispatch_id");
+      if (action.payload.mileage_start !== undefined || action.payload.mileage_end !== undefined) {
+        throw routeError(400, "BAD_REQUEST", "stage_mileage_not_supported", "Mileage must be synchronized separately.");
+      }
+      const dispatches = await deps.dispatches();
+      const outcome = await dispatches.changeStageFromMobile(actor, {
+        clientActionId: action.client_action_id, dispatchId,
+        status: action.payload.status as "arrived" | "in_service" | "completed",
+        fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
+      });
+      return { client_action_id: action.client_action_id, type: action.type, status: outcome.kind, work_order_id: outcome.workOrderId };
+    }
+
     if (action.type === WORK_ORDER_CREATE_ACTION_TYPE) {
       requireActionPermission(actor, action, "work_orders:create");
       const body = {
@@ -793,7 +830,7 @@ function withoutCheckinConfirmation(payload: RawRecord): RawRecord {
 
 function hasAnyPermission(
   actor: AuthenticatedActor,
-  permissions: readonly ("work_orders:create" | "work_orders:status" | "work_orders:assign")[],
+  permissions: readonly ("work_orders:create" | "work_orders:status" | "work_orders:assign" | "field_dispatch:update")[],
 ): boolean {
   return permissions.some((permission) => actor.permissions.includes(permission));
 }

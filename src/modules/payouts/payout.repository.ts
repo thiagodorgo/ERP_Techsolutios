@@ -71,8 +71,10 @@ export interface PayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined>;
   findRecipient(tenantId: string, recipientId: string): Promise<PayoutRecipient | undefined>;
+  listRecipientsForYard(tenantId: string, yardId: string): Promise<PayoutRecipient[]>;
   createDraftRule(input: CreatePayoutDraftRecord): Promise<PayoutRule>;
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined>;
   getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined>;
@@ -135,9 +137,10 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
     const current = this.recipients.get(recipientId);
-    if (!current || current.tenantId !== tenantId) return undefined;
+    if (!current || current.tenantId !== tenantId || (expectedYardId !== undefined && current.yardId !== expectedYardId)) return undefined;
     const confirmed: PayoutRecipient = {
       ...current,
       status: "ACTIVE",
@@ -283,6 +286,12 @@ export class InMemoryPayoutRepository implements PayoutRepository {
       }
     }
     return max;
+  }
+
+  async listRecipientsForYard(tenantId: string, yardId: string): Promise<PayoutRecipient[]> {
+    return this.listRecipients(tenantId)
+      .filter((recipient) => recipient.yardId === yardId)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   }
 
   listRecipients(tenantId: string): readonly PayoutRecipient[] {

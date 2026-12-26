@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { assertApplicationNamePropagated, buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import { PDF_BYTES } from "./helpers/upload-fixtures.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString = process.env.DATABASE_URL?.trim();
@@ -258,7 +259,7 @@ if (!connectionString) {
     ok("quem retira", call(people.liberacao, "POST", `/impound-processes/${processId}/release/recipient`, recipient), 200);
   async function started(options: Parameters<typeof vehicle>[0] = {}): Promise<string> {
     const processId = await vehicle(options);
-    await ok("arranjo: abrir a liberação", call(people.liberacao, "POST", `/impound-processes/${processId}/release/start`, {}), 201);
+    await ok("arranjo: abrir a liberação", call(people.liberacao, "POST", `/impound-processes/${processId}/release/start`, recipientForStart), 201);
     await setRecipient(processId);
     return processId;
   }
@@ -359,7 +360,7 @@ if (!connectionString) {
     await ok("sai para reparo", repairStep(processId), 200);
     await ok("volta", call(people.liberacao, "POST", `/impound-processes/${processId}/release/for-repair/return`, {}), 200);
 
-    await ok("abre a liberação", call(people.liberacao, "POST", `/impound-processes/${processId}/release/start`, {}), 201);
+    await ok("abre a liberação", call(people.liberacao, "POST", `/impound-processes/${processId}/release/start`, recipientForStart), 201);
     await setRecipient(processId);
     assert.deepEqual((await ok("lê", read(people.supervisor, processId), 200)).approval.documents, [], "o ofício do reparo não é oferecido");
     const before = await snapshot();

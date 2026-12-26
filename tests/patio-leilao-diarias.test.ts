@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -767,7 +768,7 @@ test("Q1 · em preparação e quitado: o lote recusa 409 auction_debts_settled; 
   const events = await getMemoryImpoundRepositoryForTests().listEvents(ctx.tenantId, ctx.processId);
   assert.equal(events.some((event) => (event.payload as { reason?: unknown }).reason === "settled_before_auction"), true, "motivo settled_before_auction na cadeia");
   const release = createMemoryReleaseService();
-  await release.start(who(ctx) as never, ctx.processId, { recipient_name: "Dono" });
+  await release.start(who(ctx) as never, ctx.processId, { ...recipientForStart, recipient_name: "Dono" });
   await release.setRecipient(who(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who(ctx) as never, ctx.processId, { authority_reference: "AUT-1", ...(await attachReleaseDocument(who(ctx), ctx.processId)) });
   await release.consume(who(ctx) as never, ctx.processId);
@@ -962,7 +963,7 @@ test("V1 · (E8.3) resgate de processo em lote congelado há 5 dias: frozen_at n
   await createMemoryAuctionService().reclaim(who(ctx), ctx.processId, { reason: "Dono apresentou a documentação", custody_seq: (await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.custodySeqHead });
   const afterReclaim = { estado: (await processOf(ctx)).status, congelado: (await processOf(ctx)).frozenAt !== undefined };
   const periodos = await suspensionsOf(ctx);
-  const start = await outcome(createMemoryReleaseService().start(who(ctx) as never, ctx.processId, { recipient_name: "Dono" }));
+  const start = await outcome(createMemoryReleaseService().start(who(ctx) as never, ctx.processId, { ...recipientForStart, recipient_name: "Dono" }));
   assert.deepEqual(
     { afterReclaim, periodos: periodos.map((suspensao) => ({ aberto: suspensao.to === undefined })), liberacao: start, diarias: await dailyCount(ctx), totalDiarias: await dailyTotal(ctx) },
     { afterReclaim: { estado: "ACTIVE_CUSTODY", congelado: false }, periodos: [{ aberto: false }], liberacao: "aceito", diarias: 5, totalDiarias: "200.00" },

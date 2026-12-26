@@ -18,6 +18,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { instalarRegistroDeCaminhos, percorrerApp, preencherParametros } from "./helpers/route-walk.js";
 import { PDF_BYTES } from "./helpers/upload-fixtures.js";
 
@@ -251,11 +252,11 @@ if (!connectionString) {
 
   test("operador de patio le os debitos do patio dele, iguais aos da liberacao", async () => {
     const releasing = await vehicle();
-    await ok("abrir a liberação", step(people.liberacao, releasing, "start"), 201);
+    await ok("abrir a liberação", step(people.liberacao, releasing, "start", recipientForStart), 201);
     const paidInPart = await vehicle();
     await run(`UPDATE process_charges SET settled_at = now() WHERE process_id = $1::uuid AND unit_amount = 80`, paidInPart);
     const released = await vehicle();
-    await ok("abrir a liberação", step(people.liberacao, released, "start"), 201);
+    await ok("abrir a liberação", step(people.liberacao, released, "start", recipientForStart), 201);
     await ok("quem retira", step(people.liberacao, released, "recipient", recipient));
     await ok("receber", settle(people.liberacao, released, "230.00"));
     await approve(released);
@@ -316,7 +317,7 @@ if (!connectionString) {
     const who = people.operador;
     const processId = await vehicle();
     const balance = async () => (await ok("extrato", call(who, "GET", `/impound-processes/${processId}/charges/statement`))).balance;
-    await ok("o Operador abre a liberação", step(who, processId, "start"), 201);
+    await ok("o Operador abre a liberação", step(who, processId, "start", recipientForStart), 201);
     await ok("quem retira", step(who, processId, "recipient", recipient));
     assert.equal(await balance(), "230.00", "ele vê a dívida inteira");
     assert.deepEqual(reason(await settle(who, processId, "230.00")), DENIED, "ele não recebe");

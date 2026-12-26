@@ -2,6 +2,7 @@ import { deriveScreenPermissions } from "../../navigation/screen-access.registry
 import {
   applyFinancialEntriesReverseBornBlock,
   applySettlementReverseBornBlock,
+  applyCashOutBornBlock,
   applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
@@ -222,8 +223,11 @@ export class PersistentAuthorizationService {
     const unblocked = new Set<string>(
       applyM01AdminBornBlock(
         applyLegacyMediaUploadBornBlock(
-          applySettlementReverseBornBlock(
-            applyFinancialEntriesReverseBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+          applyCashOutBornBlock(
+            applySettlementReverseBornBlock(
+              applyFinancialEntriesReverseBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+              validRoles,
+            ),
             validRoles,
           ),
           validRoles,

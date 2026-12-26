@@ -12,6 +12,7 @@ import {
   signRefreshToken,
   verifyRefreshToken,
 } from "./jwt.service.js";
+import { personalDataStatusInTransaction, type PersonalDataStatus } from "../../account/personal-data.store.js";
 import { resolveAccessTokenScope } from "./access-token-scope.js";
 import { grantEndedByGroupExit } from "../../core-saas/services/grant-group-guard.js";
 import type { SecondFactorMethod, SecondFactorRequirement } from "./second-factor-policy.js";
@@ -32,6 +33,7 @@ type CreateSessionInput = {
 };
 
 type AuthSessionTokenResult = {
+  readonly personalData?: PersonalDataStatus | null;
   readonly sessionId: string;
   readonly refreshToken: string;
   readonly refreshTokenExpiresAt: Date;
@@ -100,7 +102,8 @@ export class AuthSessionService {
     });
     const refreshTokenHash = hashRefreshToken(refreshToken);
 
-    await this.runWithTenantContext(input.tenant_id, async (tx) => {
+    const personalData = await this.runWithTenantContext(input.tenant_id, async (tx) => {
+      const personal = env.CORE_SAAS_PERSISTENCE === "prisma" ? await personalDataStatusInTransaction(tx, { tenantId: input.tenant_id, userId: input.user_id }, new Date(), true) : null;
       await new AuthSessionRepository(tx).create({
         id: sessionId,
         tenant_id: input.tenant_id,
@@ -128,9 +131,11 @@ export class AuthSessionService {
           secondFactor: input.second_factor_method ?? "not_required",
         },
       });
+      return personal;
     });
 
     return {
+      personalData,
       sessionId,
       refreshToken,
       refreshTokenExpiresAt,
@@ -332,6 +337,7 @@ export class AuthSessionService {
       const tokenScope = resolveAccessTokenScope(
         linhas.some((linha) => linha.must_change_password === true),
         roleKeys,
+        env.CORE_SAAS_PERSISTENCE === "prisma" && !!(await personalDataStatusInTransaction(tx, { tenantId: payload.tenant_id, userId: payload.user_id }, new Date(), false))?.bloqueado,
       );
       const accessTokenExpiresIn = getAccessTokenExpiresInSeconds();
       // B-O6R-01 (§3.5) — o refresh é o segundo assinador: relê o vínculo do PAR (tenant GUC já

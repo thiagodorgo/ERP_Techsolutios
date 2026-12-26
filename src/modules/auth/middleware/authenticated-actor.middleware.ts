@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { verifyAccessToken } from "../services/jwt.service.js";
+import { personalDataAccess } from "../services/personal-data-access.service.js";
 import { sessionLiveness, type SessionLivenessVerdict } from "../services/session-liveness.service.js";
 import type {
   AuthenticatedActor,
@@ -16,6 +17,12 @@ declare module "express-serve-static-core" {
 
 // Leitura não é recusada: a tela recomeça sozinha na organização nova.
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export function permitsPersonalDataCompletion(method: string, path: string): boolean {
+  return method === 'PATCH' && path === '/users/me/personal-data';
+}
+
+const personalDataByRequest = new WeakMap<Request, Promise<boolean>>();
 
 export type AttachAuthenticatedActorOptions = {
   readonly acceptPasswordChangeSession?: boolean;
@@ -85,6 +92,25 @@ export function attachAuthenticatedActor(options: AttachAuthenticatedActorOption
 
       if (verdict === "inactive") {
         sendSessionInactive(response);
+        return;
+      }
+
+      let personalRestricted = payload.scope === "personal_data_restricted";
+      if (payload.scope !== "password_change" && !personalRestricted) {
+        try {
+          let pending = personalDataByRequest.get(request);
+          if (!pending) {
+            pending = personalDataAccess.check({ tenantId: payload.tenant_id, userId: payload.sub });
+            personalDataByRequest.set(request, pending);
+          }
+          personalRestricted = await pending;
+        } catch {
+          sendSessionCheckUnavailable(response);
+          return;
+        }
+      }
+      if (personalRestricted && !(request.originalUrl.split("?")[0] === "/api/v1/users/me/personal-data" && permitsPersonalDataCompletion(request.method, "/users/me/personal-data"))) {
+        response.status(403).json({ error: { code: "personal_data_restricted" } });
         return;
       }
 

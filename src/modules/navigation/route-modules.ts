@@ -118,6 +118,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "insurance-policies": ["vehicles"],
   "damages": ["vehicles"],
   "yards": ["patios"],
+  "payouts": ["patios"],
   "yard-areas": ["patios"],
   // B-CADASTROS-COMPLETOS (F3) — grupo de pátios: mesmo módulo Pátios da família `yard` (censo de rota).
   "yard-groups": ["patios"],

@@ -43,6 +43,19 @@ export class LegacyImportIssuesService {
     return (await this.repository.list(actor.tenantId, filters)).map(toLegacyImportIssueDto);
   }
 
+  async listWithSummary(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters) {
+    requirePermission(actor, "legacy_import:read");
+    requirePermission(actor, "legacy_import:read_holds");
+    const result = await this.repository.listWithSummary(actor.tenantId, filters);
+    return { data: result.data.map(toLegacyImportIssueDto), summary: result.summary };
+  }
+
+  async summary(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters) {
+    requirePermission(actor, "legacy_import:read");
+    requirePermission(actor, "legacy_import:read_holds");
+    return this.repository.summary(actor.tenantId, filters);
+  }
+
   async resolve(
     actor: AuthenticatedActor,
     issueId: string,

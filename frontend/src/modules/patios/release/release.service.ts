@@ -126,11 +126,11 @@ export async function getReleaseTerm(context: ReleaseApiContext, processId: stri
   }
 }
 
-// POST /release/start (impound:transition) — salto A: abre a liberação + freeze T_stop. 409 já-em-curso / freeze
+// POST /release/start (impound:transition) — salto A: abre a liberação + freeze T_stop, já com quem retira (F22). 409 já-em-curso / freeze
 // retroativo → PT-BR.
-export async function startRelease(context: ReleaseApiContext, processId: string): Promise<ReleaseView | null> {
+export async function startRelease(context: ReleaseApiContext, processId: string, input: RecipientInput = {}): Promise<ReleaseView | null> {
   try {
-    const response = await apiRequest<unknown>(releasePath(processId, "/start"), { ...context, method: "POST", body: {} });
+    const response = await apiRequest<unknown>(releasePath(processId, "/start"), { ...context, method: "POST", body: toRecipientBody(input) });
     return adaptReleaseView(response);
   } catch (error) {
     rethrow(error);

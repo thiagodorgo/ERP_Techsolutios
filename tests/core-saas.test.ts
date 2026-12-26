@@ -91,6 +91,8 @@ const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
 // papel (inclusive os três administradores) e fora do censo de grants; só concessão individual vigente a entrega.
 const CHAVE_INDIVIDUAL_RETIRADA = "auction:pickup_authorization_revoke";
 const CHAVES_ADMIN_BLOQUEADAS = [
+  "charging:cash_out", // B-CAIXA-SAIDAS: a plataforma não registra nem autoriza saída da organização
+  "charging:cash_out_approve",
   ...CHAVES_DE_APRESENTACAO,
   ...FLEET_SCREEN_PERMISSION_KEYS,
   "impound:record_entry_inspection",
@@ -126,6 +128,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "screen:reports.stock",
   "authority_removals:read", // triagem: só o administrador da organização
   "authority_removals:receive",
+  "payouts:read", // B-LEG-M05-01: repasse do pátio é da organização; a plataforma não recebe
+  "payouts:manage_rules",
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -153,6 +157,8 @@ test("mantem catalogo de permissoes integro", () => {
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",
+    "payouts:read",
+    "payouts:manage_rules",
     "auction:send_lot",
     "mobile:tow:intake",
     "impound:record_entry_inspection",
@@ -165,6 +171,8 @@ test("mantem catalogo de permissoes integro", () => {
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",
     "users:grant_organization_view",
+    "charging:cash_out",
+    "charging:cash_out_approve",
     "authority_removals:read",
     "authority_removals:receive",
   ]);

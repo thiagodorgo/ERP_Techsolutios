@@ -397,3 +397,62 @@ test("M05-08a encerramento exige autor da sessão e não grava em caso de ausên
   assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id)).presentedBy, scene.user.userId);
   assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" })).voidedBy, scene.user.userId);
 });
+
+test("reapresentação: criação e correção exigem autor autenticado", async () => {
+  const { service, presentationRepo, impoundRepo } = setup();
+  const user = actor();
+  const row = processRow(user.tenantId);
+  impoundRepo.seedProcessForTests(row);
+  registerRelease(presentationRepo, row, new Date("2026-12-10T12:00:00.000Z"));
+  const created = await service.create(user, row.id);
+  const anonymous = { ...user, userId: "" };
+  const unauthorized = (error: unknown) => error instanceof PresentationError && error.statusCode === 401;
+  const results = await Promise.allSettled([
+    service.create(anonymous, row.id),
+    service.correct(anonymous, row.id, created.id, { due_at: "2026-12-11T12:00:00.000Z", reason: "Correção de prazo", expected_version: 1 }),
+  ]);
+  assert.deepEqual(results.map((result) => result.status === "rejected" && unauthorized(result.reason)), [true, true]);
+
+});
+
+test("alcance efetivo do administrador é usado na listagem de reapresentações", async () => {
+  const user = actor();
+  let observed: unknown;
+  const repository = { list: async (query: { scope: unknown }) => { observed = query.scope; return { items: [], total: 0 }; } };
+  const effective = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const scopes = { listByUserForTenant: async () => [], readEffectiveReachForTenant: async () => effective };
+  const { PresentationService } = await import("../src/modules/impound/impound.presentation.service.js");
+  const service = new PresentationService(repository as never, undefined, undefined, scopes);
+  await service.list(user, {});
+  assert.equal(observed, effective);
+});
+
+test("vencimento ocorre somente após o fim do dia em São Paulo", async () => {
+  const { derivePresentationState } = await import("../src/modules/impound/impound.presentation.repository.js");
+  const row = { dueAt: new Date("2026-12-10T12:00:00Z"), voidedAt: null, presentedAt: null } as never;
+  assert.equal(derivePresentationState(row, new Date("2026-12-11T02:59:59Z")), "OPEN");
+  assert.equal(derivePresentationState(row, new Date("2026-12-11T03:00:00Z")), "OVERDUE");
+});
+
+test("rotas de criação e anulação de reapresentação separam por pátio", async () => {
+  const { YARD_AREAS } = await import("../src/modules/navigation/yard-areas.js");
+  for (const route of ["POST /impound-processes/:processId/presentations", "POST /impound-processes/:processId/presentations/:presentationId/void"]) {
+    assert.equal(YARD_AREAS.find((entry) => `${entry.method} ${entry.pattern}` === route)?.class, "SEPARA");
+  }
+});
+
+test("administrador com pátio gravado conserva recorte na listagem", async () => {
+  const user = actor();
+  const yard = randomUUID();
+  const other = randomUUID();
+  const { effectiveReachFromRows } = await import("../src/modules/core-saas/access-scope/effective-reach.js");
+  const scope = effectiveReachFromRows([{ id: randomUUID(), scope_type: "YARD", yard_id: yard }], true);
+  let observed: typeof scope | undefined;
+  const repository = { list: async (query: { scope: typeof scope }) => { observed = query.scope; return { items: [], total: 0 }; } };
+  const reader = { listByUserForTenant: async () => [], readEffectiveReachForTenant: async () => scope };
+  const { PresentationService } = await import("../src/modules/impound/impound.presentation.service.js");
+  await new PresentationService(repository as never, undefined, undefined, reader).list(user, {});
+  assert.equal(observed?.organizationWide, false);
+  assert.equal(observed?.yardIds.has(yard), true);
+  assert.equal(observed?.yardIds.has(other), false);
+});

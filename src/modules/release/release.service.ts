@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
@@ -482,6 +483,23 @@ export class ReleaseService {
     resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
     await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
+    const resolved = await this.resolveRecipientFields(actor, normalizedId, body);
+    const contacts = await this.resolveRecipientContacts(actor.tenantId, parseRecipientContacts(body), resolved.recipientPartyId, false);
+    const required = {
+      recipient_name: resolved.recipientName,
+      recipient_phone: contacts.recipientPhone,
+      recipient_street: contacts.recipientStreet,
+      recipient_number: contacts.recipientNumber,
+      recipient_city: contacts.recipientCity,
+      recipient_state: contacts.recipientState,
+    };
+    const missing = Object.entries(required).filter(([, value]) => !value?.trim()).map(([name]) => name);
+    try {
+      assertCreationRequirements("impoundRelease", required);
+    } catch (error) {
+      if (missing.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${missing.join(", ")}.`);
+      throw error;
+    }
     const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
     if (startClosing.errors > 0) {
       throw new ReleaseError(
@@ -505,7 +523,6 @@ export class ReleaseService {
 
     const startFrozenAt = process.frozenAt ?? occurredAt;
     const requirements = (await this.repository.loadReleaseRequirements(actor.tenantId, normalizedId)) ?? [];
-    const resolved = await this.resolveRecipientFields(actor, normalizedId, body);
     // A abertura registra o terceiro logo depois de resolver, como hoje (o 409 da abertura desfaz tudo na mesma tx).
     await this.registerNow(actor, resolved.recipientRegistration);
     const { recipientRegistration: _registration, ...startFields } = resolved;
@@ -516,6 +533,7 @@ export class ReleaseService {
       kind: "STANDARD", // PR-10a: caminho padrão. FOR_REPAIR = PR-10b.
       requirements,
       ...startFields,
+      ...contacts,
       actorId: actor.userId,
       occurredAt,
       chargeBasis: {
@@ -548,17 +566,33 @@ export class ReleaseService {
     const process = await this.assertWriteScope(scope, actor, processId);
     const view = await this.resolveActiveReleaseView(actor, processId);
     // O corpo inteiro é validado antes; o terceiro é VALIDADO aqui, mas só REGISTRADO na transação da gravação.
+    const requiredKeys = [
+      ["recipient_name", "recipientName"], ["recipient_phone", "recipientPhone"],
+      ["recipient_street", "recipientStreet"], ["recipient_number", "recipientNumber"],
+      ["recipient_city", "recipientCity"], ["recipient_state", "recipientState"],
+    ] as const;
+    const removed = requiredKeys.filter(([snake, camel]) => {
+      const key = Object.hasOwn(body, snake) ? snake : Object.hasOwn(body, camel) ? camel : undefined;
+      return key !== undefined && (body[key] == null || (typeof body[key] === "string" && !(body[key] as string).trim()));
+    }).map(([snake]) => snake);
+    if (removed.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${removed.join(", ")}.`);
     const explicit = parseRecipientContacts(body);
     const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
     const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
     const { recipientRegistration, ...recipient } = fields;
     const partyId = recipient.recipientPartyId;
+    const contacts = await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId);
+    const removedContacts = requiredKeys.slice(1).filter(([, camel]) => {
+      const key = camel as keyof RecipientContactFields;
+      return !!view.release[key] && contacts[key] === null;
+    }).map(([snake]) => snake);
+    if (removedContacts.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${removedContacts.join(", ")}.`);
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       processId: view.release.processId,
       releaseId: view.release.id,
       ...recipient,
-      ...(await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId)),
+      ...contacts,
       releaseDateInformed,
       expectedVersion,
       readsPersonal: actor.permissions?.includes("parties:read_personal") ?? false,
@@ -923,6 +957,7 @@ export class ReleaseService {
     }
     // F1 — a SAÍDA exige a versão (na MONTAGEM não há versão).
     if (options.versionRequired && expectedVersion === undefined) throw versionRequiredError();
+    assertReleaseFresh(existing.release, expectedVersion, ALL_CONTENT);
 
     // (2) SAÍDA: gate PURO (deadline presente + autoridade + quem-transporta). resolveTransition barra a dupla-saída
     // (processo já RELEASED_FOR_REPAIR ⇒ from===to ⇒ 409 invalid_transition).

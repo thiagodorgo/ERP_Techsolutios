@@ -21,6 +21,8 @@ export class PrismaMaintenanceOrderItemRepository implements MaintenanceOrderIte
         ...(input.id ? { id: input.id } : {}),
         tenant_id: input.tenantId,
         maintenance_order_id: input.maintenanceOrderId,
+        client_action_id: input.clientActionId ?? null,
+        client_action_fingerprint: input.clientActionFingerprint ?? null,
         item_type: input.itemType,
         description: input.description,
         unit_value: input.unitValue,
@@ -34,6 +36,10 @@ export class PrismaMaintenanceOrderItemRepository implements MaintenanceOrderIte
     return mapItemRecord(record);
   }
 
+  async findByClientAction(tenantId: string, clientActionId: string): Promise<MaintenanceOrderItem | undefined> {
+    const record = await this.client.maintenanceOrderItem.findFirst({ where: { tenant_id: tenantId, client_action_id: clientActionId } });
+    return record ? mapItemRecord(record) : undefined;
+  }
   async listByOrder(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrderItem[]> {
     const records = await this.client.maintenanceOrderItem.findMany({
       where: { tenant_id: tenantId, maintenance_order_id: maintenanceOrderId, deleted_at: null },
@@ -94,6 +100,11 @@ export class RlsPrismaMaintenanceOrderItemRepository implements MaintenanceOrder
     );
   }
 
+  findByClientAction(tenantId: string, clientActionId: string): Promise<MaintenanceOrderItem | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaMaintenanceOrderItemRepository(tx).findByClientAction(tenantId, clientActionId),
+    );
+  }
   listByOrder(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrderItem[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaMaintenanceOrderItemRepository(tx).listByOrder(tenantId, maintenanceOrderId),
@@ -134,6 +145,8 @@ function mapItemRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly maintenance_order_id: string;
+  readonly client_action_id: string | null;
+  readonly client_action_fingerprint: string | null;
   readonly item_type: string;
   readonly description: string;
   readonly unit_value: unknown;
@@ -151,6 +164,8 @@ function mapItemRecord(record: {
     id: record.id,
     tenantId: record.tenant_id,
     maintenanceOrderId: record.maintenance_order_id,
+    clientActionId: record.client_action_id ?? undefined,
+    clientActionFingerprint: record.client_action_fingerprint ?? undefined,
     itemType: record.item_type as MaintenanceItemType,
     description: record.description,
     unitValue: decimalToNumber(record.unit_value),

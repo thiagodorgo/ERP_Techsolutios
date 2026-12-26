@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -168,7 +169,7 @@ async function overAccruedReleaseInProgress(tenantId: string): Promise<string> {
   const processId = await activeProcess(tenantId, new Date(Date.now() - 40 * MS_PER_DAY), "THIRTY_DAYS_LEGACY");
   await addRemoval(tenantId, processId, "50.00");
   await accrueDailies(tenantId, processId, 33, "10.00");
-  await createMemoryReleaseService().start(actor(tenantId), processId, { recipient_name: "R" });
+  await createMemoryReleaseService().start(actor(tenantId), processId, { ...recipientForStart, recipient_name: "R" });
   return processId;
 }
 
@@ -290,7 +291,7 @@ test("T-DOM-12c · (g)/(h) com o runtime de memória: intenção pending no valo
   const processId = await activeProcess(tenantId, new Date(Date.now() - (5 * MS_PER_DAY + 60 * 60 * 1000)), "SIX_MONTHS");
   await addRemoval(tenantId, processId, "150.00");
   await accrueDailies(tenantId, processId, 5, "10.00");
-  await createMemoryReleaseService().start(actor(tenantId), processId, { recipient_name: "R" });
+  await createMemoryReleaseService().start(actor(tenantId), processId, { ...recipientForStart, recipient_name: "R" });
   const now = new Date("2026-11-03T12:00:00.000Z");
   const service = createMemoryImpoundPaymentService({ connections: orgPort(), gate: OPEN, clock: () => now });
 

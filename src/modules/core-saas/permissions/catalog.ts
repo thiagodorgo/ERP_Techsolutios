@@ -137,6 +137,8 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
   // branches:* (read amplo; create/update = gestão+admins). yard:manage DEFERIDO ao PR-06 (ocupação HTTP).
   "yard:read",
+  "payouts:read",
+  "payouts:manage_rules",
   // Ω5P PR-02 (D-Ω5P-JUR-03) — Perfis normativos (parametrização nacional white-label). Distribuição IDÊNTICA a
   // yard:*/branches:* (read amplo; create/update = gestão+admins). jurisdiction:manage NÃO existe (sem rota/guard).
   "jurisdiction:read",
@@ -180,6 +182,8 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-10a (D-Ω5P-07) — registrar QUITAÇÃO (settled_* — ATO DE DINHEIRO; reconcilia por estorno + SETTLEMENT).
   // Distribuição gestão+admins (= charging:create); NUNCA altera amount (ledger amount-imutável).
   "charging:settle",
+  "charging:cash_out",
+  "charging:cash_out_approve",
   // B-PATIO-REC-01 (plano v3 §6.1; Q-DEVOLVE) — gerar a cobrança ON-LINE da taxa de pátio. MESMA distribuição de
   // charging:settle (gestão + admins): quem dá baixa é quem cobra. Devolver e classificar seguem em charging:settle.
   "charging:online_payment",
@@ -535,6 +539,14 @@ export function applySettlementReverseBornBlock<T extends string>(permissions: r
   if (!roles.some((role) => SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
   if (roles.some((role) => SETTLEMENT_REVERSE_KEEPER_ROLES.has(role as Role))) return [...permissions];
   return permissions.filter((permission) => permission !== "charging:reverse_settlement"); // SETTLEMENT_REVERSE_BORN_BLOCK
+}
+
+// Saída do balcão: plataforma sozinha não recebe nem por grant; papel da organização mantém sua própria concessão.
+export function applyCashOutBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  const mayRegister = roles.some((role) => SETTLEMENT_REVERSE_KEEPER_ROLES.has(role as Role) || role === "legacy_release_operator");
+  const mayApprove = roles.some((role) => SETTLEMENT_REVERSE_KEEPER_ROLES.has(role as Role));
+  return permissions.filter((permission) => (permission !== "charging:cash_out" || mayRegister) && (permission !== "charging:cash_out_approve" || mayApprove));
 }
 
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
@@ -1029,7 +1041,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
@@ -1039,6 +1051,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
   { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
+  { permission: "charging:cash_out", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out_approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2916" },
   { permission: "presentation:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
@@ -1085,6 +1099,16 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // (leitura declarada no plano). Esta chave estava na herança do marco; a retirada nominal vence a baseline.
   { permission: "charging:reverse_settlement", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "charging:reverse_settlement", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  // B-CAIXA-SAIDAS — tirar dinheiro do caixa do pátio e autorizar a saída são atos da organização, nunca da plataforma.
+  { permission: "charging:cash_out", role: "super_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out_approve", role: "super_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out", role: "platform_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out_approve", role: "platform_admin", decisionRef: "decisoes-dono.md:2916" },
+  // B-LEG-M05-01 — repasse do pátio é da organização: as duas chaves param no tenant_admin (ADMIN_EXPLICIT_GRANTS).
+  { permission: "payouts:read", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:read", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
   { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
 ] as const;
@@ -1142,6 +1166,7 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
+    "payouts:read",
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:read_yard",
@@ -1215,6 +1240,7 @@ export const ROLE_PERMISSIONS = {
     "charging:read",
     "charging:project",
     "charging:reverse_settlement",
+    "charging:cash_out_approve",
     "impound_payments:cancel",
     "impound_payments:read",
     "impound_payments:requery",
@@ -1248,6 +1274,7 @@ export const ROLE_PERMISSIONS = {
     "charging:entry_items", // B-J5-PERM-OPERADOR gestor
     // Ω5P PR-10a — gestão registra a quitação (dinheiro) e conduz o dossiê/ato de liberação I5.
     "charging:settle",
+    "charging:cash_out",
     // B-PATIO-REC-01 — gerar a cobrança on-line da taxa de pátio (= charging:settle).
     "charging:online_payment",
     "release:process",
@@ -1669,6 +1696,8 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
+    "payouts:read",
+    "payouts:manage_rules",
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:export",
@@ -1890,6 +1919,7 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
+    "payouts:read",
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:read_yard",
@@ -1989,6 +2019,10 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  { role: "super_admin", permission: "charging:cash_out", decision: "B-CAIXA-SAIDAS — Plataforma não registra saídas da organização." },
+  { role: "platform_admin", permission: "charging:cash_out", decision: "B-CAIXA-SAIDAS — Plataforma não registra saídas da organização." },
+  { role: "super_admin", permission: "charging:cash_out_approve", decision: "B-CAIXA-SAIDAS — Plataforma não autoriza saídas da organização." },
+  { role: "platform_admin", permission: "charging:cash_out_approve", decision: "B-CAIXA-SAIDAS — Plataforma não autoriza saídas da organização." },
   {
     role: "super_admin",
     permission: "charging:reverse_settlement",
@@ -2135,9 +2169,12 @@ export function resolvePermissionsForRoles(
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
     applyLegacyMediaUploadBornBlock(
-      applySettlementReverseBornBlock(
-        applyFinancialEntriesReverseBornBlock(
-          applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+      applyCashOutBornBlock(
+        applySettlementReverseBornBlock(
+          applyFinancialEntriesReverseBornBlock(
+            applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+            roles,
+          ),
           roles,
         ),
         roles,

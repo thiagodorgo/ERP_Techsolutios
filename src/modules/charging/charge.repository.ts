@@ -455,6 +455,7 @@ export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], period
 
 type LegacyConferenceForTests = {
   readonly legacyMapped: boolean;
+  readonly promotedFromArchive?: boolean;
   readonly latest: Parameters<typeof decideLegacyChargeBasis>[1];
   readonly paidOn?: string | null; // data de pagamento no antigo, como texto
 };
@@ -1041,7 +1042,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       : branchId || null;
     // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
     const conference = this.legacyConference.get(`${tenantId}:${processId}`);
-    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null, conference?.paidOn ?? null);
+    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped || conference?.promotedFromArchive ? 1 : 0, conference?.latest ?? null, conference?.paidOn ?? null);
     const timezone = this.timezones.get(`${tenantId}:${processId}`) ?? entryYard?.timezone ?? "America/Sao_Paulo";
     return {
       tenantId,

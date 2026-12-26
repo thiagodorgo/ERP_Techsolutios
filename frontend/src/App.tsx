@@ -2,6 +2,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { PermissionGuard } from "./guards/PermissionGuard";
+import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
@@ -109,6 +110,9 @@ const OtherDestinationsPage = lazy(() => import("./modules/patios/processes/page
 const JudicialRemovalsPage = lazy(() => import("./modules/patios/processes/pages/JudicialRemovalsPage").then((m) => ({ default: m.JudicialRemovalsPage })));
 const LeiloesPage = lazy(() => import("./modules/patios/auction/pages/LeiloesPage").then((m) => ({ default: m.LeiloesPage })));
 // Ω5P PR-20 — Painel gerencial dos Pátios (dashboard consolidado; governado por impound:read, REUSADA).
+const PedidosAutoridadePage = lazy(() =>
+  import("./modules/patios/requests/pages/PedidosAutoridadePage").then((m) => ({ default: m.PedidosAutoridadePage })),
+);
 const PainelPatiosPage = lazy(() => import("./modules/patios/dashboard/pages/PainelPatiosPage").then((m) => ({ default: m.PainelPatiosPage })));
 const AbastecimentoPage = lazy(() => import("./modules/fleet/fuel/pages/AbastecimentoPage").then((m) => ({ default: m.AbastecimentoPage })));
 const ManutencaoPage = lazy(() => import("./modules/fleet/maintenance/pages/ManutencaoPage").then((m) => ({ default: m.ManutencaoPage })));
@@ -676,6 +680,14 @@ export function App() {
               }
             />
             <Route
+              path="/patios/pedidos"
+              element={
+                <PermissionGuard permissions={["authority_removals:read"]}>
+                  <PedidosAutoridadePage />
+                </PermissionGuard>
+              }
+            />
+            <Route
               path="/patios/notificacoes"
               element={
                 <PermissionGuard permissions={["impound:read"]}>
@@ -1171,6 +1183,8 @@ export function App() {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </Suspense>
+      {/* B-CADASTROS-COMPLETOS F11a — dados pessoais que faltam: por cima de qualquer tela logada. */}
+      <PersonalDataGate />
     </AppProviders>
   );
 }

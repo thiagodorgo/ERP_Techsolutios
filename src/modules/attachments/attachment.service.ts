@@ -79,6 +79,9 @@ export class AttachmentService {
     await this.assertOwnership(actor, descriptor, entityId);
     await this.assertWritable(actor, descriptor, entityId);
 
+    if (entityType === "financial_cash_session" && !upload.file.mimeType.toLowerCase().startsWith("image/")) {
+      throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "cash_out_image_required", "O comprovante deve ser uma imagem.");
+    }
     if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE && !upload.file.mimeType.toLowerCase().startsWith("image/")) {
       throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "identity_image_required", "User term identity attachments must be images.");
     }
