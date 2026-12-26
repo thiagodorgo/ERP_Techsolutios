@@ -61,3 +61,33 @@ test("revisao: evidencia financeira somente com chave e organizacao inteira", as
     if (!allowed) assert.equal(review.suggestion, "person");
   }
 });
+
+test("sugestao: evidencia conserva reboque e quilometros exatos sem inventar tipo", async () => {
+  const { buildConferenceEvidence } = await import("../src/modules/legacy-import/importers/m03-conference-evidence.js");
+  const { projectReviewEvidence } = await import("../src/modules/release/legacy-billed-period-evidence.js");
+  const packageSha256 = "a".repeat(64);
+  const names = ["veiculos_itens", "contas", "conta_corrente", "documentos_fiscais"] as const;
+  const common = { vei_id_veic: "1", vei_empresa: "1", vei_apagado: "N", vei_selecionado: "S", vei_travado: "N" };
+  const entries = [
+    { ...common, vei_descricao: "Reboque", vei_tipo_cobranca: "Por Valor", vei_valunit: "164.00", vei_quant: "1" },
+    { ...common, vei_descricao: "Quilometros", vei_tipo_cobranca: "Por KM Rodado", vei_id_planilha_setor: "30", vei_item: "40", vei_quant: "80" },
+    { ...common, vei_descricao: "Sem valor", vei_tipo_cobranca: "Por Valor", vei_valunit: null },
+  ];
+  const sources = names.map((source) => ({ source, rows: source === "veiculos_itens" ? entries : [],
+    completeness: { source, packageSha256, fileSha256: packageSha256, declaredRows: source === "veiculos_itens" ? entries.length : 0 } }));
+  const priceSources = [
+    { source: "itens_planilha_setor" as const, rows: [{ its_id: "30", its_item: "40", its_empresa: "1", its_apagado: "N", its_valor: "2.75" }],
+      completeness: { source: "itens_planilha_setor", packageSha256, fileSha256: packageSha256, declaredRows: 1 } },
+    { source: "itens_planilha" as const, rows: [{ it_id: "40", it_empresa: "1", it_apagado: "N", it_franquia: "60", it_cobranca_max: "0" }],
+      completeness: { source: "itens_planilha", packageSha256, fileSha256: packageSha256, declaredRows: 1 } },
+  ];
+  const [built] = buildConferenceEvidence({ vehicles: [{ ve_id: "1", ve_empresa: "1", ve_apagado: "N", ve_data_saida: null, ve_data_pagto: null }], sources, priceSources });
+  const evidence = projectReviewEvidence(packageSha256, built);
+  assert.ok(evidence);
+  assert.deepEqual(evidence.items.map(({ kind, kindReason, quantity, unitAmount, amount }) => ({ kind, kindReason, quantity, unitAmount, amount })), [
+    { kind: null, kindReason: "source_unspecified", quantity: "1", unitAmount: "164.00", amount: "164.00" },
+    { kind: null, kindReason: "source_unspecified", quantity: "20", unitAmount: "2.75", amount: "55.00" },
+    { kind: null, kindReason: "source_unspecified", quantity: "1", unitAmount: null, amount: null },
+  ]);
+  assert.equal(suggestConference(evidence, true), "person");
+});

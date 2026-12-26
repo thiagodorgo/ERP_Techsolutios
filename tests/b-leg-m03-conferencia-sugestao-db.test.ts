@@ -247,8 +247,13 @@ if (!url) {
     assert.equal(removals.length, 1);
     assert.equal(removals[0]!.total_amount.toString(), "164");
     assert.equal((await checks(processId)).length, 1);
-    await assert.rejects(leave(processId), "não sai enquanto há cobranças abertas");
-    await settle(processId);
+    const otherOpen = (await lines(processId)).filter((line) => line.kind !== "REMOVAL" && line.settled_at === null);
+    if (otherOpen.length > 0) await settle(processId, otherOpen.map((line) => line.id));
+    const beforeLeave = await lines(processId);
+    assert.ok(beforeLeave.filter((line) => line.kind !== "REMOVAL").every((line) => line.settled_at !== null));
+    assert.equal(beforeLeave.find((line) => line.id === removals[0]!.id)?.settled_at, null);
+    await assert.rejects(leave(processId), "não sai com o reboque em aberto");
+    await settle(processId, [removals[0]!.id]);
     assert.equal(await leave(processId), "COMPLETED");
   });
 }
