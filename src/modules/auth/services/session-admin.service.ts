@@ -24,7 +24,7 @@ type PrismaTenantContextRunner = <T>(
 type AuditLogRepositoryFactory = (tx: Prisma.TransactionClient) => AuditLogWriter;
 type ReachResolver = (tx: Prisma.TransactionClient, actor: SessionAdminActor, userId: string) => Promise<{ read: boolean; manage: boolean }>;
 
-const resolveReach: ReachResolver = async (tx, actor, userId) => {
+const defaultReachResolver: ReachResolver = async (tx, actor, userId) => {
   const reach = await readWriterAndTargetReach(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
   return { read: reach !== undefined && canReadUserTarget(reach.writer, reach.target, reach.sameUser), manage: reach !== undefined && canManageUserTarget(reach.writer, reach.target, reach.sameUser) };
 };
@@ -74,7 +74,7 @@ export class SessionAdminService {
   constructor(
     private readonly runWithTenantContext: PrismaTenantContextRunner,
     private readonly createAuditLogRepository?: AuditLogRepositoryFactory,
-    private readonly resolveReach: ReachResolver = resolveReach,
+    private readonly resolveReach: ReachResolver = defaultReachResolver,
   ) {}
 
   async listActiveSessions(
