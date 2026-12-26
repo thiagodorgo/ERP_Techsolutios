@@ -1985,6 +1985,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async assignSpotAtomic(input: AssignSpotAtomicInput): Promise<ImpoundProcess> {
     const yard = await this.yardRepository();
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
+    // Em trajeto o veículo já ocupa a reserva do destino: sem isto a recusa diria "já tem vaga". Quem decide é a conferência sob a trava, abaixo.
+    await this.transfers.assertNoOpen(input.tenantId, input.processId);
     // (1) aloca a vaga: lock FOR UPDATE + FREE + FK dura em current_process_id (processo inexistente → rejeita AQUI).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId }).catch(rethrowPhysicalExit); // renajud assign prisma
     // (2) lock do processo + yard_id.

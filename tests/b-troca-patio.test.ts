@@ -300,8 +300,9 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     assert.equal((await api("GET", "/yard-transfers")).body.data.length, 1, "a chegada recusada não fecha a troca");
     assert.deepEqual(movedCalls, []);
     // O cancelamento passa com a restrição; o veículo fica na saída, sem vaga.
-    const cancelled = await api("POST", `${path}/cancel`, { reason: "Viagem cancelada" });
+    const cancelled = await api("POST", `${path}/cancel`, { reason: "Viagem cancelada" }, "impound:read,release:approve,charging:read");
     assert.deepEqual([cancelled.status, cancelled.body.data.status, cancelled.body.data.cancelReason], [200, "CANCELLED", "Viagem cancelada"]);
+    assert.equal("debtOpenAmount" in cancelled.body.data, true, "controle: quem vê valores recebe a dívida do início");
     assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
     assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.status, "FREE");
     assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
@@ -318,6 +319,7 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     const again = (await api("GET", "/yard-transfers")).body.data[0];
     const arrived = await api("POST", `/${processId}/yard-transfers/${again.id}/receive`, { plate_confirmed: true, divergence_note: "Retrovisor quebrado" });
     assert.deepEqual([arrived.status, arrived.body.data.status, arrived.body.data.divergenceNote], [200, "RECEIVED", "Retrovisor quebrado"]);
+    assert.equal("debtOpenAmount" in arrived.body.data, false, "sem ver valores, a chegada não mostra a dívida");
     const settled = await repo.findProcessById(tenant.id, processId);
     assert.deepEqual([settled?.yardId, settled?.status, settled?.enteredAt?.getTime()], [to.yard.id, "ACTIVE_CUSTODY", enteredAt.getTime()]);
     assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);

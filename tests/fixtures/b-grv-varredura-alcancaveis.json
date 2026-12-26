@@ -224,6 +224,7 @@
     "POST /api/v1/impound-processes/:processId/spot",
     "POST /api/v1/impound-processes/:processId/spot/move",
     "POST /api/v1/impound-processes/:processId/transitions",
+    "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /api/v1/letter-cadastros/auctioneers",
     "POST /api/v1/letter-cadastros/authority-seals",
     "POST /api/v1/me/photo",
