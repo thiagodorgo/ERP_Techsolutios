@@ -34,3 +34,18 @@ test("ação offline válida produz resultado aceito ao aplicar a etapa", async 
   assert.equal(result.summary.accepted, 1);
   assert.equal(calls.length, 1);
 });
+
+// O replay desta ação deve consultar o recibo durável antes de repetir o efeito.
+
+test("reenvio da etapa consulta o serviço durável novamente", async () => {
+  const { resetMobileWorkOrderSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+  resetMobileWorkOrderSyncRuntimeForTests();
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  let calls = 0;
+  const deps = { dispatches: async () => ({ changeStageFromMobile: async () => ({ kind: ++calls === 1 ? "accepted" : "already_applied", dispatchId: "despacho" }) }) };
+  const body = { actions: [{ client_action_id: "replay-duravel", type: "field_dispatch.status_change", payload: { dispatch_id: "despacho", status: "arrived" } }] };
+  await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), deps as never);
+  const replay = await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), deps as never);
+  assert.equal(calls, 2);
+  assert.equal(replay.summary.already_applied, 1);
+});
