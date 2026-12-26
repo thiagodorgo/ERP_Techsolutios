@@ -175,7 +175,7 @@ async function edict(mark: string | null): Promise<boolean> {
 
 async function auctionEvent(mark: string | null): Promise<boolean> {
   const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8").trimEnd().split(/\r?\n/).slice(1)
-    .map((line) => line.split(";")).filter(([, , module]) => module === "M06")
+    .map((line) => line.split(";")).filter(([table]) => ["leilao_nome", "leilao_classificacao", "leilao_veiculos", "classificacao_veiculos"].includes(table!))
     .map(([table, column]) => ({ itemId: `${table}.${column}`, description: "", usage: "" }));
   const row = Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith("leilao_nome.")).map(({ itemId }) => [itemId.slice("leilao_nome.".length), null]));
   let projected = 0;
