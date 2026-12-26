@@ -1623,6 +1623,17 @@ export class ImpoundService {
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
+    // Alterações parciais não podem apagar os critérios obrigatórios, inclusive via alias camelCase.
+    for (const [snake, camel] of [["owner_name", "ownerName"], ["vehicle_plate", "vehiclePlate"], ["vehicle_model", "vehicleModel"], ["vehicle_color", "vehicleColor"]] as const) {
+      for (const key of [snake, camel]) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+          const value = body[key];
+          if (typeof value !== "string" || value.trim() === "") {
+            throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", snake, { missing: [snake] });
+          }
+        }
+      }
+    }
     const rawFinancialInstitution = Object.prototype.hasOwnProperty.call(body, "financial_institution_id")
       ? body.financial_institution_id
       : body.financialInstitutionId;

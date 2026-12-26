@@ -133,3 +133,15 @@ test("abertura comum rejeita cada criterio ausente sem gravar", async () => {
   }
   assert.equal((await service.list(actor, {})).total, 0);
 });
+
+test("edicao recebida recusa apagar os quatro criterios", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read", "impound:transition"] };
+  const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() };
+  const process = await service.create(actor, body);
+  await service.transition(actor, process.id, { to: "RECEPTION" });
+  for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color", "ownerName", "vehiclePlate", "vehicleModel", "vehicleColor"]) {
+    await assert.rejects(() => service.update(actor, process.id, { [field]: null }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing", field);
+  }
+});
