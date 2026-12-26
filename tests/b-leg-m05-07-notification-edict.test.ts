@@ -44,3 +44,12 @@ test('comparacao mensal preserva escopo e nao revela total anterior no portal', 
   assert.equal('previousMonthTotal' in portal, false);
   assert.equal(calls.length, 1);
 });
+
+test('previa divulga somente os campos do edital', () => {
+  const row = { occurrenceNumber: '42', occurrenceDate: '2026-11-01', owner: 'Pessoa', creditor: 'Credor', hasLien: true, plate: 'ABC1234', chassis: '123', brand: 'Marca', model: 'Modelo', color: 'Azul', tenant_id: 'segredo', token: 'segredo', amount: 99, storage_key: 'segredo' };
+  const result = buildNoticeEdictPreview('2026-11', [row]);
+  assert.deepEqual(Object.keys(result.items[0]!).sort(), ['brand', 'chassis', 'color', 'creditor', 'missingFields', 'model', 'occurrenceDate', 'occurrenceNumber', 'owner', 'plate'].sort());
+  assert.equal(result.totalRecords, 1);
+  assert.equal(JSON.stringify(result).includes('segredo'), false);
+  assert.equal(JSON.stringify(result).includes('amount'), false);
+});
