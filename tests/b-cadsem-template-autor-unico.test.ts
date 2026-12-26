@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { InMemoryChecklistRepository } from "../src/modules/checklists/checklist.repository.js";
+import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
+import { ChecklistError } from "../src/modules/checklists/checklist.types.js";
+
+const actor = { tenantId: "10000000-0000-4000-8000-000000000001", userId: "10000000-0000-4000-8000-000000000002" };
+const input = { name: "Vistoria", type: "custom" as const, schema: {}, components: [] };
+
+test("modelo manual grava autor e recusa nome ativo repetido no tenant", async () => {
+  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const first = await service.createTemplate(actor, input);
+  assert.equal(first.createdBy, actor.userId);
+  await assert.rejects(service.createTemplate(actor, input), (error: unknown) => error instanceof ChecklistError && error.statusCode === 409 && error.reason === "template_name_exists");
+});

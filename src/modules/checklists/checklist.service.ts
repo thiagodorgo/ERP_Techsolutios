@@ -145,6 +145,10 @@ export class ChecklistService {
     actor: ActorContext,
     input: CreateChecklistTemplateInput,
   ): Promise<ChecklistTemplate> {
+    const existing = await this.repository.listTemplates(actor.tenantId);
+    if (existing.some((template) => template.name === input.name && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+      throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+    }
     const template = await this.repository.createTemplate({
       ...input,
       tenantId: actor.tenantId,
