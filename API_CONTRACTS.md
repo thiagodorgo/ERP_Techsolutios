@@ -804,7 +804,7 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   antes da primeira escrita.
   - **Pátio:** fora do alcance de quem cadastra, de outra organização ou inexistente → o mesmo 404 `yard_not_found`; desativado →
     422 `yard_not_available`.
-  - **Unidade:** o servidor procura o texto (sem diferença de maiúscula, acento ou espaço repetido) dentro do próprio órgão e
+  - **Unidade:** o servidor procura o texto (maiúscula e espaço repetido não diferenciam; acento diferencia) dentro do próprio órgão e
     cria o órgão e a unidade que faltarem, já com o pátio. Criar exige também `authority_units:create` → 403
     `authority_unit_create_forbidden`; completar o pátio de unidade antiga exige `authority_units:update` → 403
     `authority_unit_update_forbidden`; os dois pedem alcance da organização inteira. Dois órgãos ou duas unidades com o mesmo nome →
