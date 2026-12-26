@@ -88,6 +88,7 @@ export type NewRemoval = Omit<CreateAuthorityRemovalInput, "tenantId" | "yardId"
 };
 
 export interface RemovalUnit {
+  lockWorkOrderNumbers(): Promise<void>;
   lockPlates(plates: ReadonlyArray<string | null | undefined>): Promise<void>;
   peek(id: string): Promise<{ readonly id: string; readonly plate: string | null; readonly updatedAt: Date } | undefined>;
   lockRemovalRows(ids: readonly string[], pointingTo?: readonly string[]): Promise<LockedRemoval[]>;
@@ -116,6 +117,9 @@ export async function runRemovalUnit<T>(
 ): Promise<T> {
   return withTenantRls(client, tenantId, async (tx) => {
     const unit: RemovalUnit = {
+      async lockWorkOrderNumbers() {
+        await acquireNamedLockExclusive(tx, `authority_removal_work_order:${tenantId}`);
+      },
       async lockPlates(plates) {
         const keys = [...new Set(plates.filter((plate): plate is string => plate !== null && plate !== undefined))].sort();
         for (const plate of keys) await acquireNamedLockExclusive(tx, `authority_removal_plate:${tenantId}:${plate}`);

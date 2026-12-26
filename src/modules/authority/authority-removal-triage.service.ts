@@ -136,6 +136,8 @@ export class AuthorityRemovalTriageService {
 }
 
 async function acceptCall(unit: RemovalUnit, actor: AuthorityRemovalQueueActor, callId: string) {
+  // Mesmo gerador count+busca para todos os aceites da organização; adquirir antes das travas de placa e linhas.
+  await unit.lockWorkOrderNumbers();
   const before = await unit.peek(callId);
   if (!before) throw removalNotFound();
   await unit.lockPlates([before.plate]);
