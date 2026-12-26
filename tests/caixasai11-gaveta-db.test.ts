@@ -96,6 +96,8 @@ test('corrida entre saída e estorno de entrada não deixa gaveta negativa', { t
     financial.reverse(actor, incoming.id, { reason: 'Correção' }),
   ]);
   assert.equal(results.filter((item) => item.status === 'fulfilled').length, 1);
+  const rejected = results.find((item): item is PromiseRejectedResult => item.status === 'rejected');
+  assert.ok(rejected && ['cash_out_insufficient_drawer', 'cash_drawer_insufficient'].includes(rejected.reason.reason));
   const totals = await new PrismaFinancialCashSessionUow(db).run(org.tenantId, (ctx) => ctx.sumCashMovements(org.tenantId, session.id));
   assert.equal(totals.inflowCents - totals.outflowCents, 0n);
 });
