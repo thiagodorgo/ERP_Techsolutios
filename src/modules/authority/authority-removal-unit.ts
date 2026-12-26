@@ -85,6 +85,7 @@ export type RemovalTriageColumns = {
 export type NewRemoval = Omit<CreateAuthorityRemovalInput, "tenantId" | "yardId"> & {
   readonly yardId: string | null;
   readonly mergedIntoId: string | null;
+  readonly sourceActionId?: string;
 };
 
 export interface RemovalUnit {
@@ -226,7 +227,7 @@ export async function runRemovalUnit<T>(
         return rows.length === 1;
       },
       async insert(input) {
-        const raw = input.rawInput ? JSON.stringify({ ...input.rawInput, clientActionId: input.clientActionId ?? null }) : null;
+        const raw = input.rawInput ? JSON.stringify({ ...input.rawInput, clientActionId: input.sourceActionId ?? input.clientActionId ?? null }) : null;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO authority_removal_requests
             (tenant_id, credential_id, plate, owner_name, vehicle_model, vehicle_color, service_catalog_id, raw_input,

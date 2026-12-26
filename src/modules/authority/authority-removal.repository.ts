@@ -135,7 +135,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
     let active: Row | undefined;
     if (input.clientActionId) {
       for (const row of mine) {
-        const sameOwn = row.credentialId === input.credentialId && row.clientActionId === input.clientActionId;
+        const sameOwn = row.credentialId === input.credentialId && (row.clientActionId ?? row.rawInput?.clientActionId) === input.clientActionId;
         const entry = row.joinedEntries.find((item) => item.credentialId === input.credentialId && item.clientActionId === input.clientActionId && item.hash === input.rawInput?.hash);
         if ((sameOwn && row.rawInput?.hash === input.rawInput?.hash) || entry) {
           return { requestId: row.id, principalId: principalOf(row).id, created: false, changed: false, joined: !sameOwn && entry?.joined === true, yardIds: [] };
@@ -152,7 +152,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       const entry = buildEntry(input, yardId, own !== undefined);
       active.joinedEntries.push(entry);
       if (own && own !== active) own.joinedEntries.push(entry);
-      const requestId = own?.id ?? this.push(body, yardId, active.id);
+      const requestId = own?.id ?? this.push(body, yardId, active.id, input.clientActionId);
       return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, yardId) };
     }
     for (const row of mine) {
@@ -161,11 +161,11 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         row.status = status === "completed" ? "DISPATCHED" : "CANCELLED";
       }
     }
-    const requestId = this.push(body, yardId, null);
+    const requestId = this.push(body, yardId, null, input.clientActionId);
     return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId) };
   }
 
-  private push(input: CreateAuthorityRemovalInput, yardId: string | null, mergedIntoId: string | null): string {
+  private push(input: CreateAuthorityRemovalInput, yardId: string | null, mergedIntoId: string | null, sourceActionId?: string): string {
     const id = randomUUID();
     this.rows.push({
       id,
@@ -178,7 +178,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       vehicleColor: input.vehicleColor ?? null,
       serviceCatalogId: input.removalServiceCatalogId,
       clientActionId: input.clientActionId ?? null,
-      rawInput: input.rawInput ?? null,
+      rawInput: input.rawInput ? { ...input.rawInput, clientActionId: sourceActionId ?? input.clientActionId ?? null } : null,
       joinedEntries: [],
       mergedIntoId,
       legalBasis: input.legalBasis ?? null,
@@ -296,7 +296,7 @@ async function writeEntry(unit: RemovalUnit, input: CreateAuthorityRemovalInput)
 
   const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
   if (plate) await unit.closeFinished(plate);
-  const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, yardId, mergedIntoId: null });
+  const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: null });
   await unit.audit({ actorUserId: null, action: "authority_removal.requested", callId: requestId, metadata: { joined: false } });
   return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId) };
 }
@@ -336,7 +336,7 @@ async function joinEntry(
   let requestId = active.id;
   if (!samePerson) {
     if (ownMergedId) await unit.appendEntries(ownMergedId, [entry]);
-    requestId = ownMergedId ?? (await unit.insert({ ...input, clientActionId: reuseAction ? input.clientActionId : undefined, yardId, mergedIntoId: active.id }));
+    requestId = ownMergedId ?? (await unit.insert({ ...input, clientActionId: reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: active.id }));
   }
   await unit.audit({ actorUserId: null, action: "authority_removal.joined", callId: active.id, metadata: { joined: true, sameCredential: samePerson } });
   return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, yardId) };

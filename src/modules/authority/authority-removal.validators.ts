@@ -42,6 +42,7 @@ export type RemovalRawInput = {
   readonly fields: Readonly<Record<string, string>>;
   readonly truncated: readonly string[];
   readonly hash: string; // do conteúdo inteiro, sem o clientActionId: diz se um reenvio trouxe algo diferente
+  readonly clientActionId?: string | null; // metadado do envio, não entra no hash nem substitui a chave única
 };
 
 export type RemovalRequestBody = {
