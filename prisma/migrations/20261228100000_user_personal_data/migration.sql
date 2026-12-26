@@ -25,6 +25,8 @@ ALTER TABLE users
   ADD COLUMN phone TEXT,
   ADD COLUMN personal_data_origin TEXT,
   ADD COLUMN personal_data_clock_started_at TIMESTAMPTZ(6),
-  ADD COLUMN personal_data_completed_at TIMESTAMPTZ(6);
+  ADD COLUMN personal_data_completed_at TIMESTAMPTZ(6),
+  ADD COLUMN personal_data_name_confirmed_at TIMESTAMPTZ(6),
+  ADD COLUMN personal_data_email_confirmed_at TIMESTAMPTZ(6);
 
 COMMIT;
