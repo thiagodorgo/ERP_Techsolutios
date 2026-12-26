@@ -23,7 +23,7 @@ test("M06 grava evento DRAFT com mapa e replay preserva o id", async () => {
   const sourceSystem = `m06-${randomUUID()}`;
   const inventory = LEGACY_M06_TABLES.flatMap(table => LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].payloadFields.map(column => ({ itemId: `${table}.${column}`, description: "", usage: "" })));
   const row = (id: string, date: string | null) => ({ ...Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.leilao_nome.payloadFields.map(field => [field, null])), le_id: id, le_empresa: "1", le_nome: "Leilão", le_data: date, le_apagado: "N" });
-  const input = { sourceSystem, importBatchId: batchId, actorUserId: actor, inventory, sourceOrganizationMap: { "1": branchId }, rows: { leilao_nome: [...Array.from({ length: 55 }, (_, i) => row(String(i + 1), "2026-01-02")), row("56", null)] } };
+  const input = { sourceSystem, importBatchId: batchId, actorUserId: actor, inventory, sourceOrganizationMap: { "1": branchId }, rows: { leilao_nome: [...Array.from({ length: 55 }, (_, i) => row(String(i + 1), "2026-01-02")), row("56", null), { ...row("57", "2026-01-02"), le_apagado: "S" }] } };
   try {
     const flags = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=$1", role.roleName);
     assert.deepEqual(flags, [{ rolsuper: false, rolbypassrls: false }]);
@@ -40,6 +40,8 @@ test("M06 grava evento DRAFT com mapa e replay preserva o id", async () => {
     assert.equal(await admin.legacyImportIssue.count({ where: { tenant_id: tenantId, issue_code: "AUC_EVENT_SEM_DATA" } }), 1);
     await repo.projectM06Archive(tenantId, input);
     assert.equal(await admin.auctionEvent.count({ where: { tenant_id: tenantId } }), 55);
+    assert.equal(await admin.legacyRecordMap.count({ where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "leilao_nome", source_key: "57", target_model: "AuctionEvent" } }), 0);
+    assert.equal(await admin.legacyRecordMap.count({ where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "leilao_nome", source_key: "57", target_model: "HistoricalRecord" } }), 1);
     assert.equal((await admin.legacyRecordMap.findFirstOrThrow({ where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "leilao_nome", source_key: "1", target_model: "AuctionEvent" } })).target_id, event.id);
     assert.equal(await admin.auctionLot.count({ where: { tenant_id: tenantId } }), 0);
     assert.equal(await admin.auctionAttempt.count({ where: { tenant_id: tenantId } }), 0);

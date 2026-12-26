@@ -24,3 +24,17 @@ test("M06 projeta evento válido uma vez e data vazia fica na espera", async () 
   assert.deepEqual(events.get("1"), { sourceKey: "1", name: "Leilão", auctionOn: new Date("2026-01-02T12:00:00.000Z"), branchId: "branch", status: "DRAFT" });
   assert.ok(issues.includes("AUC_EVENT_SEM_DATA"));
 });
+
+
+test("M06 arquiva marcas diferentes de N sem projetar evento", async () => {
+  const archived: string[] = [];
+  const projected: string[] = [];
+  const rows = ["S", "", null].map((mark, index) => ({ ...event(String(index + 1), "2026-01-02"), le_apagado: mark }));
+  const result = await archiveLegacyM06(
+    { sourceSystem: "synthetic", importBatchId: "batch", inventory, sourceOrganizationMap: { "1": "branch" }, rows: { leilao_nome: rows } },
+    { archive: async (record) => { archived.push(record.sourceKey); return true; }, hold: async () => {}, hasMap: async () => false, projectEvent: async (draft) => { projected.push(draft.sourceKey); } },
+  );
+  assert.deepEqual(archived, ["1", "2", "3"]);
+  assert.equal(result.archived, 3);
+  assert.deepEqual(projected, []);
+});

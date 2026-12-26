@@ -167,3 +167,12 @@ test("conta de sócio confirmada sem referência retém só sua parte", () => {
   assert.deepEqual(plan.holds.map((h) => [h.dueRecipientId, h.amountCents, h.reason]), [["b", 3680n, "PENDING_ACCOUNT"]]);
   assert.equal(kind(plan, "RULE")[0].amountCents, 5520n);
 });
+
+
+test("regra direta zero com conta inapta retém a base integral", () => {
+  const plan = calculatePayoutPlan({ ...base, rule: { kind: "DIRECT", id: "rule", version: 1, recipientId: "yard", percentage: "0", recipient: pending } });
+  assert.deepEqual(kind(plan, "RULE"), []);
+  assert.deepEqual(plan.holds.map((h) => [h.dueRecipientId, h.amountCents, h.remainingCents, h.reason, h.status]), [["yard", 9200n, 9200n, "PENDING_ACCOUNT", "DUE"]]);
+  assert.equal(kind(plan, "RESIDUAL")[0].amountCents, 700n);
+  balanced(plan);
+});

@@ -76,6 +76,33 @@ if (!connectionString) {
     assert.deepEqual(await state(admin, unpostable), beforeClosing, "erro do fechamento reverte livro e liberação");
   });
 
+  test("lockRelease mantém a linha bloqueada até o fim da transação", async () => {
+    const ctx = await seedRelease(admin);
+    const { PrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+    let ready!: () => void;
+    let release!: () => void;
+    const acquired = new Promise<void>((resolve) => { ready = resolve; });
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const first = admin.$transaction(async (tx: any) => {
+      const repository = new PrismaReleaseRepository(tx);
+      const locked = await (repository as any).lockRelease(ctx.tenantId, ctx.releaseId);
+      assert.ok(locked);
+      ready();
+      await barrier;
+    });
+    try {
+      await Promise.race([acquired, first.then(() => { throw new Error("transação terminou antes da barreira"); })]);
+      await assert.rejects(
+        admin.$transaction(async (tx: any) => tx.$queryRaw`SELECT id FROM impound_releases WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.releaseId}::uuid FOR UPDATE NOWAIT`),
+        (error: any) => /55P03|could not obtain lock/i.test(JSON.stringify(error)),
+        "a segunda transação deve encontrar a linha travada",
+      );
+    } finally {
+      release();
+      await first;
+    }
+  });
+
   test("T-07b fechamento dentro da tx reverte diárias quando o gate posterior 409", async () => {
     const ctx = await seedRelease(admin, undefined, false, false, false, true);
     const before = await dailyCount(admin, ctx);
