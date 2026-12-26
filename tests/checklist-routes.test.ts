@@ -126,7 +126,7 @@ test("checklist routes cover tenant templates, runs, divergence and acknowledgem
       body: {
         checklistId,
         relatedEntityType: "work_order",
-        relatedEntityId: "os_123",
+        relatedEntityId: await createWorkOrder(baseUrl, authHeaders(seed.tenantA, seed.adminA)),
         answers: [
           {
             componentId: render.body.data.components[0].id,
@@ -739,9 +739,10 @@ test("checklist P1 PR-03: reabrir cria NOVA versão vinculada e preserva a visto
   await withChecklistApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.adminA);
     const checklist = await createFieldChecklist(baseUrl, seed.tenantA, seed.adminA);
+    const workOrderId = await createWorkOrder(baseUrl, headers);
     const run = await createRun(baseUrl, headers, checklist.id, {
       relatedEntityType: "work_order",
-      relatedEntityId: "os_reabertura",
+      relatedEntityId: workOrderId,
     });
 
     await requestJson(baseUrl, `/api/v1/mobile/checklist-runs/${run.id}`, {
@@ -789,7 +790,7 @@ test("checklist P1 PR-03: reabrir cria NOVA versão vinculada e preserva a visto
     assert.equal(reopened.body.data.previousRunId, run.id);
     assert.notEqual(reopened.body.data.run.id, run.id);
     // Herda o vínculo com a ordem de serviço e o trabalho já feito (não se redigita a vistoria).
-    assert.equal(reopened.body.data.run.relatedEntityId, "os_reabertura");
+    assert.equal(reopened.body.data.run.relatedEntityId, workOrderId);
     assert.equal(reopened.body.data.answers.length, 1);
     assert.equal(reopened.body.data.answers[0].value, "Primeira leitura.");
     assert.equal(reopened.body.data.markers.length, 1);
@@ -934,6 +935,13 @@ test("checklist P1 PR-03: modelo INATIVADO continua servindo quem já está no c
     assert.equal(renderSemRun.body.error.reason, "checklist_not_published");
   });
 });
+
+/** A vistoria só nasce em OS que existe (F21). */
+async function createWorkOrder(baseUrl: string, headers: Record<string, string>): Promise<string> {
+  const created = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers, body: { title: "OS da vistoria" } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  return created.body.data.id;
+}
 
 // Modelo de campo completo (observação + foto + avaria + ciência) usado pelos testes do PR-03.
 async function createFieldChecklist(

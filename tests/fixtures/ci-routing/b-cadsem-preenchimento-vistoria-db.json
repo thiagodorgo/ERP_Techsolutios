@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-preenchimento-vistoria-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova em PostgreSQL com sessão real: critério de nascimento da vistoria e da marcação (modelo publicado, alvo no alcance e autor)."
+}

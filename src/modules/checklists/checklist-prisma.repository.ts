@@ -520,7 +520,9 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     const current = await rules.findById(input.tenantId, input.ruleId);
     if (!current || current.deletedAt) return undefined;
     await this.lockTemplateForMutation(input.tenantId, current.templateId);
-    if (input.isActive === false && (await this.getTemplate(input.tenantId, current.templateId))?.status === "published") {
+    const published = (await this.getTemplate(input.tenantId, current.templateId))?.status === "published";
+    if (input.isActive === true && !published) throw checklistApplicabilityTemplateNotPublishedError();
+    if (input.isActive === false && published) {
       const others = (await rules.listActive(input.tenantId)).filter(
         (rule) => rule.templateId === current.templateId && rule.id !== current.id,
       );

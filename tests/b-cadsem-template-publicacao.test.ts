@@ -84,3 +84,27 @@ test("alcance por pátio: restrito declara só no pátio dele", async () => {
   assert.deepEqual((await restricted.listApplicabilityRules(actor)).map((rule) => rule.yardId), ["patio-a"]);
   await assert.rejects(restricted.updateApplicabilityRule(actor, other.id, { isActive: false }), { reason: "applicability_rule_not_found" });
 });
+
+test("regra parada de modelo fora de uso não volta a valer", async () => {
+  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const draft = await service.createTemplate(actor, draftInput("Fora de uso"));
+  const published = await service.publishTemplate(actor, draft.id, draft.updatedAt, [carro, { role: "custody_exit", vehicleInspectionType: "CAR" }]);
+  const [first] = await service.listApplicabilityRules(actor);
+  await service.updateApplicabilityRule(actor, first.id, { isActive: false });
+  await service.updateTemplate(actor, draft.id, { expectedUpdatedAt: published.updatedAt, status: "inactive" });
+  await assert.rejects(service.updateApplicabilityRule(actor, first.id, { isActive: true }), { reason: "template_not_published" });
+});
+
+test("a vistoria só nasce em alvo que o servidor confere, também para quem vê a organização inteira", async () => {
+  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const person = { tenantId: "tenant", userId: "actor", roles: ["tenant_admin" as const], permissions: [] };
+  const draft = await service.createTemplate(actor, draftInput("Alvo"));
+  await service.publishTemplate(actor, draft.id, draft.updatedAt, [carro]);
+  const open = (target: Record<string, string>) => service.createRun(person, { checklistId: draft.id, answers: [], ...target });
+  await assert.rejects(open({ relatedEntityType: "work_order", relatedEntityId: "7d0a6c1e-0000-4000-8000-000000000001" }), { statusCode: 404 });
+  for (const target of [{ relatedEntityType: "work_order" }, { relatedEntityId: "x" }, { relatedEntityType: "impound_process", relatedEntityId: "x" }]) {
+    await assert.rejects(open(target), { reason: "checklist_run_target_invalid" });
+  }
+  assert.equal((await service.listRuns(actor)).length, 0);
+  assert.ok((await open({})).id);
+});

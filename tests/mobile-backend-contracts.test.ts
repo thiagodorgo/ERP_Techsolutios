@@ -1062,7 +1062,7 @@ test("mobile checklist sync persists the full offline cycle in one batch and ret
       headers: guincheiroHeaders,
       body: {
         client_batch_id: "checklist-full-cycle-1",
-        actions: fullChecklistCycleActions(localRunId, templateId, componentId),
+        actions: fullChecklistCycleActions(localRunId, templateId, componentId, await createWorkOrderForEvidence(baseUrl, adminHeaders)),
       },
     });
 
@@ -1233,7 +1233,7 @@ test("mobile checklist sync is durably idempotent across a simulated restart wit
     const adminHeaders = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
     const { templateId, componentId } = await publishChecklistTemplateForSync(baseUrl, adminHeaders);
     const localRunId = "local-run-durable-1";
-    const actions = fullChecklistCycleActions(localRunId, templateId, componentId);
+    const actions = fullChecklistCycleActions(localRunId, templateId, componentId, await createWorkOrderForEvidence(baseUrl, adminHeaders));
 
     const firstSync = await requestJson(baseUrl, "/api/v1/mobile/sync/checklist-actions", {
       method: "POST",
@@ -2243,7 +2243,7 @@ async function createChecklistRunForSync(
     body: {
       checklistId: publish.body.data.id,
       relatedEntityType: "work_order",
-      relatedEntityId: "local-work-order-1",
+      relatedEntityId: await createWorkOrderForEvidence(baseUrl, headers),
       answers: [],
     },
   });
@@ -2316,7 +2316,7 @@ function findSyncResult(
   return { bucket: "none" as const, result: undefined };
 }
 
-function fullChecklistCycleActions(localRunId: string, templateId: string, componentId: string) {
+function fullChecklistCycleActions(localRunId: string, templateId: string, componentId: string, workOrderId: string) {
   return [
     {
       client_action_id: "cyc-run-create",
@@ -2326,7 +2326,7 @@ function fullChecklistCycleActions(localRunId: string, templateId: string, compo
         local_run_id: localRunId,
         checklist_id: templateId,
         related_entity_type: "work_order",
-        related_entity_id: "local-work-order-cycle",
+        related_entity_id: workOrderId,
       },
     },
     {

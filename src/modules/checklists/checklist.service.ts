@@ -479,6 +479,7 @@ export class ChecklistService {
     // `checklist_runs:create` (a entrada do lote é `OS·SEM-ALCANCE`); se vier a ter, a vistoria que ele abre numa OS
     // passa pela mesma porta da OS. Criar vistoria avulsa (sem OS) não é escrita em OS e fica fora da P-07c.
     // B-SEG-OS-PATIO — os demais só abrem vistoria em OS dos pátios deles; fora deles, o 404 da OS inexistente.
+    assertRunTarget(input);
     if (
       actorMutatesAssignedOnly(toWorkOrderActor(actor)) &&
       input.relatedEntityType === "work_order" &&
@@ -493,9 +494,10 @@ export class ChecklistService {
         }
         throw error;
       }
-    } else if (input.relatedEntityType === "work_order" && typeof input.relatedEntityId === "string") {
-      const workOrderService = await this.resolveWorkOrderService();
-      if (await workOrderService.yardReadScopeFor(toWorkOrderActor(actor))) await workOrderService.getForMutation(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
+    } else if (input.relatedEntityType === "work_order" && typeof input.relatedEntityId === "string" && isRequestActor(actor)) {
+      // F21 — a OS existe e está no alcance, também para quem vê a organização inteira. O despacho (chamador interno,
+      // sem papel nem permissão) já leu a OS.
+      await (await this.resolveWorkOrderService()).getForMutation(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
     }
 
     const template = await this.getTemplate(actor, input.checklistId);
@@ -1305,6 +1307,28 @@ function assertTemplateStatusUsesDedicatedEndpoint(status: UpdateChecklistTempla
   if (status === "archived") {
     throw new ChecklistError(409, "CHECKLIST_STATUS_REQUIRES_DELETE", "status_requires_delete_endpoint", "Arquive o modelo pela ação Excluir.");
   }
+}
+
+/** Uma sessão de pessoa sempre chega com papel ou permissão; o chamador interno, não. */
+function isRequestActor(actor: ActorContext): boolean {
+  return (actor.roles?.length ?? 0) > 0 || (actor.permissions?.length ?? 0) > 0;
+}
+
+/**
+ * F21 — o alvo da vistoria nasce inteiro (tipo e identificador) e é um que o servidor confere: a OS, em `createRun`;
+ * a custódia, só pela porta de pátio, que valida o processo e declara a fase. Vistoria avulsa segue sem alvo.
+ */
+function assertRunTarget(input: Pick<CreateChecklistRunInput, "relatedEntityType" | "relatedEntityId"> & { readonly role?: ChecklistRunRole }): void {
+  const { relatedEntityType: type, relatedEntityId: id, role } = input;
+  if (type === undefined && id === undefined) return;
+  const custody = type === "impound_process" && (role === "custody_yard" || role === "custody_exit");
+  if (type && id && (type === "work_order" || custody)) return;
+  throw new ChecklistError(
+    422,
+    "CHECKLIST_RUN_TARGET_INVALID",
+    "checklist_run_target_invalid",
+    "Informe a ordem de serviço da vistoria. A vistoria de pátio é aberta pela tela da custódia.",
+  );
 }
 
 // B-WO-LEITURA — o 404 da vistoria, num lugar só: o `getRun` (id inexistente) e a porta de leitura (`assertRunReadScope`,

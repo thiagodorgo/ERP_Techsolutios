@@ -555,7 +555,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     const current = await this.applicability.findById(input.tenantId, input.ruleId);
     if (!current || current.deletedAt) return undefined;
     const template = await this.getTemplate(input.tenantId, current.templateId);
-    if (input.isActive === false && template?.status === "published") {
+    const published = template?.status === "published" && !template.deletedAt;
+    if (input.isActive === true && !published) throw checklistApplicabilityTemplateNotPublishedError();
+    if (input.isActive === false && published) {
       const others = (await this.applicability.listActive(input.tenantId)).filter(
         (rule) => rule.templateId === current.templateId && rule.id !== current.id,
       );

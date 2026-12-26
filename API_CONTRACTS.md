@@ -1053,6 +1053,7 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 | GET | `/field-locations/history` | `field_location:history` | Histórico de localização. |
 | GET | `/operations/field-events/health` · `/stream` | `field_location:read` | Saúde / stream (SSE) de eventos de campo em tempo real. |
 | GET/POST | `/tenant/checklists` (+ `/templates`, `/:checklistId`, `/:checklistId/publish`) | `tenant_checklists:read`/`create`/`update`/`publish` | Modelos de checklist da organização. |
+| GET/POST/PATCH | `/tenant/checklists/applicability` (+ `/:ruleId` no PATCH) | `tenant_checklists:read`/`create`/`update` | Qual vistoria vale para qual etapa, tipo de veículo e pátio (§3.6.2.1). |
 | GET | `/tenant/checklist-components` | `tenant_checklists:read` | Componentes reutilizáveis de checklist. |
 | GET | `/mobile/checklists/available` · `/:checklistId/render` | `checklist_runs:read`\|`create` | Checklists disponíveis / render para o app. |
 | POST/PATCH | `/mobile/checklist-runs` (+ `/:runId`, `/:runId/complete`, `/attachments`, `/markers`, `/divergence`, `/acknowledgement`) | `checklist_runs:create`/`update`/`complete`/`acknowledge` | Execução de checklist no campo (+ evidências/marcadores/divergência). |
@@ -1067,7 +1068,7 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 Contrato `checklist_template_patch@2026-10-25.b-san3-22`.
 
 - `PATCH /api/v1/tenant/checklists/:checklistId`: exige `expectedUpdatedAt` ISO-8601 no corpo e `componentKey` em cada item de `components`. Com vistoria viva (`in_progress` ou `pending_acknowledgement`), só textos podem mudar; qualquer mudança de campo retorna 409 `CHECKLIST_TEMPLATE_IN_USE` / `template_has_active_runs`. `status: published` e `status: archived` retornam, respectivamente, `status_requires_publish_endpoint` e `status_requires_delete_endpoint`.
-- `POST /api/v1/tenant/checklists/:checklistId/publish`: exige `{ "expectedUpdatedAt": "<ISO-8601>" }`.
+- `POST /api/v1/tenant/checklists/:checklistId/publish`: exige `{ "expectedUpdatedAt": "<ISO-8601>" }` e aceita `applicability` (§3.6.2.1). Modelo sem componente → 422 `components_required`; sem nenhuma regra ativa, própria ou declarada → 422 `applicability_incomplete`. Modelo e regras são gravados na mesma transação: na recusa, nada muda.
 - `DELETE /api/v1/tenant/checklists/:checklistId?expectedUpdatedAt=<ISO-8601>`: token obrigatório; arquiva logicamente e mantém render, anexos e respostas das vistorias já vivas.
 - Nas três portas, token defasado retorna 409 `CHECKLIST_TEMPLATE_STALE` / `template_changed_since_read`; recurso inexistente ou de outra organização retorna 404 sem revelar existência.
 - GET de detalhe, PATCH e publish retornam `activeRuns`; a listagem não retorna esse campo.
@@ -1078,6 +1079,19 @@ Contrato `checklist_template_patch@2026-10-25.b-san3-22`.
 - Modelo arquivado responde 404 em todas as portas: GET de detalhe, PATCH, DELETE, publish, `createRun` e render sem vistoria viva. O render com vistoria viva segue 200 até a última vistoria viva terminar.
 - O 404 de modelo é sempre 404 `CHECKLIST_NOT_FOUND` / `checklist_not_found`, seja o modelo inexistente, de outra organização ou arquivado.
 - Ordem de avaliação do PATCH: 400 (entrada) → 409 de porta única (`status: published|archived` no corpo, avaliado antes de resolver o modelo; por isso responde 409 também para id inexistente ou de outra organização, sem revelar existência) → trava do modelo → 404 ou 409 stale → classificação da mudança → 409 in-use.
+
+#### 3.6.2.1 Aplicabilidade da vistoria — em qual etapa, veículo e pátio o modelo vale
+
+Contrato `checklist_applicability@2026-12-26.b-cadsem-f21`.
+
+- Regra: `{ role, vehicleInspectionType?, yardId?, serviceType?, serviceCatalogId?, customerId? }`. `role` é `collection`, `delivery`, `generic`, `custody_yard` ou `custody_exit`; as duas de custódia exigem `vehicleInspectionType` (`CAR`, `MOTORCYCLE`, `TRUCK`, `TRAILER`). Falta → 422 `applicability_incomplete`. `yardId` ausente = todos os pátios; na custódia, a regra do pátio vence a de todos.
+- `POST …/:checklistId/publish` recebe `applicability: [regra]` (até 100). A regra que o próprio modelo já tem é dispensada; a que outro modelo ocupa → 409 `applicability_bucket_conflict`.
+- `GET …/applicability[?yardId=][&vehicleInspectionType=]`: as regras dos pátios de quem pede e as de todos os pátios.
+- `POST …/applicability`: a regra e `templateId`. Modelo não publicado → 422 `template_not_published`.
+- `PATCH …/applicability/:ruleId`: `role`, `vehicleInspectionType`, `yardId` (`null` = todos os pátios) e `isActive`; outra chave → 400. O modelo da regra não muda. Tirar a última regra ativa de um modelo publicado → 422 `applicability_incomplete`; reativar regra de modelo não publicado → 422 `template_not_published`.
+- Alcance: quem não vê a organização inteira só declara e altera regra dos pátios dele. Regra de todos os pátios → 403 `applicability_organization_scope_required`; pátio alheio ou inexistente → 404 `yard_not_found`; regra de outro pátio, de outra organização ou inexistente → 404 `applicability_rule_not_found`.
+- Resposta: `id`, `templateId`, `role`, `vehicleInspectionType`, `yardId`, `serviceType`, `serviceCatalogId`, `customerId`, `isActive`.
+- `POST /mobile/checklist-runs` e a ação `checklist.run_create`: a OS informada existe e está no alcance de quem cria, também para quem vê a organização inteira (404 `WORK_ORDER_NOT_FOUND`; identificador malformado → 400). Alvo pela metade ou que não seja uma OS → 422 `checklist_run_target_invalid`; a vistoria de custódia nasce só por `POST /impound-processes/:processId/checklist-runs`. Sem alvo, segue a vistoria avulsa.
 
 #### 3.6.3 Reabertura de vistoria — recibo durável do ato de reabrir
 
