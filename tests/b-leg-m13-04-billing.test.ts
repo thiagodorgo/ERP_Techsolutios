@@ -139,3 +139,12 @@ test("F1: fonte rejeita filtros ainda não implementados antes de acessar banco"
   const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
   await assert.rejects(source.list("org", scope, { view: "vehicles", from: "2018-01-01", to: "2018-01-31", groupBy: "yard" }), /BILLING_FILTER_NOT_IMPLEMENTED/);
 });
+
+test("F1: relatório mantém os filtros aplicados na resposta", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const query = { view: "vehicles" as const, from: "2026-01-01", to: "2026-01-31" };
+  const source = { list: async () => [] };
+  const scopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, query);
+  assert.deepEqual(result.appliedFilters, query);
+});
