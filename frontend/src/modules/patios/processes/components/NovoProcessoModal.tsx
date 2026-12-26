@@ -403,7 +403,7 @@ export function NovoProcessoModal({
     <div style={gridStyle}>
       <h3 style={sectionTitle}>Veículo</h3>
       <div style={fullWidth}>
-        <Checkbox label="Bem não identificado (sem placa, chassi e RENAVAM legíveis)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
+        <Checkbox label="Bem não identificado (sem placa legível no veículo)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
       </div>
       {form.unidentified ? (
         <div style={fullWidth}>
@@ -441,7 +441,7 @@ export function NovoProcessoModal({
               autoComplete="off"
               onChange={(event) => set("plate", event.target.value.toUpperCase())}
               aria-invalid={invalid("vehiclePlate")}
-              helper="Sem placa, chassi e RENAVAM legíveis: marque “Bem não identificado” e justifique."
+              helper="Sem placa legível no veículo: marque “Bem não identificado”, justifique e informe a placa do registro."
             />
             {fieldError("vehiclePlate")}
           </div>
