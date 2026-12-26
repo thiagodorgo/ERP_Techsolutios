@@ -29,3 +29,13 @@ test("documento gravado idêntico ao texto enviado, fora das duas formas, é rea
     { reason: "duplicate_document" },
   );
 });
+
+test("o mesmo documento nas duas formas: fica o cadastro só com dígitos, em qualquer ordem de criação", async () => {
+  for (const order of [["52998224725", "529.982.247-25"], ["529.982.247-25", "52998224725"]]) {
+    const customers = new InMemoryCustomerRepository();
+    for (const document of order) await stored(customers, document);
+
+    const result = await bridgeOver(customers).resolveOrCreate(actor, "customer", quick("529.982.247-25"));
+    assert.deepEqual([result.document, result.created], ["52998224725", false]);
+  }
+});
