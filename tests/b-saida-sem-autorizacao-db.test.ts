@@ -716,6 +716,45 @@ if (!connectionString) {
     assert.notEqual(rows[2]!.ref_date, localDate(third, destinationZone));
   });
 
+  // T-DIARIA-ENTRADA DB complementar: tabela da filial de entrada continua valendo depois da chegada.
+  test("diária após a troca usa tarifa da filial do pátio de entrada", async () => {
+    const makeYard = async (value: number) => {
+      const suffix = randomUUID();
+      const branchId = await one(`INSERT INTO branches (tenant_id, name, code, status) VALUES ($1::uuid, $2, $3, 'active') RETURNING id`,
+        a.tenantId, `Filial ${suffix}`, suffix);
+      const yardId = await one(`INSERT INTO yards (tenant_id, branch_id, name, address, timezone, active)
+        VALUES ($1::uuid, $2::uuid, $3, 'Rua', 'America/Sao_Paulo', true) RETURNING id`, a.tenantId, branchId, `Pátio ${suffix}`);
+      const serviceId = (await query<{ daily_service_catalog_id: string }>(`SELECT daily_service_catalog_id FROM jurisdiction_profiles
+        WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, a.profile))[0]!.daily_service_catalog_id;
+      const table = await one(`INSERT INTO price_tables (tenant_id, branch_id, name, currency, version, status, is_active)
+        VALUES ($1::uuid, $2::uuid, $3, 'BRL', 1, 'published', true) RETURNING id`, a.tenantId, branchId, `Tabela ${suffix}`);
+      await run(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', $4, 'BRL', 'test', 'active', true)`, a.tenantId, table, serviceId, value);
+      return { branchId, yardId };
+    };
+    const origin = await makeYard(11);
+    const destination = await makeYard(99);
+    const processId = await vehicle({ yard: origin.yardId });
+    await spot(origin.yardId, processId);
+    const toSpot = await spot(destination.yardId);
+    const entered = (await query<{ entered_at: Date }>(`SELECT entered_at FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.entered_at;
+    const doc = await document(processId, "oficio", people.admin);
+    await ok("iniciar", exit(people.admin, processId, { document_kind: "WRITTEN_ORDER", document_id: doc,
+      authority_reference: "OFICIO-4", issuer_name: "Autoridade", issuer_body: "Orgao", destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: destination.yardId, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+      AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    await ok("receber", call(people.admin, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
+      { plate_confirmed: true }), 200);
+    const accrued = await (await charges()).accrueProcess(a.tenantId, processId, new Date(entered.getTime() + 25 * HOUR), people.admin.userId);
+    assert.equal(accrued.errors, 0);
+    assert.equal(accrued.accrued, 1);
+    const rows = await query<{ unit_amount: string; total_amount: string }>(`SELECT unit_amount::text, total_amount::text FROM process_charges
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'DAILY'`, a.tenantId, processId);
+    assert.deepEqual(rows, [{ unit_amount: "11.00", total_amount: "11.00" }]);
+    assert.equal(await dueCents(processId), 1100);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
