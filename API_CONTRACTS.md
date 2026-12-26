@@ -1165,6 +1165,18 @@ quantidades. Para essa pessoa:
 - `consumption-ranking`, `custody-summary`, `abc-recalculate`, estorno e gravações da contagem: 403 `area_needs_whole_company`.
 - Se o alcance não puder ser lido: 503 `access_scope_unavailable`, nada gravado.
 
+**Pedido e cotação de compra: quem não vê o valor não muda o valor.** Em `PATCH /purchase-orders/:purchaseOrderId` e
+`PATCH /purchase-quotes/:quoteId` com `items`, quando `costsVisible` é `false` para quem altera:
+
+- `items[].id` (opcional) diz qual item gravado é. Sem `id`, vale o item de mesma posição e descrição e, depois, o de mesma
+  descrição em outra posição. Para mudar a descrição de um item, envie o `id`. Os ids mudam a cada `PATCH` com `items`: use
+  os da última resposta.
+- Item já gravado mantém o valor; quantidade e descrição podem mudar. `unit_value` ausente ou `null` é aceito; diferente do
+  gravado: 403 `hidden_unit_value_forbidden`, nada gravado e sem o valor na mensagem.
+- `id` que não está no rascunho, ou repetido: 409 `item_not_in_draft`, nada gravado.
+- Item novo exige `unit_value`, como na criação (sem ele, 422 `money_must_be_string`). Item fora da lista é removido.
+- Para quem vê a empresa inteira nada muda: `items[].id` é ignorado e `unit_value` é obrigatório.
+
 **Estoque do técnico (`technician_stock@2026-11.b-san3-15a`, B-SAN3-15a, plano `plano-B-SAN3-15-v2.md` §2.1):**
 - A custódia é escolhida pelo **servidor**, pelo ator autenticado (organização e usuário do token); query, corpo e cabeçalho de usuário são ignorados. Com token, o `X-Tenant-Id` não troca a organização. Ator com cadastro de profissional **ativo** → a custódia profissional dele (`kind: "professional"`, `label` = nome do profissional); ator **sem** cadastro ativo e com papel `tenant_wide` (o gerente; Pergunta 5 (a), resposta do dono de 11/11) → a BASE (`kind: "base"`, `label: "Base da organização"`); qualquer outro ator → `custody: null`, `items: []` (vazio honesto, 200).
 - Resposta: `{ data: { custody: { kind, label } | null, items: [{ itemId, sku, name, unit, available }], generatedAt } }`. Só itens **ativos** com saldo **> 0** na custódia; `available` é número (decimal). Nunca leva `tenant_id`, id de perfil, ids de custódia nem custo (§2.8).
