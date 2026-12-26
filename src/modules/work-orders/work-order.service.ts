@@ -354,7 +354,7 @@ export class WorkOrderService {
         city: workOrder.serviceCity,
         state: workOrder.serviceState,
         zipCode: workOrder.serviceZipCode,
-      });
+      }, actor.tenantId);
     } catch (error) {
       if (error instanceof GeocoderUnavailableError) {
         throw new WorkOrderError(502, "GEOCODER_UNAVAILABLE", "geocoder_unavailable", "Geocoding provider is unavailable.");
@@ -440,7 +440,7 @@ export class WorkOrderService {
         city: workOrder.destinationCity,
         state: workOrder.destinationState,
         zipCode: workOrder.destinationZipCode,
-      });
+      }, actor.tenantId);
     } catch (error) {
       if (error instanceof GeocoderUnavailableError) {
         throw new WorkOrderError(502, "GEOCODER_UNAVAILABLE", "geocoder_unavailable", "Geocoding provider is unavailable.");
@@ -3300,7 +3300,7 @@ async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
   };
 
   // Ω1b-2 — só o serviço Prisma recebe o geocoder real (gated por GEOCODING_ENABLED, default noop).
-  return new WorkOrderService(repository, references, createDefaultGeocoder());
+  return new WorkOrderService(repository, references, createDefaultGeocoder(yards));
 }
 
 const ACTIVE_YARDS_PAGE = 500;

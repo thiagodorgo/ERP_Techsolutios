@@ -166,7 +166,7 @@ export async function readCachedRoute(redis: RedisCommands, key: string): Promis
 export async function consumeDailyCap(
   redis: RedisCommands,
   scopeKey: string,
-  kind: RouteKind,
+  kind: RouteKind | "geocode",
   cap: number,
   now: Date,
 ): Promise<boolean> {
