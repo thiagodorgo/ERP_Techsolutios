@@ -923,6 +923,7 @@ export class ReleaseService {
     }
     // F1 — a SAÍDA exige a versão (na MONTAGEM não há versão).
     if (options.versionRequired && expectedVersion === undefined) throw versionRequiredError();
+    assertReleaseFresh(existing.release, expectedVersion, ALL_CONTENT);
 
     // (2) SAÍDA: gate PURO (deadline presente + autoridade + quem-transporta). resolveTransition barra a dupla-saída
     // (processo já RELEASED_FOR_REPAIR ⇒ from===to ⇒ 409 invalid_transition).
