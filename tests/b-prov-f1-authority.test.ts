@@ -75,6 +75,7 @@ test("F1 gestão organizacional autoriza listar sem permissão de leitura", asyn
     assert.match(query.sql, /WHERE tenant_id = \?/);
     assert.equal(query.values[0], actor.tenantId);
   }
+  await assert.rejects(new ProviderStore(fixture({}).client, { ...manager, roles: ["auditor"] }).list(), { status: 403 });
   for (const options of [{ grant: true }, { scope: true }, { grant: true, scope: true, active: false }]) {
     await assert.rejects(new ProviderStore(fixture(options).client, manager).list(), { status: 403 });
   }

@@ -44,7 +44,7 @@ export class ProviderStore {
       if (!user) rejectWrite("forbidden", 403);
       if (!await manager(tx, actor)) {
         const admin = actor.roles.includes("tenant_admin");
-        const auditor = permission === "provider_connections:read" && actor.roles.includes("auditor");
+        const auditor = permission === "provider_connections:read" && actor.roles.includes("auditor") && actor.permissions.includes(permission);
         const eligiblePermissions = (permission === "provider_connections:read"
           ? [permission, "provider_connections:manage"] : [permission]).filter(key => actor.permissions.includes(key));
         if (!eligiblePermissions.length) rejectWrite("forbidden", 403);
