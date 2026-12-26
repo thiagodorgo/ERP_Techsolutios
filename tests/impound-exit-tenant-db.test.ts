@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -72,11 +74,12 @@ test("T-10: rota real isola tres organizacoes, ignora tenant do body/header e re
       const profile = await admin.jurisdictionProfile.create({
         data: { tenant_id: tenant.id, name: `Perfil ${tag}`, scope: "PUBLIC_AGREEMENT" },
       });
+      const branchId = await insertFilialSql(admin, tenant.id);
       const yardCount = tag === "A" ? 2 : 1;
       const yardIds: string[] = [];
       for (let index = 0; index < yardCount; index += 1) {
         const yard = await admin.yard.create({
-          data: { tenant_id: tenant.id, name: `Patio ${tag}-${index}`, address: `Endereco ${tag}-${index}` },
+          data: { tenant_id: tenant.id, branch_id: branchId, name: `Patio ${tag}-${index}`, address: `Endereco ${tag}-${index}` },
         });
         yardIds.push(yard.id);
       }

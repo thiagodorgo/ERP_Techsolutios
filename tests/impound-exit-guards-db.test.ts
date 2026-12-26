@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -55,8 +57,9 @@ test("T-19/T-20/T-21/T-22: rota real (outro destino e judicial) recusa leilao at
     const profile = await admin.jurisdictionProfile.create({
       data: { tenant_id: tenant.id, name: "Perfil T-19/T-20", scope: "PUBLIC_AGREEMENT" },
     });
+    const branchId = await insertFilialSql(admin, tenant.id);
     const yard = await admin.yard.create({
-      data: { tenant_id: tenant.id, name: "Patio T-19/T-20", address: "Endereco" },
+      data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio T-19/T-20", address: "Endereco" },
     });
     const seed = (status: "AUCTION_ELIGIBLE" | "RELEASE_IN_PROGRESS") => admin.impoundProcess.create({
       data: {
