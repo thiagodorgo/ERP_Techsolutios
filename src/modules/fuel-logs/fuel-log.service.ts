@@ -146,6 +146,10 @@ export class FuelLogService {
    * abastecimento.
    */
   async createOrReplay(actor: FuelLogActorContext, body: RawRecord): Promise<CreateFuelLogOutcome> {
+    const due = body.payment_due_date ?? body.paymentDueDate;
+    if (due !== undefined && (typeof due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(`${due}T00:00:00Z`)) || new Date(`${due}T00:00:00Z`).toISOString().slice(0, 10) !== due)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_due_date", "Vencimento inválido.");
+    }
     const paymentMode = body.payment_mode ?? body.paymentMode;
     if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
       throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
