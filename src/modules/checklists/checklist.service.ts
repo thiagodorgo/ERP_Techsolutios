@@ -1223,6 +1223,15 @@ export function resetChecklistRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
+/**
+ * B-LEG-M02-04b-serv — a MESMA instância em memória que `createMemoryChecklistService` usa: o porto derivado
+ * da liberação em memória (release.service) e os testes de integração em memória lêem as runs por aqui, para
+ * que GET derivado, comparação e consume vejam exatamente o mesmo estado (A-14).
+ */
+export function getMemoryChecklistRepositoryForTests(): InMemoryChecklistRepository {
+  return memoryRepository;
+}
+
 async function createPrismaChecklistService(): Promise<ChecklistService> {
   const { createPrismaChecklistRepository } = await import("./checklist-prisma.repository.js");
 
