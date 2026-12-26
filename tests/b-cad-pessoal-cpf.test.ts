@@ -68,3 +68,14 @@ test('prazo sem início permanece ausente em qualquer data', async () => {
 test('CPF válido sem máscara permanece normalizado', () => {
   assert.equal(normalizePersonalCpf('52998224725'), '52998224725');
 });
+
+test('prazo legado cruza a virada do ano sem antecipar o bloqueio', async () => {
+  const { personalDataDeadline } = await import('../src/modules/core-saas/services/personal-data.js');
+  const start = new Date('2026-12-31T23:00:00Z');
+  assert.deepEqual(personalDataDeadline(start, new Date('2027-01-02T22:59:59.999Z')), { prazoEm: '2027-01-02T23:00:00.000Z', bloqueado: false });
+  assert.equal(personalDataDeadline(start, new Date('2027-01-02T23:00:00Z')).bloqueado, true);
+});
+
+test('CPF pessoal não aceita separadores não previstos', () => {
+  assert.throws(() => normalizePersonalCpf('529/982/247-25'), /cpf_invalido/);
+});
