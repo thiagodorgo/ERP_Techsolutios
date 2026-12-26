@@ -30,6 +30,9 @@ export function GroupFormDialog({ actions, onClose, onDone, groupId, initialName
       setPhase("form");
       if (result.reason === "group_name_exists") setFieldError("Já existe um grupo com esse nome.");
       else if (result.reason === "name_invalid") setFieldError("Digite um nome de 1 a 120 caracteres.");
+      else if (result.reason === "manager_required") setNotice({ tone: "danger", title: "O grupo precisa de um gestor responsável, e esta tela ainda não permite escolhê-lo. Nada foi criado." });
+      else if (result.reason === "manager_not_eligible") setNotice({ tone: "danger", title: "O gestor indicado não pode assumir o grupo.", detail: "Escolha uma pessoa com conta ativa em uma organização ativa. Nada foi criado." });
+      else if (result.reason === "platform_permission_required") setNotice({ tone: "danger", title: creating ? "Seu perfil não pode criar grupo com gestor responsável." : "Seu perfil não administra grupos." });
       else if (result.reason === "group_not_found") setNotice({ tone: "danger", title: "O grupo não existe mais.", detail: "Feche a janela; a tela relê a lista." });
       else if (result.reason === "sem_permissao") setNotice({ tone: "danger", title: "Seu perfil não administra grupos." });
       else setNotice({ tone: "danger", title: "Não foi possível salvar o grupo.", detail: "Nada mudou. Tente de novo." });
