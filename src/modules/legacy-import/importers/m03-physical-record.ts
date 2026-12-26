@@ -26,7 +26,7 @@ export async function completeM03Record(
   });
   if (!origin || origin.source_snapshot !== batch.source_snapshot || saved.source_system !== record.sourceSystem
     || saved.source_table !== record.sourceTable || saved.source_key !== record.sourceKey
-    || saved.branch_id !== (record.branchId ?? null)) throw new Error("legacy_m03_origin_conflict");
+    || saved.branch_id && record.branchId && saved.branch_id !== record.branchId) throw new Error("legacy_m03_origin_conflict");
   if (!isLegacyArchiveSourceTable(record.sourceTable)) throw new Error("legacy_m03_invalid_page");
   const previous: unknown = saved.payload;
   assertM03Projection(record.sourceTable, previous, saved.payload_schema_version);
@@ -37,13 +37,28 @@ export async function completeM03Record(
   const payload = composePhysicalPayload([previous, record.payload]);
   assertM03Projection(record.sourceTable, payload, record.payloadSchemaVersion);
   const integrity = createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex");
-  if (integrity !== saved.integrity_sha256 || saved.payload_schema_version !== record.payloadSchemaVersion) {
+  if (saved.business_date && record.businessDate && saved.business_date.getTime() !== record.businessDate.getTime()) {
+    throw new Error("legacy_m03_business_date_conflict");
+  }
+  const branchId = saved.branch_id ?? record.branchId ?? null;
+  const businessDate = saved.business_date ?? record.businessDate;
+  const existingKnown = saved.period_state === "open" || saved.period_state === "closed";
+  const incomingKnown = record.periodState === "open" || record.periodState === "closed";
+  if (existingKnown && incomingKnown && saved.period_state !== record.periodState) {
+    throw new Error("legacy_m03_period_conflict");
+  }
+  const periodState = !existingKnown && incomingKnown ? record.periodState : saved.period_state;
+  if (integrity !== saved.integrity_sha256 || saved.payload_schema_version !== record.payloadSchemaVersion
+    || branchId !== saved.branch_id || businessDate !== saved.business_date || periodState !== saved.period_state) {
     const updated = await tx.historicalRecord.updateMany({
       where: { tenant_id: tenantId, id: saved.id, integrity_sha256: saved.integrity_sha256, payload_schema_version: saved.payload_schema_version },
       data: {
         payload: payload as Prisma.InputJsonObject,
         payload_schema_version: record.payloadSchemaVersion,
         integrity_sha256: integrity,
+        branch_id: branchId,
+        business_date: businessDate,
+        period_state: periodState,
       },
     });
     if (updated.count !== 1) throw new Error("legacy_m03_payload_conflict");

@@ -397,9 +397,15 @@ test("M03 commits a shared page cursor and its counters once", { skip: !url }, a
 
 test("M03 and the M08 writer preserve one physical archive in both orders", { skip: !url }, async () => {
   for (const m03First of [false, true]) {
-    const h = await setup({ plataforma_pessoa: [row("plataforma_pessoa", {
-      pp_id: "5", pp_id_pessoa: "7", pp_id_plataforma: "2", pp_id_pessoanaplataforma: "m03-ref",
-    })] });
+    const h = await setup({
+      plataforma_pessoa: [row("plataforma_pessoa", {
+        pp_id: "5", pp_id_pessoa: "7", pp_id_plataforma: "2", pp_id_pessoanaplataforma: "m03-ref",
+      })],
+      veiculos: [row("veiculos", { ve_id: "10", ve_pagador_nome: "Pagador sintético" })],
+    });
+    const branch = await client!.branch.create({
+      data: { tenant_id: h.tenantId, name: "Filial M08 sintética", code: randomUUID() },
+    });
     const user = await client!.user.create({
       data: { tenant_id: h.tenantId, name: "Operador sintético", email: randomUUID() + "@example.invalid" },
     });
@@ -416,6 +422,14 @@ test("M03 and the M08 writer preserve one physical archive in both orders", { sk
         recordClass: "historical", periodState: "undetermined", businessDate: null,
         payload, payloadSchemaVersion: "plataforma_pessoa@1",
         integritySha256: createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex"),
+        attachments: [], recordMaps: [],
+      }));
+      const vehicle = { ve_id: "10", ve_veic_placa: "SINTETICA" };
+      await target.runTable("veiculos", { branchId: branch.id }, (writer) => writer.archive({
+        sourceSystem: h.input.sourceSystem, sourceTable: "veiculos", sourceKey: "10",
+        recordClass: "historical", periodState: "closed", businessDate: null, branchId: branch.id,
+        payload: vehicle, payloadSchemaVersion: "veiculos@2",
+        integritySha256: createHash("sha256").update(canonicalJson(vehicle), "utf8").digest("hex"),
         attachments: [], recordMaps: [],
       }));
     };
@@ -435,5 +449,12 @@ test("M03 and the M08 writer preserve one physical archive in both orders", { sk
     });
     assert.equal(await client!.historicalRecord.count({ where }), 1);
     assert.equal(await client!.legacyRecordMap.count({ where: { ...where, target_model: "HistoricalRecord" } }), 1);
+    const vehicle = await client!.historicalRecord.findFirstOrThrow({
+      where: { tenant_id: h.tenantId, source_table: "veiculos", source_key: "10" },
+    });
+    assert.equal(vehicle.branch_id, branch.id);
+    assert.equal(vehicle.period_state, "closed");
+    assert.equal((vehicle.payload as Record<string, unknown>).ve_veic_placa, "SINTETICA");
+    assert.equal((vehicle.payload as Record<string, unknown>).ve_pagador_nome, "Pagador sintético");
   }
 });
