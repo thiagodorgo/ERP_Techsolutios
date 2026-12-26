@@ -1,3 +1,4 @@
+import { suggestConference, type ReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { buildAccrualParams, computeDuePeriods, localDateStr } from "../charging/charge.accrual.js";
 import type { AccrualContext, ProcessCharge } from "../charging/charge.types.js";
 import { confirmLegacyPaidStop, dailyNetCents, openNonDailyCents } from "../charging/charge.repository.js";
@@ -37,6 +38,7 @@ export type LegacyCheckBlock =
   | "legacy_billed_period_entry_missing";
 
 export type LegacyCheckReviewSource = {
+  readonly evidence?: ReviewEvidence | null;
   readonly status: LegacyBilledPeriodStatus;
   readonly block: LegacyCheckBlock | null;
   readonly history: readonly LegacyCheckRecord[]; // do mais novo para o mais antigo
@@ -171,6 +173,8 @@ export function toLegacyCheckReviewDto(
   const today = localDateStr(now, source.context?.timezone ?? "America/Sao_Paulo");
   const paidOn = checkLegacyPaidOn(source.legacy.paidOn, today);
   return {
+    evidence: source.evidence ?? null,
+    suggestion: suggestConference(source.evidence ?? null, source.context?.enteredAt != null),
     status: source.status,
     blockedReason: source.block,
     current: source.history[0] ? toHistoryDto(source.history[0]) : null,

@@ -20,3 +20,10 @@ test("registro: aceita hash de evidencia opcional e rejeita formato invalido", a
   assert.equal(parseLegacyCheckBody({ ...body, evidence_hash: "a".repeat(64) }).evidenceHash, "a".repeat(64));
   assert.throws(() => parseLegacyCheckBody({ ...body, evidence_hash: "bad" }));
 });
+
+test("revisao sem resumo informa sugestao manual", async () => {
+  const { toLegacyCheckReviewDto } = await import("../src/modules/release/legacy-billed-period-check.dto.js");
+  const dto = toLegacyCheckReviewDto({ status: "pending", block: null, history: [], legacy: { paidOn: null }, lines: [], context: undefined }, null, null, false, new Date("2026-06-20T12:00:00Z"));
+  assert.equal(dto.evidence, null);
+  assert.equal(dto.suggestion, "person");
+});

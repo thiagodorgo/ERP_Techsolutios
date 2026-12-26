@@ -1,3 +1,4 @@
+import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -333,6 +334,9 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     checkedAt: check.checked_at,
     checkedByName: names.get(check.checked_by) ?? null,
   }));
+  const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId }, select: { source_key: true } });
+  const record = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { payload: true, integrity_sha256: true } }) : null;
+  const evidence = projectReviewEvidence(record?.integrity_sha256 ?? null, record?.payload);
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
   return {
     status,
