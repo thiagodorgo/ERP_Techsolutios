@@ -1647,7 +1647,7 @@ test("saída de caixa vinculada recusa DELETE direto sem alterar o lançamento",
     direction: "out", amount: 25, currency: "BRL", paymentMethod: "pix",
     occurredAt: now, competencia: deriveCompetencia(now), createdBy: ctx.userId,
   });
-  await assert.rejects(() => entries.delete(ctx, original.id), (e: unknown) => isDomainError(e, 422, "cash_out_entry_immutable"));
+  await assert.rejects(() => entries.delete(ctx, original.id), (e: unknown) => isDomainError(e, 409, "cash_out_entry_immutable"));
   assert.deepEqual(await entries.get(ctx, original.id), original);
 });
 

@@ -309,7 +309,7 @@ export function yardSettlementEntryImmutableError(): FinancialEntryError {
 }
 
 export function cashOutEntryImmutableError(): FinancialEntryError {
-  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "cash_out_entry_immutable", "A cash-out entry cannot be deleted; reverse it instead.");
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_entry_immutable", "Estorne esta saída pelo próprio caixa.");
 }
 
 export function cashOutReverseBlockedError(): FinancialEntryError {
