@@ -93,6 +93,21 @@ export class ImpoundController {
       throw error;
     }
     const { process, replayed } = opened;
+    if (request.body?.entry_mode === "simple_preentry") {
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.preentry.created",
+        tenantId: actor.tenantId,
+        actorId: actor.userId,
+        resourceType: "impound_process",
+        resourceId: process.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { processId: process.id, yardId: process.yardId, source: "RECEPTION_WEB" },
+      });
+      const { custodyHashHead: _hash, custodySeqHead: _seq, financialInstitutionId: _institution,
+        financialInstitutionName: _institutionName, entryRecordOnly: _billingFlag, billingEnteredAt: _billingDate, ...data } = toImpoundProcessDto(process);
+      return { status: 201, body: { data: { ...data, preentrySource: "RECEPTION_WEB" }, replayed: false, warnings: [] } };
+    }
     // Repetição do mesmo envio: nada foi gravado, então não há ato novo para auditar.
     if (!replayed) {
       // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
