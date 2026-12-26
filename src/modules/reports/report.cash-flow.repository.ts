@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import { withTenantRls } from "../../database/rls.js";
+import { DUE_CIVIL_DATE } from "../financial-titles/financial-title-prisma.repository.js";
 import { projectionAccess, projectionCents, projectionMoney } from "./report.cash-flow.js";
 import { ReportError, type CashFlowProjectionQuery, type CashFlowProjectionRepositoryResult, type ProjectionAccount } from "./report.types.js";
 
@@ -24,11 +25,11 @@ export function queryCashFlowProjection(client: PrismaClient, input: CashFlowPro
       : access.includeUnscoped ? Prisma.sql`yard_id IS NULL` : Prisma.sql`FALSE`;
     const [titles, entries, accountFlows] = await Promise.all([
       tx.$queryRaw<Array<{ day: string; direction: string; currency: string; amount: Prisma.Decimal; count: bigint }>>(Prisma.sql`
-        SELECT to_char(due_date AT TIME ZONE ${BUSINESS_TIMEZONE}, 'YYYY-MM-DD') AS day,
+        SELECT ${DUE_CIVIL_DATE} AS day,
                direction, currency, SUM(GREATEST(amount - paid_amount, 0)) AS amount, COUNT(*) AS count
         FROM financial_titles
         WHERE tenant_id = ${input.tenantId}::uuid AND deleted_at IS NULL AND status NOT IN ('paid', 'cancelled')
-          AND amount > paid_amount AND (due_date AT TIME ZONE ${BUSINESS_TIMEZONE})::date <= ${input.to}::date AND ${yardCondition}
+          AND amount > paid_amount AND ${DUE_CIVIL_DATE} <= ${input.to} AND ${yardCondition}
         GROUP BY 1, 2, 3
       `),
       input.from === input.today ? tx.$queryRaw<Array<{ direction: string; currency: string; amount: Prisma.Decimal }>>(Prisma.sql`
