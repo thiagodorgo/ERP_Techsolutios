@@ -1288,8 +1288,8 @@ if (!connectionString) {
     assert.deepEqual([(await spotOf(fromSpot)).status, (await spotOf(other)).status, (await spotOf(otherInY)).status], ["FREE", "FREE", "FREE"]);
 
     // Bloqueio e desbloqueio judicial não movem o veículo: passam, e a chegada também.
-    await ok("bloquear", call(people.admin, "POST", `${path}/hold`, { foundation: "Ordem do juízo" }), 201);
-    const freed = await call(people.admin, "POST", `${path}/hold/release`, { reason: "Ordem revogada", document_reference: "Ofício 12" });
+    await ok("bloquear", call(people.gestor, "POST", `${path}/hold`, { foundation: "Ordem do juízo" }), 201);
+    const freed = await call(people.gestor, "POST", `${path}/hold/release`, { reason: "Ordem revogada", document_reference: "Ofício 12" });
     assert.ok(freed.status < 300, JSON.stringify(freed.body));
     await ok("receber", receiveTransfer(people.supervisorY, processId, transferId), 200);
     await ok("depois da chegada a vaga muda", call(people.operadorDois, "POST", `${path}/spot/move`, { from_spot_id: toSpot, to_spot_id: otherInY }), 200);
