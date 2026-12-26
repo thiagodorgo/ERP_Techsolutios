@@ -7,7 +7,8 @@ import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.
 import {
   COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, noPortal, novaCredencial, novaPlaca, novaUnidade, pedir, pessoa, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
-import { novaPessoa, type Pessoa } from "./helpers/work-order-yard.js";
+import { gravarAlcance, novaPessoa, type Pessoa } from "./helpers/work-order-yard.js";
+import { requestJson } from "./helpers/auth-identity-fixture.js";
 
 // Cada pessoa só chega aos pedidos dos pátios dela, e cada órgão só ao próprio pedido, mesmo quando o veículo é o mesmo.
 
@@ -169,11 +170,15 @@ if (!databaseUrl) {
     await pedir(m, b, { ...COMPLETO, plate, location: "RUA-B, 99" });
     await pedir(m, c, { ...COMPLETO, plate, location: "RUA-C, 77" });
     const [pedido] = await linhasDa(m, a);
-    const avisos = await m.h.admin.$queryRaw<Array<{ quem: string; message: string }>>`
-      SELECT recipient_user_id::text AS quem, message FROM notifications
-      WHERE tenant_id = ${m.org}::uuid AND source_id::text = ${pedido!.id} AND type = 'authority.removal_new_info'`;
+    const avisos = await m.h.admin.$queryRaw<Array<{ quem: string; message: string; origem: string | null }>>`
+      SELECT recipient_user_id::text AS quem, message, source_id::text AS origem FROM notifications
+      WHERE tenant_id = ${m.org}::uuid AND type = 'authority.removal_new_info'`;
+    const origens = (quem: Pessoa) => [...new Set(avisos.filter((aviso) => aviso.quem === quem.userId).map((aviso) => aviso.origem))];
     const de = (quem: Pessoa) => avisos.filter((aviso) => aviso.quem === quem.userId).map((aviso) => aviso.message).join("\n");
     assert.equal(avisos.filter((aviso) => aviso.quem === doP1.userId).length, 2, "quem alcança o pedido é avisado das duas chegadas");
+    assert.deepEqual(origens(doP1), [pedido!.id], "quem alcança o pedido recebe a referência dele");
+    assert.ok(origens(m.gestor).includes(pedido!.id), "quem vê a empresa inteira recebe a referência do pedido");
+    assert.deepEqual(origens(doP2), [null], "quem só alcança o que chegou não recebe a referência do pedido de outro pátio");
     assert.ok(de(doP1).includes(plate));
     assert.doesNotMatch(de(doP1), /ORGAO-B|RUA-B|ORGAO-C|RUA-C/);
     assert.match(de(doP2), /ORGAO-B[\s\S]*RUA-B/, "quem alcança o pátio do que chegou lê o que chegou");
@@ -272,5 +277,76 @@ if (!databaseUrl) {
     assert.deepEqual([(await linha(m, pa.id)).merged_into_id, (await linha(m, pb.id)).merged_into_id], [destino.id, destino.id]);
     assert.ok(JSON.stringify((await linha(m, destino.id)).joined_entries).includes("do segundo"));
     for (const [c, p] of [[a, pa], [b, pb], [destino.credential_id, destino]] as const) assert.equal((await acompanhar(m, c, p.id)).body.data.status, EM_ANALISE);
+  });
+  test("TRI pátio nulo exige empresa inteira e recusa sem alterar o pedido", async () => {
+    const m = await mundo();
+    const alvo = await entrar(m, m.unidade);
+    const operador = await pessoa(m, "operator", { patios: [m.p1] });
+    const antes = await linha(m, alvo.id);
+    const r = await noConsole(m, operador, "PATCH", `/${alvo.id}/triage`, { expectedUpdatedAt: antes.updated_at.toISOString(), yardId: null });
+    assert.deepEqual([r.status, r.body.error?.reason], [403, "organization_scope_required"]);
+    assert.deepEqual(await linha(m, alvo.id), antes);
+  });
+  test("TRI novidade de outro órgão em outro pátio não aparece nem perde o sinal ao abrir", async () => {
+    const m = await mundo();
+    const credential = await novaCredencial(m, m.unidade);
+    const outroOrgao = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2));
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, outroOrgao, { ...COMPLETO, plate, freeText: "conteúdo protegido" })).status, 200);
+    const pedido = (await linhasDa(m, credential))[0]!;
+    const antes = await linha(m, pedido.id);
+    assert.ok(antes.new_info_at);
+    const operador = await pessoa(m, "operator", { patios: [m.p1] });
+    const resposta = await noConsole(m, operador, "GET", `/${pedido.id}`);
+    assert.equal(resposta.status, 200);
+    assert.ok(!JSON.stringify(resposta.body).includes("conteúdo protegido"));
+    assert.equal(resposta.body.data.joinedHiddenCount, 1);
+    assert.deepEqual((await linha(m, pedido.id)).new_info_at, antes.new_info_at);
+  });
+  test("TRI detalhe de absorvido não revela principal fora do alcance", async () => {
+    const m = await mundo();
+    const primeiro = await novaCredencial(m, m.unidade);
+    const segundo = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2));
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, segundo, { ...COMPLETO, plate })).status, 200);
+    const principal = (await linhasDa(m, primeiro))[0]!;
+    const absorvido = (await linhasDa(m, segundo))[0]!;
+    assert.equal(absorvido.merged_into_id, principal.id);
+    const operador = await pessoa(m, "operator", { patios: [m.p2] });
+    const resposta = await noConsole(m, operador, "GET", `/${absorvido.id}`);
+    assert.equal(resposta.status, 200);
+    assert.equal(resposta.body.data.mergedIntoId, null);
+  });
+  test("TRI leitura de aviso acompanha perda de alcance", async () => {
+    const m = await mundo();
+    const operador = await pessoa(m, "operator", { patios: [m.p1] });
+    const credential = await novaCredencial(m, m.unidade);
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate })).status, 200);
+    const pedido = (await linhasDa(m, credential))[0]!;
+    const aviso = await m.h.admin.notification.findFirstOrThrow({ where: { tenant_id: m.org, recipient_user_id: operador.userId, source_id: pedido.id } });
+    const ler = () => requestJson(m.h.baseUrl, "/api/v1/notifications", { method: "GET", headers: operador.headers } as never);
+    const antes = (await ler()).body.data.find((item: any) => item.id === aviso.id);
+    assert.ok(antes.message.includes(plate));
+    await gravarAlcance(m.h.admin, m.org, operador.userId, { patios: [m.p2] });
+    const depois = (await ler()).body.data.find((item: any) => item.id === aviso.id);
+    assert.doesNotMatch(JSON.stringify(depois), new RegExp(`${plate}|${pedido.id}`));
+    assert.equal(depois.actionUrl, null);
+  });
+  test("TRI aviso de conteúdo alcançável não referencia principal de outro pátio", async () => {
+    const m = await mundo();
+    const operador = await pessoa(m, "operator", { patios: [m.p2] });
+    const primeiro = await novaCredencial(m, m.unidade);
+    const segundo = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2));
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, segundo, { ...COMPLETO, plate, freeText: "informação nova" })).status, 200);
+    const principal = (await linhasDa(m, primeiro))[0]!;
+    const aviso = await m.h.admin.notification.findFirstOrThrow({ where: { tenant_id: m.org, recipient_user_id: operador.userId, type: "authority.removal_new_info" }, orderBy: { created_at: "desc" } });
+    assert.equal(aviso.source_id, null);
+    assert.equal(aviso.action_url, null);
+    assert.doesNotMatch(JSON.stringify({ message: aviso.message, sourceId: aviso.source_id, actionUrl: aviso.action_url, metadata: aviso.metadata }), new RegExp(`${principal.id}|Abra o pedido`));
   });
 }

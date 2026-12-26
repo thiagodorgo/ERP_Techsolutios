@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
+import { canReadJoinedEntry } from "./authority-removal-queue.repository.js";
 import {
   AuthorityRemovalQueueError,
   removalNotFound,
@@ -61,6 +62,9 @@ export class AuthorityRemovalTriageService {
       if (row.plate !== before.plate || row.updatedAt.getTime() !== patch.expectedUpdatedAt.getTime()) throw requestChanged(); // TRI:m-10
       assertOpen(row);
       if (row.workOrderId !== null) throw conflict("call_has_work_order", "The removal request already has a work order.");
+      if (patch.yardId === null && !scope?.organizationWide) {
+        throw new AuthorityRemovalQueueError(403, "FORBIDDEN", "organization_scope_required", "Organization-wide access is required to remove the yard.");
+      }
       if (patch.yardId && (!activeYardIds.has(patch.yardId) || !reaches(scope, [patch.yardId]))) {
         throw new AuthorityRemovalQueueError(404, "AUTHORITY_REMOVAL_NOT_FOUND", "yard_not_found", "Yard not found.");
       }
@@ -84,7 +88,7 @@ export class AuthorityRemovalTriageService {
         yardId: pick(patch.yardId, row.yardId),
         serviceCatalogId: pick(patch.serviceCatalogId, row.serviceCatalogId),
       };
-      await unit.saveTriage(callId, actor.userId, columns);
+      await unit.saveTriage(callId, actor.userId, columns, !!scope && row.joinedEntries.every((entry) => canReadJoinedEntry(scope, entry, row)));
       // Só os NOMES dos campos que mudaram: nenhum valor vai à auditoria.
       const changedFields = (Object.keys(columns) as Array<keyof RemovalTriageColumns>).filter((name) => columns[name] !== row[name]);
       await unit.audit({ actorUserId: actor.userId, action: "authority_removal.triaged", callId, metadata: { changedFields } });

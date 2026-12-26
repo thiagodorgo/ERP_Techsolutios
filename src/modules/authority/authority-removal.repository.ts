@@ -149,11 +149,12 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
     active ??= input.plate ? mine.find((row) => row.plate === input.plate && isActive(row)) : undefined;
     if (active) {
       const own = active.credentialId === input.credentialId ? active : mine.find((row) => row.mergedIntoId === active.id && row.credentialId === input.credentialId);
-      const entry = buildEntry(input, yardId, own !== undefined);
+      const contentYardId = active.credentialId === input.credentialId ? yardId ?? active.yardId : yardId;
+      const entry = buildEntry(input, contentYardId, own !== undefined);
       active.joinedEntries.push(entry);
       if (own && own !== active) own.joinedEntries.push(entry);
       const requestId = own?.id ?? this.push(body, yardId, active.id, input.clientActionId);
-      return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, yardId), contentYardId: yardId ?? null };
+      return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, contentYardId), contentYardId };
     }
     for (const row of mine) {
       const status = orderStatus.get(row.id);
@@ -340,9 +341,10 @@ async function joinEntry(
 ): Promise<CreateAuthorityRemovalResult> {
   const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
   const samePerson = active.credentialId === input.credentialId;
+  const contentYardId = samePerson ? yardId ?? active.yardId : yardId;
   // De outra credencial, o pedido anterior não é revelado: quem pede ganha linha própria e a resposta de pedido novo.
   const joined = samePerson || ownMergedId !== undefined;
-  const entry = buildEntry(input, yardId, joined);
+  const entry = buildEntry(input, contentYardId, joined);
   await unit.appendEntries(active.id, [entry]);
   let requestId = active.id;
   if (!samePerson) {
@@ -350,7 +352,7 @@ async function joinEntry(
     requestId = ownMergedId ?? (await unit.insert({ ...input, clientActionId: reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: active.id }));
   }
   await unit.audit({ actorUserId: null, action: "authority_removal.joined", callId: active.id, metadata: { joined: true, sameCredential: samePerson } });
-  return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, yardId), contentYardId: yardId ?? null };
+  return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, contentYardId), contentYardId };
 }
 
 export async function createPrismaAuthorityRemovalRepository(): Promise<PrismaAuthorityRemovalRepository> {
