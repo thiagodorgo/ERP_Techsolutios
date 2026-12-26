@@ -326,7 +326,7 @@ if (!connectionString) {
   // tem concessão real para ler. Espelho, no banco, da concessão ORGANIZATION que o gêmeo em memória dá ao
   // ator sem usuário: um writer legado com leitor stub (só preparação; as asserções seguem pelo serviço
   // padrão, com o leitor RLS real).
-  async function legacyWriter(): Promise<AuctionService> {
+  async function legacyWriter(): Promise<InstanceType<typeof AuctionService>> {
     const [repository, impound, ports, charge, notificationService] = await Promise.all([
       createPrismaAuctionRepository(),
       createPrismaImpoundRepository(),
