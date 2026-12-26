@@ -1,19 +1,20 @@
 import { env } from "../../../config/env.js";
+import { getRedisClient } from "../../../infra/redis/redis.client.js";
+import { AmazonLocationClient } from "../../../integrations/amazon-location/index.js";
+import { consumeDailyCap } from "../../geo-routing/geo-routing.service.js";
 import type { Geocoder } from "./geocoder.js";
-import { NominatimGeocoder } from "./nominatim-geocoder.js";
+import { AmazonLocationGeocoder } from "./amazon-location-geocoder.js";
 import { NoopGeocoder } from "./noop-geocoder.js";
 
-/**
- * Ω1b-2 — escolhe o geocoder pela env. `GEOCODING_ENABLED=false` (default) → NoopGeocoder, então
- * nenhuma chamada externa acontece em CI/prod por acidente. Ligado → NominatimGeocoder configurado.
- */
 export function createDefaultGeocoder(): Geocoder {
   if (!env.GEOCODING_ENABLED) return new NoopGeocoder();
-  return new NominatimGeocoder({
-    baseUrl: env.NOMINATIM_BASE_URL,
-    userAgent: env.NOMINATIM_USER_AGENT,
-    countryCodes: env.NOMINATIM_COUNTRY_CODES,
-    minIntervalMs: env.NOMINATIM_MIN_INTERVAL_MS,
-    timeoutMs: env.NOMINATIM_TIMEOUT_MS,
+  return new AmazonLocationGeocoder({
+    client: new AmazonLocationClient({ region: env.AWS_LOCATION_REGION, serverKey: env.AWS_LOCATION_SERVER_KEY }),
+    consumeCap: async (tenantId) => {
+      const now = new Date();
+      const redis = getRedisClient();
+      return await consumeDailyCap(redis, tenantId, "geocode", env.AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY, now)
+        && await consumeDailyCap(redis, "global", "geocode", env.AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY, now);
+    },
   });
 }

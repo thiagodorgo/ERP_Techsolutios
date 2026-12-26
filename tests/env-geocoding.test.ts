@@ -54,11 +54,11 @@ test("B1: GEOCODING_ENABLED=false realmente desliga (não coage para true)", () 
   assert.equal(parsed.GEOCODING_ENABLED, false);
 });
 
-test("R11: produção + geocoding ligado + Nominatim público → schema REJEITA", () => {
+test("R11: produção + geocoding ligado sem chave AWS → schema REJEITA", () => {
   const result = envSchema.safeParse({
     ...PROD_BASE,
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://nominatim.openstreetmap.org/search",
+    AWS_LOCATION_SERVER_KEY: "",
   });
   assert.equal(result.success, false);
   if (!result.success) {
@@ -66,11 +66,11 @@ test("R11: produção + geocoding ligado + Nominatim público → schema REJEITA
   }
 });
 
-test("R11: produção + geocoding ligado + provedor PRÓPRIO (self-host) → schema aceita", () => {
+test("R11: produção + geocoding ligado + chave AWS → schema aceita", () => {
   const result = envSchema.safeParse({
     ...PROD_BASE,
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://geo.interno.exemplo.com/search",
+    AWS_LOCATION_SERVER_KEY: "test-key",
   });
   assert.equal(result.success, true);
 });
@@ -90,11 +90,11 @@ test("regressão: o parse estrito de booleanFlag vale para o geocoding E para o 
   }
 });
 
-test("R11: desenvolvimento + Nominatim público ligado → permitido (só prod é barrado)", () => {
+test("R11: desenvolvimento + geocoding ligado → permitido (só prod é barrado)", () => {
   const result = envSchema.safeParse({
     NODE_ENV: "development",
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://nominatim.openstreetmap.org/search",
+    AWS_LOCATION_SERVER_KEY: "",
   });
   assert.equal(result.success, true);
 });
