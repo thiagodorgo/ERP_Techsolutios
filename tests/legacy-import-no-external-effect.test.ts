@@ -124,7 +124,7 @@ test("B-LEG-M14-05 C2 comportamento: carga e replay das 27 tabelas não chamam a
   }
   assert.equal(networkCalls, 0, "nenhuma chamada de rede");
   const allowed = new Set([
-    "createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranchIds", "countOpenBlockingIssues",
+    "createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranches", "readLegacyImportBranchBinding", "countOpenBlockingIssues",
   ]);
   assert.deepEqual([...new Set(calls)].filter((name) => !allowed.has(name)), [], "só chamadas de carga");
   assert.ok(calls.includes("commitTable"));
@@ -161,9 +161,13 @@ class RecordingRepository implements LegacyImportRepository {
     this.batch = { ...this.batch!, checkpoint: { nextTableIndex: input.nextTableIndex, lastTable: input.table }, state: "running" };
     return { batch: this.batch, records: [] };
   }
-  async listTenantBranchIds(): Promise<readonly string[]> {
-    this.calls.push("listTenantBranchIds");
+  async listTenantBranches(): Promise<readonly { id: string; kind: string; status: string }[]> {
+    this.calls.push("listTenantBranches");
     return [];
+  }
+  async readLegacyImportBranchBinding(): Promise<string | null> {
+    this.calls.push("readLegacyImportBranchBinding");
+    return null;
   }
   async countOpenBlockingIssues(): Promise<number> {
     this.calls.push("countOpenBlockingIssues");

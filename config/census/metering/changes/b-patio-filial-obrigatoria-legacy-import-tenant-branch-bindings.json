@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-patio-filial-obrigatoria-legacy-import-tenant-branch-bindings",
+  "reason": "B-PATIO-FILIAL-OBRIGATORIA cria a vinculacao persistente organizacao -> filial unica da carga legada, com RLS forcado por tenant; entra no censo de medicao.",
+  "decisionRef": "B-PATIO-FILIAL-OBRIGATORIA",
+  "operations": [
+    { "kind": "include", "table": "legacy_import_tenant_branch_bindings" }
+  ]
+}

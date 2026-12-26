@@ -1223,6 +1223,24 @@
     }
   },
   "internos": {
+    "legacy_import_tenant_branch_bindings": {
+      "classe": "INTERNO",
+      "exige": [
+        "branch_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-import-branch-binding.ts",
+        "funcao": "assertAndClaimLegacyImportBranch / claimLegacyImportBranchForWrite"
+      },
+      "tela": null,
+      "teste": "tests/b-patio-filial-f2-legacy-db.test.ts",
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO: gravado pela carga do sistema antigo, na transação da primeira gravação com filial"
+      },
+      "motivo": "vínculo técnico criado pela carga do sistema antigo, sem porta de cadastro: cobra filial da mesma organização, do tipo Filial e ativa, e uma só filial por organização (a segunda é recusada)"
+    },
     "geographicCode": {
       "classe": "INTERNO",
       "exige": [],
