@@ -130,6 +130,23 @@ if (!connectionString) {
   }
   const commonCall = { source: "fake-registry", unitCost: "1.250000", currency: "BRL" };
 
+  test("busca sem contato não cria pessoa nem vínculo no banco", async () => {
+    const tenantId = await newTenant();
+    const userId = await newUser(tenantId);
+    const processId = await newProcess(tenantId, await newProfile(tenantId), null, "ABC1D23");
+    await repository.setDailyLimit(tenantId, userId, 1, userId);
+    const reservation = await repository.reserve(tenantId, userId, new Date("2026-12-03T15:00:00.000Z"), processId);
+    const outcome = await repository.recordResult({ tenantId, userId, processId, ...commonCall, reservation,
+      result: found({ displayName: "Pessoa Sintética", documentType: "CPF", documentKey: "11144477735" }) });
+    assert.equal(outcome.status, "FOUND");
+    assert.equal(outcome.application, "NOT_APPLIED");
+    assert.equal(outcome.partyCreated, false);
+    assert.equal(await db.party.count({ where: { tenant_id: tenantId } }), 0);
+    assert.equal(await db.processPartyRole.count({ where: { tenant_id: tenantId, process_id: processId } }), 0);
+    assert.equal(await reservationStatus(reservation.id), "CONSUMED");
+    assert.equal(await db.externalLookupCall.count({ where: { tenant_id: tenantId, process_id: processId, status: "FOUND" } }), 1);
+  });
+
   test("[R1] Prisma getContext nunca retorna processo de outra organização e devolve as dimensões de escopo", async () => {
     const tenantA = await newTenant();
     const tenantB = await newTenant();
