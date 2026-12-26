@@ -49,3 +49,28 @@ test("matriz JWT positiva e negativa usa a identidade autenticada nas duas porta
     }
   } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
 });
+
+test("JWT de operador acessa estorno pela rota do agregado, com identidade do token", async () => {
+  const observed: string[] = [];
+  const app = express(); app.use(express.json());
+  app.use(attachAuthenticatedActor(), createCashOutRouter(async () => ({
+    register: async () => ({ id: "out", status: "paid" }),
+    reverse: async (actor: { userId: string }, id: string, body: { reason: string }) => {
+      observed.push(`${actor.userId}:${id}:${body.reason}`);
+      return { id, status: "cancelled", entryId: "entry", counterEntryId: "counter" };
+    },
+  }) as never));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const addr = server.address(); assert.ok(addr && typeof addr !== "string");
+    const user = randomUUID();
+    const token = await signAccessToken({ user_id: user, tenant_id: tenant, email: "fixture@example.invalid", roles: ["legacy_release_operator"] });
+    const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/cash-outs/${session}/reverse`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ reason: "Correção" }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(observed, [`${user}:${session}:Correção`]);
+    assert.equal(((await response.json()) as { data: { counterEntryId: string } }).data.counterEntryId, "counter");
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});

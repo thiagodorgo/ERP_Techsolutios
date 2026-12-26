@@ -1,15 +1,15 @@
 import { Router } from "express";
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
-import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { CashOutLimitService } from "./cash-out-limit.js";
 import { CashOutPaymentService } from "./cash-out-payment.service.js";
 import { CashOutReviewService } from "./cash-out-review.service.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 
-export type CashOutServiceResolver = () => Promise<Pick<CashOutPaymentService, "register">>;
+export type CashOutServiceResolver = () => Promise<Pick<CashOutPaymentService, "register" | "reverse">>;
 export type CashOutLimitServiceResolver = () => Promise<Pick<CashOutLimitService, "read" | "write">>;
 export type CashOutReviewServiceResolver = () => Promise<Pick<CashOutReviewService, "approve" | "reject" | "listPending">>;
 
@@ -18,7 +18,7 @@ export function createCashOutRouter(resolveService: CashOutServiceResolver = def
   const router = Router();
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
-  const limitGate = [requirePermission("charging:settle"), requirePermission("screen:impound_settlement"), requirePermission("charging:cash_out_approve" as Permission)]; // CASH_OUT_APPROVE_GATE
+  const limitGate = [requirePermission("charging:settle"), requirePermission("screen:impound_settlement"), requirePermission("charging:cash_out_approve")]; // CASH_OUT_APPROVE_GATE
   router.get("/yard-cash-sessions/cash-out-limit", ...limitGate, handleAsyncRoute(async (request, response) => {
     const value = await (await resolveLimit()).read(requireTenantContext(request));
     response.json({ data: { limit_cents: value } });
@@ -43,11 +43,20 @@ export function createCashOutRouter(resolveService: CashOutServiceResolver = def
     const result = await (await resolveReview()).reject(requireTenantContext(request), reviewId(readRouteParam(request.params.cashOutId)), (request.body ?? {}) as Record<string, unknown>);
     response.json({ data: { id: result.id, status: result.status } });
   }));
-  // A chave literal ainda não existe no catálogo nesta F1: o cast não concede nada e o portão falha fechado.
+  router.post("/yard-cash-sessions/cash-outs/:cashOutId/reverse",
+    requirePermission("charging:settle"), requirePermission("screen:impound_settlement"), requirePermission("charging:cash_out"),
+    handleAsyncRoute(async (request, response) => {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const result = await (await resolveService()).reverse(requireTenantContext(request), reviewId(readRouteParam(request.params.cashOutId)), body);
+      await recordRequestAuditBestEffort(request, { action: "cash_out.reversed", resourceType: "cash_out", resourceId: result.id, outcome: "success", severity: "info", metadata: { reason: typeof body.reason === "string" ? body.reason.trim() : "", counter_entry_id: result.counterEntryId } });
+      response.json({ data: { id: result.id, status: result.status, entryId: result.entryId ?? null, counterEntryId: result.counterEntryId ?? null } });
+    }),
+  );
+  // A chave de registro é exigida além do portão comum do balcão.
   router.post("/yard-cash-sessions/:cashSessionId/cash-outs",
     requirePermission("charging:settle"),
     requirePermission("screen:impound_settlement"),
-    requirePermission("charging:cash_out" as Permission), // CASH_OUT_REGISTER_GATE
+    requirePermission("charging:cash_out"), // CASH_OUT_REGISTER_GATE
     handleAsyncRoute(async (request, response) => {
       const sessionId = readRouteParam(request.params.cashSessionId);
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
