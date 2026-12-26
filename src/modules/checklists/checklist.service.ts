@@ -84,6 +84,14 @@ export type ChecklistRenderSchema = {
   readonly components: readonly ChecklistTemplateComponent[];
 };
 
+function bindToCurrentRecipient(metadata: Record<string, unknown>, activeRelease: NonNullable<YardExitWriteContext["activeRelease"]>): Record<string, unknown> {
+  if (metadata.recipientPartyId !== (activeRelease.recipientPartyId ?? null)
+      || metadata.recipientVersion !== activeRelease.recipientVersion) {
+    throw new ChecklistError(409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed", "The release recipient changed; collect the proof again.");
+  }
+  return { ...metadata, recipientPartyId: activeRelease.recipientPartyId ?? null, recipientVersion: activeRelease.recipientVersion };
+}
+
 export function assertYardExitAcknowledgement(
   context: YardExitWriteContext,
   input: CreateChecklistAcknowledgementInput,
@@ -663,11 +671,7 @@ export class ChecklistService {
       if (activeRelease && parseChecklistSignatureAnswer(answer.value)?.role === "responsible") {
         return {
           ...answer,
-          metadata: {
-            ...answer.metadata,
-            recipientPartyId: activeRelease.recipientPartyId ?? null,
-            recipientVersion: activeRelease.recipientVersion,
-          },
+          metadata: bindToCurrentRecipient(answer.metadata, activeRelease),
         };
       }
       return answer;
@@ -1106,6 +1110,9 @@ export class ChecklistService {
     if (yardExit && this.resolveYardServiceFn && !yardExit.activeRelease) {
       throw new ChecklistError(409, "YARD_EXIT_NO_ACTIVE_RELEASE", "yard_exit_no_active_release", "Yard exit acknowledgement requires an active release for this custody.");
     }
+    const stampedMetadata = yardExit?.activeRelease
+      ? bindToCurrentRecipient(input.metadata, yardExit.activeRelease)
+      : input.metadata;
     if (yardExit) assertYardExitAcknowledgement(yardExit, input);
     if (yardExit?.activeRelease) {
       // E2.10 (A-17): se o retirante trocou DEPOIS da assinatura, a ciência não a aproveita — assina de novo.
@@ -1122,11 +1129,7 @@ export class ChecklistService {
     const stampedInput = yardExit?.activeRelease
       ? {
           ...input,
-          metadata: {
-            ...input.metadata,
-            recipientPartyId: yardExit.activeRelease.recipientPartyId ?? null,
-            recipientVersion: yardExit.activeRelease.recipientVersion,
-          },
+          metadata: stampedMetadata,
         }
       : input;
 

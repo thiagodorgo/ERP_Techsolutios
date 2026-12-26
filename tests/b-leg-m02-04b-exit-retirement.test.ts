@@ -230,6 +230,21 @@ async function signExitRun(
   });
 }
 
+test("assinatura com pessoa ou versão antiga é recusada sem gravar", async () => {
+  const h = await createExitHarness({ recipientVersion: 2 });
+  const before = await h.checklists.getRun(h.actor, h.exitRunId);
+  for (const metadata of [
+    { recipientPartyId: randomUUID(), recipientVersion: 2 },
+    { recipientPartyId: h.recipientPartyId, recipientVersion: 1 },
+    {},
+  ]) {
+    await assert.rejects(() => h.checklists.updateRun(h.actor, h.exitRunId, {
+      answers: [{ componentId: h.signatureComponentId, value: { status: "refused", role: "responsible", name: "Pessoa anterior" }, metadata }],
+    }), isChecklistError(409, "yard_exit_recipient_changed"));
+    assert.deepEqual(await h.checklists.getRun(h.actor, h.exitRunId), before);
+  }
+});
+
 function isChecklistError(statusCode: number, reason: string) {
   return (error: unknown): boolean => {
     const candidate = error as { statusCode?: number; reason?: string };
@@ -300,14 +315,14 @@ test("T-14 saída ligada exige assinatura de quem retira e sempre passa pela ci�
 });
 
 test("T-15 ciência do retirante valida identidade recusa coerente e observação só com divergência", async () => {
-  // (a) outra pessoa: 422 yard_exit_recipient_required; versão vencida no corpo: 409 yard_exit_recipient_changed.
+  // (a) pessoa ou versão divergente na liberação ativa: 409 yard_exit_recipient_changed.
   const h = await createExitHarness();
   await setExitState(h, h.exitRunId, "S");
   await signExitRun(h, h.exitRunId);
   await h.checklists.completeRun(h.actor, h.exitRunId, { hasDivergence: false });
   await assert.rejects(
     () => h.checklists.acknowledgeRun(h.actor, h.exitRunId, { message: "Ciente", metadata: { recipientPartyId: randomUUID(), recipientVersion: 0 } }),
-    isChecklistError(422, "yard_exit_recipient_required"),
+    isChecklistError(409, "yard_exit_recipient_changed"),
   );
   await assert.rejects(
     () => h.checklists.acknowledgeRun(h.actor, h.exitRunId, { message: "Ciente", metadata: { recipientPartyId: h.recipientPartyId, recipientVersion: 99 } }),
@@ -362,8 +377,8 @@ test("T-15 ciência do retirante valida identidade recusa coerente e observaçã
   // (d) assinatura de retirante trocado: a ciência de B sobre a assinatura de A dá 409 (E2.10, A-17).
   const swapped = await createExitHarness();
   await setExitState(swapped, swapped.exitRunId, "S");
-  await signExitRun(swapped, swapped.exitRunId, { stamp: { recipientPartyId: randomUUID(), recipientVersion: 7 } });
-  // O servidor carimba os valores LIDOS DA LIBERAÇÃO (nunca os do corpo): a assinatura vale para a versão 0.
+  await signExitRun(swapped, swapped.exitRunId);
+  // O servidor carimba os valores atuais da liberação depois de validar o corpo.
   await swapped.checklists.completeRun(swapped.actor, swapped.exitRunId, { hasDivergence: false });
   const swappedAck = await swapped.checklists.acknowledgeRun(swapped.actor, swapped.exitRunId, {
     message: "Ciente",
