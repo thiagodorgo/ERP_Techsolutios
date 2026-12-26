@@ -13,7 +13,7 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     const tag = randomUUID();
     const rows = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${tag}, ${tag}) RETURNING id::text`;
     const tenantId = rows[0]!.id;
-    const users = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, ${tag}, ${`${tag}@example.com`}, 'ACTIVE') RETURNING id::text`;
+    const users = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, ${tag}, ${`${tag}@example.com`}, 'active') RETURNING id::text`;
     const yards = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${tag}, 'Rua de teste') RETURNING id::text`;
     const userId = users[0]!.id;
     await db.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES (${tenantId}::uuid, ${userId}::uuid, 'ORGANIZATION', ${userId}::uuid, ${userId}::uuid)`;
@@ -41,7 +41,8 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     const server = app.listen(0, "127.0.0.1");
     try {
       await new Promise<void>((resolve) => server.once("listening", resolve));
-      const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: `${tag}@example.com`, roles: ["tenant_admin"] });
+      const session = await db.authSession.create({ data: { tenant_id: tenantId, user_id: userId, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
+      const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: `${tag}@example.com`, roles: ["tenant_admin"], session_id: session.id });
       const control = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/jurisdiction-profiles`, {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ name: `${tag}-controle`, scope: "PUBLIC_AGREEMENT", appliesToAllYards: true }),

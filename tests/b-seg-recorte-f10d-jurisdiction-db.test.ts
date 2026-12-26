@@ -211,7 +211,7 @@ if (!connectionString) {
 
   test("T-F10d-DB/org-write: ORGANIZATION cria e altera, com a linha e a auditoria gravadas", async () => {
     const before = await state();
-    const created = await request(fixture.userOrg, "POST", "/jurisdiction-profiles", { name: "Perfil da organização", scope: "PRIVATE_CONTRACT" });
+    const created = await request(fixture.userOrg, "POST", "/jurisdiction-profiles", { name: "Perfil da organização", scope: "PRIVATE_CONTRACT", appliesToAllYards: true });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const id = created.body.data.id as string;
     const updated = await request(fixture.userOrg, "PATCH", `/jurisdiction-profiles/${id}`, { owner_notif_days: 7 });
@@ -250,7 +250,7 @@ if (!connectionString) {
     const unavailable = (error: unknown) =>
       (error as { statusCode?: number }).statusCode === 503 && (error as { reason?: string }).reason === "scope_reader_unavailable";
     const before = await state();
-    await assert.rejects(service.create(actor, { name: "Sem leitor", scope: "PUBLIC_AGREEMENT" }), unavailable);
+    await assert.rejects(service.create(actor, { name: "Sem leitor", scope: "PUBLIC_AGREEMENT", appliesToAllYards: true }), unavailable);
     await assert.rejects(service.updateWithChanges(actor, fixture.authority1, { active: false }), unavailable);
     await assert.rejects(service.update(actor, fixture.authority1, { active: false }), unavailable);
     assert.deepEqual(await state(), before);
