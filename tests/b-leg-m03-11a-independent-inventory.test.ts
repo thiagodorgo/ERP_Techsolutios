@@ -28,3 +28,9 @@ test("M03 contract rejects missing extra and duplicate source columns", () => {
   assert.throws(() => assertM03Inventory([...rows.slice(1), "contas.campo_novo"]));
   assert.throws(() => assertM03Inventory([...rows.slice(1), rows[1]!]));
 });
+
+test("physical slices compose disjoint fields and reject conflicting values", async () => {
+  const { composePhysicalPayload } = await import("../src/modules/legacy-import/importers/m03.js");
+  assert.deepEqual(composePhysicalPayload([{ a: 1 }, { b: 2 }, { a: 1 }]), { a: 1, b: 2 });
+  assert.throws(() => composePhysicalPayload([{ a: 1 }, { a: 2 }]));
+});

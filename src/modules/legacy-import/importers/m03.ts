@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /** Fontes financeiras antigas; a lista não habilita a leitura ou a importação. */
 export const M03_ARCHIVE_FINANCIAL_SOURCES = [
   "auto_socorro_planilha", "conta_corrente", "contas", "itens_planilha",
@@ -130,4 +132,18 @@ export function assertM03Inventory(columnIds: readonly string[]): void {
   if (columnIds.length !== M03_COLUMN_IDS.size || actual.size !== columnIds.length || [...actual].some((id) => !M03_COLUMN_IDS.has(id))) {
     throw new Error("legacy_m03_inventory_mismatch");
   }
+}
+
+/** União de fatias já sanitizadas; colisões divergentes nunca são sobrescritas. */
+export function composePhysicalPayload(slices: readonly Readonly<Record<string, unknown>>[]): Record<string, unknown> {
+  const result: Record<string, unknown> = Object.create(null);
+  for (const slice of slices) {
+    for (const [key, value] of Object.entries(slice)) {
+      if (Object.hasOwn(result, key) && !isDeepStrictEqual(result[key], value)) {
+        throw new Error("legacy_m03_payload_conflict");
+      }
+      Object.defineProperty(result, key, { value, enumerable: true, configurable: true, writable: true });
+    }
+  }
+  return { ...result };
 }
