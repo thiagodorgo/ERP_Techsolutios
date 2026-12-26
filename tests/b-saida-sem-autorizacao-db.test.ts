@@ -376,6 +376,28 @@ if (!connectionString) {
     assert.deepEqual(attachment, [{ deleted_at: null }]);
   });
 
+  // T-TP-17 DB complementar: preço do guincho mudou, mas nem a troca nem sua recusa lançam diferença.
+  test("troca e valor confirmado divergente não reajustam o guincho", async () => {
+    for (const confirmed of [undefined, "1.00"]) {
+      const processId = await vehicle({ tow: { charged: 200, now: 260 } });
+      const destinationSpot = await spot(a.yardY);
+      const auth = await order(processId);
+      const adjustmentCount = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_charges
+        WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'ADJUSTMENT'`, a.tenantId, processId))[0]!.n;
+      assert.equal(await adjustmentCount(), 0);
+      assert.equal(await dueCents(processId), 0);
+      const result = await exit(people.supervisor, processId, { ...auth, destination_type: "SAME_TENANT_YARD",
+        destination_yard_id: a.yardY, destination_spot_id: destinationSpot,
+        ...(confirmed === undefined ? {} : { confirmed_debt_amount: confirmed }) });
+      assert.deepEqual(reason(result), confirmed === undefined ? [201, undefined] : [409, "exit_debt_changed"]);
+      assert.equal(await adjustmentCount(), 0, "a recusa e a troca não lançam reajuste");
+      assert.equal(await dueCents(processId), 0, "guincho quitado continua quitado");
+      const rows = await query<{ status: string }>(`SELECT status FROM yard_transfers
+        WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId);
+      assert.deepEqual(rows, confirmed === undefined ? [{ status: "IN_TRANSIT" }] : []);
+    }
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
