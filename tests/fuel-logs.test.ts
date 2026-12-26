@@ -69,6 +69,19 @@ test("[F1] reenvio com forma de pagamento diferente é conflito", async () => {
   await assert.rejects(() => service.create(actor, { ...body, payment_mode: "paid_now" }), (error: any) => error.reason === "client_action_conflict");
 });
 
+test("[F1] reenvio com vencimento diferente é conflito", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", payment_due_date: "2026-07-10", client_action_id: randomUUID() };
+  await service.create(actor, body);
+  await assert.rejects(() => service.create(actor, { ...body, payment_due_date: "2026-07-11" }), (error: any) => error.reason === "client_action_conflict");
+});
+
+test("[F1] o vencimento informado permanece no abastecimento", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", payment_due_date: "2026-07-10" });
+  assert.equal((result.fuelLog as FuelLog & { paymentDueDate?: string }).paymentDueDate, "2026-07-10");
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,
