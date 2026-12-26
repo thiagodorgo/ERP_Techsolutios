@@ -97,6 +97,15 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
     return sortChronologically(this.vehicleLogs(tenantId, vehicleId));
   }
 
+  snapshotTenantForUow(tenantId: string): FuelLog[] {
+    return [...this.fuelLogs.values()].filter((row) => row.tenantId === tenantId);
+  }
+
+  restoreTenantForUow(tenantId: string, rows: readonly FuelLog[]): void {
+    for (const [id, row] of this.fuelLogs) if (row.tenantId === tenantId) this.fuelLogs.delete(id);
+    for (const row of rows) this.fuelLogs.set(row.id, row);
+  }
+
   reset(): void {
     this.fuelLogs.clear();
   }

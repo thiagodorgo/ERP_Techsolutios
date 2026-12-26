@@ -530,3 +530,24 @@ test("[F0a] reenvio sem data explícita preserva a chave após o relógio avanç
   assert.equal(replay.fuelLog.id, first.fuelLog.id);
   await assert.rejects(() => service.create(actor, { ...body, fueled_at: "1970-01-01T00:00:00Z" }), (error: any) => error.reason === "client_action_conflict");
 });
+
+test("[FI-02] reenvio concorrente de tanque em memória não dá baixa órfã", async () => {
+  const inventory = new InventoryService(new InMemoryInventoryRepository(), {});
+  const itemId = await seedFuelStock(inventory, 100);
+  let service: FuelLogService;
+  let arrivals = 0;
+  let release!: () => void;
+  const both = new Promise<void>((resolve) => { release = resolve; });
+  const references: FuelLogReferenceResolvers = {
+    resolveVehicle: async () => { if (++arrivals === 2) release(); await both; return true; },
+    postStockExit: async (a, x) => { await inventory.createExitForSource(a, { sourceType: "fuel_log", sourceId: x.sourceId, itemId: x.stockItemId, quantity: x.quantity, vehicleId: x.vehicleId }); },
+    reverseStockExit: async (a, id) => { await inventory.removeExitForSource(a, "fuel_log", id); },
+    hasActiveStockExit: async (a, id) => (await inventory.findExitBySource(a, "fuel_log", id)) !== undefined,
+    unit: { run: (a, work) => service.runMemoryUnit(a, work, true) },
+  };
+  service = new FuelLogService(new InMemoryFuelLogRepository(), references);
+  const body = { vehicle_id: VEHICLE_V, station_type: "internal", stock_item_id: itemId, liters: 40, total_value: 200, odometer: 1000, client_action_id: randomUUID() };
+  const [one, two] = await Promise.all([service.create(actor, body), service.create(actor, body)]);
+  assert.equal(one.fuelLog.id, two.fuelLog.id);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 60);
+});

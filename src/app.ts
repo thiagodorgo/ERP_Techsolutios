@@ -39,7 +39,7 @@ import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries
 import { createFieldLocationRouter } from "./modules/field-location/index.js";
 import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
-import { createFuelLogRouter } from "./modules/fuel-logs/index.js";
+import { createDefaultFuelLogService, createFuelLogRouter } from "./modules/fuel-logs/index.js";
 import { createMaintenanceOrderRouter } from "./modules/maintenance-orders/index.js";
 import { createFineRouter } from "./modules/fines/index.js";
 import { createInsurancePolicyRouter } from "./modules/insurance-policies/index.js";
@@ -253,7 +253,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-ASS-04 · F9 — a organização vê a própria assinatura (núcleo, sem módulo; sem nenhum valor em dinheiro).
   app.use("/api/v1", attachAuthenticatedActor(), createSubscriptionBillingTenantRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleRouter());
-  app.use("/api/v1", attachAuthenticatedActor(), createFuelLogRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFuelLogRouter(() => createDefaultFuelLogService(service)));
   app.use("/api/v1", attachAuthenticatedActor(), createMaintenanceOrderRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFineRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createInsurancePolicyRouter(service));

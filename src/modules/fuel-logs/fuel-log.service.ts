@@ -76,6 +76,8 @@ export type FuelLogStockExitInput = {
 export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
   readonly finance?: FinancialUowContext;
+  /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
+  readonly createBeforeStock?: boolean;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
   /** Devolve o combustível ao tanque. Sem baixa ativa, não faz nada. */
   readonly reverseExit: (fuelLogId: string) => Promise<void>;
@@ -115,6 +117,36 @@ export class FuelLogService {
     private readonly repository: FuelLogRepository,
     private readonly references: FuelLogReferenceResolvers = {},
   ) {}
+
+  /** Dublê transacional em memória; concorrência e rollback do banco são testados em -db. */
+  async runMemoryUnit<T>(actor: FuelLogActorContext, work: (unit: FuelLogUnit) => Promise<T>, financeEnabled: boolean): Promise<T> {
+    if (!financeEnabled || !(this.repository instanceof InMemoryFuelLogRepository)) return this.unitWithoutTransaction.run(actor, work);
+    const repo = this.repository;
+    const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+    const financial = await createDefaultFinancialUnitOfWork();
+    return financial.run(actor.tenantId, async (ctx) => {
+      const before = repo.snapshotTenantForUow(actor.tenantId);
+      try {
+        return await this.unitWithoutTransaction.run(actor, (unit) => {
+          const fuelLogs = new Proxy(unit.fuelLogs, { get(target, key) {
+            if (key === "create") return async (input: CreateFuelLogInput) => {
+              if (input.clientActionId) {
+                const existing = await target.list({ tenantId: input.tenantId, clientActionId: input.clientActionId, limit: 1, offset: 0 });
+                if (existing.items.length) throw new FuelLogActionTakenError();
+              }
+              return target.create(input);
+            };
+            const value = Reflect.get(target, key, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          } });
+          return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true });
+        });
+      } catch (error) {
+        repo.restoreTenantForUow(actor.tenantId, before);
+        throw error;
+      }
+    });
+  }
 
   async list(actor: FuelLogActorContext, query: RawRecord): Promise<ListFuelLogsWithEfficiencyResult> {
     const input: ListFuelLogsInput = {
@@ -275,9 +307,10 @@ export class FuelLogService {
       ? this.references.unit.run(actor, async (unit) => {
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
+          const precreated = unit.createBeforeStock ? await unit.fuelLogs.create(input) : undefined;
           if (exit) await unit.postExit(exit);
 
-          const created = await unit.fuelLogs.create(input);
+          const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
           if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, created, supplier?.name);
           return created;
@@ -766,17 +799,25 @@ function bodyHasField(body: RawRecord, ...keys: string[]): boolean {
 const memoryRepository = new InMemoryFuelLogRepository();
 let defaultServicePromise: Promise<FuelLogService> | undefined;
 
-export function createMemoryFuelLogService(): FuelLogService {
-  return new FuelLogService(memoryRepository, createDefaultReferenceResolvers());
+export function createMemoryFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): FuelLogService {
+  let service: FuelLogService;
+  const unit: FuelLogUnitOfWork = { run: async (actor, work) => {
+    const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
+    const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+    const tenant = await (core ?? await createCoreSaasService()).getTenantForActor(actor.tenantId, actor.tenantId);
+    return service.runMemoryUnit(actor, work, normalizeModuleKeys(tenant.modules).includes("finance"));
+  } };
+  service = new FuelLogService(memoryRepository, { ...createDefaultReferenceResolvers(), unit });
+  return service;
 }
 
 export function getMemoryFuelLogRepositoryForTests(): InMemoryFuelLogRepository {
   return memoryRepository;
 }
 
-export async function createDefaultFuelLogService(): Promise<FuelLogService> {
+export async function createDefaultFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): Promise<FuelLogService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFuelLogService();
+    return createMemoryFuelLogService(core);
   }
 
   defaultServicePromise ??= createPrismaFuelLogService();
