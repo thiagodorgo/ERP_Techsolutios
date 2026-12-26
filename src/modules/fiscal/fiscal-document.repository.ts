@@ -257,7 +257,7 @@ export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalD
 
 // `universe` já vem filtrado por tenant + escopo. O resumo conta ESSE UNIVERSO (as "contagens do universo
 // da organização" da referência), enquanto itens e paginação aplicam ainda status/pátio. O ordenador é
-// created_at DESC, id DESC — um determinismo estável para paginação; o totalAmount do resumo soma o
+// issued_at DESC, id DESC (nulos por último) — determinismo estável para paginação; o totalAmount do resumo soma o
 // universo inteiro, nunca a página.
 export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[], query: FiscalDocumentListQuery): FiscalDocumentListPage {
   const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
@@ -270,7 +270,6 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   }
   const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase())) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
   const ordered = [...filtered].sort((left, right) => {
-    if (!query.sort) return right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id);
     if (!left.issuedAt || !right.issuedAt) return (left.issuedAt ? -1 : right.issuedAt ? 1 : 0) || right.id.localeCompare(left.id);
     const delta = left.issuedAt.getTime() - right.issuedAt.getTime();
     return (query.sort === "issued_at:asc" ? delta : -delta) || right.id.localeCompare(left.id);

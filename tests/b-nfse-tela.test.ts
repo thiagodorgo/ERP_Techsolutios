@@ -131,7 +131,7 @@ test("T-02 memória: paginação, filtros, Decimal canônico e summary sob o uni
   repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "PROCESSING", totalAmount: "150.00", issuedAt: new Date(now - 3 * DAY_MS), createdAt: new Date(now - 1000) }) as never);
   repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "PROCESSING", totalAmount: "50.00", issuedAt: new Date(now - 1 * DAY_MS), createdAt: new Date(now - 2000) }) as never);
   repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "DRAFT", totalAmount: "10.00", createdAt: new Date(now - 3000) }) as never);
-  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardB, status: "REJECTED", totalAmount: "20.00", createdAt: new Date(now - 4000) }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardB, status: "REJECTED", totalAmount: "20.00", issuedAt: new Date(now - 5 * DAY_MS), createdAt: new Date(now - 4000) }) as never);
   const service = createMemoryFiscalDocumentService();
   const who = actor(tenantId);
 
@@ -141,11 +141,11 @@ test("T-02 memória: paginação, filtros, Decimal canônico e summary sob o uni
   assert.equal(page1.pagination.totalItems, 4, "totalItems conta o universo filtrado por escopo/status/pátio");
   assert.equal(page1.pagination.totalPages, 2);
   assert.equal(page1.items.length, 2);
-  assert.equal(page1.items[0]!.totalAmount, "150.00", "ordem createdAt desc, id desc");
-  assert.equal(page1.items[1]!.totalAmount, "50.00");
+  assert.equal(page1.items[0]!.totalAmount, "50.00", "ordem issuedAt desc, id desc");
+  assert.equal(page1.items[1]!.totalAmount, "150.00");
 
   const page2 = await service.listFiscalDocuments(who, { page: "2", pageSize: "2" });
-  assert.deepEqual(page2.items.map((item) => item.totalAmount), ["10.00", "20.00"]);
+  assert.deepEqual(page2.items.map((item) => item.totalAmount), ["20.00", "10.00"]);
 
   assert.equal(page1.summary.total, 4, "summary conta o universo do escopo, não a página");
   assert.equal(page1.summary.totalAmount, "230.00", "soma canônica com 2 casas, nunca Number");
@@ -324,4 +324,23 @@ test("T-02 M07-07: busca por número literal e ordenação por emissão iguais n
   assert.equal(report.totalAmountCents, 300);
   assert.equal((await service.listFiscalDocuments(who, { q: "%" })).pagination.totalItems, 0);
   await assert.rejects(service.listFiscalDocuments(who, { sort: "issued_at:sideways" }), (e: {reason?: string}) => e.reason === "list_query_invalid");
+});
+
+test("T-01 M07-07: padrão emite 12 por página em ordem de emissão decrescente", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (let i = 1; i <= 13; i++) {
+    repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", number: String(i), totalAmount: "1.00", issuedAt: new Date(Date.UTC(2026, 0, i)), createdAt: new Date(Date.UTC(2026, 0, 14 - i)) }) as never);
+  }
+  const service = serviceScoped([yardId]);
+  const first = await service.listFiscalDocuments(actor(tenantId), {});
+  const second = await service.listFiscalDocuments(actor(tenantId), { page: "2" });
+  assert.equal(first.pagination.pageSize, 12);
+  assert.equal(first.items.length, 12);
+  assert.deepEqual(first.items.map((item) => item.number), Array.from({ length: 12 }, (_, i) => String(13 - i)));
+  assert.deepEqual(second.items.map((item) => item.number), ["1"]);
+  assert.equal(first.totalAmountCents, 1300);
 });

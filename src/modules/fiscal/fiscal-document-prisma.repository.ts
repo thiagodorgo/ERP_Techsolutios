@@ -286,7 +286,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
       const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
         : query.sort === "issued_at:desc" ? Prisma.sql`issued_at DESC NULLS LAST, id DESC`
-        : Prisma.sql`created_at DESC, id DESC`;
+        : Prisma.sql`issued_at DESC NULLS LAST, id DESC`;
       // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
       const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
       // B-NFSE-TELA F5 — arquivadas fora do universo, ou só elas. `Prisma.raw` recebe SÓ estes dois literais, nunca texto do pedido.

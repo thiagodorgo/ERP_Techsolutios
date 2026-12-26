@@ -146,7 +146,7 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
   }
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
-    pageSize: parseListIntegerParam(raw.pageSize, 50, 1, 100),
+    pageSize: parseListIntegerParam(raw.pageSize, 12, 1, 100),
     ...(q ? { q } : {}),
     ...(sort ? { sort } : {}),
     ...(status ? { status } : {}),

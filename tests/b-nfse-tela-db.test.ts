@@ -326,7 +326,7 @@ if (!connectionString) {
     assert.equal(page3.items.length, 1);
 
     const ordered = [...page1.items, ...page2.items, ...page3.items];
-    assert.deepEqual(ordered.map((item) => item.number), ["NFS-5", "NFS-4", "NFS-3", "NFS-2", "NFS-1"], "ordem created_at DESC, id DESC sai do banco");
+    assert.deepEqual(ordered.map((item) => item.number), ["NFS-5", "NFS-4", "NFS-3", "NFS-2", "NFS-1"], "ordem issued_at DESC, id DESC sai do banco");
     assert.equal(new Set(ordered.map((item) => item.id)).size, 5, "páginas cobrem as 5 notas sem duplicar nem perder");
 
     // T-02: mesmos filtros e soma integral para lista e relatório no repositório PostgreSQL.
