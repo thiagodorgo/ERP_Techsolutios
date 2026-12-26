@@ -13,7 +13,7 @@ const gente = async (m: MundoTriagem) => { if (!ops.p1) { ops.p1 = await pessoa(
 const cenario = async (m: MundoTriagem) => {
   const o = await gente(m); const c1 = await novaCredencial(m, m.unidade, 'ORGAO-UM'); const c2 = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2), 'ORGAO-DOIS'); const plate = novaPlaca();
   assert.equal((await pedir(m, c1, { ...COMPLETO, plate })).status, 200);
-  const antes = new Date(); 
+  const antes = new Date();
   assert.equal((await pedir(m, c2, { ...COMPLETO, plate, location: 'RUA-DO-P2', freeText: 'SEGREDO-P2' })).status, 200);
   const principal = (await linhasDa(m, c1))[0]!; const absorvido = (await linhasDa(m, c2))[0]!;
   return { o, c1, c2, plate, principal, absorvido, antes };
