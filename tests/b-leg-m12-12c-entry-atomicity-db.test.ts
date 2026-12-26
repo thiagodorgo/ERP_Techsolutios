@@ -170,6 +170,7 @@ if (!connectionString) {
       profile_id: org.profileId,
       yard_id: org.yardId,
       origin_authority: "Autoridade Municipal",
+      owner_name: "Pessoa Teste",
       vehicle_plate: "ABC1D23",
       vehicle_brand: "Fabricante",
       vehicle_model: "Modelo",
