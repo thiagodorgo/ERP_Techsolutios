@@ -40,3 +40,16 @@ test("T-F04a-SVC/eligibility: pátio concedido alcança as verificações de neg
   await assert.rejects(service.markEligible(actor, processId));
   assert.ok(calls.includes("business"));
 });
+
+test("T-F04a-SVC/eligibility: alcance só da autoridade do processo não vale como pátio", async () => {
+  const calls: string[] = [];
+  const profileId = randomUUID();
+  const process = { id: processId, tenantId, yardId: yardB, profileId, status: "ACTIVE_CUSTODY" };
+  const impound = { findProcessById: async () => { calls.push("process"); return process; } };
+  const later = async () => { calls.push("later"); return undefined; };
+  const notifications = async () => { calls.push("later"); return []; };
+  const reader = { listByUserForTenant: async () => [{ scope_type: "AUTHORITY", jurisdiction_profile_id: profileId }] };
+  const service = new AuctionService({} as never, impound as never, later as never, notifications as never, later as never, later as never, later as never, later as never, later as never, later as never, undefined, reader);
+  await assert.rejects(service.markEligible(actor, processId), (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 404 && (error as { reason?: string }).reason === "process_not_found");
+  assert.deepEqual(calls, ["process"]);
+});
