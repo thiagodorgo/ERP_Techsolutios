@@ -95,6 +95,10 @@ test("T-10A-09: exige os 89 fluxos do elenco nominal lido na origem", async () =
   }));
   const request = { stage: "T-7", approved_flow_count: 89, flowResults: passed };
   assert.deepEqual((await verify(request)).gates.gate_09, { passed: false, reason: "active_flow_inventory_and_results_invalid" });
+  const fullInventory = inventory;
+  inventory = fullInventory.slice(0, 88);
+  assert.equal((await verify(request)).gates.gate_09.passed, false, "elenco com apenas 88 aprovados");
+  inventory = fullInventory;
   results = passed;
   assert.equal((await verify(request)).gates.gate_09.passed, true);
   for (const wrong of [passed[0]!, { flow_id: "different-flow", outcome: "passed" as const }]) {
