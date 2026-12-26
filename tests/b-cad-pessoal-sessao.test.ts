@@ -103,3 +103,24 @@ test('login com prazo pessoal vencido assina sessão restrita', async () => {
     assert.equal(data.personalData.bloqueado, true);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
+
+test('token integral emitido antes do vencimento é barrado depois do prazo', async () => {
+  const express = (await import('express')).default;
+  const { attachAuthenticatedActor, personalDataAccess } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { signAccessToken } = await import('../src/modules/auth/services/jwt.service.js');
+  const { sessionLiveness } = await import('../src/modules/auth/services/session-liveness.service.js');
+  const original = sessionLiveness.check;
+  const oldCheck = personalDataAccess.check;
+  sessionLiveness.check = async () => 'alive';
+  personalDataAccess.check = async () => true;
+  const app = express(); app.use('/api/v1', attachAuthenticatedActor(), (_req, res) => res.sendStatus(204));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('endereço ausente');
+    const token = await signAccessToken({ user_id: 'user', tenant_id: 'tenant', email: 'person@example.invalid', roles: ['tenant_admin'] });
+    const headers = { authorization: `Bearer ${token}` };
+    assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/v1/users`, { headers })).status, 403);
+    assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/v1/users/me/personal-data`, { method: 'PATCH', headers })).status, 204);
+  } finally { personalDataAccess.check = oldCheck; sessionLiveness.check = original; await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});

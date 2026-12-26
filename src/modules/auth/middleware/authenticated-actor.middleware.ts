@@ -21,6 +21,17 @@ export function permitsPersonalDataCompletion(method: string, path: string): boo
   return method === 'PATCH' && path === '/users/me/personal-data';
 }
 
+export const personalDataAccess = { check: async (input: { tenantId: string; userId: string }): Promise<boolean> => {
+  const { env } = await import("../../../config/env.js");
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return false;
+  const [{ prisma }, { withTenantRls }, { personalDataStatusInTransaction }] = await Promise.all([
+    import("../../../database/prisma.js"), import("../../../database/rls.js"), import("../../account/personal-data.store.js"),
+  ]);
+  const status = await withTenantRls(prisma, input.tenantId, tx => personalDataStatusInTransaction(tx, input, new Date(), false));
+  return !!status?.bloqueado;
+} };
+const personalDataByRequest = new WeakMap<Request, Promise<boolean>>();
+
 export type AttachAuthenticatedActorOptions = {
   readonly acceptPasswordChangeSession?: boolean;
 };
@@ -92,7 +103,21 @@ export function attachAuthenticatedActor(options: AttachAuthenticatedActorOption
         return;
       }
 
-      if (payload.scope === "personal_data_restricted" && !(request.originalUrl.split("?")[0] === "/api/v1/users/me/personal-data" && permitsPersonalDataCompletion(request.method, "/users/me/personal-data"))) {
+      let personalRestricted = payload.scope === "personal_data_restricted";
+      if (payload.scope !== "password_change" && !personalRestricted) {
+        try {
+          let pending = personalDataByRequest.get(request);
+          if (!pending) {
+            pending = personalDataAccess.check({ tenantId: payload.tenant_id, userId: payload.sub });
+            personalDataByRequest.set(request, pending);
+          }
+          personalRestricted = await pending;
+        } catch {
+          sendSessionCheckUnavailable(response);
+          return;
+        }
+      }
+      if (personalRestricted && !(request.originalUrl.split("?")[0] === "/api/v1/users/me/personal-data" && permitsPersonalDataCompletion(request.method, "/users/me/personal-data"))) {
         response.status(403).json({ error: { code: "personal_data_restricted" } });
         return;
       }
