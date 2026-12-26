@@ -40,6 +40,10 @@ if (!connectionString) {
         await db.economicGroupMember.create({ data: { tenant_id: tenant.id, group_id: group.id, valid_from: new Date("2020-01-01T00:00:00Z") } });
         await db.$executeRaw`INSERT INTO economic_group_managers (tenant_id, group_id, identity_id) VALUES (${platform.id}::uuid, ${group.id}::uuid, ${identity}::uuid)`;
       }
+      const membershipCount = await db.economicGroupMember.count({ where: { tenant_id: tenant.id } });
+      const managerCount = await db.economicGroupManager.count({ where: { identity_id: identity, revoked_at: null } });
+      assert.equal(membershipCount, 2, "a fixture deve ter dois vínculos");
+      assert.equal(managerCount, 2, "a identidade deve ter marca ativa nos dois grupos");
       await withTenantRls(db, tenant.id, async (tx) => {
         const repo = new PrismaAuctionRepository(tx);
         const at = new Date();
