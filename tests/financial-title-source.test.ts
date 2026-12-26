@@ -276,6 +276,10 @@ test("POST /fuel-logs/:id/payable duas vezes → 409 source_already_launched (id
 test("DELETE /fuel-logs/:id/payable retira (soft-delete) → GET vira null → RELANÇAR devolve 201", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
+    // A retirada independente continua válida para os registros legados sem forma informada.
+    const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+    const repo = getMemoryFuelLogRepositoryForTests();
+    await repo.update({ tenantId: seed.tenantA.id, fuelLogId, paymentMode: "not_informed" } as Parameters<typeof repo.update>[0]);
     const body = { party_type: "supplier", party_name: "Posto Central", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" };
 
     await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {

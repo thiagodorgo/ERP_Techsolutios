@@ -213,6 +213,13 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   };
 }
 
+async function assertNotFleetManaged(ctx: FinancialUowContext, title: FinancialTitle, sourceRemoval = false): Promise<void> {
+  if (title.sourceType !== "fuel_log" || !title.sourceId) return;
+  if (await ctx.isFleetManagedFuelLog(title.sourceId)) {
+    throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", sourceRemoval ? "fleet_cost_linked" : "title_owned_by_fleet", "Desative ou corrija o abastecimento na Frota.");
+  }
+}
+
 export class FinancialTitleService {
   constructor(
     private readonly repository: FinancialTitleRepository,
@@ -963,6 +970,12 @@ export class FinancialTitleService {
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
       const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
       if (!locked || locked.deletedAt != null || !canSeeFinancialRow(scope, locked.yardId)) throw titleNotFoundError();
+      if ((amount !== undefined && amount !== locked.amount) ||
+          (input.dueDate !== undefined && input.dueDate.getTime() !== locked.dueDate.getTime()) ||
+          (input.partyName !== undefined && input.partyName !== locked.partyName) ||
+          (explicitPartyId !== undefined && explicitPartyId !== locked.partyId) || quickPartyPayload !== undefined) {
+        await assertNotFleetManaged(ctx, locked);
+      }
       if (amount !== undefined && amount !== locked.amount) {
         await assertNoPendingCheque(ctx.cheques, actor.tenantId, locked.id);
       }
@@ -1043,6 +1056,10 @@ export class FinancialTitleService {
     const first = await uow.run(actor.tenantId, async (ctx) => {
       if (!canSeeFinancialRow(await ctx.lockActorYardScope(actor.userId), current.yardId)) throw titleNotFoundError();
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
+      if (target === "cancelled" && current.sourceType === "fuel_log") {
+        const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
+        if (locked && !locked.deletedAt) await assertNotFleetManaged(ctx, locked);
+      }
       const updated = await ctx.titles.changeStatus({
         tenantId: actor.tenantId,
         financialTitleId: current.id,
@@ -1067,6 +1084,10 @@ export class FinancialTitleService {
     return uow.run(actor.tenantId, async (ctx) => {
       if (!canSeeFinancialRow(await ctx.lockActorYardScope(actor.userId), current.yardId)) throw titleNotFoundError();
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
+      if (target === "cancelled" && fresh.sourceType === "fuel_log") {
+        const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, fresh.id);
+        if (locked && !locked.deletedAt) await assertNotFleetManaged(ctx, locked);
+      }
       const retried = await ctx.titles.changeStatus({
         tenantId: actor.tenantId,
         financialTitleId: fresh.id,
@@ -1143,10 +1164,10 @@ export class FinancialTitleService {
   // A tela de frota compara `financial_titles:update`; alinhá-la é pendência do §9.3, não desta fatia.
   async deleteUnchecked(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
-    return this.deleteInternal(actor, current);
+    return this.deleteInternal(actor, current, true);
   }
 
-  private async deleteInternal(actor: FinancialTitleActorContext, current: FinancialTitle): Promise<FinancialTitle> {
+  private async deleteInternal(actor: FinancialTitleActorContext, current: FinancialTitle, sourceRemoval = false): Promise<FinancialTitle> {
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
     // B-SAN3-12a (§4.3; fecha P-SAN3-20-DELETE-TITULO-COM-CHEQUE na origem) — título com cheque pendente vinculado
     // não se apaga: o cheque compensaria contra um título que sumiu. FAST-FAIL pelo pool; a corrida é fechada abaixo.
@@ -1161,6 +1182,7 @@ export class FinancialTitleService {
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
       const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
       if (!locked || locked.deletedAt != null || !canSeeFinancialRow(scope, locked.yardId)) throw titleNotFoundError();
+      await assertNotFleetManaged(ctx, locked, sourceRemoval);
       await assertNoPendingCheque(ctx.cheques, actor.tenantId, locked.id);
       const result = await ctx.titles.softDelete(actor.tenantId, locked.id, actor.userId);
       if (result.outcome === "not_found") throw titleNotFoundError();

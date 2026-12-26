@@ -35,6 +35,10 @@ export function createFinancialUowContextForTx(
 ): FinancialUowContext {
   const entries = new PrismaFinancialEntryRepository(tx);
   return {
+    isFleetManagedFuelLog: async (sourceId) => {
+      const fuel = await tx.fuelLog.findFirst({ where: { tenant_id: tenantId, id: sourceId }, select: { is_active: true, payment_mode: true } });
+      return !!fuel && fuel.is_active && fuel.payment_mode !== "not_informed";
+    },
     titles: new PrismaFinancialTitleRepository(tx),
     // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
     // DO NOTHING espera o vencedor e o rollback desfaz lançamento e parcelas juntos.

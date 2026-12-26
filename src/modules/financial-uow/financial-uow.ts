@@ -83,6 +83,8 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 // -----------------------------------------------------------------------------------------------
 
 export interface FinancialUowContext {
+  /** Posse da conta, lida na transação corrente, sem conceder acesso à Frota. */
+  isFleetManagedFuelLog(sourceId: string): Promise<boolean>;
   readonly titles: FinancialTitleRepository;
   // B-LEG-M04-02b (§3.4) — o ato de lançar NA MESMA unidade dos títulos: a reivindicação da chave
   // (claim, INSERT ... ON CONFLICT DO NOTHING) e as N parcelas commitam ou morrem juntas.
@@ -164,6 +166,11 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
       const ctx: FinancialUowContext = {
+        isFleetManagedFuelLog: async (sourceId) => {
+          const { getMemoryFuelLogRepositoryForTests } = await import("../fuel-logs/fuel-log.service.js");
+          const fuel = await getMemoryFuelLogRepositoryForTests().findById(tenantId, sourceId);
+          return !!fuel && fuel.isActive && fuel.paymentMode !== undefined && fuel.paymentMode !== "not_informed";
+        },
         titles: journaledTitles(this.deps.titles, titleJournal),
         launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
         titleChanges:

@@ -89,3 +89,25 @@ test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
   assert.ok(after);
   assert.notEqual(after.id, before.id);
 });
+
+test("[FI-08] título gerido pela frota não muda valor nem é excluído no Financeiro", async () => {
+  const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  const { createMemoryFinancialTitleService, resetFinancialTitleRuntimeForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
+  resetFinancialTitleRuntimeForTests();
+  const fuel = await getMemoryFuelLogRepositoryForTests().create({
+    tenantId: actor.tenantId, vehicleId: vehicle, fueledAt: new Date("2026-07-10T12:00:00Z"),
+    fuelType: "diesel", liters: 30, totalValue: 123.45, odometer: 1000, stationType: "external", paymentMode: "on_account", isActive: true,
+  });
+  const svc = createMemoryFinancialTitleService();
+  const finActor = { ...actor, permissions: ["financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete"] as const };
+  const title = await svc.createForSource(finActor, {
+    sourceType: "fuel_log", sourceId: fuel.id, direction: "payable", partyType: "other", partyName: "Posto",
+    amount: 123.45, issueDate: fuel.fueledAt, dueDate: fuel.fueledAt,
+  });
+  const denied = (error: any) => error.statusCode === 409 && error.reason === "title_owned_by_fleet";
+  await assert.rejects(() => svc.update(finActor, title.id, { amount: 99 }), denied);
+  await assert.rejects(() => svc.update(finActor, title.id, { due_date: "2026-08-20" }), denied);
+  await assert.rejects(() => svc.changeStatus(finActor, title.id, { status: "cancelled" }), denied);
+  await assert.rejects(() => svc.delete(finActor, title.id), denied);
+  assert.equal((await svc.get(finActor, title.id)).amount, 123.45);
+});
