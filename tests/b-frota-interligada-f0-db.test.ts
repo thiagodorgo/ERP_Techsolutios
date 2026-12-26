@@ -246,6 +246,42 @@ if (!databaseUrl) {
     assert.deepEqual(actual, [{ fuels: 0, titles: 0 }]);
   });
 
+  test("[FI-03-db] corrigir gasto corrige a conta", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    const changed = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
+    assert.equal(changed.status, 200, JSON.stringify(changed));
+    const actual = await rows<{ fuel: number; title: number }>(
+      `SELECT f.total_value::float8 AS fuel, t.amount::float8 AS title FROM fuel_logs f
+       JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL
+       WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id,
+    );
+    assert.deepEqual(actual, [{ fuel: 100, title: 100 }]);
+  });
+
+  test("[FI-05-db] conta com pagamento recusa correção e desfaz gasto pela rota", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    await admin.$executeRawUnsafe(`UPDATE financial_titles SET paid_amount=10, status='partially_paid' WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid`, w.tenantId, created.body.data.id);
+    const refused = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
+    assert.equal(refused.status, 409, JSON.stringify(refused));
+    assert.equal(refused.body.error?.reason, "fleet_cost_already_paid");
+    const actual = await rows<{ fuel: number; title: number; paid: number }>(
+      `SELECT f.total_value::float8 AS fuel, t.amount::float8 AS title, t.paid_amount::float8 AS paid FROM fuel_logs f
+       JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL
+       WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id,
+    );
+    assert.deepEqual(actual, [{ fuel: 123.45, title: 123.45, paid: 10 }]);
+  });
+
   test("[F0-17] item de estoque da oficina repetido: um item, um movimento, saldo uma vez", async () => {
     for (const concurrent of [false, true]) {
       const w = await seedFrota();
