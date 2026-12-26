@@ -354,3 +354,7 @@ O app de campo (Flutter) é só do guincheiro (`D-DONO-1611-APP-SO-GUINCHO`). Us
 O app passa a ler o perfil do banco, como a web: o ajuste de perfil da organização e a negação individual `deny` vigente valem no app (inclusive nas ações, como `field_location:send` na telemetria). Nesta fatia o canal é informativo: o bootstrap diz `access.channel.tow_app.allowed` e as telas liberadas, mas perfil sem canal ainda recebe 200; a recusa dura é do `B-LEG-M10-07`. O backend continua sendo a autoridade: toda rota do app exige a própria permissão.
 
 A política de despesa é lida com `expense_policy:read`. Criar e editar uma versão exige essa permissão junto com `expense_report:approve_finance`, com escopo da organização. A gestão de versões usa as chaves existentes da administração e do financeiro.
+
+## Edital mensal de notificações (B-LEG-M05-07)
+
+A prévia mensal exige `impound:notice_edict`, concedida a `tenant_admin` e `manager`. O portal de autoridade usa sessão ativa e escopo de unidade próprio.

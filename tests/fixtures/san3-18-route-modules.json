@@ -346,6 +346,7 @@
  "GET /api/v1/reports/financial-titles": "{finance}",
  "GET /api/v1/reports/financial-titles/export": "{finance}",
  "GET /api/v1/reports/notification-edicts": "{patios}",
+ "GET /api/v1/reports/notification-edicts/monthly": "{patios}",
  "GET /api/v1/reports/notification-edicts/print": "{patios}",
  "GET /api/v1/reports/process-movements": "{patios}",
  "GET /api/v1/reports/process-movements/export": "{patios}",

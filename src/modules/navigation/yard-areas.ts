@@ -737,6 +737,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /reports/notification-edicts/print",
   ]),
   ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["impound:notice_edict"],
+    evidence: "tests/b-deploy-trava-area-db.test.ts",
+  }, [
+    "GET /reports/notification-edicts/monthly",
+  ]),
+  ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
     reach: ["legacy_archive:export", "legacy_archive:read"],
     evidence: "tests/leg-m11-08-archive-db.test.ts",

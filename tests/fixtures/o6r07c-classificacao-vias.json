@@ -1511,6 +1511,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/notification-edicts/monthly": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reports/notification-edicts/print": {
   "classe": "LEITURA",
   "n": 1

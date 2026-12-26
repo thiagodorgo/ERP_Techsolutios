@@ -2806,3 +2806,10 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 - `GET /api/v1/legacy-import/issues` exige `legacy_import:read` e `legacy_import:read_holds`. Filtros opcionais `batch_id`, `issue_code` e `state` valem igualmente para a lista e as contagens por código. Organização vem do ator.
 - Resposta: `{ data: [...], summary: { total, byCode: [{ issueCode, count }], unidentifiedVehicles } }`. `data` preserva seu formato; `total` soma as pendências filtradas e `byCode` vem ordenado por código.
 - `unidentifiedVehicles` conta processos distintos da organização, com veículo não identificado, vinculados por mapa de importação à carga selecionada; sem `batch_id`, considera todas as cargas. Os filtros de código e estado são das pendências e não dos processos.
+### Prévia mensal de edital de notificações
+
+`GET /api/v1/reports/notification-edicts/monthly?month=YYYY-MM` exige `impound:notice_edict`. Retorna mês, itens, total, quantidade de linhas incompletas e total do mês anterior. A rota histórica permanece disponível com seu contrato próprio.
+
+`GET /portal/v1/authority/notification-edicts?month=YYYY-MM` exige sessão de autoridade ativa e limita os itens à unidade e descendentes; não retorna o total do mês anterior.
+
+A resposta vem em `data`: `month`, `items`, `totalRecords`, `incompleteRows` e `hasIncompleteRequiredFields`; somente no console vem `previousMonthTotal`. Cada item contém `occurrenceNumber` (número do DRV em `impound_processes.removal_document_number`), `owner`, `creditor`, `plate`, `chassis`, `brand`, `model`, `color` e `missingFields`, sem identificadores internos. A competência usa o vencimento no fuso de cada pátio e inclui notificações `COMPLEMENTARY_EDICT` nos estados `DUE` e `ISSUED`. As linhas incompletas permanecem na prévia.

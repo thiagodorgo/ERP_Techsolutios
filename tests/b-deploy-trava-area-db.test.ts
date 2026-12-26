@@ -249,6 +249,22 @@ if (!connectionString) {
     rmSync(pastaDeFotos, { recursive: true, force: true });
   });
 
+  test("T-M0507 HTTP edital mensal separa os pátios da sessão", async () => {
+    for (const local of [a, b]) {
+      await admin.$executeRaw`INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at)
+        VALUES (${org}::uuid, ${local.processo}::uuid, 'COMPLEMENTARY_EDICT', 'DUE', '2026-11-15T12:00:00Z'::timestamptz)`;
+    }
+    const path = "/reports/notification-edicts/monthly?month=2026-11";
+    const limitado = await chamar(restritos["só do pátio A"]!, "GET", path);
+    assert.equal(limitado.status, 200, limitado.texto);
+    assert.ok(limitado.texto.includes(a.sinal));
+    assert.ok(!limitado.texto.includes(b.sinal));
+    const completo = await chamar(amplo, "GET", path);
+    assert.equal(completo.status, 200, completo.texto);
+    assert.ok(completo.texto.includes(a.sinal));
+    assert.ok(completo.texto.includes(b.sinal));
+  });
+
   test("T-23 cada área trancada recusa quem é restrito e aceita a empresa inteira", async (t) => {
     const fechadas = areas.YARD_AREAS.filter((linha) => linha.class === "FECHADA");
     // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA, depois senhas, sessões e trilha (6) e a elegibilidade do leilão (1): restaram 141.
