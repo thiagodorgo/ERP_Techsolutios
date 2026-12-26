@@ -159,6 +159,11 @@ export class PrismaPayoutRepository {
       FOR UPDATE
     `;
     const current = activeRows[0];
+    const before = current ? {
+      percentage: current.percentage?.toFixed(6) ?? null,
+      status: current.status,
+      version: current.version,
+    } : null;
     // A-01: o instante da troca so e lido agora, com a trava de escopo e a versao vigente em maos.
     const occurredAt = input.now();
 
@@ -205,6 +210,21 @@ export class PrismaPayoutRepository {
         updated_by: input.actorId,
         created_at: occurredAt,
         updated_at: occurredAt,
+      },
+    });
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorId,
+        action: "payout_rule.activate",
+        entity: "payout_rule",
+        entity_id: created.id,
+        metadata: {
+          before,
+          after: { percentage: created.percentage?.toFixed(6) ?? null, status: created.status, version: created.version },
+          reason: scrubConnectionText(input.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, 500),
+          outcome: "success",
+        },
       },
     });
     return mapRule(created);

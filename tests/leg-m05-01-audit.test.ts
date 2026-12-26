@@ -111,3 +111,85 @@ test("T-12: erro de auditoria reverte criação do rascunho", async () => {
   await assert.rejects(repository.createDraftRule(draftInput()), /audit failure/);
   assert.deepEqual(committed, { rules: [], audits: [] });
 });
+
+function activationHarness(failAudit = false) {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const draftId = randomUUID();
+  const activeId = randomUUID();
+  const actorId = randomUUID();
+  const date = new Date("2026-01-01T00:00:00Z");
+  const decimal = (value: string) => ({ toFixed: () => value });
+  const row = (id: string, status: string, version: number, percentage: string) => ({
+    id, tenant_id: tenantId, yard_id: yardId, scope: "YARD", yard_price_sheet_id: null, price_sheet_item_id: null,
+    profile_id: null, recipient_id: randomUUID(), percentage: decimal(percentage), status, version, supersedes_rule_id: null,
+    reason: "motivo anterior", confirmed_by: null, confirmed_at: null, effective_from: null, effective_to: null,
+    created_by: actorId, updated_by: actorId, created_at: date, updated_at: date,
+  });
+  let committedRules = [row(draftId, "DRAFT", 0, "12.500000"), row(activeId, "ACTIVE", 1, "10.000000")];
+  const committedAudits: Record<string, unknown>[] = [];
+  const client = {
+    async $transaction(work: (tx: unknown) => Promise<unknown>) {
+      const rules = committedRules.map((r) => ({ ...r }));
+      const audits: Record<string, unknown>[] = [];
+      let query = 0;
+      const tx = {
+        async $executeRaw() { return 1; },
+        async $queryRaw() { query++; return query === 1 ? [rules[0]] : [rules[1]]; },
+        payoutRule: {
+          async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
+            const target = rules.find((r) => r.id === where.id);
+            assert.ok(target);
+            Object.assign(target, data);
+            return target;
+          },
+          async create({ data }: { data: Record<string, unknown> }) {
+            const created = { ...row(randomUUID(), "ACTIVE", 2, "12.500000"), ...data } as typeof rules[number];
+            rules.push(created);
+            return created;
+          },
+        },
+        auditLog: { async create({ data }: { data: Record<string, unknown> }) {
+          if (failAudit) throw new Error("audit failure");
+          audits.push(data);
+          return data;
+        } },
+      };
+      const result = await work(tx);
+      committedRules = rules;
+      committedAudits.push(...audits);
+      return result;
+    },
+  };
+  return { repository: new RlsPrismaPayoutRepository(client as never), tenantId, draftId, actorId, date,
+    get rules() { return committedRules; }, audits: committedAudits };
+}
+
+test("T-12: ativação audita a versão anterior e a nova na transação", async () => {
+  const h = activationHarness();
+  const result = await h.repository.activateDraftRule({ tenantId: h.tenantId, draftRuleId: h.draftId,
+    actorId: h.actorId, reason: "ativação sintética", now: () => h.date });
+  assert.ok(result);
+  assert.deepEqual(h.audits, [{ tenant_id: h.tenantId, actor_user_id: h.actorId, action: "payout_rule.activate",
+    entity: "payout_rule", entity_id: result.id,
+    metadata: { before: { percentage: "10.000000", status: "ACTIVE", version: 1 },
+      after: { percentage: "12.500000", status: "ACTIVE", version: 2 }, reason: "ativação sintética", outcome: "success" } }]);
+  assert.deepEqual(h.rules.map((r) => r.status), ["ARCHIVED", "ARCHIVED", "ACTIVE"]);
+});
+
+test("T-12: erro de auditoria reverte arquivamento e inserção de versão", async () => {
+  const h = activationHarness(true);
+  await assert.rejects(h.repository.activateDraftRule({ tenantId: h.tenantId, draftRuleId: h.draftId,
+    actorId: h.actorId, reason: "ativação sintética", now: () => h.date }), /audit failure/);
+  assert.deepEqual(h.rules.map((r) => r.status), ["DRAFT", "ACTIVE"]);
+  assert.equal(h.audits.length, 0);
+});
+
+test("T-12: motivo da auditoria omite credenciais e controles", async () => {
+  const { repository, committed } = draftHarness();
+  const record = { ...draftInput(), reason: "  alteração\npostgres://user:password@localhost/db  " };
+  await repository.createDraftRule(record);
+  const metadata = committed.audits[0]?.metadata as { reason: string };
+  assert.equal(metadata.reason, "alteração [redacted-url]");
+  assert.equal(metadata.reason.length <= 500, true);
+});
