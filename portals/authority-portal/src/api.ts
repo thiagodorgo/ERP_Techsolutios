@@ -76,7 +76,7 @@ export async function requestRemoval(session: string, input: RemovalInput): Prom
   }
 }
 
-// D-DONO-2612-CEP-POR-TELA — busca de CEP do formulário de remoção. Falha nunca trava o pedido.
+// Busca de CEP do formulário de remoção. Falha nunca trava o pedido.
 export type CepAddress = { readonly logradouro: string; readonly bairro: string; readonly cidade: string; readonly uf: string };
 export type CepOutcome =
   | { readonly kind: "found"; readonly address: CepAddress }

@@ -204,7 +204,7 @@ export class AuthorityPortalQueueService {
     return this.settle(startMs, { kind: "ok", value: { queues: entries } });
   }
 
-  // Busca de CEP do formulário do portal (D-DONO-2612-CEP-POR-TELA): quem vê a tela usa. Só confere a sessão e o limite
+  // Busca de CEP do formulário do portal da autoridade. Só confere a sessão e o limite
   // de abuso; não lê dado da organização.
   async allowCepLookup(ctx: PortalQueueRequestContext): Promise<PortalQueueResult<null>> {
     const startMs = this.clock();

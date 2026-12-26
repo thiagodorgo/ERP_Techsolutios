@@ -11,6 +11,7 @@
 // fica vermelho. Na dúvida, ABERTA com dono; SEPARA exige o teste, com sessão real, em que o recurso de outro pátio
 // responde como o inexistente. Quem separa uma área muda a linha dela no mesmo PR.
 
+import { CEP_LOOKUP_PERMISSIONS } from "../registry/geo/cep.permissions.js";
 import { normalizeRoutePath } from "./route-modules.js";
 
 export type YardAreaClass = "SEPARA" | "FECHADA" | "DA_ORGANIZACAO" | "ABERTA" | "FORA_DA_TRAVA";
@@ -77,10 +78,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /payouts/yards/:yardId/rules/:ruleId/activate",
   ]),
 
-  // D-DONO-2612-CEP-POR-TELA: a busca de CEP não pede permissão nem pátio. Quem é restrito a pátio ou filial, ou não
-  // tem pátio nenhum, também cadastra endereço; a resposta é o dado público do CEP, sem escrita e sem dado da organização.
+  // A busca de CEP devolve dado público, sem escrita e sem dado da organização: quem é restrito a pátio ou filial também
+  // cadastra endereço. A rota pede uma das permissões das telas com endereço.
   { method: "GET", pattern: "/geo/cep/:cep", area: "busca-de-cep", class: "DA_ORGANIZACAO",
-    owner: null, reach: ANY_SIGNED_IN, evidence: null },
+    owner: null, reach: CEP_LOOKUP_PERMISSIONS, evidence: null },
 
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",

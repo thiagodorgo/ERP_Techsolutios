@@ -56,11 +56,11 @@ test("contrato geographic-codes: lista com geographic:read e isolamento por tena
   });
 });
 
-test("contrato CEP: sem permissão de perfil (liberado por tela) e 400 para CEP inválido (com permissão)", async () => {
+test("contrato CEP: 403 sem permissão de tela com endereço e 400 para CEP inválido (com permissão)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const noPermission = legacyHeaders(seed.tenantA, seed.adminA, "manager", ["dashboard:read"]);
-    const withoutProfile = await requestJson(baseUrl, "/api/v1/geo/cep/123", { headers: noPermission });
-    assert.equal(withoutProfile.status, 400, "D-DONO-2612-CEP-POR-TELA: sem permissão nenhuma a rota atende");
+    const denied = await requestJson(baseUrl, "/api/v1/geo/cep/01001000", { headers: noPermission });
+    assert.equal(denied.status, 403);
 
     const canRead = legacyHeaders(seed.tenantA, seed.adminA, "manager", ["geographic:read"]);
     const invalid = await requestJson(baseUrl, "/api/v1/geo/cep/123", { headers: canRead });

@@ -1,5 +1,5 @@
-// B-CEP-EM-TODO-ENDERECO — a busca de CEP é liberada pela TELA, não pelo perfil (D-DONO-2612-CEP-POR-TELA): qualquer
-// pessoa autenticada em uma organização busca. O provedor é dublado: nenhuma chamada sai para a internet.
+// B-CEP-EM-TODO-ENDERECO — busca o CEP quem tem uma das permissões das telas com endereço; quem não preenche endereço é
+// recusado. O provedor é dublado: nenhuma chamada sai para a internet.
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,26 +9,49 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { classifyYardArea } from "../src/modules/navigation/yard-areas.js";
+import { CEP_LOOKUP_PERMISSIONS } from "../src/modules/registry/geo/cep.permissions.js";
 
-test("CEP: todo papel do catálogo busca, inclusive sem permissão nenhuma; sem login é 401", async () => {
+// Por nome, para que mudança no catálogo ou na lista apareça aqui.
+const BUSCAM = ["legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_finance", "tenant_admin", "manager", "operator"];
+const RECUSADOS = ["legacy_consultation", "legacy_management_consultation", "legacy_complement_manage_users", "legacy_complement_read_fiscal_documents", "organization_view"];
+
+test("CEP: operador de pátio, liberação e os outros perfis que preenchem endereço buscam", async () => {
   await withApi(async ({ search, tenantId, userId }) => {
-    const roles = Object.keys(ROLE_PERMISSIONS);
-    assert.ok(roles.filter((role) => role.startsWith("legacy_")).length >= 5);
-    for (const role of roles) {
-      const signedIn = { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role };
-      const response = await search(signedIn);
+    for (const role of BUSCAM) {
+      const response = await search({ "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role });
       assert.equal(response.status, 200, role);
       assert.equal(response.body.data.cidade, "São Paulo", role);
-      // Sem permissão efetiva nenhuma: a exigência de permissão, se voltar à rota, fica vermelha aqui.
-      assert.equal((await search({ ...signedIn, "x-permissions": "nenhuma" })).status, 200, `${role} sem permissão`);
     }
-    const anonymous = await search({});
-    assert.equal(anonymous.status, 401);
-    assert.equal(anonymous.body.error.reason, "authentication_required");
-    const semOrganizacao = await search({ "x-user-id": userId, "x-role": "manager" });
-    assert.equal(semOrganizacao.status, 403);
-    assert.equal(semOrganizacao.body.error.reason, "tenant_required");
   });
+});
+
+test("CEP: quem não preenche endereço é recusado; sem login também", async () => {
+  await withApi(async ({ search, tenantId, userId }) => {
+    for (const role of RECUSADOS) {
+      const response = await search({ "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role });
+      assert.equal(response.status, 403, role);
+      assert.equal(response.body.error.reason, "permission_required", role);
+    }
+    assert.ok([401, 403].includes((await search({})).status));
+  });
+});
+
+test("CEP: cada permissão da lista basta sozinha, e todo papel do catálogo responde conforme a lista", async () => {
+  await withApi(async ({ search, tenantId, userId }) => {
+    const base = { "x-tenant-id": tenantId, "x-user-id": userId };
+    for (const permission of CEP_LOOKUP_PERMISSIONS) {
+      assert.equal((await search({ ...base, "x-role": "tenant_admin", "x-permissions": permission })).status, 200, permission);
+    }
+    for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+      const fills = CEP_LOOKUP_PERMISSIONS.some((permission) => (permissions as readonly string[]).includes(permission));
+      assert.equal((await search({ ...base, "x-role": role })).status, fills ? 200 : 403, role);
+    }
+  });
+});
+
+test("CEP: quem é restrito a pátio não é barrado pela área", () => {
+  assert.equal(classifyYardArea("GET", "/geo/cep/01001000").class, "DA_ORGANIZACAO");
 });
 
 type Search = (headers: Record<string, string>) => Promise<{ status: number; body: any }>;

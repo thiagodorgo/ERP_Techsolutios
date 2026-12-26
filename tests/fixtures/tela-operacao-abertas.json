@@ -241,7 +241,6 @@
     "GET /api/v1/financial-titles",
     "GET /api/v1/financial-titles/:financialTitleId",
     "GET /api/v1/financial-titles/next-document",
-    "GET /api/v1/geo/cep/:cep",
     "GET /api/v1/geographic-codes",
     "GET /api/v1/geographic-codes/:codeId",
     "GET /api/v1/holidays",

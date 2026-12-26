@@ -126,7 +126,7 @@ export function createAuthorityPortalRouter(
     handle((request) => repairPhotoController.download(request)),
   );
   // Ω5P PR-18b — solicitar remoção → origina WorkOrder(open) → (na conclusão) custódia. Bearer JWE obrigatório.
-  // D-DONO-2612-CEP-POR-TELA: a tela "Solicitar remoção" tem endereço, então usa a busca de CEP.
+  // A tela "Solicitar remoção" tem endereço, então usa a busca de CEP.
   router.get(
     "/cep/:cep",
     handle((request) => queueController.cep(request, async (cep) => (await resolveCepService()).lookupByCep(cep))),

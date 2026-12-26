@@ -6,8 +6,8 @@ import { lookupCep } from "../../modules/registry/geo/cep.service";
 import type { CepAddress, CepApiContext } from "../../modules/registry/geo/cep.types";
 
 // B-CEP-EM-TODO-ENDERECO — o campo ÚNICO de CEP do sistema. Toda tela que cadastra endereço usa este campo (direto ou por
-// `CepAddressFields`/`AddressFields`); a trava é `tests/cep-em-todo-endereco.test.ts`. A busca é liberada pela TELA
-// (D-DONO-2612-CEP-POR-TELA): aqui não há conferência de permissão.
+// `CepAddressFields`/`AddressFields`); a trava é `tests/cep-em-todo-endereco.test.ts`. Quem pode
+// buscar é decidido no servidor (as permissões das telas com endereço).
 //
 // Ao completar 8 dígitos DIGITADOS busca sozinho (nunca ao abrir com endereço gravado). Resposta de um CEP que já mudou é
 // descartada. O preenchimento é da tela (`onFound`), tudo continua editável, e a falha nunca trava o formulário.
