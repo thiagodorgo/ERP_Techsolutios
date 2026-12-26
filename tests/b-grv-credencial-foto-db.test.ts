@@ -76,7 +76,7 @@ if (!connectionString) {
   ): Promise<string> {
     const yard = withYard
       ? await h.admin.yard.create({
-          data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` },
+          data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, tenantId), name: `Pátio ${tag}`, address: `Endereço ${tag}` },
         })
       : undefined;
     const unit = await h.admin.authorityUnit.create({

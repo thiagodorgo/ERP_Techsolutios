@@ -138,8 +138,9 @@ if (!connectionString) {
   }
 
   async function unidadeComPatio(h: SessaoRealHarness, tenantId: string, tag: string): Promise<string> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, tenantId);
     const yard = await h.admin.yard.create({
-      data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` },
+      data: { tenant_id: tenantId, branch_id: branchId, name: `Pátio ${tag}`, address: `Endereço ${tag}` },
     });
     const unit = await h.admin.authorityUnit.create({
       data: { tenant_id: tenantId, kind: "ORGAO", name: `Unidade ${tag}`, default_yard_id: yard.id },

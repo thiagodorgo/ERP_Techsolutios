@@ -50,7 +50,8 @@ test("B-SAIDA-JUDICIAL-MANDADO · sem mandado guardado, vivo, desta passagem, do
     await admin.user.create({ data: { id: user.id, tenant_id: tenant.id, name: user.name, email: user.email } });
     await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil Mandado", scope: "PUBLIC_AGREEMENT" } });
-    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Patio Mandado", address: "Endereco" } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
+    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio Mandado", address: "Endereco" } });
 
     // Processo pronto para sair por ordem judicial: entrou agora (sem diária vencida) e com guincho lançado
     // (débito apurado). Assim a ÚNICA trava em jogo é o mandado — cada caso abaixo quer isolar um predicado.
