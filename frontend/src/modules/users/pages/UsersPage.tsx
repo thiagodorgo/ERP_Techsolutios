@@ -15,6 +15,7 @@ import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
+import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
@@ -236,6 +237,7 @@ export function UsersPage() {
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const canManage = can("users.manage");
+  const canManageWorkOrderGrant = session?.user.backendRoles?.includes("tenant_admin") === true;
   // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
@@ -268,6 +270,8 @@ export function UsersPage() {
   const [grantDraft, setGrantDraft] = useState<{ readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
+  const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
+  const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
   const viewTarget = viewTargetId ? items.find((user) => user.id === viewTargetId) ?? null : null;
 
   const context = useMemo(
@@ -532,6 +536,9 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
+              {canManageWorkOrderGrant && activeContext && user.manageable !== false && rolesData.source === "api" ? (
+                <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
+              ) : null}
               {canManage && user.manageable !== false ? (
                 <button type="button" className="pat-btn" onClick={() => openEdit(user)}>
                   <Pencil size={14} aria-hidden="true" />
@@ -838,6 +845,12 @@ export function UsersPage() {
       {invitation?.resending ? <ResendInvitationFlow user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
 
       {revealed ? <TemporaryPasswordDialog userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
+
+      {workOrderTarget && activeContext && canManageWorkOrderGrant && rolesData.source === "api" ? (
+        <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
+          baseAllowed={rolesData.roles.some((definition) => workOrderTarget.roles.includes(definition.role) && definition.permissions.includes("work_orders:create"))}
+          onClose={() => setWorkOrderTargetId(null)} />
+      ) : null}
 
       {viewTarget ? (
         <Modal title="Visão da organização" size="lg" open onClose={() => setViewTargetId(null)}>

@@ -90,12 +90,13 @@ test("B-SAN3-26: a placa vai em service_details.plate no POST de reboque, outro,
     detailObject: "Porta",
     detailDescription: "Trancada",
   };
-  for (const tipo of ["reboque", "outro", "", null]) {
+  for (const tipo of ["outro", "", null]) {
     assert.deepEqual(buildServiceDetails(serviceDetailsInputFor(tipo, campos)), { plate: "ABC1D23" }, JSON.stringify(tipo));
   }
+  assert.deepEqual(buildServiceDetails(serviceDetailsInputFor("reboque", campos)), { plate: "ABC1D23", vehicle: "Gol", color: "Prata" });
   assert.deepEqual(buildServiceDetails(serviceDetailsInputFor("socorro", campos)), { plate: "ABC1D23", vehicle: "Gol", color: "Prata" });
   // O residencial segue com os campos dele, sem placa.
   assert.deepEqual(buildServiceDetails(serviceDetailsInputFor("residencial", campos)), { access_code: "1234", object: "Porta", description: "Trancada" });
-  // Sem placa digitada, nada vai (o servidor trata a OS como sem placa: a base registra a chegada).
-  assert.equal(buildServiceDetails(serviceDetailsInputFor("reboque", { ...campos, detailPlate: "" })), undefined);
+  // Sem placa digitada ela não vai no corpo; modelo e cor permanecem presentes.
+  assert.deepEqual(buildServiceDetails(serviceDetailsInputFor("reboque", { ...campos, detailPlate: "" })), { vehicle: "Gol", color: "Prata" });
 });

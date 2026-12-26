@@ -18,6 +18,9 @@ type FormState = {
   readonly description: string;
   readonly customerName: string;
   readonly customerPhone: string;
+  readonly requestSource: "" | NonNullable<WorkOrderCreatePayload["requestSource"]>;
+  readonly requestSourceDescription: string;
+  readonly requesterPhone: string;
   readonly serviceAddress: string;
   readonly serviceCity: string;
   readonly serviceState: string;
@@ -53,6 +56,9 @@ const initialState: FormState = {
   description: "",
   customerName: "",
   customerPhone: "",
+  requestSource: "",
+  requestSourceDescription: "",
+  requesterPhone: "",
   serviceAddress: "",
   serviceCity: "",
   serviceState: "",
@@ -167,8 +173,12 @@ type ServiceDetailsFields = Pick<
 >;
 
 // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado (o `buildServiceDetails` tira os vazios).
-export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields): Record<string, string> {
-  if (serviceType === "socorro") {
+export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields, opensCustody = false): Record<string, string> {
+  if (opensCustody && serviceType === "residencial") {
+    return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor, access_code: fields.detailAccessCode, object: fields.detailObject, description: fields.detailDescription };
+  }
+  if (opensCustody) return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
+  if (serviceType === "socorro" || serviceType === "reboque") {
     return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
   }
   if (serviceType === "residencial") {
@@ -201,10 +211,16 @@ export function WorkOrderForm({
   const selectedService = state.serviceCatalogId ? services.find((service) => service.id === state.serviceCatalogId) : undefined;
   const requiresDestination = selectedService?.requiresDestination ?? false;
   const serviceType = selectedService?.serviceType ?? null;
+  const opensCustody = Boolean(selectedService?.custodyProfileId);
+  const requiresVehicle = serviceType === "reboque" || opensCustody || !serviceType;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextErrors = validateWorkOrderForm({ ...state, requiresDestination });
+    if (!state.requestSource) nextErrors.push("Informe a origem do chamado.");
+    if ((state.requestSource === "whatsapp" || state.requestSource === "telefone") && !state.requesterPhone.trim()) nextErrors.push("Informe o telefone de quem pediu.");
+    if (state.requestSource === "outro" && !state.requestSourceDescription.trim()) nextErrors.push("Descreva a origem do chamado.");
+    if (requiresVehicle && ((!customerLinked && !state.customerName.trim()) || !state.detailPlate.trim() || !state.detailVehicle.trim() || !state.detailColor.trim())) nextErrors.push("Informe proprietário, placa, modelo e cor.");
     const missingYard = yard.yardId ? null : WORK_ORDER_YARD_REQUIRED_MESSAGE;
     setYardError(missingYard);
     if (missingYard) nextErrors.unshift(missingYard); // OS-PATIO-CRIA:tela
@@ -212,12 +228,15 @@ export function WorkOrderForm({
     if (nextErrors.length > 0) return;
 
     // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado, só valores preenchidos.
-    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state));
+    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state, requiresVehicle));
 
     const outcome = await onSubmit({
       yard_id: yard.yardId || undefined,
       title: state.title.trim(),
       description: state.description.trim() || undefined,
+      requestSource: state.requestSource || undefined,
+      requestSourceDescription: state.requestSource === "outro" ? state.requestSourceDescription.trim() : undefined,
+      requesterPhone: state.requesterPhone.trim() || undefined,
       // Com cliente vinculado, o backend deriva o snapshot (nome/documento/telefone).
       // Sem vínculo, os campos livres seguem valendo como antes.
       customerName: customerLinked ? undefined : state.customerName.trim() || undefined,
@@ -340,6 +359,20 @@ export function WorkOrderForm({
               )}
             </div>
           </Card>
+          <Card title="Origem do chamado">
+            <div className="form-section">
+              <Select label="Origem do chamado" value={state.requestSource} onChange={(event) => setState({ ...state, requestSource: event.target.value as FormState["requestSource"] })}>
+                <option value="">Selecione</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="telefone">Telefone</option>
+                <option value="presencial">Presencial</option>
+                <option value="portal_autoridade">Portal da autoridade</option>
+                <option value="outro">Outro</option>
+              </Select>
+              {state.requestSource === "outro" ? <Input label="Descreva a origem" value={state.requestSourceDescription} onChange={(event) => setState({ ...state, requestSourceDescription: event.target.value })} /> : null}
+              <Input label="Telefone de quem pediu" value={state.requesterPhone} onChange={(event) => setState({ ...state, requesterPhone: event.target.value })} inputMode="tel" />
+            </div>
+          </Card>
           <Card title="Origem do atendimento">
             <div className="form-section">
               <Input label="Endereço de origem" value={state.serviceAddress} onChange={(event) => setState({ ...state, serviceAddress: event.target.value })} />
@@ -375,7 +408,7 @@ export function WorkOrderForm({
             </Card>
           ) : null}
           {/* B-SAN3-26 — a placa do veículo atendido nos tipos sem cartão próprio (reboque, outro, sem tipo, sem serviço). */}
-          {showsVehiclePlateField(serviceType) && serviceType !== "socorro" ? (
+          {(showsVehiclePlateField(serviceType) || (opensCustody && serviceType === "residencial")) && serviceType !== "socorro" ? (
             <Card title="Veículo atendido">
               <div className="form-section">
                 <Input
@@ -385,6 +418,7 @@ export function WorkOrderForm({
                   maxLength={10}
                   helper="O operador de campo confirma os 2 últimos dígitos ao chegar ao local."
                 />
+                {requiresVehicle ? <><Input label="Modelo do veículo" value={state.detailVehicle} onChange={(event) => setState({ ...state, detailVehicle: event.target.value })} /><Input label="Cor do veículo" value={state.detailColor} onChange={(event) => setState({ ...state, detailColor: event.target.value })} /></> : null}
               </div>
             </Card>
           ) : null}

@@ -326,6 +326,45 @@
   gap: var(--space-16);
 }
 
+.work-order-grant-dialog button,
+.work-order-grant-dialog input {
+  min-height: 44px;
+}
+
+.work-order-grant-dialog button {
+  min-width: 44px;
+}
+
+.work-order-grant-dialog .ui-input:focus-within {
+  outline: 2px solid var(--color-core-accent);
+  outline-offset: 1px;
+}
+
+.work-order-grant-dialog .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 768px) {
+  .work-order-grant-dialog .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.work-order-grant-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+/* Alvos de toque de 44 px na criação do chamado e nas ações do detalhe de Usuários. */
+.work-order-create form .ui-input,
+.work-order-create form .ui-select select,
+.work-order-create form .ui-button,
+.users-detail-actions .pat-btn {
+  min-height: 44px;
+}
+
 .ui-button {
   display: inline-flex;
   align-items: center;

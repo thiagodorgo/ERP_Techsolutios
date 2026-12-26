@@ -17,7 +17,33 @@ import type {
   UsersApiContext,
   UsersData,
   UsersFilters,
+  WorkOrderCreateGrant,
 } from "./users.types";
+
+export async function listWorkOrderCreateGrants(context: UsersApiContext, userId: string): Promise<WorkOrderCreateGrant[]> {
+  const data = await apiData<unknown>(`/users/${encodeURIComponent(userId)}/permission-grants`, context);
+  if (!Array.isArray(data)) throw new Error("Invalid permission grants response");
+  return data.filter((value): value is WorkOrderCreateGrant => {
+    if (!value || typeof value !== "object") throw new Error("Invalid permission grant");
+    const grant = value as Record<string, unknown>;
+    if (grant.permission !== "work_orders:create") return false;
+    if (typeof grant.id !== "string" || (grant.effect !== "allow" && grant.effect !== "deny") ||
+      typeof grant.startsAt !== "string" || Number.isNaN(Date.parse(grant.startsAt)) ||
+      !(grant.expiresAt === null || (typeof grant.expiresAt === "string" && !Number.isNaN(Date.parse(grant.expiresAt)))) ||
+      !(grant.revokedAt === null || typeof grant.revokedAt === "string")) throw new Error("Invalid permission grant");
+    return true;
+  });
+}
+
+export async function setWorkOrderCreateGrant(context: UsersApiContext, userId: string, effect: "allow" | "deny", reason: string,
+  expiresAt: string | null, oppositeId?: string, stillCurrent: () => boolean = () => true): Promise<WorkOrderCreateGrant[]> {
+  const path = `/users/${encodeURIComponent(userId)}/permission-grants`;
+  await apiRequest(path, { ...context, method: "POST", body: { permission: "work_orders:create", effect, reason, expiresAt } });
+  if (!stillCurrent()) throw new Error("Context changed");
+  if (oppositeId) await apiRequest(`${path}/${encodeURIComponent(oppositeId)}`, { ...context, method: "DELETE", body: { reason } });
+  if (!stillCurrent()) throw new Error("Context changed");
+  return listWorkOrderCreateGrants(context, userId);
+}
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 

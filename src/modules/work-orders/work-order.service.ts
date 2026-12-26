@@ -60,6 +60,7 @@ import type {
   UpdateWorkOrderInput,
   WorkOrderAssignedToActorScope,
   WorkOrder,
+  WorkOrderRequestSource,
   WorkOrderActorContext,
   WorkOrderCustomerLink,
   WorkOrderEvent,
@@ -150,6 +151,25 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+function parseRequestContact(body: RawRecord) {
+  const raw = body.requestSource;
+  if (raw === undefined || raw === null || raw === "") return {};
+  const sources: readonly string[] = ["whatsapp", "telefone", "presencial", "portal_autoridade", "outro"];
+  if (typeof raw !== "string" || !sources.includes(raw)) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "invalid_request_source", "Origem do chamado inválida.");
+  }
+  const requestSource = raw as WorkOrderRequestSource;
+  const requesterPhone = optionalString(body.requesterPhone);
+  const requestSourceDescription = optionalString(body.requestSourceDescription);
+  if ((requestSource === "whatsapp" || requestSource === "telefone") && !requesterPhone) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "requester_phone_required", "Telefone de quem pediu é obrigatório.");
+  }
+  if (requestSource === "outro" && !requestSourceDescription) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "request_source_description_required", "Descrição da origem é obrigatória.");
+  }
+  return { requestSource, requesterPhone, requestSourceDescription };
+}
+
 /**
  * Point-in-time customer data copied onto a work order at create time.
  * Kept even if the source customer is later renamed (snapshot semantics).
@@ -177,7 +197,7 @@ export type WorkOrderReferenceResolvers = {
   readonly resolveServiceCatalogTypeInfo?: (
     actor: WorkOrderActorContext,
     id: string,
-  ) => Promise<{ readonly serviceType: string | null; readonly requiresDestination: boolean } | null>;
+  ) => Promise<{ readonly serviceType: string | null; readonly requiresDestination: boolean; readonly opensCustody?: boolean } | null>;
   // Ω3F-3b (#4, spec §1.2) — existe tarifa vigente na tabela do cliente para o serviço? Reusa o
   // resolveApplicableTariff (anti-refaturamento), projetado para booleano (existência) para manter o
   // módulo work-orders desacoplado do tipo Tarifa. Tenant-scoped; false quando não há tarifa aplicável.
@@ -291,7 +311,7 @@ const DELIVERY_CHECKLIST_PENDING_HTTP_STATUS = 422;
 // NÃO seguram a OS. A cadeia reaberta não precisa de filtro: a versão substituída é terminal e a nova segura por si.
 const DELIVERY_BLOCKING_RUN_STATUSES: readonly string[] = ["in_progress"];
 
-type ServiceCatalogTypeInfo = { readonly serviceType: string | null; readonly requiresDestination: boolean } | null;
+type ServiceCatalogTypeInfo = { readonly serviceType: string | null; readonly requiresDestination: boolean; readonly opensCustody?: boolean } | null;
 
 export class WorkOrderService {
   constructor(
@@ -741,6 +761,7 @@ export class WorkOrderService {
     // Ω3F-2a — destino (espelho da origem) + campos dinâmicos por tipo.
     const destination = this.parseDestination(body);
     const serviceDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
+    const requestContact = parseRequestContact(body);
 
     // Ω3F-2a — reboque exige destino: bloqueia o create quando o tipo do catálogo pede destino e nenhum
     // campo de destino veio no corpo. Antes do nextCode/create para não consumir número de OS.
@@ -748,6 +769,13 @@ export class WorkOrderService {
     // o eixo `serviceType` da aplicabilidade (a ordem não tem essa coluna; quem chama a resolução deriva).
     const serviceTypeInfo = await this.resolveServiceCatalogTypeInfo(actor, serviceCatalogId);
     await this.assertDestinationForType(actor, serviceCatalogId, hasDestination(destination), serviceTypeInfo);
+    const isRemoval = serviceTypeInfo?.serviceType === "reboque" || serviceTypeInfo?.opensCustody === true;
+    const isUnclassifiedCall = !serviceTypeInfo?.serviceType && Boolean(requestContact.requestSource);
+    if ((isRemoval || isUnclassifiedCall) &&
+      (!(customerSnapshot?.name ?? optionalString(body.customerName)) || !optionalString(serviceDetails?.plate) ||
+        !optionalString(serviceDetails?.vehicle) || !optionalString(serviceDetails?.color))) {
+      throw new WorkOrderError(400, "WORK_ORDER_INVALID", "incomplete_request", "Proprietário, placa, modelo e cor são obrigatórios.");
+    }
 
     // Ω3F-3b (#4, spec §1.2) — quando a OS vincula cliente E serviço, o tipo precisa ter tarifa vigente
     // na tabela do cliente. Antes do nextCode/create para não consumir número de OS. Ω3F-4b: o approve→cria
@@ -778,6 +806,7 @@ export class WorkOrderService {
       customerSnapshot,
       destination,
       serviceDetails,
+      requestContact,
       checklists,
       yardId,
     };
@@ -788,7 +817,7 @@ export class WorkOrderService {
     prepared: PreparedWorkOrderCreate,
     actor: WorkOrderActorContext,
   ): Promise<WorkOrder> {
-    const { body, customerId, vehicleId, teamId, serviceCatalogId, customerSnapshot, destination, serviceDetails, checklists, yardId } = prepared;
+    const { body, customerId, vehicleId, teamId, serviceCatalogId, customerSnapshot, destination, serviceDetails, requestContact, checklists, yardId } = prepared;
     await repository.confirmCreationYard({ tenantId: actor.tenantId, actorUserId: actor.userId, yardId });
     const code = await repository.nextCode(actor.tenantId);
     const workOrder = await repository.create({
@@ -801,6 +830,7 @@ export class WorkOrderService {
       customerName: customerSnapshot ? customerSnapshot.name : optionalString(body.customerName),
       customerDocument: customerSnapshot ? customerSnapshot.document ?? undefined : optionalString(body.customerDocument),
       customerPhone: customerSnapshot ? customerSnapshot.phone ?? undefined : optionalString(body.customerPhone),
+      ...requestContact,
       serviceAddress: optionalString(body.serviceAddress),
       serviceCity: optionalString(body.serviceCity),
       serviceState: optionalString(body.serviceState),
@@ -2991,6 +3021,7 @@ function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
         return {
           serviceType: serviceCatalog.serviceType ?? null,
           requiresDestination: serviceCatalog.requiresDestination,
+          opensCustody: Boolean(serviceCatalog.custodyProfileId),
         };
       } catch {
         return null;

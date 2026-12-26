@@ -89,6 +89,8 @@ async function renderOrcamentos(permissions: readonly string[]): Promise<string>
   );
 }
 
+const VEICULO = { vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" } as const;
+
 test("orçamentos renderiza cabeçalho, filtro de situação, ação de criar e estado vazio (D-007)", async () => {
   const html = await renderOrcamentos(["service_quotes:read", "service_quotes:create", "service_quotes:update"]);
 
@@ -369,11 +371,11 @@ test("[G-APPROVE] só o diálogo chama approveServiceQuote, e só o service mont
 test("[P2] serviço exige destino e o destino está vazio: approve não é chamado; com destino, é chamado com ele", async () => {
   const { submitApprove } = await import(APPROVE_MODEL);
   const spy = spyApprove();
-  const blocked = await submitApprove({ approve: spy.approve }, { destinationRule: "required" });
+  const blocked = await submitApprove({ approve: spy.approve }, { ...VEICULO, destinationRule: "required" });
   assert.equal(spy.calls.length, 0);
   assert.ok(blocked.kind === "invalid" && blocked.errors.includes(DESTINO_OBRIGATORIO), JSON.stringify(blocked));
 
-  const sent = await submitApprove({ approve: spy.approve }, { destinationRule: "required", destinationAddress: "Oficina Central, 200" });
+  const sent = await submitApprove({ approve: spy.approve }, { ...VEICULO, destinationRule: "required", destinationAddress: "Oficina Central, 200" });
   assert.equal(spy.calls.length, 1);
   assert.equal(spy.calls[0].destinationAddress, "Oficina Central, 200");
   assert.deepEqual(sent, { kind: "approved", workOrderId: "wo-criada-1" });
@@ -384,7 +386,7 @@ test("[R-A4] destino por pino, 0/0 e faixa", async () => {
   const pino = spyApprove();
   const ok = await submitApprove(
     { approve: pino.approve },
-    { destinationRule: "required", destinationLatitude: "-23.55", destinationLongitude: "-46.63" },
+    { ...VEICULO, destinationRule: "required", destinationLatitude: "-23.55", destinationLongitude: "-46.63" },
   );
   assert.equal(ok.kind, "approved");
   assert.equal(pino.calls.length, 1, "só o pino válido basta como destino");
@@ -393,12 +395,12 @@ test("[R-A4] destino por pino, 0/0 e faixa", async () => {
   assert.equal(body.destinationLongitude, -46.63);
 
   const zero = spyApprove();
-  const sentinela = await submitApprove({ approve: zero.approve }, { destinationRule: "required", destinationLatitude: "0", destinationLongitude: "0" });
+  const sentinela = await submitApprove({ approve: zero.approve }, { ...VEICULO, destinationRule: "required", destinationLatitude: "0", destinationLongitude: "0" });
   assert.equal(zero.calls.length, 0, "0/0 não é destino");
   assert.equal(sentinela.kind, "invalid");
 
   const faixa = spyApprove();
-  const fora = await submitApprove({ approve: faixa.approve }, { destinationRule: "required", destinationLatitude: "91", destinationLongitude: "-46.63" });
+  const fora = await submitApprove({ approve: faixa.approve }, { ...VEICULO, destinationRule: "required", destinationLatitude: "91", destinationLongitude: "-46.63" });
   assert.equal(faixa.calls.length, 0);
   assert.ok(fora.kind === "invalid" && fora.errors.includes("Latitude do destino inválida."), JSON.stringify(fora));
 
@@ -432,7 +434,7 @@ test("[R-A5] unknown não bloqueia: sem destino, o approve é chamado e o servid
 test("[R-A5] required bloqueia: sem destino, 0 chamadas e a mensagem do destino obrigatório", async () => {
   const { submitApprove } = await import(APPROVE_MODEL);
   const spy = spyApprove();
-  const result = await submitApprove({ approve: spy.approve }, { destinationRule: "required", serviceAddress: "Rua da Coleta, 10" });
+  const result = await submitApprove({ approve: spy.approve }, { ...VEICULO, destinationRule: "required", serviceAddress: "Rua da Coleta, 10" });
   assert.equal(spy.calls.length, 0);
   assert.ok(result.kind === "invalid" && result.errors.includes(DESTINO_OBRIGATORIO), JSON.stringify(result));
 });
@@ -538,4 +540,25 @@ test("[acabamento] o aviso de sucesso da tela Orçamentos não imprime o identif
   assert.equal(UUID_RE.test(visible), false, `o aviso visível imprime o identificador: ${visible}`);
   assert.match(visible, /Orçamento aprovado/);
   assert.match(html, new RegExp(`<a href="/work-orders/${workOrderId}">abrir OS</a>`));
+});
+
+test("aprovar remoção: sem placa, modelo e cor a tela não envia; com eles, vão no corpo", async () => {
+  const { buildServiceQuoteApproveBody, submitApprove: envia } = await import("../src/modules/registry/service-quotes/service-quote-approve.model");
+  const enviados: Array<Record<string, unknown>> = [];
+  const approve = async (payload: Parameters<typeof buildServiceQuoteApproveBody>[0]) => {
+    enviados.push(buildServiceQuoteApproveBody(payload));
+    return { workOrderId: "wo-9" };
+  };
+  const base = { destinationRule: "required", destinationAddress: "Oficina Central, 200" } as const;
+  const semVeiculo = await envia({ approve }, base);
+  assert.deepEqual(semVeiculo, {
+    kind: "invalid",
+    errors: ["Informe a placa do veículo.", "Informe o modelo do veículo.", "Informe a cor do veículo."],
+  });
+  assert.equal(enviados.length, 0);
+  assert.equal((await envia({ approve }, { ...base, ...VEICULO, customerName: "Maria da Silva" })).kind, "approved");
+  assert.equal(enviados[0]?.vehiclePlate, "ABC1D23");
+  assert.equal(enviados[0]?.vehicleModel, "Uno");
+  assert.equal(enviados[0]?.vehicleColor, "Prata");
+  assert.equal(enviados[0]?.customerName, "Maria da Silva");
 });
