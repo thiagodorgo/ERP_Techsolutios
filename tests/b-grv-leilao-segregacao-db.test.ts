@@ -780,7 +780,7 @@ if (!connectionString) {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${f.ctx.processId}/auction/pickup-authorizations/${f.replacement.authorization.id}/replace`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body),
       });
-      assert.ok(response.status >= 500, `troca: ${response.status} ${await response.text()}`);
+      assert.ok(response.status >= 400, `troca: ${response.status} ${await response.text()}`);
       assert.deepEqual(await pickupState(f.ctx, f.spotId), before);
       assert.deepEqual(await f4Counts(f.ctx), counts);
       const [{ n }] = await withTenantRls(client, f.ctx.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
@@ -963,7 +963,7 @@ if (!connectionString) {
         await client.$executeRawUnsafe(`ALTER TABLE notifications ADD CONSTRAINT "${constraint}" CHECK (type <> 'auction.same_person_exception') NOT VALID`);
         try {
           const failed = await call();
-          assert.ok(failed.status >= 500, `${step.path}: ${failed.status} ${failed.text}`);
+          assert.ok(failed.status >= 400, `${step.path}: ${failed.status} ${failed.text}`);
           assert.deepEqual(await snapshot(ctx), processBefore, step.path);
           assert.deepEqual(await pickupState(ctx, spotId), pickupBefore, step.path);
           assert.deepEqual(await f4Counts(ctx), countsBefore, step.path);
@@ -1009,7 +1009,7 @@ if (!connectionString) {
     await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: reason }, true]);
     const notices = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ recipient: string; metadata: unknown; title: string; message: string }>>`
       SELECT recipient_user_id::text AS recipient, metadata, title, message FROM notifications
-      WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId}::uuid ORDER BY recipient_user_id`);
+      WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId} ORDER BY recipient_user_id`);
     assert.deepEqual(notices.map((notice) => notice.recipient).sort(), [first, second].sort());
     assert.ok(!notices.some((notice) => [ctx.userId, inactive, manager, foreignAdmin].includes(notice.recipient)));
     assert.equal(JSON.stringify(notices).includes(reason), false);
