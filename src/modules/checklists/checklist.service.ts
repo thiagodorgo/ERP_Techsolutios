@@ -85,6 +85,9 @@ export type ChecklistRenderSchema = {
 };
 
 function bindToCurrentRecipient(metadata: Record<string, unknown>, activeRelease: NonNullable<YardExitWriteContext["activeRelease"]>): Record<string, unknown> {
+  if (metadata.recipientPartyId === undefined || metadata.recipientVersion === undefined) {
+    throw new ChecklistError(409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed", "recipientPartyId and recipientVersion are missing; send the values of the current release recipient with the proof.");
+  }
   if (metadata.recipientPartyId !== (activeRelease.recipientPartyId ?? null)
       || metadata.recipientVersion !== activeRelease.recipientVersion) {
     throw new ChecklistError(409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed", "The release recipient changed; collect the proof again.");

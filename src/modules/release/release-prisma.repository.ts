@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
-import { evaluateYardExitProof, proofInputFromRunDetails, type YardExitProofStatus, type YardExitRunDetailsLike } from "../checklists/yard-exit-proof.js";
+import { evaluateYardExitProof, proofInputFromRunDetails, type YardExitProofStatus } from "../checklists/yard-exit-proof.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
@@ -951,13 +951,6 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       release_created_at: Date;
       release_recipient_party_id: string | null;
       recipient_version: number;
-      signature_value: unknown;
-      signature_metadata: unknown;
-      signature_attachment_id: string | null;
-      signature_attachment_present: boolean;
-      acknowledgement_observation: string | null;
-      acknowledgement_metadata: unknown;
-      acknowledgement_at: Date | null;
     }>>`
       WITH RECURSIVE exit_versions AS (
         SELECT cr.id, cr.status, cr.created_at, cr.started_at, 0 AS depth
@@ -993,62 +986,27 @@ export class PrismaReleaseRepository implements ReleaseRepository {
                  AND event.process_id = ${input.processId}::uuid
                  AND event.type = 'RELEASE_RECIPIENT_CHANGED'
                  AND event.payload->>'releaseId' = rel.id::text
-             ), 0)::int AS recipient_version,
-             signature.value AS signature_value,
-             signature.metadata AS signature_metadata,
-             signature.value->>'attachmentId' AS signature_attachment_id,
-             COALESCE(signature.attachment_present, false) AS signature_attachment_present,
-             acknowledgement.observation AS acknowledgement_observation,
-             acknowledgement.metadata AS acknowledgement_metadata,
-             acknowledgement.acknowledged_at AS acknowledgement_at
+             ), 0)::int AS recipient_version
       FROM current_exit
       JOIN checklist_runs AS locked_run
         ON locked_run.tenant_id = ${input.tenantId}::uuid AND locked_run.id = current_exit.id
       JOIN impound_releases AS rel
         ON rel.tenant_id = ${input.tenantId}::uuid AND rel.id = ${input.releaseId}::uuid
-      LEFT JOIN LATERAL (
-        SELECT answer.value, answer.metadata,
-          EXISTS (
-            SELECT 1 FROM checklist_attachments AS attachment
-            WHERE attachment.tenant_id = ${input.tenantId}::uuid
-              AND attachment.run_id = current_exit.id
-              AND attachment.component_id = answer.component_id
-              AND attachment.id::text = answer.value->>'attachmentId'
-          ) AS attachment_present
-        FROM checklist_run_answers AS answer
-        WHERE answer.tenant_id = ${input.tenantId}::uuid
-          AND answer.run_id = current_exit.id
-          AND answer.value->>'role' = 'responsible'
-        ORDER BY answer.updated_at DESC
-        LIMIT 1
-      ) AS signature ON true
-      LEFT JOIN LATERAL (
-        SELECT observation, metadata, acknowledged_at
-        FROM checklist_acknowledgements
-        WHERE tenant_id = ${input.tenantId}::uuid AND run_id = current_exit.id
-        ORDER BY acknowledged_at DESC
-        LIMIT 1
-      ) AS acknowledgement ON true
       FOR UPDATE OF locked_run
     `;
     const exitRun = rows[0];
     if (!exitRun) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
     }
-    // Os detalhes mínimos que `proofInputFromRunDetails` lê: a resposta de assinatura vira answer (com o
-    // carimbo do metadata) e o anexo só entra quando a EXISTS acima o achou NA PRÓPRIA run e componente.
-    const details: YardExitRunDetailsLike = {
-      run: { status: exitRun.status, startedAt: exitRun.started_at },
-      answers: exitRun.signature_value
-        ? [{ componentId: "responsible-signature", value: exitRun.signature_value, metadata: exitRun.signature_metadata ?? undefined }]
-        : [],
-      attachments: exitRun.signature_attachment_present && exitRun.signature_attachment_id
-        ? [{ id: exitRun.signature_attachment_id, componentId: "responsible-signature" }]
-        : [],
-      acknowledgements: exitRun.acknowledgement_at
-        ? [{ acknowledgedAt: exitRun.acknowledgement_at, observation: exitRun.acknowledgement_observation, metadata: exitRun.acknowledgement_metadata ?? undefined }]
-        : [],
-    };
+    // Respostas, anexos e ciências saem do MESMO leitor que a comparação e a liberação usam (A5): a assinatura
+    // gravada como texto JSON (formato do app) vale como a gravada como objeto; texto inválido é assinatura ausente.
+    const { PrismaChecklistRepository } = await import("../checklists/checklist-prisma.repository.js");
+    const details = await new PrismaChecklistRepository(
+      this.client as unknown as ConstructorParameters<typeof PrismaChecklistRepository>[0],
+    ).getRun(input.tenantId, exitRun.id);
+    if (!details) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
+    }
     const proof = evaluateYardExitProof(proofInputFromRunDetails(details, {
       id: input.releaseId,
       createdAt: exitRun.release_created_at,

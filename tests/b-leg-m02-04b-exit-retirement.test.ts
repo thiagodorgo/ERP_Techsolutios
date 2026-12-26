@@ -245,6 +245,20 @@ test("assinatura com pessoa ou versão antiga é recusada sem gravar", async () 
   }
 });
 
+test("409 sem recipientPartyId ou recipientVersion diz que faltam, não que o retirante mudou", async () => {
+  const h = await createExitHarness({ recipientVersion: 2 });
+  for (const metadata of [{}, { recipientPartyId: h.recipientPartyId }, { recipientVersion: 2 }]) {
+    await assert.rejects(() => h.checklists.updateRun(h.actor, h.exitRunId, {
+      answers: [{ componentId: h.signatureComponentId, value: { status: "refused", role: "responsible", name: "Pessoa" }, metadata }],
+    }), (error: unknown) => {
+      assert.ok(isChecklistError(409, "yard_exit_recipient_changed")(error));
+      assert.match((error as Error).message, /are missing/);
+      assert.doesNotMatch((error as Error).message, /changed/);
+      return true;
+    });
+  }
+});
+
 test("portão recusa duas testemunhas iguais na prova de recusa", async () => {
   const { evaluateYardExitProof } = await import("../src/modules/checklists/yard-exit-proof.js");
   const proof = {

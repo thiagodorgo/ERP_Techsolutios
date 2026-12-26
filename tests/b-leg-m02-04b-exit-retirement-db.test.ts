@@ -70,6 +70,21 @@ if (!connectionString) {
     assert.equal((await state(admin, c)).processStatus, "RELEASED");
   });
 
+  test("consume decide a assinatura gravada como texto JSON igual à gravada como objeto", async () => {
+    for (const signatureForm of ["object", "text"] as const) {
+      const c = await seedScenario(admin, { exitStatus: "completed", ack: { party: "A", version: 0 }, signatureForm });
+      const [stored] = await admin.$queryRaw`SELECT jsonb_typeof(value) AS kind FROM checklist_run_answers WHERE tenant_id=${c.tenantId}::uuid AND run_id=${c.runId}::uuid`;
+      assert.equal(stored.kind, signatureForm === "text" ? "string" : "object");
+      const result = await repo.consumeReleaseAtomic(consumeInput(c));
+      assert.equal(result.release.status, "COMPLETED", signatureForm);
+    }
+    const bad = await seedScenario(admin, { exitStatus: "completed", ack: { party: "A", version: 0 }, signatureForm: "invalid" });
+    const before = await state(admin, bad);
+    await assert.rejects(() => repo.consumeReleaseAtomic(consumeInput(bad)), (error: any) =>
+      error?.statusCode === 409 && error?.reason === "yard_exit_recipient_signature_pending");
+    assert.deepEqual(await state(admin, bad), before, "texto inválido não deixa efeito parcial");
+  });
+
   test("T-17 consume recusa saída fora da liberação sem ciência ou de retirante trocado sem efeito", async () => {
     // (a) saída concluída ANTES da liberação abrir: prova completa não vale — não nasceu dentro dela (E2.2/CA-04).
     const old = await seedScenario(admin, { exitStatus: "completed", exitStartedBeforeRelease: true, ack: { party: "A", version: 0 } });
@@ -308,6 +323,7 @@ if (!connectionString) {
   // ── helpers ────────────────────────────────────────────────────────────────────────────────────────────
 
   type SeedOptions = {
+    signatureForm?: "object" | "text" | "invalid";
     readonly requirement?: boolean;
     readonly exitStatus?: string;
     readonly exitStartedBeforeRelease?: boolean;
@@ -409,10 +425,13 @@ if (!connectionString) {
           INSERT INTO checklist_attachments (tenant_id, run_id, component_id, file_url, file_name, mime_type, metadata)
           VALUES (${tenant.id}::uuid, ${run.id}::uuid, ${signatureComponent.id}::uuid, ${`storage://assinatura-${suffix}.png`}, 'assinatura.png', 'image/png', '{}'::jsonb) RETURNING id
         `;
+        const answer = JSON.stringify({ status: "signed", role: "responsible", name: `Retirante ${signature.party}`, attachmentId: attachment.id });
+        const storedValue = options.signatureForm === "text" ? JSON.stringify(answer)
+          : options.signatureForm === "invalid" ? JSON.stringify("{assinatura") : answer;
         await admin.$executeRaw`
           INSERT INTO checklist_run_answers (tenant_id, run_id, component_id, value, metadata)
           VALUES (${tenant.id}::uuid, ${run.id}::uuid, ${signatureComponent.id}::uuid,
-                  ${JSON.stringify({ status: "signed", role: "responsible", name: `Retirante ${signature.party}`, attachmentId: attachment.id })}::jsonb,
+                  ${storedValue}::jsonb,
                   ${JSON.stringify({ recipientPartyId: signaturePartyId, recipientVersion: signature.version })}::jsonb)
         `;
       }
