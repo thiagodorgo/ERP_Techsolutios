@@ -371,6 +371,19 @@ if (!connectionString) {
     assert.equal(summary.totalAmount, "235.00", "soma decimal canônica do universo");
     assert.equal(summary.byStatus.PROCESSING, 5);
     assert.equal(summary.byStatus.CONFIRMED, 0, "o CONFIRMED do pátio B e do tenant alheio não entra no resumo");
+
+    // T-03: no banco real, o limite aceita 100 e recusa 101 sem entregar página truncada.
+    for (let i = 0; i < 95; i++) {
+      const { processId, chargeId } = await makeProcessCharge("1.00");
+      await insertDoc(ctx, { yardId: ctx.yardId, processId, chargeId, status: "CONFIRMED", totalAmount: "1.00", number: `L-${i}` });
+    }
+    const atLimit = await service.reportFiscalDocuments(actor, {});
+    assert.equal(atLimit.pagination.totalItems, 100);
+    assert.equal(atLimit.items.length, 100);
+    assert.equal(atLimit.totalAmountCents, 33000);
+    const extra = await makeProcessCharge("1.00");
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: extra.processId, chargeId: extra.chargeId, status: "CONFIRMED", totalAmount: "1.00", number: "L-extra" });
+    await assert.rejects(service.reportFiscalDocuments(actor, {}), (error: { reason?: string }) => error.reason === "report_limit_exceeded");
   });
 
   // B-NFSE-TELA · F3 — o painel da ficha pede `processId`. O processo entra no UNIVERSO (itens, contagem e resumo) sob o
