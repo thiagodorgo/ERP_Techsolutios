@@ -7,4 +7,4 @@ export function toSignatoryDto(value: OfficialSignatory, canReadPersonal: boolea
     registrationNumber: value.registrationNumber, attachmentId: value.attachmentId, status: value.status,
     validFrom: value.validFrom.toISOString(), validUntil: value.validUntil.toISOString() };
 }
-export function toSealDto(value: OfficialAuthoritySeal) { return { id: value.id, branchId: value.branchId, authorityUnitId: value.authorityUnitId, attachmentId: value.attachmentId, status: value.status, authorizedFrom: value.authorizedFrom.toISOString(), authorizedUntil: value.authorizedUntil?.toISOString() ?? null }; }
+export function toSealDto(value: OfficialAuthoritySeal) { return { id: value.id, branchId: value.branchId, authorityUnitId: value.authorityUnitId, roleTitle: value.roleTitle ?? null, attachmentId: value.attachmentId, status: value.status, authorizedFrom: value.authorizedFrom.toISOString(), authorizedUntil: value.authorizedUntil?.toISOString() ?? null }; }

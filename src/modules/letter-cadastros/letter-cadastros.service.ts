@@ -1,3 +1,4 @@
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { env } from "../../config/env.js";
 import type { AttachmentRepository } from "../attachments/attachment.repository.js";
 import { OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE, OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE } from "../attachments/attachment.types.js";
@@ -21,8 +22,44 @@ export class LetterCadastrosService {
   async deleteSignatory(actor:LetterActor,id:string){const x=await this.repository.deleteSignatory(actor.tenantId,parseUuid(id,"signatoryId"),actor.userId);if(!x)throw this.notFound();return x;}
   listSeals(actor:LetterActor){return this.repository.listSeals(actor.tenantId);}
   async getSeal(actor:LetterActor,id:string){const x=await this.repository.findSeal(actor.tenantId,parseUuid(id,"sealId"));if(!x)throw this.notFound();return x;}
-  async createSeal(actor:LetterActor,b:Raw){if(b.attachment_id!==undefined||b.attachmentId!==undefined)throw new LetterCadastrosError(422,"LETTER_CADASTROS_INVALID","artifact_link_requires_patch","Create the record before linking its artifact.");return this.repository.createSeal({tenantId:actor.tenantId,branchId:parseUuid(b.branch_id??b.branchId,"branch_id"),authorityUnitId:parseUuid(b.authority_unit_id??b.authorityUnitId,"authority_unit_id"),attachmentId:null,status:"ACTIVE",authorizedFrom:parseDate(b.authorized_from??b.authorizedFrom,"authorized_from"),authorizedUntil:b.authorized_until===undefined&&b.authorizedUntil===undefined?null:parseDate(b.authorized_until??b.authorizedUntil,"authorized_until"),actorUserId:actor.userId});}
-  async updateSeal(actor:LetterActor,idRaw:string,b:Raw){const id=parseUuid(idRaw,"sealId");if(b.attachment_id!==undefined||b.attachmentId!==undefined)await this.assertArtifactBelongsToRecord(actor.tenantId,parseUuid(b.attachment_id??b.attachmentId,"attachment_id"),OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,id);const patch:Record<string,unknown>={};if(b.attachment_id!==undefined||b.attachmentId!==undefined)patch.attachmentId=b.attachment_id??b.attachmentId;if(b.status!==undefined)patch.status=b.status;const x=await this.repository.updateSeal(actor.tenantId,id,patch,actor.userId);if(!x)throw this.notFound();return x;}
+  async createSeal(actor: LetterActor, b: Raw) {
+    if (b.attachment_id !== undefined || b.attachmentId !== undefined) throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "artifact_link_requires_patch", "Create the record before linking its artifact.");
+    const roleTitle = this.parseSealRole(b.role_title ?? b.roleTitle);
+    const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
+    const authorityUnitId = parseUuid(b.authority_unit_id ?? b.authorityUnitId, "authority_unit_id");
+    assertCreationRequirements("officialAuthoritySeal", { branch_id: branchId, authority_unit_id: authorityUnitId, role_title: roleTitle });
+    await this.assertSealRoleAvailable(actor.tenantId, branchId, authorityUnitId, roleTitle);
+    try {
+      return await this.repository.createSeal({tenantId:actor.tenantId,branchId,authorityUnitId,roleTitle,attachmentId:null,status:"ACTIVE",authorizedFrom:parseDate(b.authorized_from??b.authorizedFrom,"authorized_from"),authorizedUntil:b.authorized_until===undefined&&b.authorizedUntil===undefined?null:parseDate(b.authorized_until??b.authorizedUntil,"authorized_until"),actorUserId:actor.userId});
+    } catch (error) { this.mapSealConflict(error); }
+  }
+  async updateSeal(actor: LetterActor, idRaw: string, b: Raw) {
+    const id = parseUuid(idRaw, "sealId");
+    const current = await this.repository.findSeal(actor.tenantId, id);
+    if (!current) throw this.notFound();
+    const roleTitle = this.parseSealRole(b.role_title ?? b.roleTitle ?? current.roleTitle);
+    if (b.attachment_id !== undefined || b.attachmentId !== undefined) await this.assertArtifactBelongsToRecord(actor.tenantId, parseUuid(b.attachment_id ?? b.attachmentId,"attachment_id"), OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,id);
+    const patch: Record<string, unknown> = {roleTitle};
+    if (b.attachment_id !== undefined || b.attachmentId !== undefined) patch.attachmentId = b.attachment_id ?? b.attachmentId;
+    if (b.status !== undefined) patch.status = b.status;
+    if ((b.status ?? current.status) === "ACTIVE") await this.assertSealRoleAvailable(actor.tenantId,current.branchId,current.authorityUnitId,roleTitle,id);
+    try {
+      const updated = await this.repository.updateSeal(actor.tenantId,id,patch,actor.userId);
+      if (!updated) throw this.notFound();
+      return updated;
+    } catch (error) { this.mapSealConflict(error); }
+  }
+  private parseSealRole(value: unknown): string {
+    if (typeof value !== "string" || !value.trim() || value.trim().length > 200) throw new LetterCadastrosError(422,"LETTER_CADASTROS_INVALID","seal_role_required","Papel/função do selo é obrigatório e deve ter até 200 caracteres.");
+    return value.trim();
+  }
+  private async assertSealRoleAvailable(tenantId:string,branchId:string,authorityUnitId:string,roleTitle:string,exceptId?:string): Promise<void> {
+    if ((await this.repository.listSeals(tenantId)).some(x => x.id !== exceptId && x.status === "ACTIVE" && x.branchId === branchId && x.authorityUnitId === authorityUnitId && x.roleTitle === roleTitle)) throw new LetterCadastrosError(409,"LETTER_CADASTROS_CONFLICT","seal_role_exists","Já existe selo ativo com este papel na unidade e filial.");
+  }
+  private mapSealConflict(error: unknown): never {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") throw new LetterCadastrosError(409,"LETTER_CADASTROS_CONFLICT","seal_role_exists","Já existe selo ativo com este papel na unidade e filial.");
+    throw error;
+  }
   async deleteSeal(actor:LetterActor,id:string){const x=await this.repository.deleteSeal(actor.tenantId,parseUuid(id,"sealId"),actor.userId);if(!x)throw this.notFound();return x;}
   async loadValidSignatories(tenantId:string,processId:string,documentType:"NOTIFICATION_LETTER",onDate:Date){const result=await this.repository.loadValidSignatories(tenantId,processId,documentType,onDate);return{...(result.authority&&await this.hasValidArtifact(tenantId,result.authority.attachmentId,OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,result.authority.id)?{authority:result.authority}:{}),...(result.representative&&await this.hasValidArtifact(tenantId,result.representative.attachmentId,OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,result.representative.id)?{representative:result.representative}:{})};}
   async loadAuthoritySeal(tenantId:string,processId:string,onDate=new Date()){const seal=await this.repository.loadAuthoritySeal(tenantId,processId,onDate);if(!seal?.attachmentId||!await this.hasValidArtifact(tenantId,seal.attachmentId,OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,seal.id))return undefined;return seal;}

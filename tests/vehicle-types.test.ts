@@ -46,11 +46,11 @@ test("name vazio → 400 required_field; name > 80 → 400 field_too_long", asyn
   await assert.rejects(() => svc.create(actor(), { name: "a".repeat(81), category: "CAR" }), (e: unknown) => e instanceof VehicleTypeError && e.statusCode === 400 && e.reason === "field_too_long");
 });
 
-test("name duplicado no mesmo tenant → 409 duplicate_name", async () => {
+test("name duplicado no mesmo tenant → 409 vehicle_type_name_exists", async () => {
   const svc = service();
   const ctx = actor();
   await svc.create(ctx, { name: "Caminhão", category: "TRUCK" });
-  await assert.rejects(() => svc.create(ctx, { name: "Caminhão", category: "TRUCK" }), (e: unknown) => e instanceof VehicleTypeError && e.statusCode === 409 && e.reason === "duplicate_name");
+  await assert.rejects(() => svc.create(ctx, { name: "Caminhão", category: "TRUCK" }), (e: unknown) => e instanceof VehicleTypeError && e.statusCode === 409 && e.reason === "vehicle_type_name_exists");
 });
 
 test("mesmo name em OUTRO tenant → 201 (unicidade composta por tenant)", async () => {

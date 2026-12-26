@@ -230,7 +230,7 @@ const CASOS: Record<string, Caso> = {
     campos: { authority_unit_id: ["authority_unit_id"] },
   },
   officialAuthoritySeal: {
-    monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), authorized_from: "2027-01-01" } }),
+    monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), role_title: "Autoridade", authorized_from: "2027-01-01" } }),
     campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"] },
   },
   vehicleType: {

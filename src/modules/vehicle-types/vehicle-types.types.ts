@@ -24,7 +24,7 @@ export function isVehicleCategory(value: unknown): value is VehicleCategory {
   return typeof value === "string" && (VEHICLE_CATEGORIES as readonly string[]).includes(value);
 }
 
-// Cadastro de tipo de veículo. Chave natural = [tenant_id, name] (409 duplicate_name). Desativação
+// Cadastro de tipo de veículo. Chave natural = [tenant_id, name] (409 vehicle_type_name_exists). Desativação
 // lógica via is_active=false (sem delete físico): tipo inativo não aparece em lançamento novo mas
 // preserva histórico. category aponta para uma categoria FIXA (D-MIG-TIPOS-VEICULO-A-E-B).
 export type VehicleType = {

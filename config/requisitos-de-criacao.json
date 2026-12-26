@@ -51,6 +51,7 @@
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
+    "role_title": "Papel/função do selo",
     "roles": "Perfis de acesso",
     "scope": "Abrangência",
     "service_catalog_id": "Serviço",
@@ -516,7 +517,8 @@
       "classe": "FILHO",
       "exige": [
         "branch_id",
-        "authority_unit_id"
+        "authority_unit_id",
+        "role_title"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/letter-cadastros/letter-cadastros.service.ts",

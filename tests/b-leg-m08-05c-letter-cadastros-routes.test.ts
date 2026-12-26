@@ -106,7 +106,7 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
 
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { headers: support })).status, 403);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { headers: operator })).status, 200);
-    const sealPayload = { branch_id: branchId, authority_unit_id: authorityUnitId, authorized_from: "2026-01-01T00:00:00.000Z" };
+    const sealPayload = { branch_id: branchId, authority_unit_id: authorityUnitId, role_title: "Autoridade", authorized_from: "2026-01-01T00:00:00.000Z" };
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { method: "POST", headers: operator, body: JSON.stringify(sealPayload) })).status, 403);
     const sealCreated = await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { method: "POST", headers: manager, body: JSON.stringify(sealPayload) });
     assert.equal(sealCreated.status, 201);
