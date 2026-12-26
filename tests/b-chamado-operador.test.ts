@@ -48,9 +48,10 @@ test("remoção exige dados completos mesmo sem origem; serviço sem veículo co
   const { InMemoryWorkOrderRepository } = await import("../src/modules/work-orders/work-order.repository.js");
   const removal = randomUUID();
   const residential = randomUUID();
+  const custody = randomUUID();
   const service = new WorkOrderService(new InMemoryWorkOrderRepository(), {
-    resolveServiceCatalog: async (_actor, id) => id === removal || id === residential,
-    resolveServiceCatalogTypeInfo: async (_actor, id) => ({ serviceType: id === removal ? "reboque" : "residencial", requiresDestination: false }),
+    resolveServiceCatalog: async (_actor, id) => id === removal || id === residential || id === custody,
+    resolveServiceCatalogTypeInfo: async (_actor, id) => ({ serviceType: id === removal ? "reboque" : "residencial", requiresDestination: false, opensCustody: id === custody }),
   });
   const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
   const complete = { title: "Remoção", serviceCatalogId: removal, customerName: "Proprietário", service_details: { plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
@@ -64,6 +65,7 @@ test("remoção exige dados completos mesmo sem origem; serviço sem veículo co
   assert.equal(saved.requesterPhone, undefined);
   const other = await service.create(actor, { title: "Serviço residencial", serviceCatalogId: residential });
   assert.ok(other.id);
+  await assert.rejects(() => service.create(actor, { title: "Remoção", serviceCatalogId: custody }), (error: { reason?: string }) => error.reason === "incomplete_request");
 });
 
 test("[CA-07] liberação individual de chamado admite prazo ou concessão permanente", async () => {

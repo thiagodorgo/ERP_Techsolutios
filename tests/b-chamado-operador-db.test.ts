@@ -35,6 +35,18 @@ test("[CA-04/09] chamado usa organização da sessão e grant de outra organiza�
     const rejected = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: { ...payload, requestSourceDescription: "" } });
     assert.equal(rejected.status, 400);
     assert.equal(await h.admin.workOrder.count({ where: { tenant_id: org } }), before);
+    const removal = await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção", service_type: "reboque", requires_destination: false } });
+    const legacy = { title: "Remoção", yard_id: yardId, service_catalog_id: removal.id, customerName: "Proprietário", service_details: { plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
+    for (const key of ["plate", "vehicle", "color"] as const) {
+      const missing = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: { ...legacy, service_details: { ...legacy.service_details, [key]: "" } } });
+      assert.equal(missing.status, 400, key);
+      assert.equal(await h.admin.workOrder.count({ where: { tenant_id: org } }), before);
+    }
+    const noOwner = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: { ...legacy, customerName: "" } });
+    assert.equal(noOwner.status, 400);
+    assert.equal(await h.admin.workOrder.count({ where: { tenant_id: org } }), before);
+    const accepted = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: legacy });
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
 
     // O papel já tem a permissão; o deny deve vencer também um allow permanente.
     await novaPessoa(h, org, "operator", "empresa");
