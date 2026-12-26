@@ -20,13 +20,18 @@ export const LEGACY_SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonl
     "teste", "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
     "patios", "patio_split", "itens_planilha_setor_split",
     "documentos_fiscais", "tabela_servicos", "unid_fed",
+    "auto_socorro_planilha", "contas", "itens_planilha_setor", "patios_planilha", "plataforma",
+    "plataforma_pessoa", "plataforma_valores", "tipo_veiculo", "veiculos", "veiculos_adicional", "veiculos_custo", "veiculos_itens",
   ],
   people: ["perfil", "usuarios", "pessoas"],
   access_log: ["log", "log_navegacao"],
   media: ["fotos"],
 };
 
-export const LEGACY_FINANCIAL_SOURCES: readonly string[] = ["conferencia_evidencia", "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga", "patios", "patio_split", "itens_planilha_setor_split", "pessoas", "documentos_fiscais", "tabela_servicos", "unid_fed"];
+export const LEGACY_FINANCIAL_SOURCES: readonly string[] = [
+    "auto_socorro_planilha", "contas", "itens_planilha_setor", "patios_planilha", "plataforma",
+    "plataforma_pessoa", "plataforma_valores", "tipo_veiculo", "veiculos", "veiculos_adicional", "veiculos_custo", "veiculos_itens",
+    "conferencia_evidencia", "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga", "patios", "patio_split", "itens_planilha_setor_split", "pessoas", "documentos_fiscais", "tabela_servicos", "unid_fed"];
 
 // B-LEG-M11-08b — contexto de pessoas que o servidor junta a cada registro de `usuarios` (espelho de
 // `src/modules/legacy-archive/legacy-archive-people.ts`). `migration` só vem para quem vê o destino (Q-08B-1 = A) e

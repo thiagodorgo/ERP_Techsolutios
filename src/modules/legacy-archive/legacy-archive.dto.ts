@@ -38,12 +38,15 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
   const recordClass = requireNonBlankString(source.record_class, "record_class_invalid");
   const periodState = requireNonBlankString(source.period_state, "period_state_invalid");
   const expectedVersion = payloadSchemaVersion(sourceTable);
-  if (source.payload_schema_version !== expectedVersion) {
+  const version = source.payload_schema_version;
+  const prior = sourceTable === "conta_corrente" && version === "conta_corrente@1"
+    || sourceTable === "itens_planilha" && version === "itens_planilha@1";
+  if (version !== expectedVersion && !prior) {
     throw new LegacyArchiveDtoError("payload_schema_version_mismatch");
   }
 
   try {
-    assertLegacyArchiveProjection(sourceTable, source.payload);
+    assertLegacyArchiveProjection(sourceTable, source.payload, version);
   } catch (error) {
     if (error instanceof LegacyArchiveProjectionError) {
       throw new LegacyArchiveDtoError(`unsafe_payload:${error.reason}`);
@@ -54,7 +57,8 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
   const payload: Record<string, LegacyArchiveJsonValue | typeof LEGACY_CREDENTIAL_REMOVED> = {
     ...source.payload,
   };
-  for (const field of LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].redactedFields) {
+  for (const field of LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].structureFields) delete payload[field];
+  for (const field of prior ? [] : LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].redactedFields) {
     payload[field] = LEGACY_CREDENTIAL_REMOVED;
   }
 
@@ -64,7 +68,7 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
     recordClass,
     periodState,
     businessDate: requireNullableDate(source.business_date, "business_date_invalid"),
-    payloadSchemaVersion: expectedVersion,
+    payloadSchemaVersion: version,
     payload,
     importedAt: requireDate(source.imported_at, "imported_at_invalid").toISOString(),
   };
