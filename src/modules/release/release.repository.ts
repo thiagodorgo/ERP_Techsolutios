@@ -209,6 +209,20 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly occurredAt: Date;
       readonly actorId?: string;
     }) => Promise<unknown>,
+    // B-SAIDA-SEM-AUTORIZACAO (avisos) — a saída para reparo cria a obrigação e a volta a fecha (memória).
+    private createPresentationForExit?: (input: {
+      readonly tenantId: string;
+      readonly processId: string;
+      readonly releaseId: string;
+      readonly repairDeadline: Date;
+      readonly actorId?: string;
+    }) => Promise<void>,
+    private closePresentationForReturn?: (input: {
+      readonly tenantId: string;
+      readonly releaseId: string;
+      readonly presentedAt: Date;
+      readonly actorId?: string;
+    }) => Promise<void>,
   ) {}
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
@@ -675,6 +689,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const updated: ImpoundRelease = { ...release, updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = updated;
     await this.vacateProcessSpot(input.tenantId, input.processId, input.actorId);
+    await this.createPresentationForExit?.({ tenantId: input.tenantId, processId: input.processId, releaseId: release.id, repairDeadline: release.repairDeadline!, actorId: input.actorId });
     return { release: updated, checks: this.checksFor(input.tenantId, release.id) };
   }
 
@@ -703,6 +718,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     });
     const returned: ImpoundRelease = { ...release, status: "RETURNED", updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = returned;
+    await this.closePresentationForReturn?.({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId });
     return { release: returned, checks: this.checksFor(input.tenantId, release.id) };
   }
 

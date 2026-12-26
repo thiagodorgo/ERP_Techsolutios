@@ -958,6 +958,16 @@ const memoryReleaseRepository = new InMemoryReleaseRepository(
   (input) => memoryChargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId),
   (tenantId, processId) => memoryChargeService.getReleaseChargeState(tenantId, processId, new Date()),
   (input) => memoryChargeService.reconcileRemovalToExit(input),
+  async (input) => {
+    const { getMemoryPresentationRepositoryForTests } = await import("../impound/impound.presentation.service.js");
+    const repo = getMemoryPresentationRepositoryForTests();
+    repo.registerForRepairReleaseForTests({ id: input.releaseId, tenantId: input.tenantId, processId: input.processId, kind: "FOR_REPAIR", status: "AUTHORIZED", repairDeadline: input.repairDeadline });
+    await repo.createFromForRepairRelease({ tenantId: input.tenantId, processId: input.processId, actorId: input.actorId });
+  },
+  async (input) => {
+    const { getMemoryPresentationRepositoryForTests } = await import("../impound/impound.presentation.service.js");
+    await getMemoryPresentationRepositoryForTests().closeOpenForRelease({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.presentedAt, actorId: input.actorId });
+  },
 );
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
 let memoryTermAccessScopes: UserAccessScopeReader | undefined;
