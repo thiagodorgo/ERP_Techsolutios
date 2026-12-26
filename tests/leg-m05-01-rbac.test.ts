@@ -104,3 +104,18 @@ test("T-19: ator sem concessão não publica perfil", async () => {
     typeof error === "object" && error !== null && "reason" in error && error.reason === "not_found");
   assert.equal(await repository.findActiveYardPayoutProfile(tenantId, yardId), null);
 });
+
+test("T-07: Q14-A concede repasse aos papéis tenant aprovados", async () => {
+  const { getRolePermissions } = await import("../src/modules/core-saas/permissions/catalog.js");
+  const expected = {
+    tenant_admin: ["payouts:read", "payouts:manage_rules"],
+    finance: ["payouts:read", "payouts:manage_rules"],
+    manager: ["payouts:read"],
+    auditor: ["payouts:read"],
+    operator: [], inventory: [], field_technician: [], support: [],
+  } as const;
+  for (const [role, permissions] of Object.entries(expected)) {
+    const actual: readonly string[] = getRolePermissions(role as keyof typeof expected);
+    assert.deepEqual(actual.filter((key) => key === "payouts:read" || key === "payouts:manage_rules").sort(), [...permissions].sort(), role);
+  }
+});

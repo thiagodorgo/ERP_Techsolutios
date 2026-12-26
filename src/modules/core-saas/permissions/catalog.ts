@@ -137,6 +137,8 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
   // branches:* (read amplo; create/update = gestão+admins). yard:manage DEFERIDO ao PR-06 (ocupação HTTP).
   "yard:read",
+  "payouts:read",
+  "payouts:manage_rules",
   // Ω5P PR-02 (D-Ω5P-JUR-03) — Perfis normativos (parametrização nacional white-label). Distribuição IDÊNTICA a
   // yard:*/branches:* (read amplo; create/update = gestão+admins). jurisdiction:manage NÃO existe (sem rota/guard).
   "jurisdiction:read",
@@ -1118,6 +1120,7 @@ export const ROLE_PERMISSIONS = {
   tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
     "faq:read",
+    "payouts:read",
     "faq:manage",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
@@ -1640,6 +1643,8 @@ export const ROLE_PERMISSIONS = {
   ],
   finance: [
     "faq:read",
+    "payouts:read",
+    "payouts:manage_rules",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1860,6 +1865,7 @@ export const ROLE_PERMISSIONS = {
   ],
   auditor: [
     "faq:read",
+    "payouts:read",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
