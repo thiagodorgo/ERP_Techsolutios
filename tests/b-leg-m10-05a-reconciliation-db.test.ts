@@ -120,7 +120,7 @@ test("05a Postgres: lote, lease, cardinalidade, rollback e replay", async (t) =>
     return { first: firstResult.value, second: await waiter };
   }
   try {
-    await admin.tenant.create({ data: { id: tenantId, name: "Organização sintética 05a" } });
+    await admin.tenant.create({ data: { id: tenantId, slug: `m10-05a-${tenantId}`, name: "Organização sintética 05a" } });
     await admin.legacyImportBatch.create({ data: {
       id: batchId, tenant_id: tenantId, source_snapshot: "synthetic", extractor_version: "fixture",
       transformer_version: "fixture", dictionary_version: "fixture", scope: "archive", state: "done",
@@ -141,7 +141,9 @@ test("05a Postgres: lote, lease, cardinalidade, rollback e replay", async (t) =>
     } });
 
     await t.test("T-R-06: lote indisponível fora da organização autenticada", async () => {
-      await admin.tenant.create({ data: { id: otherTenantId, name: "Outra organização sintética 05a" } });
+      await admin.tenant.create({ data: {
+        id: otherTenantId, slug: `m10-05a-${otherTenantId}`, name: "Outra organização sintética 05a",
+      } });
       const before = await digest();
       await assert.rejects(repository.generate(otherTenantId, batchId, actorId), {
         statusCode: 404, reason: "legacy_import_batch_not_found",
