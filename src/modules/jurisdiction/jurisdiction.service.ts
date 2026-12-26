@@ -65,11 +65,8 @@ function orgScopeForbidden(): JurisdictionError {
   return new JurisdictionError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may create or change jurisdiction profiles.");
 }
 
-// B-SEG-RECORTE-PATIO F10d (PP-SEG-UNIDADE-PERFIL-VISIBILIDADE) — o perfil é cadastro da ORGANIZAÇÃO: quem tem a
-// permissão lê todos, inclusive quem só tem um pátio, uma filial ou uma autoridade; criar e alterar exige concessão
-// ORGANIZATION, porque o perfil define prazo, dia de leilão e teto de diárias de todos os pátios. O portão vem antes do
-// parse e da busca, então a recusa é a mesma para perfil existente ou não. Sem leitor de alcance só a escrita para (503):
-// a leitura e o portal do proprietário (`getPortalProfile`, sem ator) não dependem dele.
+// Escrita exige alcance ORGANIZATION antes do parse e da busca. A leitura autenticada exige alcance efetivo
+// aos pátios de aplicação; o portal do proprietário usa sua própria porta sem ator.
 export class JurisdictionService {
   constructor(
     private readonly repository: JurisdictionRepository,
@@ -77,8 +74,10 @@ export class JurisdictionService {
   ) {}
 
   async list(actor: JurisdictionActorContext, query: RawRecord): Promise<ListJurisdictionProfileResult> {
+    const reach = await this.resolveReadScope(actor);
     const result = await this.repository.listProfiles({
       tenantId: actor.tenantId,
+      accessibleYardIds: reach.organizationWide ? undefined : [...reach.yardIds],
       scope: parseOptionalScope(query.scope),
       active: readOptionalBoolean(query.active),
       search: parseOptionalSearch(query.search),
@@ -125,7 +124,8 @@ export class JurisdictionService {
 
   async get(actor: JurisdictionActorContext, profileId: string): Promise<JurisdictionProfile> {
     const profile = await this.repository.findProfileById(actor.tenantId, parseRequiredUuid(profileId, "profileId"));
-    if (!profile) {
+    const reach = await this.resolveReadScope(actor);
+    if (!profile || (!reach.organizationWide && (reach.yardIds.size === 0 || (!profile.appliesToAllYards && !profile.yardIds.some((yard) => reach.yardIds.has(yard)))))) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
     return profile;
@@ -214,6 +214,14 @@ export class JurisdictionService {
       throw new JurisdictionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
     }
     return resolveActorAccessScope(this.accessScopes, actor);
+  }
+
+  private async resolveReadScope(actor: JurisdictionActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) throw new JurisdictionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    const reader = this.accessScopes as UserAccessScopeReader & { readEffectiveReachForTenant?: (userId: string, tenantId: string) => Promise<EffectiveUserAccessScope> };
+    return reader.readEffectiveReachForTenant
+      ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId)
+      : resolveActorAccessScope(reader, actor);
   }
 }
 

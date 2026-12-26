@@ -4,6 +4,8 @@
 
 A resposta inclui `appliesToAllYards` e `yardIds`. `PATCH` preserva a aplicação omitida e não aceita retirar o último pátio sem passar para todos. Perfis anteriores à migração permanecem aplicáveis a todos os pátios.
 
+A lista e o detalhe autenticados respeitam o alcance efetivo de pátios do usuário. Um perfil fora do alcance retorna 404; a paginação considera apenas os perfis visíveis.
+
 ## PARA A TELA
 
 No cadastro e na edição, oferecer a escolha entre todos os pátios e pátios específicos; nessa segunda opção exigir ao menos um pátio. Enviar a escolha explicitamente na criação, exibir a aplicação retornada e mostrar a mensagem de erro recebida quando faltar a escolha.

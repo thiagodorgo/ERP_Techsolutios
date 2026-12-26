@@ -78,14 +78,14 @@ test("T-F10d-SVC: a leitura não recorta — o ator só de pátio lista e abre t
   assert.equal((await service.get(actor, created.id)).id, created.id);
 });
 
-test("T-F10d-SVC/no-reader: sem leitor só a escrita para (503), antes do repositório; leitura e portal seguem", async () => {
+test("T-F10d-SVC/no-reader: sem leitor a leitura autenticada e a escrita param; o portal segue", async () => {
   const { memory, service, calls } = setup();
   await assert.rejects(service.create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" }), unavailable);
   await assert.rejects(service.updateWithChanges(actor, randomUUID(), {}), unavailable);
   assert.deepEqual(calls, []);
   const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
-  assert.equal((await service.list(actor, {})).total, 1);
-  assert.equal((await service.get(actor, created.id)).id, created.id);
+  await assert.rejects(service.list(actor, {}), unavailable);
+  await assert.rejects(service.get(actor, created.id), unavailable);
   assert.equal((await service.getPortalProfile(actor.tenantId, created.id))?.ownerNotifDays, created.ownerNotifDays);
 });
 

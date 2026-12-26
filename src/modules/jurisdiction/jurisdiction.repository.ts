@@ -61,6 +61,7 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
   async listProfiles(input: ListJurisdictionProfileInput): Promise<ListJurisdictionProfileResult> {
     const filtered = [...this.profiles.values()]
       .filter((profile) => profile.tenantId === input.tenantId)
+      .filter((profile) => input.accessibleYardIds === undefined || (input.accessibleYardIds.length > 0 && (profile.appliesToAllYards || profile.yardIds.some((id) => input.accessibleYardIds!.includes(id)))))
       .filter((profile) => input.scope === undefined || profile.scope === input.scope)
       .filter((profile) => input.active === undefined || profile.active === input.active)
       .filter((profile) => matchesSearch(profile, input.search))

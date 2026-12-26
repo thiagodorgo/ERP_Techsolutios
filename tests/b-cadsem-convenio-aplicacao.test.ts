@@ -6,8 +6,10 @@ test("novo convenio exige declaracao de aplicacao", async () => {
   const service = createMemoryJurisdictionService();
   await assert.rejects(
     () => service.create({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", roles: [], permissions: [] }, { name: "Convenio", scope: "PUBLIC_AGREEMENT" }),
-    (error: any) => error.reason === "jurisdiction_scope_required",
+    (error: any) => error.statusCode === 422 && error.reason === "jurisdiction_scope_required" && /pátios/.test(error.message),
   );
+  const result = await service.list({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", roles: [], permissions: [] }, {});
+  assert.equal(result.total, 0);
 });
 
 
@@ -26,4 +28,21 @@ test("pátios específicos persistem e a edição não remove o último vínculo
   assert.deepEqual(profile.yardIds, [yardId]);
   await assert.rejects(() => service.update(actor, profile.id, { yardIds: [] }), (error: any) => error.statusCode === 422 && error.reason === "jurisdiction_scope_required");
   assert.deepEqual((await service.get(actor, profile.id)).yardIds, [yardId]);
+});
+
+test("leitura respeita a aplicação por pátio", async () => {
+  const { JurisdictionService } = await import("../src/modules/jurisdiction/jurisdiction.service.js");
+  const { InMemoryJurisdictionRepository } = await import("../src/modules/jurisdiction/jurisdiction.repository.js");
+  const repo = new InMemoryJurisdictionRepository();
+  const tenantId = "00000000-0000-4000-8000-000000000021";
+  const userId = "00000000-0000-4000-8000-000000000022";
+  const yardA = "00000000-0000-4000-8000-000000000023";
+  const yardB = "00000000-0000-4000-8000-000000000024";
+  const actor = { tenantId, userId, roles: [], permissions: [] };
+  const admin = new JurisdictionService(repo, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+  const limited = new JurisdictionService(repo, { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yardA }] });
+  const visible = await admin.create(actor, { name: "Dentro", scope: "PUBLIC_AGREEMENT", yardIds: [yardA] });
+  const hidden = await admin.create(actor, { name: "Fora", scope: "PUBLIC_AGREEMENT", yardIds: [yardB] });
+  assert.deepEqual((await limited.list(actor, {})).items.map((item) => item.id), [visible.id]);
+  await assert.rejects(() => limited.get(actor, hidden.id), (error: any) => error.statusCode === 404);
 });

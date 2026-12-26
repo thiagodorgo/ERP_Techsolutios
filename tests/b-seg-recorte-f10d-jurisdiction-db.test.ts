@@ -141,9 +141,9 @@ if (!connectionString) {
     assertOrgScopeForbidden(await request(fixture.userYard, "PATCH", `/jurisdiction-profiles/${fixture.authority1}`, { notes: "x" }), "pátio");
   });
 
-  test("T-F10d-DB/read-org-catalog: ator só do pátio A, só da filial e só da autoridade 1 leem o perfil da autoridade 2, igual à organização", async () => {
+  test("T-F10d-DB/read-org-catalog: alcance de pátio ou filial lê os perfis legados aplicáveis a todos", async () => {
     const queries = ["", "?scope=PUBLIC_AGREEMENT", "?active=true", "?search=Autoridade%202", "?limit=1&offset=1", "?scope=PRIVATE_CONTRACT", "?active=false"];
-    for (const [label, user] of restricted()) {
+    for (const [label, user] of restricted().slice(0, 2)) {
       const one = await request(user, "GET", `/jurisdiction-profiles/${fixture.authority2}`);
       assert.equal(one.status, 200, `${label}: ${JSON.stringify(one.body)}`);
       assert.equal(one.body.data.id, fixture.authority2);
@@ -161,6 +161,11 @@ if (!connectionString) {
       }
       assert.equal((await request(user, "GET", "/jurisdiction-defaults?scope=PUBLIC_AGREEMENT")).status, 200, `${label}: defaults`);
     }
+    const semPatio = await request(fixture.userAuthority, "GET", `/jurisdiction-profiles/${fixture.authority2}`);
+    assert.equal(semPatio.status, 404);
+    const listaSemPatio = await request(fixture.userAuthority, "GET", "/jurisdiction-profiles");
+    assert.equal(listaSemPatio.status, 200);
+    assert.deepEqual(listaSemPatio.body.data?.items ?? (listaSemPatio.body as any).items, []);
   });
 
   test("T-F10d-DB/post-403: pátio, filial e autoridade, com a chave da rota, não criam perfil; nada é gravado", async () => {

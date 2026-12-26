@@ -152,11 +152,11 @@ test("ambos os scopes são criáveis; list filtra por scope", async () => {
   const all = await service.list(a, {});
   assert.equal(all.total, 2);
 
-  const onlyPublic = await service.list(a, { appliesToAllYards: true, scope: "public_agreement" });
+  const onlyPublic = await service.list(a, { scope: "public_agreement" });
   assert.equal(onlyPublic.total, 1);
   assert.equal(onlyPublic.items[0]?.scope, "PUBLIC_AGREEMENT");
 
-  const onlyPrivate = await service.list(a, { appliesToAllYards: true, scope: "PRIVATE_CONTRACT" });
+  const onlyPrivate = await service.list(a, { scope: "PRIVATE_CONTRACT" });
   assert.equal(onlyPrivate.total, 1);
   assert.equal(onlyPrivate.items[0]?.scope, "PRIVATE_CONTRACT");
 });
@@ -264,10 +264,10 @@ test("release_requirements: lista válida persiste; shape inválido → 400", as
 
 test("service.defaults(scope) valida o scope e devolve os defaults resolvidos", () => {
   const service = setup();
-  const pub = service.defaults({ appliesToAllYards: true, scope: "public_agreement" });
+  const pub = service.defaults({ scope: "public_agreement" });
   assert.equal(pub.scope, "PUBLIC_AGREEMENT");
   assert.equal(pub.defaults.dailyCap, "SIX_MONTHS");
-  const priv = service.defaults({ appliesToAllYards: true, scope: "PRIVATE_CONTRACT" });
+  const priv = service.defaults({ scope: "PRIVATE_CONTRACT" });
   assert.equal(priv.defaults.dailyCap, "UNLIMITED");
   assert.throws(
     () => service.defaults({ scope: "FOO" }),

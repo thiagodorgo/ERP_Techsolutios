@@ -99,6 +99,8 @@ export type UpdateJurisdictionProfileInput = {
 
 export type ListJurisdictionProfileInput = {
   readonly tenantId: string;
+  /** Undefined representa alcance de organização; a lista restringe a leitura aos pátios alcançados. */
+  readonly accessibleYardIds?: readonly string[];
   readonly scope?: ProfileScope;
   readonly active?: boolean;
   readonly search?: string;

@@ -54,6 +54,15 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
 
   async listProfiles(input: ListJurisdictionProfileInput): Promise<ListJurisdictionProfileResult> {
     const where = buildProfileWhere(input);
+    if (input.accessibleYardIds !== undefined) {
+      const ids = await this.client.$queryRaw<Array<{ id: string }>>`
+        SELECT DISTINCT p.id::text FROM jurisdiction_profiles p
+        LEFT JOIN jurisdiction_profile_yards y ON y.tenant_id = p.tenant_id AND y.profile_id = p.id
+        WHERE p.tenant_id = ${input.tenantId}::uuid AND cardinality(${input.accessibleYardIds}::text[]) > 0
+          AND (p.applies_to_all_yards OR y.yard_id::text = ANY(${input.accessibleYardIds}::text[]))
+      `;
+      where.id = { in: ids.map((row) => row.id) };
+    }
     const [items, total] = await Promise.all([
       this.client.jurisdictionProfile.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.jurisdictionProfile.count({ where }),
