@@ -683,6 +683,10 @@ async function createWorld(label: string) {
       await db.legacyBilledPeriodCheck.deleteMany({ where });
       await db.impoundRelease.deleteMany({ where });
       await db.processCharge.deleteMany({ where });
+      await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.custodyEvent.deleteMany({ where });
+      });
       await db.impoundProcess.deleteMany({ where });
       await db.legacyImportBatch.deleteMany({ where });
       await db.party.deleteMany({ where });

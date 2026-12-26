@@ -275,6 +275,8 @@ test("carga: bloqueio nada consta nao deve gerar restricao", async () => {
   assert.deepEqual(result.get("4")?.restrictions ?? [], []);
   const zero = planM01Restrictions([{ vea_id: "11", vea_id_veic: "5", vea_bloqueio: "0" }]);
   assert.deepEqual(zero.get("5")?.restrictions ?? [], []);
+  const empty = planM01Restrictions([{ vea_id: "12", vea_id_veic: "6", vea_bloqueio: "" }]);
+  assert.deepEqual(empty.get("6")?.restrictions ?? [], []);
 });
 
 test("carga: renajud e financiamento pertencem a cada veiculo", async () => {
