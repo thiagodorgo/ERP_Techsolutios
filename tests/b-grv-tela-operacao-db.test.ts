@@ -326,6 +326,36 @@ if (!connectionString) {
     assert.equal(await m.h.admin.impoundRelease.count({ where: { process_id: processo } }), 0);
   });
 
+  // D-DONO-2612-TELA-DESLIGADA — negação individual gravada no banco, login real, perfis reais.
+  test("tela desligada: sem os detalhes segue operando no próprio pátio; pátio de fora recusa; sem Liberações, 403", async () => {
+    const m = await mundo();
+    const quem = await pessoa(m, "sem-detalhes", ["legacy_yard_supervisor"]);
+    const aprova = { nome: "aprovar", metodo: "POST", caminho: (l: Local) => `${p}/${l.processo}/release/approve`, corpo: () => ({}) };
+    const operacoes = [...OPERACOES.filter((item) => item.nome.startsWith("liberação") || item.nome === "quitar"), aprova];
+    assert.equal(operacoes.length, 6);
+    await negar(m, quem, "screen:patios.processDetail");
+    await negar(m, quem, "screen:patios.yardDetail");
+    const processo = await novoProcesso(m.h, m.org, m.a);
+    for (const operacao of operacoes) {
+      const resposta = await chamar(m, quem, operacao.metodo, operacao.caminho({ ...m.a, processo }), operacao.corpo?.(m.a), "/patios/liberacoes");
+      assert.ok(resposta.status !== 403 && resposta.status < 500, `${operacao.nome}: ${resposta.status} ${resposta.texto}`);
+    }
+    assert.equal(await m.h.admin.impoundRelease.count({ where: { process_id: processo } }), 1, "a liberação foi gravada");
+    const antes = await foto(m);
+    for (const operacao of operacoes) {
+      for (const local of [m.b, m.fora]) {
+        const resposta = await chamar(m, quem, operacao.metodo, operacao.caminho(local), operacao.corpo?.(local), "/patios/liberacoes");
+        assert.equal(resposta.status, 404, `${operacao.nome}: ${resposta.texto}`);
+      }
+    }
+    await negar(m, quem, "screen:patios.releases");
+    for (const operacao of operacoes) {
+      const resposta = await chamar(m, quem, operacao.metodo, operacao.caminho({ ...m.a, processo }), operacao.corpo?.(m.a), "/patios/liberacoes");
+      assert.deepEqual([resposta.status, resposta.reason], [403, "screen_permission_required"], `${operacao.nome}: ${resposta.texto}`);
+    }
+    assert.deepEqual(await foto(m), antes);
+  });
+
   test("T-TOP-03 Contas a Receber desligada: as cinco operações de títulos seguem recusadas, embora Contas a Pagar esteja ligada", async () => {
     const m = await mundo();
     const quem = await pessoa(m, "negado-receber", ["legacy_finance"], true);
