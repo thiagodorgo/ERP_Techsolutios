@@ -124,23 +124,38 @@ if (!connectionString) {
         return { status: response.status, body: await response.json() as any };
       };
       // Papéis que já lançavam mantêm o POST; papéis sem a chave continuam negados.
-      for (const key of ["tenant_admin", "super_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "operator", "auditor", "finance"]) {
+      for (const key of ["tenant_admin", "super_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "operator", "auditor", "finance", "field_technician"]) {
         const roleRow = systemRoles.find((r) => r.key === key);
         assert.ok(roleRow, `papel ausente: ${key}`);
         const fixture = await seedTenant(`role-${key}`);
         owners.set(fixture.id, fixture.owner.id);
         const { token } = await userWith(fixture.id, roleRow);
+        if (key === "manager") {
+          const empty = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [] });
+          assert.equal(empty.status, 422, JSON.stringify(empty.body));
+          assert.equal(empty.body.error.reason, "no_charge_items");
+        }
         const result = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
-        const expected = ["operator", "auditor", "finance"].includes(key) ? 403 : 201;
+        const expected = ["operator", "auditor", "finance", "field_technician"].includes(key) ? 403 : 201;
         assert.equal(result.status, expected, `${key}: ${JSON.stringify(result.body)}`);
       }
+      const exemptFixture = await seedTenant("manager-exemption");
+      owners.set(exemptFixture.id, exemptFixture.owner.id);
+      const managerRole = systemRoles.find((r) => r.key === "manager");
+      assert.ok(managerRole);
+      const exemptManager = await userWith(exemptFixture.id, managerRole);
+      const permittedExemption = await invoke(exemptManager.token, exemptFixture.processId, "POST", { clientActionId: randomUUID(), exemptionReason: "Motivo administrativo válido" });
+      assert.equal(permittedExemption.status, 201, JSON.stringify(permittedExemption.body));
       for (const [key, fixture] of [["legacy_yard_operator", a], ["legacy_release_operator", b]] as const) {
         const roleRow = systemRoles.find((r) => r.key === key);
         assert.ok(roleRow, `papel ausente: ${key}`);
         const { token } = await userWith(fixture.id, roleRow);
         const available = await options(token, fixture.processId);
         assert.equal(available.status, 200, JSON.stringify(available.body));
-        const before = await admin.$queryRawUnsafe<Array<{ count: bigint }>>("SELECT count(*)::bigint AS count FROM process_charges WHERE tenant_id=$1::uuid AND process_id=$2::uuid", fixture.id, fixture.processId);
+        const snapshot = () => Promise.all(["process_charges", "charge_entry_receipts", "custody_events"].map(table =>
+          admin.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*)::bigint AS count FROM ${table} WHERE tenant_id=$1::uuid AND process_id=$2::uuid`, fixture.id, fixture.processId),
+        ));
+        const before = await snapshot();
         if (key === "legacy_yard_operator") {
           for (const endpoint of ["charges", "charges/removal", "charge-comments", "charges/settle"]) {
             const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/${endpoint}`, {
@@ -157,12 +172,15 @@ if (!connectionString) {
         const empty = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [] });
         assert.equal(empty.status, 422, JSON.stringify(empty.body));
         assert.equal(empty.body.error.reason, "no_charge_items");
-        const after = await admin.$queryRawUnsafe<Array<{ count: bigint }>>("SELECT count(*)::bigint AS count FROM process_charges WHERE tenant_id=$1::uuid AND process_id=$2::uuid", fixture.id, fixture.processId);
+        const after = await snapshot();
         assert.deepEqual(after, before);
         const created = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
         assert.equal(created.status, 201, JSON.stringify(created.body));
+        assert.equal(created.body.data.charges.length, 1);
+        assert.equal(created.body.data.charges[0].totalAmount, "10.00");
         const receipt = await invoke(token, fixture.processId, "GET");
         assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+        assert.equal(receipt.body.data.registered, true);
       }
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
