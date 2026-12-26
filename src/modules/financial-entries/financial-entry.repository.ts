@@ -295,6 +295,14 @@ export function yardSettlementEntryImmutableError(): FinancialEntryError {
   );
 }
 
+export function cashOutEntryImmutableError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "cash_out_entry_immutable", "A cash-out entry cannot be deleted; reverse it instead.");
+}
+
+export function cashOutReasonInvalidError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "cash_out_reason_invalid", "A cash-out reversal requires a reason of 3 to 500 characters.");
+}
+
 // B-SAN3-12a (§4.6) — o estado de conciliação mudou entre a leitura do cliente e a gravação (CAS de 0 linhas).
 export function reconciliationStaleError(): FinancialEntryError {
   return new FinancialEntryError(

@@ -48,6 +48,8 @@ import {
   accountNotFoundError,
   alreadyReversedError,
   cashSessionClosedError,
+  cashOutEntryImmutableError,
+  cashOutReasonInvalidError,
   chequeEntryImmutableError,
   clientActionConflictError,
   reversalPairImmutableError,
@@ -350,6 +352,7 @@ const UNDO_EXTRA_DETECTORS = {
     delete: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
     reverse: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
   },
+  cash_out: { delete: noUndoExtra, reverse: noUndoExtra },
   yard_settlement: {
     delete: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
     reverse: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
@@ -387,6 +390,7 @@ export class FinancialEntryService {
     settlementEntryImmutable: settlementEntryImmutableError,
     chequeEntryImmutable: chequeEntryImmutableError,
     yardSettlementEntryImmutable: yardSettlementEntryImmutableError,
+    cashOutEntryImmutable: cashOutEntryImmutableError,
   });
 
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
@@ -645,6 +649,9 @@ export class FinancialEntryService {
   async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
     const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
+    if (entryHasOwnerField("cash_out", original) && (undoReason === undefined || undoReason.length < 3)) {
+      throw cashOutReasonInvalidError();
+    }
     if (original.titleId != null) {
       const titleService = await this.resolveTitleService();
       await titleService.get(this.toTitleActor(actor), original.titleId);

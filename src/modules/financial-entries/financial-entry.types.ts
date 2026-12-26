@@ -37,6 +37,7 @@ export type FinancialEntry = {
   readonly yardId?: string;
   readonly settlementBatchId?: string;
   readonly cashSessionId?: string;
+  readonly cashOutRequestId?: string;
   readonly direction: string;
   readonly amount: number;
   readonly currency: string;

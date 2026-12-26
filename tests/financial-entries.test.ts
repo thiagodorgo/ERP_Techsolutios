@@ -1636,3 +1636,39 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("saída de caixa vinculada recusa DELETE direto sem alterar o lançamento", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const now = new Date();
+  const original = await getMemoryFinancialEntryRepositoryForTests().create({
+    tenantId: ctx.tenantId, accountId: account.id, cashOutRequestId: randomUUID(),
+    direction: "out", amount: 25, currency: "BRL", paymentMethod: "pix",
+    occurredAt: now, competencia: deriveCompetencia(now), createdBy: ctx.userId,
+  });
+  await assert.rejects(() => entries.delete(ctx, original.id), (e: unknown) => isDomainError(e, 422, "cash_out_entry_immutable"));
+  assert.deepEqual(await entries.get(ctx, original.id), original);
+});
+
+test("reverse financeiro de saída de caixa exige motivo de 3 a 500 e preserva a trilha", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const now = new Date();
+  const original = await getMemoryFinancialEntryRepositoryForTests().create({
+    tenantId: ctx.tenantId, accountId: account.id, cashOutRequestId: randomUUID(),
+    direction: "out", amount: 25, currency: "BRL", paymentMethod: "pix",
+    occurredAt: now, competencia: deriveCompetencia(now), createdBy: ctx.userId,
+  });
+  for (const reason of [undefined, " ", "ab"]) {
+    await assert.rejects(() => entries.reverse(ctx, original.id, { reason }), (e: unknown) => isDomainError(e, 422, "cash_out_reason_invalid"));
+  }
+  assert.deepEqual(await entries.get(ctx, original.id), original);
+  const counter = await entries.reverse(ctx, original.id, { reason: "  Correção da saída  " });
+  assert.equal(counter.direction, "in");
+  assert.equal(counter.amount, 25);
+  assert.equal(counter.reversalOf, original.id);
+  assert.match(counter.description ?? "", /Motivo: Correção da saída/);
+  await assert.rejects(() => entries.reverse(ctx, original.id, { reason: "outra tentativa" }), (e: unknown) => isDomainError(e, 409, "already_reversed"));
+});

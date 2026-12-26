@@ -37,7 +37,7 @@ import type { FinancialEntry, FinancialEntryError } from "./financial-entry.type
 // -----------------------------------------------------------------------------------------------
 
 /** Identidade de cada agregado que RECLAMA um lançamento — a chave da tabela de políticas. */
-export const UNDO_OWNER_IDS = ["reversal_pair", "title_settlement", "cheque_link", "yard_settlement"] as const;
+export const UNDO_OWNER_IDS = ["reversal_pair", "title_settlement", "cheque_link", "yard_settlement", "cash_out"] as const;
 export type UndoOwnerId = (typeof UNDO_OWNER_IDS)[number];
 
 /**
@@ -65,6 +65,7 @@ export const FINANCIAL_ENTRY_FIELD_CLASS = {
   yardId: "plain",
   settlementBatchId: "plain",
   cashSessionId: "plain",
+  cashOutRequestId: "owner:cash_out",
   direction: "plain",
   amount: "plain",
   currency: "plain",
@@ -174,6 +175,7 @@ export function buildUndoOwnerPolicies(errors: {
   readonly settlementEntryImmutable: () => FinancialEntryError;
   readonly chequeEntryImmutable: () => FinancialEntryError;
   readonly yardSettlementEntryImmutable: () => FinancialEntryError;
+  readonly cashOutEntryImmutable: () => FinancialEntryError;
 }) {
   return {
     reversal_pair: {
@@ -195,6 +197,10 @@ export function buildUndoOwnerPolicies(errors: {
       // Quem desfaz movimento de cheque é a máquina de estados dele (`bounce`), nunca esta porta.
       delete: refuse(errors.chequeEntryImmutable),
       reverse: refuse(errors.chequeEntryImmutable),
+    },
+    cash_out: {
+      delete: refuse(errors.cashOutEntryImmutable),
+      reverse: allow("estorno financeiro exige motivo; balcão usa a transação da saída"),
     },
     yard_settlement: {
       // Desfazer só o dinheiro reabriria o título e deixaria a custódia quitada, com a saída do veículo liberada.
@@ -219,7 +225,7 @@ export type UndoOwnerPolicyTable = ReturnType<typeof buildUndoOwnerPolicies>;
 // continuam onde estão, no serviço: eles não pertencem a dono nenhum.
 // -----------------------------------------------------------------------------------------------
 
-export const DELETE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement", "title_settlement"] as const;
+export const DELETE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement", "cash_out", "title_settlement"] as const;
 export const REVERSE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement"] as const;
 
 /** `true` só quando os dois lados são exatamente a MESMA união (nem mais, nem menos). */
