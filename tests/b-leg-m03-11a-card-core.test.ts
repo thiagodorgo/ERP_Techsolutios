@@ -73,3 +73,8 @@ test("card security code in serialized neutral JSON never reaches output", () =>
   const result = sanitizeLegacyCardRow({ payload: '{"verification_value":"123","message":"safe"}' }, "contas");
   assert.equal(JSON.stringify(result).includes("123"), false);
 });
+
+test("unrelated verification value prose remains unchanged", () => {
+  const note = "verification value is confirmed";
+  assert.equal(sanitizeLegacyCardRow({ note }).note, note);
+});
