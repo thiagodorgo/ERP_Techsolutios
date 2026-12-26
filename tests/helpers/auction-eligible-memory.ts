@@ -1,0 +1,39 @@
+import { randomUUID } from "node:crypto";
+import { getMemoryImpoundRepositoryForTests } from "../../src/modules/impound/impound.service.js";
+import { getMemoryNotificationRepositoryForTests } from "../../src/modules/impound/impound.notifications.service.js";
+import { getMemoryAuctionRepositoryForTests } from "../../src/modules/auction/auction.service.js";
+import { getMemoryChargeRepositoryForTests } from "../../src/modules/charging/charge.service.js";
+import { getMemoryPriceTableRepositoryForTests } from "../../src/modules/price-tables/price-table.service.js";
+import { getMemoryTariffRepositoryForTests } from "../../src/modules/tariffs/tariff.service.js";
+import { getMemoryYardRepositoryForTests } from "../../src/modules/yard/yard.service.js";
+
+export async function seedEligibleProcess(tenantId: string): Promise<string> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const profileId = randomUUID();
+  const dailyServiceCatalogId = randomUUID();
+  const enteredAt = new Date(Date.now() - 120 * 86_400_000);
+  const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: enteredAt, actorId: undefined });
+  await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined } });
+  await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: enteredAt, actorId: undefined } });
+  getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
+  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
+  const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: `Tabela ${randomUUID()}`, currency: "BRL", version: 1, status: "published" });
+  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", unitPrice: 40, currency: "BRL", origin: "test", status: "active" });
+  const yard = getMemoryYardRepositoryForTests();
+  const created = await yard.createYard({ tenantId, name: `Pátio ${randomUUID()}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+  const area = await yard.createArea({ tenantId, yardId: created.id, kind: "BLOCK", name: "Q1" });
+  const spot = await yard.createSpot({ tenantId, areaId: area.id, code: "S1" });
+  await impound.assignSpotAtomic({ tenantId, processId: process.id, spotId: spot.id, occurredAt: enteredAt });
+  impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
+  const inspection = await impound.upsertInspection({ tenantId, processId: process.id, inspectedAt: enteredAt, bodyworkState: "Sem avarias", paintState: "Original", tiresState: "Bom", internalObjects: "nenhum", missingEquipment: "nenhum", signatureStatus: "ABSENT" } as never);
+  await impound.addInspectionPhoto({ tenantId, processId: process.id, inspectionId: inspection.id, stage: "ENTRY", position: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: enteredAt });
+  await impound.completeInspection({ tenantId, processId: process.id, occurredAt: enteredAt });
+  await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: process.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: enteredAt });
+  const notifications = getMemoryNotificationRepositoryForTests();
+  for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"] as const) {
+    const result = await notifications.markDue({ tenantId, processId: process.id, kind, dueAt: enteredAt, occurredAt: enteredAt });
+    if (!result.notification) throw new Error("Notificação não criada");
+    await notifications.issue({ tenantId, processId: process.id, notificationId: result.notification.id, channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt });
+  }
+  return process.id;
+}

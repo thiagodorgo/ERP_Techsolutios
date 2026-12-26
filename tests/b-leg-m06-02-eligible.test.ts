@@ -209,7 +209,7 @@ test("B-LEG-M06-02 T-03: FINANCING e RENAJUD não bloqueiam, com aviso; THEFT bl
   assert.equal(theft, undefined, "THEFT should be filtered out (ineligible)");
 });
 
-// T-04 — processo com lote PLANNED em outro evento não é elegível (via addLots 422).
+// T-04 — processo com lote PLANNED em outro evento não é elegível (via addLots 409).
 test("B-LEG-M06-02 T-04: processo já lotado em outro evento é rejeitado no addLots", async () => {
   resetAll();
   const auctionOnStr = todayPlusDays(1);
@@ -225,7 +225,7 @@ test("B-LEG-M06-02 T-04: processo já lotado em outro evento é rejeitado no add
   const { svc } = await makeEventService([makeCandidate({ processId })], undefined, repo);
   await assert.rejects(
     () => svc.addLots(ACTOR, event2.id, { process_ids: [processId] }),
-    (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "process_not_eligible" && err.message.includes("already_lotted"),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "process_already_lotted" && err.message.includes("already has an active lot"),
     "should reject with error when process is already in another event",
   );
 

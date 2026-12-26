@@ -1,3 +1,4 @@
+import { seedEligibleProcess as seedProcess } from "./helpers/auction-eligible-memory.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -66,21 +67,6 @@ function reason(reply: Reply): unknown {
   return (reply.body.error as { reason?: unknown } | undefined)?.reason;
 }
 
-async function seedProcess(tenantId: string): Promise<string> {
-  const id = randomUUID();
-  getMemoryImpoundRepositoryForTests().seedProcessForTests({
-    id,
-    tenantId,
-    vehicleUnidentified: true,
-    profileId: randomUUID(),
-    status: "ACTIVE_CUSTODY",
-    originAuthority: "Autoridade",
-    custodySeqHead: 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  } as never);
-  return id;
-}
 
 async function seedDraft(tenantId: string, actorId: string, withLot = false): Promise<string> {
   const repo = getMemoryAuctionEventRepositoryForTests();
