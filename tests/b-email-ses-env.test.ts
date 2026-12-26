@@ -34,6 +34,7 @@ const SES_OK = {
   EMAIL_SES_REGION: "sa-east-1",
   EMAIL_FROM_ADDRESS: "nao-responda@exemplo.com.br",
   EMAIL_LINK_BASE_URL: "https://erp.exemplo.com.br",
+  BILLING_WEBHOOK_TRUSTED_PROXY_HOPS: "1",
 };
 
 function emailIssues(input: Record<string, string>): Array<{ path: string; message: string }> {

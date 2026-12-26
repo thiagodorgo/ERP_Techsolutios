@@ -1004,6 +1004,15 @@ export const envSchema = z.object({
     const emailIssue = (key: string, message: string): void => {
       context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `B-EMAIL-SES: ${message}` });
     };
+    // B-SENHA-CONVITE (F2, CA-09) — com o SES ligado na produção, o IP de verdade exige ao menos um salto
+    // confiável: sem ele, login e recuperação leem o socket (o balanceador) e o limite por IP mistura todo
+    // mundo. A mensagem nomeia a variável e nunca ecoa o valor.
+    if (value.NODE_ENV === "production" && value.BILLING_WEBHOOK_TRUSTED_PROXY_HOPS === 0) {
+      emailIssue(
+        "BILLING_WEBHOOK_TRUSTED_PROXY_HOPS",
+        "BILLING_WEBHOOK_TRUSTED_PROXY_HOPS precisa ser maior que 0 com EMAIL_DELIVERY_PROVIDER=ses em produção: é o que separa o IP de verdade atrás do balanceador.",
+      );
+    }
     if (!/^[a-z]{2}-[a-z]+-\d$/.test(value.EMAIL_SES_REGION)) {
       emailIssue("EMAIL_SES_REGION", "EMAIL_SES_REGION precisa ter a forma de região da AWS (por exemplo, sa-east-1).");
     }
