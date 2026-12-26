@@ -57,9 +57,10 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
     ))[0]!.id;
     const profileId = randomUUID();
     const yardId = randomUUID();
-    const processId = randomUUID();
     const releaseId = randomUUID();
     const releaseId2 = randomUUID();
+    const releaseId3 = randomUUID();
+    const processOf = new Map([releaseId, releaseId2, releaseId3].map((release) => [release, randomUUID()]));
     await drill.$executeRawUnsafe(
       "INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, 'Perfil', 'PUBLIC_AGREEMENT')",
       profileId, tenantId,
@@ -68,13 +69,14 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
       "INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio', 'Endereço')",
       yardId, tenantId,
     );
-    await drill.$executeRawUnsafe(
-      `INSERT INTO impound_processes (id, tenant_id, profile_id, yard_id, vehicle_plate, origin_authority,
-         vehicle_unidentified, status, entered_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'DDD4D44', 'Autoridade', false, 'RELEASED_FOR_REPAIR', now())`,
-      processId, tenantId, profileId, yardId,
-    );
-    for (const release of [releaseId, releaseId2]) {
+    // Um processo por liberação: impound_releases_active_release_key só admite uma liberação em curso por processo.
+    for (const [index, [release, processId]] of [...processOf].entries()) {
+      await drill.$executeRawUnsafe(
+        `INSERT INTO impound_processes (id, tenant_id, profile_id, yard_id, vehicle_plate, origin_authority,
+           vehicle_unidentified, status, entered_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, 'Autoridade', false, 'RELEASED_FOR_REPAIR', now())`,
+        processId, tenantId, profileId, yardId, `DDD4D4${index}`,
+      );
       await drill.$executeRawUnsafe(
         `INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'FOR_REPAIR', 'AUTHORIZED', now(), now() + interval '30 days')`,
@@ -136,7 +138,7 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
     });
     const insertPresentation = (release: string, extra: string, ...params: unknown[]) => asRole(
       `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at ${extra.columns})
-       VALUES ($1::uuid, $2::uuid, $3::uuid, now() ${extra.values})`, tenantId, processId, release, ...params,
+       VALUES ($1::uuid, $2::uuid, $3::uuid, now() ${extra.values})`, tenantId, processOf.get(release), release, ...params,
     );
 
     // Linha ERP sem autor na baixa continua RECUSADA (M35 adaptada morre se o predicado trocar).
@@ -170,12 +172,6 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
       values: ", '2020-04-04'::timestamptz, 'LEGACY_IMPORT', '9002', $4",
     }, "f".repeat(64));
     // Unique (tenant, legacy_source_key): segunda obrigação com a mesma origem é recusada.
-    const releaseId3 = randomUUID();
-    await drill.$executeRawUnsafe(
-      `INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, 'FOR_REPAIR', 'AUTHORIZED', now(), now() + interval '30 days')`,
-      releaseId3, tenantId, processId,
-    );
     await assert.rejects(
       insertPresentation(releaseId3, {
         columns: ", origin, legacy_source_key, legacy_payload_hash",

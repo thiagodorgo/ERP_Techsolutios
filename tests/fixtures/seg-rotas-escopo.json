@@ -349,6 +349,7 @@
   "GET /api/v1/reports/exports/:exportJobId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/financial-titles": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/financial-titles/export": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/reports/notification-edicts/monthly": {"escopo":"PATIO","prova":"src/modules/impound/impound.notification-edict.service.ts#resolveActorAccessScope"},
   "GET /api/v1/reports/notification-edicts": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/notification-edicts/print": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/process-movements": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

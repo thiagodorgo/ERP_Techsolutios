@@ -16,7 +16,8 @@ import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M12-02 (M12 §"Feriados") — drill das migrações aditivas do cadastro de feriados, contra o
 // banco aplicado:
-//   20261202000000_add_holiday_dates            → tabela + RLS FORCE + índices parciais de unicidade + FK;
+//   20261202000000_add_holiday_dates            → tabela + RLS FORCE + índices parciais de unicidade + FK
+//     (os dois índices valem na forma da 20261229242000_holiday_active_unique, que os recriou só para feriado ativo);
 //   20261202010000_grant_holiday_permissions    → holidays:read/manage provisionadas no banco;
 //   20261202020000_grant_holiday_screen         → screen:registry.holidays provisionada no banco (tela).
 // Padrão: tests/patio-diaria-suspensao-migration-drill-db.test.ts (tabela/RLS) e
@@ -124,8 +125,8 @@ if (!connectionString) {
         (SELECT count(*)::int FROM pg_policies WHERE tablename = '${TABLE}'
           AND qual LIKE '%app.current_tenant_id%' AND with_check LIKE '%app.current_tenant_id%') AS policies,
         (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_tenant_id_id_key') AS unique_id,
-        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_tenant_month_day_key' AND indexdef LIKE '%WHERE%') AS unique_tenant_month_day,
-        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_global_month_day_key' AND indexdef LIKE '%WHERE%') AS unique_global_month_day,
+        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_tenant_scope_month_day_active_key' AND indexdef LIKE '%WHERE%') AS unique_tenant_month_day,
+        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_global_scope_month_day_active_key' AND indexdef LIKE '%WHERE%') AS unique_global_month_day,
         (SELECT count(*)::int FROM pg_constraint WHERE conname = '${TABLE}_tenant_id_fkey' AND contype = 'f') AS fk_tenant
     `)) as Array<{ tables: number; forced: number; policies: number; unique_id: number; unique_tenant_month_day: number; unique_global_month_day: number; fk_tenant: number }>;
     assert.deepEqual(catalog[0], { tables: 1, forced: 1, policies: 1, unique_id: 1, unique_tenant_month_day: 1, unique_global_month_day: 1, fk_tenant: 1 });

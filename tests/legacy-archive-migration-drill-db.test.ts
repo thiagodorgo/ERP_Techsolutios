@@ -97,7 +97,7 @@ if (!connectionString) {
     // o prefixo M14-02 sem usar CASCADE (que esconderia dependência nova).
     // B-GRV-LEGADO-IDEMPOTENCIA: a lease tenant-scoped referencia o lote; sai nominalmente, antes do lote.
     await db.$executeRawUnsafe(
-      'DROP TABLE "legacy_media_uploads", "legacy_import_tenant_leases", "legacy_inspection_maps", "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
+      'DROP TABLE "legacy_m02_media_counters", "legacy_media_uploads", "legacy_import_tenant_leases", "legacy_inspection_maps", "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
     );
     assert.deepEqual(await catalog(db), []);
 

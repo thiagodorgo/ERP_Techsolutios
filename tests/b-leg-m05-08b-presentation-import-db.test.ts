@@ -91,7 +91,7 @@ if (!connectionString) {
         `INSERT INTO historical_records
            (tenant_id, source_system, source_table, source_key, record_class, period_state, payload,
             payload_schema_version, integrity_sha256, import_batch_id)
-         VALUES ($1::uuid, 'legacy-erp', 'veiculos_apresentar', $2, 'legacy', 'pre_cutover', $3::jsonb,
+         VALUES ($1::uuid, 'legacy-erp', 'veiculos_apresentar', $2, 'historical', 'historical', $3::jsonb,
                  'veiculos_apresentar@1', $4, $5::uuid)`,
         tenantId, sourceKey, JSON.stringify(payload), hash, batchId,
       );

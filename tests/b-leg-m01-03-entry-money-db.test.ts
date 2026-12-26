@@ -62,6 +62,7 @@ if (!connectionString) {
         data: { name: `M01-03 Tenant ${suffix}`, slug: `m01-03-${suffix}` },
       });
       tenantId = tenant.id;
+      await seedVehicleType(client, tenant.id);
       const user = await client.user.create({
         data: {
           tenant_id: tenant.id,
