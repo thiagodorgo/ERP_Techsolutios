@@ -1,3 +1,5 @@
+export type ServicePricingMode = "fixed" | "on_estimate";
+
 export type ServiceItem = {
   readonly id: string;
   readonly name: string;
@@ -9,6 +11,9 @@ export type ServiceItem = {
   readonly requiresDestination: boolean;
   readonly estimatedDurationMinutes: number | null;
   readonly basePrice: number | null;
+  // Forma de preço e "é de veículo?": null = cadastro antigo, ainda sem resposta.
+  readonly pricingMode: ServicePricingMode | null;
+  readonly isVehicleService: boolean | null;
   // D-DONO-2312-CHAMADO-SERVICO-RECIBO — ligação "Abre custódia com o perfil". null = não abre custódia.
   readonly custodyProfileId: string | null;
   readonly custodyProfileName: string | null;
@@ -60,7 +65,10 @@ export type ServiceItemCreatePayload = {
   readonly serviceType?: string;
   readonly requiresDestination?: boolean;
   readonly estimatedDurationMinutes?: number;
-  readonly basePrice?: number;
+  // null = sob orçamento (limpa o preço anterior).
+  readonly basePrice?: number | null;
+  readonly pricingMode?: ServicePricingMode;
+  readonly isVehicleService?: boolean;
   // D-DONO-2312-CHAMADO-SERVICO-RECIBO — null/ausente = "Não abre custódia".
   readonly custodyProfileId?: string | null;
   readonly status?: string;

@@ -16,8 +16,8 @@ const { mockSession } = await import("../src/mocks/auth/context");
 const h = React.createElement;
 const act = React.act;
 const item: ServiceItem = {
-  id: "service-1", name: "Guincho", description: null, category: null, serviceType: null,
-  requiresDestination: false, estimatedDurationMinutes: null, basePrice: null,
+  id: "service-1", name: "Guincho", description: null, category: "Remoção", serviceType: "reboque",
+  requiresDestination: false, estimatedDurationMinutes: null, basePrice: null, pricingMode: "on_estimate", isVehicleService: true,
   custodyProfileId: "existing", custodyProfileName: "Perfil existente", status: "active", isActive: true,
   createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
 };
