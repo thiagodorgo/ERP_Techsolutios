@@ -1418,7 +1418,7 @@ function sendSecondFactorRequirement(
   });
 }
 
-function sendAccountSecurityError(response: Response, error: unknown): void {
+export function sendAccountSecurityError(response: Response, error: unknown): void {
   if (!(error instanceof AccountSecurityError)) {
     // C-08 (CA-10) — falha de servidor não vira "link vencido": a classe do erro vai ao log, sem
     // mensagem nem dado pessoal, e a resposta é 503 (o link continua valendo, tente de novo).
