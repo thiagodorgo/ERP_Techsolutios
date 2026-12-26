@@ -47,6 +47,7 @@ export class PresentationService {
   ): Promise<PresentationListResult> {
     const state = parseState(query.state);
     const notified = parseNotified(query.notified);
+    const overdue = parseOverdue(query.overdue);
     const page = parsePositiveInteger(query.page, 1, 10_000);
     const pageSize = parsePositiveInteger(
       query.page_size ?? query.pageSize,
@@ -57,6 +58,7 @@ export class PresentationService {
       tenantId: actor.tenantId,
       state,
       notified,
+      overdue,
       limit: pageSize,
       offset: (page - 1) * pageSize,
       now,
@@ -76,9 +78,11 @@ export class PresentationService {
     actor: PresentationActorContext,
     processId: string,
   ): Promise<ImpoundPresentation> {
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.createFromForRepairRelease({
       tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+      processId: parsedProcessId,
       actorId: actor.userId,
     });
   }
@@ -89,6 +93,7 @@ export class PresentationService {
     presentationId: string,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     await this.assertProcessAccess(actor, processId);
     return this.repository.complete({
       tenantId: actor.tenantId,
@@ -137,6 +142,7 @@ export class PresentationService {
     body: RawRecord,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 1 || reason.length > 500)
       throw new PresentationError(
@@ -145,6 +151,7 @@ export class PresentationService {
         "invalid_void_reason",
         "reason must contain between 1 and 500 characters.",
       );
+    await this.assertProcessAccess(actor, processId);
     return this.repository.void({
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
@@ -349,4 +356,26 @@ function parseNotified(value: unknown): boolean | undefined {
     "invalid_notified",
     "notified must be true or false.",
   );
+}
+
+function parseOverdue(value: unknown): boolean | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "true" || value === true) return true;
+  if (value === "false" || value === false) return false;
+  throw new PresentationError(
+    400,
+    "PRESENTATION_INVALID",
+    "invalid_overdue",
+    "overdue must be true or false.",
+  );
+}
+
+function validatePresentationActActor(actor: PresentationActorContext): void {
+  requirePresentationAuthor(actor.userId);
+}
+
+function requirePresentationAuthor(userId: string): void {
+  if (typeof userId !== "string" || !userId.trim()) {
+    throw new PresentationError(401, "UNAUTHORIZED", "authentication_required", "Authentication required.");
+  }
 }
