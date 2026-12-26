@@ -11,7 +11,28 @@ export const FIELD_OPS_REALTIME_EVENT_NAMES = [
 
 export type FieldOpsRealtimeEventName = (typeof FIELD_OPS_REALTIME_EVENT_NAMES)[number];
 
-export type FieldOpsRealtimeEvent = DomainEventEnvelope<DomainEventPayload> & {
+type FieldOpsRealtimeKeys = { readonly publicas: readonly string[]; readonly identidades: readonly string[] };
+
+const DISPATCH_STATUS_KEYS = {
+  publicas: ["entity_type", "entity_id", "work_order_id", "from_status", "to_status"],
+  identidades: ["operator_user_id"],
+} as const satisfies FieldOpsRealtimeKeys;
+
+// B-SEG-USUARIO-ALVO B0 — o que cada evento pode levar. `identidades` são chaves de pessoa: o evento só sai para quem
+// alcança todas elas (`field-ops-realtime.subscriber-filter.ts`). Chave fora da lista não sai; evento novo sem lista não compila.
+export const FIELD_OPS_REALTIME_ALLOWLIST = {
+  "field_location.updated": { publicas: ["entity_type", "entity_id", "source"], identidades: ["operator_user_id"] },
+  "field_dispatch.created": { publicas: ["entity_type", "entity_id", "work_order_id", "status"], identidades: ["operator_user_id"] },
+  "field_dispatch.status_changed": DISPATCH_STATUS_KEYS,
+  "field_dispatch.cancelled": DISPATCH_STATUS_KEYS,
+  "field_dispatch.reassigned": {
+    publicas: ["entity_type", "entity_id", "work_order_id"],
+    identidades: ["operator_user_id", "previous_operator_user_id"], // usuario-alvo=sse-reassigned
+  },
+  "work_order.status_changed": { publicas: ["entity_type", "entity_id", "code", "from_status", "to_status"], identidades: [] },
+} as const satisfies Record<FieldOpsRealtimeEventName, FieldOpsRealtimeKeys>;
+
+export type FieldOpsRealtimeEvent = Omit<DomainEventEnvelope<DomainEventPayload>, "actorId"> & {
   readonly name: FieldOpsRealtimeEventName;
   readonly tenantId: string;
 };
@@ -99,16 +120,32 @@ export function isFieldOpsRealtimeEventName(name: DomainEventName): name is Fiel
 export function sanitizeFieldOpsRealtimeEvent(event: DomainEventEnvelope): FieldOpsRealtimeEvent | null {
   if (!isFieldOpsRealtimeEventName(event.name) || !event.tenantId) return null;
 
+  // Quem agiu (`actorId`) fica de fora do que é difundido.
   return {
-    ...event,
+    id: event.id, // usuario-alvo=sse-envelope
     name: event.name,
     tenantId: event.tenantId,
-    payload: sanitizePayload(event.payload),
+    correlationId: event.correlationId,
+    occurredAt: event.occurredAt,
+    payload: sanitizePayload(event.name, event.payload),
   };
 }
 
-function sanitizePayload(payload: DomainEventPayload): DomainEventPayload {
-  return sanitizeValue(payload) as DomainEventPayload;
+type DropReporter = (name: FieldOpsRealtimeEventName, key: string) => void;
+let dropReporter: DropReporter | undefined;
+
+export function setFieldOpsRealtimeDropReporterForTests(reporter: DropReporter | undefined): void {
+  dropReporter = reporter;
+}
+
+function sanitizePayload(name: FieldOpsRealtimeEventName, payload: DomainEventPayload): DomainEventPayload {
+  const { publicas, identidades } = FIELD_OPS_REALTIME_ALLOWLIST[name];
+  const allowed = new Set<string>([...publicas, ...identidades]);
+  const kept = Object.entries(payload).filter(([key]) => {
+    if (!allowed.has(key)) dropReporter?.(name, key);
+    return allowed.has(key);
+  });
+  return sanitizeValue(Object.fromEntries(kept)) as DomainEventPayload;
 }
 
 function sanitizeValue(value: unknown): unknown {

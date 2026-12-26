@@ -7,12 +7,15 @@ import { requirePermission, requireTenantContext } from "../core-saas/middleware
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { fieldOpsRealtimeBroker, type FieldOpsRealtimeEvent } from "./field-ops-realtime.broker.js";
+import { readerSeesEveryPerson } from "./field-ops-realtime.subscriber-filter.js";
 
 const keepAliveIntervalMs = 25_000;
 // B-USERS-SEG-DESATIVADO (Emenda 1, A1) — falhas SEGUIDAS da conferência da sessão que encerram o stream (50 s).
 const SSE_LIVENESS_MAX_FAILURES = 2;
 
-export function createFieldOpsRealtimeRouter(): Router {
+type EventGate = (actor: ReturnType<typeof requireTenantContext>, event: FieldOpsRealtimeEvent) => Promise<boolean>;
+
+export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveEvent): Router {
   const router = Router();
 
   router.use(tenantContextMiddleware);
@@ -52,10 +55,10 @@ export function createFieldOpsRealtimeRouter(): Router {
       // lido a cada evento: perder o pátio vale no seguinte, sem reconectar. Falha na conferência descarta o evento.
       let deliveries: Promise<void> = Promise.resolve();
       const unsubscribe = fieldOpsRealtimeBroker.subscribe(tenantContext.tenantId, (event) => {
-        deliveries = deliveries.then(async () => {
-          if (response.writableEnded || !(await canReceiveEvent(tenantContext, event))) return; // OS-PATIO:tempo-real
+        deliveries = deliveries.then(async () => { // usuario-alvo=sse-fila-ordem
+          if (response.writableEnded || !(await mayReceive(tenantContext, event))) return; // OS-PATIO:tempo-real
           writeSseEvent(response, "field_ops_event", event);
-        }).catch(() => undefined);
+        }).catch(() => undefined); // usuario-alvo=sse-fila-catch
       });
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA; Emenda 1, A1) — o portão confere a sessão só na abertura; a cada
       // tique do keep-alive o stream a confere de novo. Sessão encerrada ou usuário desativado: `event:
@@ -107,9 +110,10 @@ export function createFieldOpsRealtimeRouter(): Router {
   return router;
 }
 
-// A posição do técnico não é OS e vai a todos. O evento de OS e o de despacho só vão a quem lê a OS deles; sem o
-// identificador da OS, não vão a quem tem recorte por pátio.
+// Todo evento só vai a quem alcança as pessoas que ele cita. O de OS e o de despacho, além disso, só a quem lê a OS
+// deles; sem o identificador da OS, não vão a quem tem recorte por pátio.
 async function canReceiveEvent(actor: ReturnType<typeof requireTenantContext>, event: FieldOpsRealtimeEvent): Promise<boolean> {
+  if (!(await readerSeesEveryPerson(actor, event))) return false;
   if (event.name === "field_location.updated") return true;
   const { createDefaultWorkOrderService } = await import("../work-orders/work-order.service.js");
   const workOrderId = workOrderIdOfEvent(event);

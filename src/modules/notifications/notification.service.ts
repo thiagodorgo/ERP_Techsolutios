@@ -9,7 +9,7 @@ import type {
   NotificationError,
   NotificationRecipientCandidate,
 } from "./notification.types.js";
-import { NotificationError as NotificationRouteError } from "./notification.types.js";
+import { NotificationError as NotificationRouteError, projectNotificationMetadata } from "./notification.types.js";
 import {
   InMemoryNotificationRepository,
   type NotificationRepository,
@@ -136,7 +136,7 @@ export class NotificationService {
         sourceId: template.sourceId,
         actionUrl: template.actionUrl,
         idempotencyKey: `${event.id}:${recipientUserId}`,
-        metadata: buildEventMetadata(event),
+        metadata: buildEventMetadata(template.type, event),
       })),
     );
   }
@@ -220,17 +220,17 @@ function notificationTemplateFor(event: DomainEventEnvelope): NotificationTempla
   return null;
 }
 
-function buildEventMetadata(event: DomainEventEnvelope) {
-  return sanitizeNotificationMetadata({
+function buildEventMetadata(type: string, event: DomainEventEnvelope) {
+  const metadata = sanitizeNotificationMetadata({
     eventId: event.id,
     eventName: event.name,
     correlationId: event.correlationId,
-    actorId: event.actorId,
     occurredAt: event.occurredAt,
     runId: readString(event.payload.runId),
     templateId: readString(event.payload.templateId),
     status: readString(event.payload.status),
   });
+  return projectNotificationMetadata(type, metadata); // usuario-alvo=sino-escrita
 }
 
 const sensitiveKeyPattern =

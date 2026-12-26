@@ -1,4 +1,4 @@
-import type { Notification } from "./notification.types.js";
+import { projectNotificationMetadata, type Notification } from "./notification.types.js";
 
 export function toNotificationDto(notification: Notification) {
   return {
@@ -12,7 +12,7 @@ export function toNotificationDto(notification: Notification) {
     sourceType: notification.sourceType ?? null,
     sourceId: notification.sourceId ?? null,
     actionUrl: notification.actionUrl ?? null,
-    metadata: notification.metadata,
+    metadata: projectNotificationMetadata(notification.type, notification.metadata), // usuario-alvo=sino-metadata
     readAt: notification.readAt?.toISOString() ?? null,
     createdAt: notification.createdAt.toISOString(),
     updatedAt: notification.updatedAt.toISOString(),

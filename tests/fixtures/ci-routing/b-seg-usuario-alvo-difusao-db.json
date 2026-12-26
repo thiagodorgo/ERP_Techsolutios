@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-difusao-db.test.ts",
+  "destination": "postgres",
+  "reason": "O recorte por pessoa no tempo real e no sino é provado com sessão real e alcance gravado no banco, sob papel efêmero sem bypass de RLS, em duas organizações e dois pátios."
+}
