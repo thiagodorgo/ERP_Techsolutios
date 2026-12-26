@@ -435,6 +435,10 @@ async function checkAccountLink(
   if (accountId === null && current.id && current.financial_account_id) {
     const openCash = await tx.financialCashSession.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, account_id: current.financial_account_id, status: "open" }, select: { id: true } });
     if (openCash) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por um caixa aberto.");
+    const openCharge = await tx.processCharge.findFirst({ where: { tenant_id: tenantId, settled_at: null, process: { yard_id: current.id } }, select: { id: true } });
+    if (openCharge) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por uma cobrança aberta.");
+    const settlement = await tx.financialEntry.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, account_id: current.financial_account_id, deleted_at: null, OR: [{ title_id: { not: null } }, { settlement_batch_id: { not: null } }] }, select: { id: true } });
+    if (settlement) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por uma liquidação.");
   }
   if (accountId === null) return { ...change, shared: false };
 
