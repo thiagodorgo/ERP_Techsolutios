@@ -76,7 +76,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
       const presentation = mapPresentation(row);
       return {
         presentation,
-        state: derivePresentationState(presentation, input.now),
+        state: derivePresentationState(presentation, input.now, row.notif_status === "ISSUED"),
         overdue: isPresentationOverdue(presentation, input.now),
         plate: row.plate ?? undefined,
         brand: row.brand ?? undefined,
@@ -137,6 +137,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
              OR pr.yard_id = ANY(params.yard_ids))
            AND (params.state IS NULL OR
              (params.state = 'OPEN'      AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at >= params.now) OR
+             (params.state = 'NOTIFIED'  AND p.voided_at IS NULL AND p.presented_at IS NULL AND pn.status = 'ISSUED') OR
              (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
              (params.state = 'PRESENTED' AND p.voided_at IS NULL AND p.presented_at IS NOT NULL) OR
              (params.state = 'VOIDED'    AND p.voided_at IS NOT NULL))

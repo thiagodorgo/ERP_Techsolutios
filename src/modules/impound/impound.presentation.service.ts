@@ -319,6 +319,7 @@ function parseState(value: unknown): PresentationState | undefined {
   if (
     value === "OPEN" ||
     value === "OVERDUE" ||
+    value === "NOTIFIED" ||
     value === "PRESENTED" ||
     value === "VOIDED"
   )

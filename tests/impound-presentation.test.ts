@@ -397,3 +397,30 @@ test("M05-08a encerramento exige autor da sessão e não grava em caso de ausên
   assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id)).presentedBy, scene.user.userId);
   assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" })).voidedBy, scene.user.userId);
 });
+
+test("M05-08a T-A01: emissão distingue NOTIFIED de atraso e fechamento conserva a precedência", async () => {
+  const deadline = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const scene = await presentationScene(deadline);
+  const notified = await scene.add();
+  const late = await scene.add();
+  const open = await scene.add(now);
+  await issueNotification(scene, notified.row.id, deadline);
+
+  const result = await scene.service.list(scene.user, {}, now);
+  assert.deepEqual(new Map(result.items.map(({ presentation, state, overdue }) =>
+    [presentation.id, { state, overdue }])), new Map([
+    [notified.presentation.id, { state: "NOTIFIED", overdue: true }],
+    [late.presentation.id, { state: "OVERDUE", overdue: true }],
+    [open.presentation.id, { state: "OPEN", overdue: false }],
+  ]));
+  const notifiedOnly = await scene.service.list(scene.user, { state: "NOTIFIED" }, now);
+  assert.equal(notifiedOnly.total, 1);
+  assert.deepEqual(scene.idsOf(notifiedOnly), [notified.presentation.id]);
+
+  await scene.service.complete(scene.user, notified.row.id, notified.presentation.id, now);
+  const closed = await scene.service.list(scene.user, { notified: true }, now);
+  assert.equal(closed.total, 1);
+  assert.equal(closed.items[0]?.state, "PRESENTED");
+  assert.equal(closed.items[0]?.overdue, false);
+});

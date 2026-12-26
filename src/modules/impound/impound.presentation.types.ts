@@ -40,7 +40,7 @@ export type ImpoundPresentationVersion = {
   readonly recordedAt: Date;
 };
 
-export type PresentationState = "OPEN" | "OVERDUE" | "PRESENTED" | "VOIDED";
+export type PresentationState = "OPEN" | "OVERDUE" | "NOTIFIED" | "PRESENTED" | "VOIDED";
 
 export type PresentationListItem = {
   readonly presentation: ImpoundPresentation;

@@ -89,19 +89,23 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     const items: PresentationListItem[] = [];
     for (const row of this.rows) {
       if (row.tenantId !== input.tenantId) continue;
-      const state = derivePresentationState(row, input.now);
-      if (input.state && state !== input.state) continue;
-      if (input.overdue !== undefined && isPresentationOverdue(row, input.now) !== input.overdue) continue;
+      const overdue = isPresentationOverdue(row, input.now);
+      if (input.overdue !== undefined && overdue !== input.overdue) continue;
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
       if (!canAccessScopedResource(scope, { yardId: process.yardId })) continue;
       const notification = await this.matchNotification(input.tenantId, row);
-      if (input.notified === true && notification?.status !== "ISSUED") continue;
-      if (input.notified === false && notification?.status === "ISSUED") continue;
+      const notified = notification?.status === "ISSUED";
+      if (input.notified !== undefined && notified !== input.notified) continue;
+      const state = derivePresentationState(row, input.now, notified);
+      // OPEN e OVERDUE mantêm os recortes de prazo usados junto ao filtro notified.
+      const deadlineState = derivePresentationState(row, input.now, false);
+      const filterState = input.state === "NOTIFIED" ? state : deadlineState;
+      if (input.state && input.state !== filterState) continue;
       items.push({
         presentation: row,
         state,
-        overdue: isPresentationOverdue(row, input.now),
+        overdue,
         plate: process.vehiclePlate,
         brand: process.vehicleBrand,
         model: process.vehicleModel,
@@ -289,9 +293,10 @@ export function isPresentationOverdue(row: ImpoundPresentation, now: Date): bool
   return !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < now.getTime();
 }
 
-export function derivePresentationState(row: ImpoundPresentation, now: Date): PresentationState {
+export function derivePresentationState(row: ImpoundPresentation, now: Date, notified: boolean): PresentationState {
   if (row.voidedAt) return "VOIDED";
   if (row.presentedAt) return "PRESENTED";
+  if (notified) return "NOTIFIED";
   return row.dueAt.getTime() < now.getTime() ? "OVERDUE" : "OPEN";
 }
 
