@@ -267,9 +267,11 @@ export function CartaProprietarioDocument({
   letter,
   process,
   logoUrl,
+  sealUrl,
 }: {
   readonly letter: NotificationLetter;
   readonly process: ProcessDetail;
+  readonly sealUrl?: string;
   /** Logo da organização emissora, já decodificado (blob autenticado); sem logo, o nome da organização. */
   readonly logoUrl?: string | null;
 }) {
@@ -278,8 +280,7 @@ export function CartaProprietarioDocument({
     <article className="notificacao-proprietario__carta">
       {pages.map((page) => (
         <section key={page} data-carta-pagina={page} style={cartaPagina}>
-          {/* Brasão do órgão: só com cadastro oficial (B-LEG-M08-05C); até lá, a posição fica sem imagem. */}
-          <CartaMarca side="esquerda" box={CARTA_MARCAS_70_120.esquerda} />
+          <CartaMarca side="esquerda" box={CARTA_MARCAS_70_120.esquerda} logoUrl={sealUrl} />
           <CartaMarca side="direita" box={CARTA_MARCAS_70_120.direita} logoUrl={logoUrl} fallbackName={letter.issuer.organizationName} />
           {cartaLinhas(letter, process, page).map((line) => (
             <p
@@ -405,13 +406,16 @@ export function NotificacaoProprietarioPrint({
 
 export const CARTA_RESTRITA_AVISO = "Seu perfil não abre o nome e o endereço completos. A carta sai sem o bloco de destinatário.";
 
+import { downloadAttachment, revokeAttachmentUrl } from "../../../attachments/attachments.service";
+
 type LetterLoad =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly letter: NotificationLetter }
-  | { readonly status: "error"; readonly message: string };
+  | { readonly status: "ready"; readonly letter: NotificationLetter; readonly sealUrl?: string }
+  | { readonly status: "error"; readonly message: string; readonly needsSeal?: boolean };
 
 function letterFailure(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.reason === "seal_selection_required" || error.reason === "seal_role_unavailable" || error.reason === "invalid_seal_role") return error.safeMessage;
     if (error.status === 403) return "O seu perfil não pode imprimir a carta deste envio.";
     if (error.status === 422) return "Este envio não tem pessoa do processo como destinatário: não há carta para imprimir.";
     if (error.status === 503) return "Não foi possível abrir os dados da carta agora. Nada foi impresso e nenhum dado saiu.";
@@ -440,6 +444,8 @@ export function CartaEnvioPrint({
   readonly onClose: () => void;
 }) {
   const [dispatchId, setDispatchId] = useState(initialDispatchId);
+  const [sealRole, setSealRole] = useState("");
+  const [requestedSealRole, setRequestedSealRole] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [processLoad, setProcessLoad] = useState<ProcessLoad>({ status: "loading" });
   const [letterLoad, setLetterLoad] = useState<LetterLoad>({ status: "loading" });
@@ -461,17 +467,32 @@ export function CartaEnvioPrint({
   useEffect(() => {
     let cancelled = false;
     setLetterLoad({ status: "loading" });
-    fetchDispatchLetter(context, processId, notificationId, dispatchId)
-      .then((result) => {
-        if (!cancelled) setLetterLoad(result ? { status: "ready", letter: result } : { status: "error", message: letterFailure(null) });
+    let sealUrl: string | undefined;
+    fetchDispatchLetter(context, processId, notificationId, dispatchId, requestedSealRole)
+      .then(async (result) => {
+        if (cancelled) return;
+        if (!result) {
+          setLetterLoad({ status: "error", message: letterFailure(null) });
+          return;
+        }
+        if (result.marks.authoritySeal) {
+          sealUrl = (await downloadAttachment(context, result.marks.authoritySeal.attachmentId)).objectUrl;
+        }
+        if (cancelled) revokeAttachmentUrl(sealUrl);
+        else setLetterLoad({ status: "ready", letter: result, sealUrl });
       })
       .catch((error: unknown) => {
-        if (!cancelled) setLetterLoad({ status: "error", message: letterFailure(error) });
+        if (!cancelled) setLetterLoad({
+          status: "error",
+          message: letterFailure(error),
+          needsSeal: error instanceof ApiError && ["seal_selection_required", "seal_role_unavailable"].includes(error.reason ?? ""),
+        });
       });
     return () => {
       cancelled = true;
+      revokeAttachmentUrl(sealUrl);
     };
-  }, [context, dispatchId, notificationId, processId, attempt]);
+  }, [context, dispatchId, notificationId, processId, requestedSealRole, attempt]);
 
   const letter = letterLoad.status === "ready" && processLoad.status === "ready" ? letterLoad.letter : null;
   const loading = letterLoad.status === "loading" || processLoad.status === "loading";
@@ -485,7 +506,11 @@ export function CartaEnvioPrint({
         <div className="nt-carta__barra notificacao-proprietario-noprint">
           <label className="ui-field">
             <span>Qual carta</span>
-            <select className="ui-input" value={dispatchId} onChange={(event) => setDispatchId(event.target.value)} aria-label="Qual carta imprimir">
+            <select className="ui-input" value={dispatchId} onChange={(event) => {
+              setDispatchId(event.target.value);
+              setRequestedSealRole(undefined);
+              setSealRole("");
+            }} aria-label="Qual carta imprimir">
               {dispatches.map((dispatch) => (
                 <option key={dispatch.id} value={dispatch.id}>
                   {dispatchOptionLabel(dispatch)}
@@ -513,13 +538,28 @@ export function CartaEnvioPrint({
             <div role="alert">
               <Alert title="Não foi possível abrir os dados da carta" tone="danger">
                 {letterLoad.status === "error" ? letterLoad.message : "Não foi possível carregar os dados do veículo."}{" "}
-                <button type="button" className="pat-link" onClick={() => setAttempt((value) => value + 1)}>
-                  Tentar de novo
-                </button>
+                {letterLoad.status === "error" && letterLoad.needsSeal ? (
+                  <form onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!sealRole.trim()) return;
+                    setRequestedSealRole(sealRole.trim());
+                    setAttempt((value) => value + 1);
+                  }}>
+                    <label className="ui-field">
+                      <span>Papel/função do selo</span>
+                      <input className="ui-input" required maxLength={200} value={sealRole} onChange={(event) => setSealRole(event.target.value)} />
+                    </label>
+                    <button type="submit" className="pat-btn">Usar selo</button>
+                  </form>
+                ) : (
+                  <button type="button" className="pat-link" onClick={() => setAttempt((value) => value + 1)}>
+                    Tentar de novo
+                  </button>
+                )}
               </Alert>
             </div>
           ) : null}
-          {letter && processLoad.status === "ready" ? <CartaProprietarioDocument letter={letter} process={processLoad.process} /> : null}
+          {letter && processLoad.status === "ready" ? <CartaProprietarioDocument letter={letter} process={processLoad.process} sealUrl={letterLoad.status === "ready" ? letterLoad.sealUrl : undefined} /> : null}
         </div>
         <div className="nt-modal__pe notificacao-proprietario-noprint">
           <span className="nt-dica">{restricted ? "Nenhum dado pessoal foi aberto." : "Esta abertura do nome e do endereço fica registrada: quem abriu e quando."}</span>

@@ -5,6 +5,7 @@ import type {
 import {
   NotificationDispatchError,
   type DeliverySummary,
+  type LetterAuthoritySealPort,
   type LetterIssuer,
   type LetterIssuerBranch,
   type LetterIssuerPort,
@@ -13,6 +14,7 @@ import {
   type NotificationLetter,
   type OwnerArSummary,
 } from "./impound.notification-dispatch.types.js";
+import { LetterCadastrosError } from "../letter-cadastros/letter-cadastros.types.js";
 import type { Party } from "../parties/party.types.js";
 import {
   canAccessScopedResource,
@@ -84,6 +86,7 @@ export class NotificationDispatchService {
     // (`ImpoundService.getWithScope`). B-SEG-RECORTE-PATIO F07a: ausente ⇒ 503 `scope_reader_unavailable` em toda
     // porta com ator (só os resumos internos, sem ator, seguem sem leitor).
     private readonly scopeReader?: UserAccessScopeReader,
+    private readonly seals?: LetterAuthoritySealPort,
   ) {}
   async list(
     actor: NotificationActorContext,
@@ -463,7 +466,25 @@ export class NotificationDispatchService {
     // Rodapé de sede (R2.1): a pessoa jurídica da organização do ator; sem ela, rótulos com valor vazio.
     const legal = await this.parties.findLegalParty(actor.tenantId, { type: "ORGANIZATION" });
     const issuer = letterIssuer(branch, legal);
-    const marks = { primaryLogoAvailable: Boolean(branch?.logoAttachmentId) };
+    const sealRole = body.seal_role_title ?? body.sealRoleTitle;
+    if (sealRole !== undefined && (typeof sealRole !== "string" || !sealRole.trim() || sealRole.trim().length > 200)) {
+      throw new NotificationDispatchError(422, "NOTIFICATION_INVALID", "invalid_seal_role", "Informe o papel do selo com até 200 caracteres.");
+    }
+    const roleTitle = typeof sealRole === "string" ? sealRole.trim() : undefined;
+    const seal = await this.seals?.loadAuthoritySeal(actor.tenantId, ids.processId, new Date(), roleTitle)
+      .catch((error: unknown) => {
+        if (error instanceof LetterCadastrosError && error.reason === "seal_selection_required") {
+          throw new NotificationDispatchError(409, "NOTIFICATION_CONFLICT", error.reason, error.message);
+        }
+        throw error;
+      });
+    if (roleTitle && !seal) {
+      throw new NotificationDispatchError(422, "NOTIFICATION_INVALID", "seal_role_unavailable", "Não há selo disponível para o papel informado.");
+    }
+    const marks = {
+      primaryLogoAvailable: Boolean(branch?.logoAttachmentId),
+      authoritySeal: seal?.attachmentId ? { attachmentId: seal.attachmentId, roleTitle: seal.roleTitle ?? null } : undefined,
+    };
     if (!canReadPersonal)
       return {
         deliveryMode: "MANUAL",

@@ -111,7 +111,10 @@ export type NotificationLetter = {
   };
   readonly buyer: LetterPerson | null;
   readonly issuer: LetterIssuer;
-  readonly marks: { readonly primaryLogoAvailable: boolean };
+  readonly marks: {
+    readonly primaryLogoAvailable: boolean;
+    readonly authoritySeal?: { readonly attachmentId: string; readonly roleTitle: string | null };
+  };
   readonly restrictedReason?: "personal_data_permission_required";
 };
 
@@ -120,6 +123,10 @@ export type LetterIssuerBranch = Pick<
   Branch,
   "name" | "tradeName" | "city" | "street" | "number" | "complement" | "district" | "state" | "postalCode" | "phone" | "companyEmail" | "logoAttachmentId"
 >;
+export type LetterAuthoritySealPort = Pick<
+  import("../letter-cadastros/letter-cadastros.service.js").LetterCadastrosService, "loadAuthoritySeal"
+>;
+
 export interface LetterIssuerPort {
   loadForProcess(tenantId: string, processId: string): Promise<LetterIssuerBranch | undefined>;
 }

@@ -57,6 +57,7 @@ export type NotificacoesViewModel = {
   readonly onOpenNextStep: (key: string) => void;
   /** Baixa a lista carregada em planilha (CSV), como o "Exportar" das OS; sem ele, o botão não aparece. */
   readonly onExport?: () => void;
+  readonly onSeals?: () => void;
   readonly renderQueueDetail: (item: ToNotifyItem) => ReactNode;
   readonly renderTrailDetail: (item: TrailItem) => ReactNode;
 };
@@ -135,6 +136,9 @@ function Header({ model }: { readonly model: NotificacoesViewModel }) {
               <Search size={15} aria-hidden="true" />
               <input type="search" value={model.plate} onChange={(event) => model.onPlate(event.target.value)} placeholder="Buscar pela placa" aria-label="Buscar pela placa" />
             </div>
+            {model.onSeals ? (
+              <button type="button" className="pat-btn" onClick={model.onSeals}>Selos de autoridade</button>
+            ) : null}
             {model.onExport ? (
               <button
                 type="button"

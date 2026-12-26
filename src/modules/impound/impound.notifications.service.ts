@@ -544,6 +544,13 @@ export function createLetterIssuerPort(
 }
 
 // F07a — a composição em memória declara o alcance: organização inteira. Quem testa recorte passa o próprio leitor.
+const letterAuthoritySeals = {
+  async loadAuthoritySeal(tenantId: string, processId: string, onDate: Date, roleTitle?: string) {
+    const { createDefaultLetterCadastrosService } = await import("../letter-cadastros/letter-cadastros.service.js");
+    return (await createDefaultLetterCadastrosService()).loadAuthoritySeal(tenantId, processId, onDate, roleTitle);
+  },
+};
+
 const MEMORY_ORGANIZATION_SCOPE_READER: UserAccessScopeReader = {
   listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
 };
@@ -564,6 +571,7 @@ export function createMemoryNotificationService(
       createLetterIssuerPort(getMemoryImpoundRepositoryForTests(), getMemoryBranchRepositoryForTests()),
       getMemoryPartyRepositoryForTests(),
       scopeReader,
+      letterAuthoritySeals,
     ),
     scopeReader,
   );
@@ -626,6 +634,7 @@ export async function buildPrismaNotificationService(client: PrismaClient): Prom
       createLetterIssuerPort(new RlsPrismaImpoundRepository(client), new RlsPrismaBranchRepository(client)),
       parties,
       scopeReader,
+      letterAuthoritySeals,
     ),
     scopeReader,
   );

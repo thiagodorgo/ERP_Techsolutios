@@ -129,8 +129,8 @@ export async function voidDispatch(context: NotificationsApiContext, processId: 
 }
 
 /** A carta de UM envio: o servidor devolve o endereço usado NAQUELE envio e registra quem abriu (POST, sem cache). */
-export async function fetchDispatchLetter(context: NotificationsApiContext, processId: string, notificationId: string, dispatchId: string): Promise<NotificationLetter | null> {
-  return adaptNotificationLetter(await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/letter`, { ...context, method: "POST", body: { dispatch_id: dispatchId } }));
+export async function fetchDispatchLetter(context: NotificationsApiContext, processId: string, notificationId: string, dispatchId: string, sealRoleTitle?: string): Promise<NotificationLetter | null> {
+  return adaptNotificationLetter(await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/letter`, { ...context, method: "POST", body: { dispatch_id: dispatchId, seal_role_title: sealRoleTitle } }));
 }
 
 export async function fetchProcessNotifications(context: NotificationsApiContext, processId: string): Promise<ProcessNotificationItem[]> {

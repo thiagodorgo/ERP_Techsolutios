@@ -433,6 +433,46 @@ async function seedLetterScene(tenantId: string, userId: string, options: { iden
   return { admin, processId, notificationId: notification.id, root, person, dispatchId: dispatch.id as string };
 }
 
+test("F24: a carta usa o selo escolhido e retorna 409 se houver mais de um sem papel definido", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const scene = await seedLetterScene(tenantId, userId);
+  const { getMemoryLetterCadastrosRepositoryForTests } = await import("../src/modules/letter-cadastros/letter-cadastros.service.js");
+  const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
+  const repository = getMemoryLetterCadastrosRepositoryForTests();
+  const branchId = randomUUID();
+  const authorityUnitId = randomUUID();
+  repository.registerIssuerContextForTests(tenantId, scene.processId, { branchId, authorityUnitId });
+  async function addSeal(roleTitle: string) {
+    const seal = await repository.createSeal({
+      tenantId, branchId, authorityUnitId, roleTitle, attachmentId: null, status: "ACTIVE",
+      authorizedFrom: new Date(0), authorizedUntil: null, actorUserId: userId,
+    });
+    const attachment = await getMemoryAttachmentRepositoryForTests().createAttachment({
+      tenantId, entityType: "official_authority_seal", entityId: seal.id, contentType: "image/png",
+      fileName: "selo.png", status: "stored", fileUrl: "selo.png", extension: "png",
+      sizeBytes: 1, storageProvider: "local", storageKey: seal.id, uploadedBy: userId, createdBy: userId,
+    });
+    assert.ok(attachment);
+    await repository.updateSeal(tenantId, seal.id, { attachmentId: attachment.id, actorUserId: userId });
+    return { attachmentId: attachment.id, roleTitle };
+  }
+  const body = { dispatch_id: scene.dispatchId };
+  const issue = (payload = body) => call("POST", `${scene.root}/letter`, scene.admin, payload);
+  const first = await addSeal("Direção");
+  const automatic = await issue();
+  assert.equal(automatic.status, 200, automatic.text);
+  assert.deepEqual(automatic.json.data.marks.authoritySeal, first);
+  const second = await addSeal("Fiscalização");
+  const ambiguous = await issue();
+  assert.equal(ambiguous.status, 409, ambiguous.text);
+  assert.match(ambiguous.text, /escolha o selo/i);
+  const chosen = await issue({ ...body, seal_role_title: second.roleTitle } as typeof body);
+  assert.equal(chosen.status, 200, chosen.text);
+  assert.deepEqual(chosen.json.data.marks.authoritySeal, second);
+});
+
 const accessLogs = (tenantId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.tenantId === tenantId);
 
 test("T-R3b carta completa (impound:notify + parties:read_personal): nome e endereço semeados, sem e-mail, uma linha de acesso por chamada gravada antes da entrega; registro que falha → 503 sem dado", async () => {
