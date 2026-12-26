@@ -289,6 +289,7 @@ if (!connectionString) {
   test("[P-5] A9: nenhuma resposta dentro do tipo ExternalOwner derruba a gravação por CHECK", async () => {
     const w = await world(50);
     // Com documento e contato, o dado estranho é gravado; sem um dos dois (F12), nada nasce, e a consulta fica registrada.
+    // Documento estrangeiro sem país não conta como documento (caso 0).
     const odd: ExternalOwner[] = [
       owner(undefined, { documentType: "FOREIGN", documentKey: " ab-12 " }),
       owner(undefined, { documentType: "FOREIGN", documentKey: "ab12", documentCountry: " py " }),
@@ -299,7 +300,7 @@ if (!connectionString) {
       owner(undefined, { phone: "   ", email: "" }),
       owner(CPF_Z, { documentCountry: "BR" }),
     ];
-    const applied = [true, true, false, false, true, true, false, true];
+    const applied = [false, true, false, false, true, true, false, true];
     for (const [index, o] of odd.entries()) {
       const processId = await w.newProcess();
       const result = await new ExternalLookupService(repository, provider([found(o)]), organizationWide, at("2026-12-04T15:00:00.000Z")).lookupOwner(w.actor, processId);

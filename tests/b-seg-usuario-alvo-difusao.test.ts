@@ -214,8 +214,8 @@ test("T-USR-81b todo ponto que publica no tempo real usa só chaves da lista", (
       vistos.push(nome);
     }
   });
-  // 8 pontos: um deles publica cancelamento ou mudança de situação.
-  assert.equal(vistos.length, 9);
+  // 9 pontos: um deles publica cancelamento ou mudança de situação. O 9º é a etapa do app no despacho (trem 02 de 26/12).
+  assert.equal(vistos.length, 10);
   assert.deepEqual([...new Set(vistos)].sort(), [...nomes].sort());
 });
 

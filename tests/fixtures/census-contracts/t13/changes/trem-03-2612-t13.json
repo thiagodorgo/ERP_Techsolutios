@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "TREM-03-2612-t13",
-  "reason": "Trem 03 de 26/12: acessos do último administrador (P-VOTOS-2512-39), da conta do pátio (F16) e da volta à vaga no estorno (M03-08b).",
+  "reason": "Trem 03 de 26/12: acessos do último administrador (P-VOTOS-2512-39), da conta do pátio (F16), da volta à vaga no estorno (M03-08b), dos contadores de fotos do legado (M02-15b) e do tópico repetido da ajuda (F24).",
   "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
   "operations": [
     {
@@ -28,6 +28,41 @@
       "kind": "add",
       "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.isLastActiveTenantAdmin\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
       "reason": "P-VOTOS-2512-39: conta os usuários ativos que são administradores. Corre no `tx` de quem encerra a concessão, que já fixou a organização, e repete `tenant_id` no filtro. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X11 e X12)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.resolveCounterOwner\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15b (contadores de fotos): confere, só pelo id, que o registro histórico dono do contador é da própria organização. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.resolveCounterOwner\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15b (contadores de fotos): confere, só pelo id, que o processo dono do contador é da própria organização. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertLegacyM02MediaCounters\ttx.legacyImportIssue\tlegacyImportIssue.upsert\tlegacy_import_issues\tPARAMETRO(tx)\t×2",
+      "reason": "B-LEG-M02-15b (contadores de fotos): abre a pendência de contador sem dono e a de dono divergente; repetir não duplica. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertLegacyM02MediaCounters\ttx.legacyM02MediaCounter\tlegacyM02MediaCounter.create\tlegacy_m02_media_counters\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15b (contadores de fotos): grava a contagem de fotos declarada e a achada. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertLegacyM02MediaCounters\ttx.legacyM02MediaCounter\tlegacyM02MediaCounter.findFirst\tlegacy_m02_media_counters\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15b (contadores de fotos): procura o contador da mesma origem, para repetir a carga sem duplicar. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertLegacyM02MediaCounters\ttx.legacyM02MediaCounter\tlegacyM02MediaCounter.update\tlegacy_m02_media_counters\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15b (contadores de fotos): atualiza a contagem quando a mesma origem é lida de novo. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.upsertLegacyM02RecordYardLink\ttx.historicalLink\thistoricalLink.upsert\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15b (contadores de fotos): grava o vínculo do registro antigo com o pátio do processo de destino; repetir não duplica. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
     },
     {
       "kind": "add",
@@ -58,6 +93,11 @@
       "kind": "add",
       "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge.accrual.service.ts:new PrismaChargeRepository(client) PARAMETRO(client))\t×1",
       "reason": "B-LEG-M03-08b: no estorno de saída indevida, o repositório de pátio recebe o mesmo cliente da transação do estorno e ocupa a vaga já travada, com `tenant_id` no filtro. Provado em tests/b-leg-m03-08a-reversal-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/support/faq/faq-prisma.repository.ts\tnew PrismaFaqRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-CADASTROS-COMPLETOS F24: a conferência do tópico repetido e a gravação do item correm no mesmo `tx`, sob a trava do tópico. Item da organização abre `withTenantRls`; item global não tem organização e segue a regra de sempre da tabela."
     }
   ]
 }

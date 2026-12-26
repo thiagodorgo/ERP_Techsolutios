@@ -1,3 +1,4 @@
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -76,7 +77,7 @@ test("T-08: renomeação e desativação do perfil refletem nas leituras e não 
   const manager = actor(tenant, randomUUID(), ["service_catalog:read", "service_catalog:create", "service_catalog:update"]);
   try {
     const profile = await seedProfile(jurisdiction, tenant, "Nome anterior");
-    const created = await service.create(manager, { name: "Guincho", custodyProfileId: profile.id });
+    const created = await service.create(manager, exigenciasDoServico({ name: "Guincho", custodyProfileId: profile.id }));
     await jurisdiction.updateProfile({ tenantId: tenant, profileId: profile.id, name: "Nome atualizado", active: false });
     assert.equal((await service.get(manager, created.id)).custodyProfileName, "Nome atualizado");
     assert.equal((await service.list(manager, {})).items[0]?.custodyProfileName, "Nome atualizado");
@@ -154,10 +155,10 @@ test("T-01: criação com custodyProfileId expõe a ligação no DTO e na lista"
 
   try {
     const profile = await seedProfile(jurisdiction, tenant, "Convênio municipal");
-    const created = await service.create(manager, {
+    const created = await service.create(manager, exigenciasDoServico({
       name: "Guincho leve",
       custodyProfileId: profile.id,
-    });
+    }));
 
     assert.equal(created.custodyProfileId, profile.id);
     assert.equal(created.custodyProfileName, "Convênio municipal");
@@ -185,10 +186,10 @@ test("T-02: só UM serviço ATIVO abre custódia; desativar libera a ligação",
 
   try {
     const profile = await seedProfile(jurisdiction, tenant, "Convênio municipal");
-    const first = await service.create(manager, { name: "Guincho leve", custodyProfileId: profile.id });
+    const first = await service.create(manager, exigenciasDoServico({ name: "Guincho leve", custodyProfileId: profile.id }));
 
     const error = await catchCustodyLinkError(() =>
-      service.create(manager, { name: "Guincho pesado", custodyProfileId: profile.id }),
+      service.create(manager, exigenciasDoServico({ name: "Guincho pesado", custodyProfileId: profile.id })),
     );
     assert.equal(error.statusCode, 409);
     assert.equal(error.reason, "custody_profile_already_linked");
@@ -196,7 +197,7 @@ test("T-02: só UM serviço ATIVO abre custódia; desativar libera a ligação",
 
     // Desativar o primeiro libera a ligação: outro serviço ativo pode assumir.
     await service.update(manager, first.id, { isActive: false });
-    const second = await service.create(manager, { name: "Guincho pesado", custodyProfileId: profile.id });
+    const second = await service.create(manager, exigenciasDoServico({ name: "Guincho pesado", custodyProfileId: profile.id }));
     assert.equal(second.custodyProfileId, profile.id);
   } finally {
     resetServiceCatalogRuntimeForTests();
@@ -215,14 +216,14 @@ test("T-03: perfil de outra organização é inexistente (404); perfil desativad
   try {
     const foreignProfile = await seedProfile(jurisdiction, tenantB, "Perfil de B");
     const foreign = await catchCustodyLinkError(() =>
-      service.create(managerA, { name: "Guincho", custodyProfileId: foreignProfile.id }),
+      service.create(managerA, exigenciasDoServico({ name: "Guincho", custodyProfileId: foreignProfile.id })),
     );
     assert.equal(foreign.statusCode, 404);
     assert.equal(foreign.reason === "not_found", true);
 
     const inactiveProfile = await seedProfile(jurisdiction, tenantA, "Perfil desativado", false);
     const inactive = await catchCustodyLinkError(() =>
-      service.create(managerA, { name: "Guincho", custodyProfileId: inactiveProfile.id }),
+      service.create(managerA, exigenciasDoServico({ name: "Guincho", custodyProfileId: inactiveProfile.id })),
     );
     assert.equal(inactive.statusCode, 422);
     assert.equal(inactive.reason, "custody_profile_inactive");
@@ -242,7 +243,7 @@ test("T-04: PATCH limpa a ligação e re-liga a outro perfil", async () => {
   try {
     const profileA = await seedProfile(jurisdiction, tenant, "Convênio municipal");
     const profileB = await seedProfile(jurisdiction, tenant, "Contrato privado");
-    const created = await service.create(manager, { name: "Guincho", custodyProfileId: profileA.id });
+    const created = await service.create(manager, exigenciasDoServico({ name: "Guincho", custodyProfileId: profileA.id }));
 
     const cleared = await service.update(manager, created.id, { custodyProfileId: null });
     assert.equal(cleared.custodyProfileId, undefined);
@@ -266,14 +267,14 @@ test("T-05: serviço INATIVO pode guardar a ligação; REATIVAR quando outro ati
 
   try {
     const profile = await seedProfile(jurisdiction, tenant, "Convênio municipal");
-    await service.create(manager, { name: "Guincho leve", custodyProfileId: profile.id });
+    await service.create(manager, exigenciasDoServico({ name: "Guincho leve", custodyProfileId: profile.id }));
 
     // Criar um serviço INATIVO com a mesma ligação é permitido (a regra vale para o ativo).
-    const inactive = await service.create(manager, {
+    const inactive = await service.create(manager, exigenciasDoServico({
       name: "Guincho pesado",
       custodyProfileId: profile.id,
       isActive: false,
-    });
+    }));
     assert.equal(inactive.isActive, false);
     assert.equal(inactive.custodyProfileId, profile.id);
 

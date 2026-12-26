@@ -1595,6 +1595,19 @@
       },
       "motivo": "pendência da importação do legado; entidade interna da virada, sem cadastro"
     },
+    "legacyM02MediaCounter": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      },
+      "motivo": "contagem de fotos declarada × achada na carga do legado; registro interno da virada, sem cadastro"
+    },
     "legacyRecordMap": {
       "classe": "INTERNO",
       "exige": [],
