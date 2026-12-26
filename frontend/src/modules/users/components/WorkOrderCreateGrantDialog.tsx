@@ -14,7 +14,13 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
   const [notice, setNotice] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const mounted = useRef(true);
+  const dialogRoot = useRef<HTMLDivElement>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRoot.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    return () => { previous?.focus(); };
+  }, []);
   useEffect(() => {
     let active = true;
     setGrants(null);
@@ -46,7 +52,7 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
       setError("Não foi possível concluir a alteração. Consulte novamente e tente outra vez.");
     } finally { if (mounted.current) setBusy(false); }
   }
-  return <Modal title="Inserir chamado" size="lg" open onClose={onClose}>
+  return <div ref={dialogRoot}><Modal title="Inserir chamado" size="lg" open onClose={onClose}>
     <p>{user.name}</p>
     {grants ? <p>Acesso efetivo: {effective ? "ligado" : "desligado"}</p> : error ? null : <p>Consultando liberação…</p>}
     {error ? <Alert title="Não foi possível concluir" tone="danger">{error}</Alert> : null}
@@ -58,5 +64,5 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
       <Button type="button" disabled={busy} onClick={() => void change(effective ? "deny" : "allow")}>{effective ? "Desligar" : "Ligar"}</Button>
     </div> : error ? <Button type="button" onClick={() => { setError(null); setRevision((value) => value + 1); }}>Tentar novamente</Button> : null}
     <Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>
-  </Modal>;
+  </Modal></div>;
 }
