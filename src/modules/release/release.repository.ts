@@ -402,12 +402,23 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     }
     const apply = (field: string | undefined, patchValue: string | undefined): string | undefined =>
       patchValue === undefined ? field : patchValue;
+    // B-LEG-M02-04b-serv (E2.10, espelho do prisma): informar pessoa SEM terceiro desvincula o terceiro
+    // anterior; trocar o retirante — inclusive só o nome — sobe a versão e marca a cadeia de custódia.
+    const informsPerson = input.recipientPartyId !== undefined || input.recipientName !== undefined || input.recipientDocument !== undefined;
+    const recipientPartyIdPatch = informsPerson ? (input.recipientPartyId ?? null) : undefined;
+    const nextPartyId = recipientPartyIdPatch === undefined ? (current.recipientPartyId ?? null) : recipientPartyIdPatch;
+    const recipientChanged = informsPerson && (
+      nextPartyId !== (current.recipientPartyId ?? null) ||
+      (input.recipientName !== undefined && input.recipientName !== current.recipientName) ||
+      (input.recipientDocument !== undefined && input.recipientDocument !== current.recipientDocument)
+    );
     const updated: ImpoundRelease = {
       ...current,
       recipientName: apply(current.recipientName, input.recipientName),
       recipientDocument: apply(current.recipientDocument, input.recipientDocument),
       recipientRelationship: input.recipientRelationship ?? current.recipientRelationship,
-      recipientPartyId: input.recipientPartyId ?? current.recipientPartyId,
+      recipientPartyId: recipientPartyIdPatch === undefined ? current.recipientPartyId : (recipientPartyIdPatch ?? undefined),
+      ...(recipientChanged ? { recipientVersion: (current.recipientVersion ?? 0) + 1 } : {}),
       invoiceRecipientRole: input.invoiceRecipientRole ?? current.invoiceRecipientRole,
       // B-LEG-M01-06a — contato do retirador (EM-M01-06a A): o service pré-preenche dos contatos PHONE/ADDRESS
       // correntes da Party; body explícito vence o pré-preenchimento (T-10); null apaga o da pessoa anterior.
@@ -419,6 +430,19 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       updatedAt: new Date(),
     };
     this.releases[index] = updated;
+    if (recipientChanged) {
+      // E2.10: payload com SÓ o id da liberação — nome/documento nunca vão ao evento (§2.8).
+      await this.impound.appendEvent({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        event: {
+          type: "RELEASE_RECIPIENT_CHANGED",
+          payload: { releaseId: input.releaseId },
+          occurredAt: new Date(),
+          actorId: input.actorId,
+        },
+      });
+    }
     return updated;
   }
 
@@ -635,7 +659,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled before release.");
       }
     }
-    const unmet = this.checksFor(input.tenantId, release.id).some((check) => check.required && !check.satisfied);
+    // B-LEG-M02-04b-serv: espelho fiel do portão prisma (`code <> 'YARD_EXIT_INSPECTION'`): a vistoria de
+    // saída não se satisfaz manualmente — quem decide é a leitura derivada do serviço (a MESMA função pura
+    // do portão, A5); a re-checagem do store ignora o código como o portão do banco ignora.
+    const unmet = this.checksFor(input.tenantId, release.id).some((check) => check.required && !check.satisfied && check.code !== "YARD_EXIT_INSPECTION");
     if (unmet) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_requirement_unmet", "All required release checklist items must be satisfied.");
     }

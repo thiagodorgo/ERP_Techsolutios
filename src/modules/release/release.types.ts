@@ -113,6 +113,9 @@ export type ImpoundRelease = {
   readonly recipientRelationship?: RecipientRelationship;
   // B-LEG-M08-03 — quem retira escolhido entre as pessoas do processo (os campos de texto acima continuam como retrato).
   readonly recipientPartyId?: string;
+  // B-LEG-M02-04b-serv (E2.10) — versão do retirante: seq do último RELEASE_RECIPIENT_CHANGED desta liberação
+  // (0 = nunca trocou). Trocar o retirante, inclusive só o nome, sobe a versão e invalida assinatura e ciência.
+  readonly recipientVersion?: number;
   readonly invoiceRecipientRole?: InvoiceRecipientRole;
   // B-LEG-M01-06a — transporte declarado + retrato do transportador (§2.8: placa e PII só na tabela de
   // domínio; NUNCA no evento RELEASE, na cadeia hash, no audit ou em resposta de erro).
@@ -176,9 +179,18 @@ export type ReleaseApprovalQuery = {
   readonly userId: string;
 };
 
+/** A liberação ativa como a prova de saída a enxerga (B-LEG-M02-04b-serv, E2.7: o porto recebe a liberação). */
+export type YardExitProofReleaseRef = {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly recipientPartyId?: string | null;
+  readonly recipientVersion?: number;
+};
+
 export type YardExitProofPort = (
   tenantId: string,
   processId: string,
+  release: YardExitProofReleaseRef,
 ) => Promise<boolean>;
 
 export type ReleaseTermReaders = {
