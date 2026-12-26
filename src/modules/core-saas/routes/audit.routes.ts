@@ -93,14 +93,18 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
 }
 
 function toFinancialAuditEventView(event: AuditEvent & { readonly actorLabel: string }) {
-  const kind = event.action === "financial_entry.reversed" ? "reversal"
-    : event.action === "financial_title.status_changed" ? "cancellation" : "deletion";
+  const kind = ["financial_entry.reversed", "charging.settlement_reversed"].includes(event.action) ? "reversal"
+    : ["financial_title.status_changed", "cheque.cancelled"].includes(event.action) ? "cancellation" : "deletion";
   const descriptions: Readonly<Record<string, string>> = {
+    "charging.settlement_reversed": "Estorno de quitação do veículo",
+    "cheque.cancelled": "Cancelamento de cheque",
+    "cheque.deleted": "Exclusão de cheque",
     "financial_account.deleted": "Exclusão de conta financeira",
     "financial_entry.deleted": "Exclusão de lançamento financeiro",
     "financial_entry.reversed": "Estorno de lançamento financeiro",
     "financial_title.deleted": "Exclusão de título financeiro",
     "financial_title.status_changed": "Cancelamento de título financeiro",
+    "work_order.financial_item_deleted": "Exclusão de item financeiro da OS",
   };
   const description = descriptions[event.action] ?? "Ajuste financeiro";
   return { id: event.id, kind, action: event.action, actorId: event.actor_user_id,

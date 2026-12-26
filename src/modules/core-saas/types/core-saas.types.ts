@@ -78,10 +78,14 @@ export type FinancialAuditPage = {
 };
 
 export const FINANCIAL_ADJUSTMENT_ACTIONS = [
+  "charging.settlement_reversed",
+  "cheque.cancelled",
+  "cheque.deleted",
   "financial_account.deleted",
   "financial_entry.deleted",
   "financial_entry.reversed",
   "financial_title.deleted",
+  "work_order.financial_item_deleted",
 ] as const;
 
 export function isFinancialCancellation(event: AuditEvent): boolean {
