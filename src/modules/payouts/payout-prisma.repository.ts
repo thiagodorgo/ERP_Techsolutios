@@ -32,6 +32,11 @@ export class PrismaPayoutRepository {
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
 
+  async listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    const rows = await this.client.payoutRecipient.findMany({ where: { tenant_id: tenantId, ...{ effective_from: null }, ...(allowedYardIds ? { yard_id: { in: [...allowedYardIds] } } : {}) }, orderBy: [{ yard_id: "asc" }, { display_name: "asc" }, { id: "asc" }] });
+    return rows.map(mapRecipient);
+  }
+
   async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
     return !!(await this.client.payoutRecipient.findFirst({ where: { tenant_id: tenantId, yard_id: yardId, display_name: name, status: { not: "INACTIVE" }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } }));
   }
@@ -324,6 +329,10 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     private readonly client: PrismaClient,
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
+
+  listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).listRecipientsMissingVigency(tenantId, allowedYardIds));
+  }
 
   recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
     return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).recipientNameExists(tenantId, yardId, name, exceptId));

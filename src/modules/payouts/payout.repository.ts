@@ -60,6 +60,7 @@ export type ActivatePayoutDraftRecord = {
 };
 
 export interface PayoutRepository {
+  listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]>;
   recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean>;
   updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined>;
   createRecipient(input: CreatePayoutRecipientRecord): Promise<PayoutRecipient>;
@@ -86,6 +87,9 @@ const scopeKey = (scope: PayoutScope): string =>
 
 export class InMemoryPayoutRepository implements PayoutRepository {
   private readonly recipients = new Map<string, PayoutRecipient>();
+  async listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    return [...this.recipients.values()].filter((recipient) => recipient.tenantId === tenantId && !recipient.effectiveFrom && (!allowedYardIds || allowedYardIds.includes(recipient.yardId)));
+  }
   async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
     return [...this.recipients.values()].some((recipient) => recipient.tenantId === tenantId && recipient.yardId === yardId && recipient.displayName === name && recipient.status !== "INACTIVE" && recipient.id !== exceptId);
   }

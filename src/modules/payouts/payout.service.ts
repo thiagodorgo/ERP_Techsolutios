@@ -57,6 +57,11 @@ export class PayoutService {
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
+  async listRecipientsMissingVigency(actor: PayoutActor): Promise<PayoutRecipient[]> {
+    const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    return this.repository.listRecipientsMissingVigency(actor.tenantId, reach.organizationWide ? undefined : [...reach.yardIds]);
+  }
+
   async createRecipient(actor: PayoutActor, input: RecipientInput): Promise<PayoutRecipient> {
     const yardId = requiredUuid(input.yardId, "yardId");
     if (!canAccessRequiredYard(await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId }), yardId)) throw notFound("payout_yard_not_found");
