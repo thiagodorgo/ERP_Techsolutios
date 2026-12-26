@@ -18,12 +18,12 @@ test("[CA-02/03] origem e telefone do solicitante são validados e preservados",
   const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["work_orders:create"] } as never;
   try {
     const complete = { title: "Chamado", customerName: "Proprietário", service_details: { plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
-    const result = await service.create(actor, { ...complete, customerPhone: "111", requestSource: "whatsapp", requesterPhone: " 222 " });
-    assert.equal(toWorkOrderDto(result).requesterPhone, "222");
+    const result = await service.create(actor, { ...complete, customerPhone: "111", requestSource: "whatsapp", requesterPhone: " +55 (11) 98765-4321 " });
+    assert.equal(toWorkOrderDto(result).requesterPhone, "+55 (11) 98765-4321");
     assert.equal(toWorkOrderDto(result).requestSource, "whatsapp");
     assert.equal(result.customerPhone, "111");
     const events = await service.timeline(actor, result.id);
-    assert.doesNotMatch(JSON.stringify(events), /222/);
+    assert.equal(JSON.stringify(events).includes("+55 (11) 98765-4321"), false);
     for (const source of ["presencial", "portal_autoridade"]) {
       const saved = await service.create(actor, { ...complete, requestSource: source });
       assert.equal(saved.requestSource, source);
