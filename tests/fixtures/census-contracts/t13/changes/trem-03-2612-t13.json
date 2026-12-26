@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "TREM-03-2612-t13",
-  "reason": "Trem 03 de 26/12: acessos do último administrador (P-VOTOS-2512-39), da conta do pátio (F16), da volta à vaga no estorno (M03-08b), dos contadores de fotos do legado (M02-15b) e do tópico repetido da ajuda (F24).",
+  "reason": "Trem 03 de 26/12: acessos do último administrador (P-VOTOS-2512-39), da conta do pátio (F16), da volta à vaga no estorno (M03-08b), dos contadores de fotos do legado (M02-15b), das apresentações antigas (M05-08b) e do tópico repetido da ajuda (F24).",
   "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
   "operations": [
     {
@@ -63,6 +63,26 @@
       "kind": "add",
       "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.upsertLegacyM02RecordYardLink\ttx.historicalLink\thistoricalLink.upsert\thistorical_links\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M02-15b (contadores de fotos): grava o vínculo do registro antigo com o pátio do processo de destino; repetir não duplica. Corre no `tx` do `withTenantRls`, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m02-15b-fix-placement-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistM05PresentationTx\ttx.impoundPresentation\timpoundPresentation.create\timpound_presentations\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-08b: grava a apresentação antiga com a origem do legado, no processo já achado dentro da organização. Corre no `tx` do `withTenantRls` da carga, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m05-08b-presentation-import-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.putM05PresentationIssueTx\ttx.legacyImportIssue\tlegacyImportIssue.upsert\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-08b: abre a pendência da linha antiga que ficou em espera; repetir não muda nada. Corre no `tx` do `withTenantRls` da carga, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m05-08b-presentation-import-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-prisma.repository.ts\t-.saveLegacyReconciliationTx\ttx.legacyImportBatch\tlegacyImportBatch.findFirst\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-08b: lê só o id do lote, para conferir que é da organização. Código que já existia em `save`, extraído para rodar na mesma transação da carga. Corre no `tx` do `withTenantRls` da carga, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m05-08b-presentation-import-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-prisma.repository.ts\t-.saveLegacyReconciliationTx\ttx.legacyReconciliationResult\tlegacyReconciliationResult.upsert\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-08b: grava o resultado da conferência do lote. Código que já existia em `save`, extraído para rodar na mesma transação da carga. Corre no `tx` do `withTenantRls` da carga, que já fixou a organização, e repete `tenant_id` no filtro ou na linha gravada. Provado em tests/b-leg-m05-08b-presentation-import-db.test.ts."
     },
     {
       "kind": "add",
