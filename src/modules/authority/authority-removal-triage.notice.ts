@@ -65,7 +65,7 @@ export function createRemovalTriageNotice(deps: {
           message: !contentReaderIds.has(recipientUserId) // TRI:m-13
             ? `Chegou informação nova no pedido. ${principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? text.next : ""}`
             : `${authorityName ?? "Um órgão"}, ${unitName ?? "sem unidade"}, pediu a remoção do veículo ${event.plate ?? "sem placa informada"}. Endereço informado: ${event.address ?? "não informado"}. ${principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? text.next : ""}`, // TRI:m-09
-          metadata: { removalContentYardId: event.contentYardId },
+          metadata: principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? { removalContentYardId: event.contentYardId } : {},
           severity: "critical" as const,
           sourceType: "authority_removal_request",
           sourceId: principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? event.callId : undefined,

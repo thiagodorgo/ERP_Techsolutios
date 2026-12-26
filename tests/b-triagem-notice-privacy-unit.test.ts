@@ -47,4 +47,5 @@ test("aviso sem acesso ao conteúdo não entrega identificador nem link", async 
   await send({ kind: "joined", tenantId: "org", credentialId: "cred", callId: "pedido", yardIds: ["a", "b"], contentYardId: "b", occurredAt: new Date() });
   assert.equal(notices[0].sourceId, undefined);
   assert.equal(notices[0].actionUrl, undefined);
+  assert.deepEqual(notices[0].metadata, {});
 });

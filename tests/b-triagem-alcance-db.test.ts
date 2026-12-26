@@ -281,10 +281,12 @@ if (!databaseUrl) {
   });
   test("TRI novidade de outro pátio não aparece nem perde o sinal ao abrir", async () => {
     const m = await mundo();
-    const credential = await novaCredencial(m, m.unidade);
+    const unidade = await novaUnidade(m.h.admin, m.org, m.p1);
+    const credential = await novaCredencial(m, unidade);
     const plate = novaPlaca();
-    assert.equal((await pedir(m, credential, { ...COMPLETO, plate, yardId: m.p1 })).status, 200);
-    assert.equal((await pedir(m, credential, { ...COMPLETO, plate, yardId: m.p2, freeText: "conteúdo protegido" })).status, 200);
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate })).status, 200);
+    await m.h.admin.authorityUnit.update({ where: { id: unidade }, data: { default_yard_id: m.p2 } });
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate, freeText: "conteúdo protegido" })).status, 200);
     const pedido = (await linhasDa(m, credential))[0]!;
     const antes = await linha(m, pedido.id);
     assert.ok(antes.new_info_at);
@@ -324,5 +326,19 @@ if (!databaseUrl) {
     const depois = (await ler()).body.data.find((item: any) => item.id === aviso.id);
     assert.doesNotMatch(JSON.stringify(depois), new RegExp(`${plate}|${pedido.id}`));
     assert.equal(depois.actionUrl, null);
+  });
+  test("TRI aviso de conteúdo alcançável não referencia principal de outro pátio", async () => {
+    const m = await mundo();
+    const operador = await pessoa(m, "operator", { patios: [m.p2] });
+    const primeiro = await novaCredencial(m, m.unidade);
+    const segundo = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2));
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, segundo, { ...COMPLETO, plate, freeText: "informação nova" })).status, 200);
+    const principal = (await linhasDa(m, primeiro))[0]!;
+    const aviso = await m.h.admin.notification.findFirstOrThrow({ where: { tenant_id: m.org, recipient_user_id: operador.userId, type: "authority.removal_new_info" }, orderBy: { created_at: "desc" } });
+    assert.equal(aviso.source_id, null);
+    assert.equal(aviso.action_url, null);
+    assert.doesNotMatch(JSON.stringify(aviso), new RegExp(`${principal.id}|Abra o pedido`));
   });
 }
