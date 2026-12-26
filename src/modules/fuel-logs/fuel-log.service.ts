@@ -237,21 +237,23 @@ export class FuelLogService {
     const liters = parseLiters(body.liters);
 
     const fuelLogId = randomUUID();
+    const fueledAt = parseFueledAt(body.fueled_at ?? body.fueledAt);
+    const effectivePaymentMode = (internalPaymentMode ?? body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode;
     const input: CreateFuelLogInput = {
       id: fuelLogId,
       tenantId: actor.tenantId,
       vehicleId,
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
-      fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
+      fueledAt,
       fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
       liters,
       totalValue: parseTotalValue(body.total_value ?? body.totalValue),
       odometer,
       station: parseOptionalStation(body.station),
       stationType: resolved.stationType,
-      paymentMode: (internalPaymentMode ?? body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode,
-      paymentDueDate: (body.payment_due_date ?? body.paymentDueDate ?? deriveBusinessDate(parseFueledAt(body.fueled_at ?? body.fueledAt))) as string,
+      paymentMode: effectivePaymentMode,
+      paymentDueDate: effectivePaymentMode === "paid_now" ? deriveBusinessDate(fueledAt) : (body.payment_due_date ?? body.paymentDueDate ?? deriveBusinessDate(fueledAt)) as string,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,
       ...key,
@@ -357,7 +359,8 @@ export class FuelLogService {
       stationType,
       supplierId,
       paymentMode: paymentMode as import("./fuel-log.types.js").FuelPaymentMode | undefined,
-      paymentDueDate: due as string | undefined,
+      paymentDueDate: (paymentMode ?? existing.paymentMode) === "paid_now" && (due !== undefined || paymentMode !== undefined)
+        ? deriveBusinessDate(existing.fueledAt) : due as string | undefined,
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,

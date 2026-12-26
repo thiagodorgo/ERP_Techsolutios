@@ -143,3 +143,14 @@ test("[FI-03] informar fornecedor corrige tipo e favorecido da conta", async () 
   assert.equal(title?.partyType, "supplier");
   assert.equal(title?.partyName, "Fornecedor de teste");
 });
+
+test("[FI-01] pago na hora vence na data do abastecimento", async () => {
+  const { service, titles } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    payment_mode: "paid_now", payment_due_date: "2026-08-01",
+  });
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.ok(title);
+  assert.equal(title.dueDate.toISOString().slice(0, 10), "2026-07-10");
+});
