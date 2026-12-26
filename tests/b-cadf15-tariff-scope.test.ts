@@ -80,3 +80,15 @@ test("tariff DTO distinguishes the inherited all-services scope", async () => {
   assert.equal((toTariffDto(tariff) as any).legacyAllServices, true);
   assert.equal((toTariffListDto(await repo.list({ tenantId: actor.tenantId, limit: 20, offset: 0 })).items[0] as any).legacyAllServices, true);
 });
+
+test("editing a legacy tariff requires and saves an explicit scope", async () => {
+  const repo = new InMemoryTariffRepository();
+  const service = new TariffService(repo);
+  const tariff = await repo.create({ tenantId: actor.tenantId, priceTableId: base.priceTableId, appliesToAllServices: true, legacyAllServices: true, unitPrice: 99, currency: "BRL", origin: "legacy", status: "active", billingMode: "DAILY", validFrom: new Date("2026-01-01") });
+  await assert.rejects(service.update(actor, tariff.id, { unitPrice: 100 }), (error: any) => error.statusCode === 422 && error.reason === "tariff_incomplete");
+  assert.equal((await repo.findById(actor.tenantId, tariff.id))?.unitPrice, 99);
+  const updated = await service.update(actor, tariff.id, { unitPrice: 100, appliesToAllServices: true });
+  assert.equal(updated.legacyAllServices, false);
+  assert.equal(updated.appliesToAllServices, true);
+  assert.equal((await repo.findApplicable(actor.tenantId, "22222222-2222-4222-8222-222222222222", undefined, new Set([base.priceTableId]), new Date("2026-06-01")))?.id, tariff.id);
+});
