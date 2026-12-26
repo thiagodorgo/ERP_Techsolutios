@@ -626,8 +626,9 @@ if (!connectionString) {
     assert.deepEqual((await query(`SELECT status, reason, closed_at, closed_by FROM yard_transfers WHERE id = $1::uuid`, first.id))[0], closed);
     const backSpot = await spot(a.yardX);
     const doc = await document(processId, "oficio", people.supervisorY);
-    await ok("segunda troca", exit(people.supervisorY, processId, { ...(await order(processId, { document_id: doc })),
-      destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardX, destination_spot_id: backSpot }), 201);
+    await ok("segunda troca", exit(people.supervisorY, processId, { document_kind: "WRITTEN_ORDER", document_id: doc,
+      authority_reference: "OFICIO-2", issuer_name: "Autoridade", issuer_body: "Orgao", destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardX, destination_spot_id: backSpot }), 201);
     const history = await query<{ id: string; status: string }>(`SELECT id, status FROM yard_transfers
       WHERE tenant_id = $1::uuid AND process_id = $2::uuid ORDER BY created_at, id`, a.tenantId, processId);
     assert.equal(history.length, 2);
@@ -697,7 +698,9 @@ if (!connectionString) {
     const initial = await (await charges()).accrueProcess(a.tenantId, processId, new Date(), people.admin.userId);
     assert.equal(initial.errors, 0);
     assert.equal(initial.accrued, 2);
-    await ok("iniciar", exit(people.admin, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+    const doc = await document(processId, "oficio", people.admin);
+    await ok("iniciar", exit(people.admin, processId, { document_kind: "WRITTEN_ORDER", document_id: doc,
+      authority_reference: "OFICIO-3", issuer_name: "Autoridade", issuer_body: "Orgao", destination_type: "SAME_TENANT_YARD",
       destination_yard_id: toYard, destination_spot_id: toSpot }), 201);
     const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
       AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
