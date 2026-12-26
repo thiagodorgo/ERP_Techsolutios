@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -53,6 +54,7 @@ export function createRemovalTriageNotice(deps: {
       }
       const text = TEXTS[event.kind];
       const notifications = await deps.notifications();
+      const eventKey = event.kind === "created" ? "1" : randomUUID();
       await notifications.createManyNotifications(
         recipientUserIds.map((recipientUserId) => ({
           tenantId: event.tenantId,
@@ -66,7 +68,7 @@ export function createRemovalTriageNotice(deps: {
           sourceType: "authority_removal_request",
           sourceId: event.callId,
           actionUrl: "/patios/pedidos",
-          idempotencyKey: `${text.type}:${event.callId}:${event.kind === "created" ? "1" : event.occurredAt.getTime()}`, // CHAMADO-PATIO:uma-vez
+          idempotencyKey: `${text.type}:${event.callId}:${eventKey}`, // CHAMADO-PATIO:uma-vez
         })),
       );
     } catch (error) {

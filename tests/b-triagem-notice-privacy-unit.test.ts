@@ -12,3 +12,15 @@ test("aviso neutro não revela placa de conteúdo de outro pátio", async () => 
   assert.equal(notices.length, 1);
   assert.doesNotMatch(notices[0].message, /ABC1D23/);
 });
+
+test("informações diferentes no mesmo milissegundo geram chaves diferentes", async () => {
+  const keys: string[] = [];
+  const send = createRemovalTriageNotice({
+    readAudience: async () => ({ authorityName: null, unitName: null, recipientUserIds: ["operador"], contentReaderIds: new Set(["operador"]) }),
+    notifications: async () => ({ createManyNotifications: async (items: any) => { keys.push(items[0].idempotencyKey); return [] as any; } }),
+  });
+  const event = { kind: "joined" as const, tenantId: "org", credentialId: "cred", callId: "pedido", yardIds: ["a"], contentYardId: "a", occurredAt: new Date("2026-01-01T00:00:00Z") };
+  await send(event);
+  await send(event);
+  assert.notEqual(keys[0], keys[1]);
+});
