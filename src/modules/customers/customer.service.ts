@@ -76,7 +76,8 @@ export class CustomerService {
       updatedBy: actor.userId,
     };
     assertNewCustomerComplete(input);
-    if (input.document && (await this.repository.findByDocument(actor.tenantId, input.document)).length > 0) {
+    // A busca leva o texto enviado: acha também o cadastro antigo gravado com essa mesma pontuação.
+    if (input.document && (await this.repository.findByDocument(actor.tenantId, String(body.document).trim())).length > 0) {
       throw duplicateDocumentError();
     }
 
@@ -112,7 +113,7 @@ export class CustomerService {
     };
     // Só quando o documento muda: repetir o próprio documento não é cadastrar outro.
     if (input.document && input.document !== current.document?.replace(/\D/g, "")) {
-      const others = await this.repository.findByDocument(actor.tenantId, input.document);
+      const others = await this.repository.findByDocument(actor.tenantId, String(body.document).trim());
       if (others.some((other) => other.id !== current.id)) throw duplicateDocumentError();
     }
     const updated = await this.repository.update(input);

@@ -106,7 +106,7 @@ export class RepoPartyBridge implements PartyBridge {
     if (payload.document !== undefined) {
       const document = payload.document;
       const matches = type === "customer"
-        ? await this.customers.findByDocument(tenantId, document)
+        ? await this.customers.findByDocument(tenantId, payload.documentText ?? document)
         : await this.suppliers.withAccessUnit(actor, (unit) => findVisibleSuppliersByDocument(unit, actor, document));
       // Cliente antigo gravado nas duas formas: fica o de documento só com dígitos, que vem primeiro.
       if (type === "supplier" && matches.length > 1) throw ambiguousPartyError();

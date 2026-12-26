@@ -54,11 +54,12 @@ export function parseOptionalDocument(value: unknown): string | undefined {
   return digits;
 }
 
-// As duas formas em que um CPF/CNPJ pode estar gravado: só dígitos (atual) e pontuada (cadastro antigo).
+// As formas em que um CPF/CNPJ pode estar gravado: só dígitos (atual), pontuada (cadastro antigo) e o próprio
+// texto enviado, que o validador antigo aceitava com qualquer pontuação. A primeira é a preferida.
 export function documentForms(document: string): string[] {
   const digits = document.replace(/\D/g, "");
-  if (digits.length === 11) return [digits, digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4")];
-  if (digits.length === 14) return [digits, digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")];
+  if (digits.length === 11) return [...new Set([digits, digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4"), document])];
+  if (digits.length === 14) return [...new Set([digits, digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"), document])];
   return [document];
 }
 
