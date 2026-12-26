@@ -38,7 +38,7 @@
       "kind": "grant",
       "role": "legacy_unit_manager",
       "permission": "charging:entry_items",
-      "after": "charging:create"
+      "after": "charging:online_payment"
     },
     {
       "kind": "grant",

@@ -273,10 +273,10 @@ const UNIT_MANAGEMENT = [
   "branches:update",
   "charging:read",
   "charging:create",
-  "charging:entry_items", // B-J5-PERM-OPERADOR gestores de unidade
   "charging:online_payment",
   "charging:project",
   "charging:reverse_settlement",
+  "charging:entry_items", // B-J5-PERM-OPERADOR gestores de unidade
   "charging:settle",
   "financial_accounts:read",
   "financial_accounts:create",

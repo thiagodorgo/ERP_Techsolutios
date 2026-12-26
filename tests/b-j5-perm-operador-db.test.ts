@@ -25,7 +25,7 @@ if (!connectionString) {
   process.env.JWT_SECRET ??= "dev-only-change-me";
   process.env.JWT_EXPIRES_IN ??= "15m";
 
-  test("B-J5-PERM T-PO-01/02/04/05/06/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async () => {
+  test("B-J5-PERM T-PO-01/02/04/05/06/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async (t) => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const admin = createPrismaClient(connectionString);
     const role = await createEphemeralRole(admin, connectionString);
@@ -37,7 +37,11 @@ if (!connectionString) {
         role.roleName,
       );
       assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
-      (globalThis as { prisma?: unknown }).prisma = role.client;
+      if (process.env.B_J5_BYPASS_APPLICATION === "1") {
+        const privileged = await admin.$queryRawUnsafe<Array<{ bypass: boolean }>>("SELECT (rolsuper OR rolbypassrls) AS bypass FROM pg_roles WHERE rolname = current_user");
+        assert.deepEqual(privileged, [{ bypass: true }]);
+      }
+      (globalThis as { prisma?: unknown }).prisma = process.env.B_J5_BYPASS_APPLICATION === "1" ? admin : role.client;
 
       const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, catalogModule, tariffModule, priceModule, impoundRepoModule, { ImpoundService }] = await Promise.all([
         import("../src/app.js"),
@@ -124,6 +128,38 @@ if (!connectionString) {
         });
         return { status: response.status, body: await response.json() as any };
       };
+      const operatorRole = systemRoles.find((r) => r.key === "legacy_yard_operator");
+      assert.ok(operatorRole);
+      const outsideOrg = await userWith(b.id, operatorRole);
+      const outsideYard = await userWith(a.id, operatorRole, a.otherYardId);
+      const snapshotIsolation = async () => Promise.all([a.id, b.id].flatMap(tenantId =>
+        ["process_charges", "charge_entry_receipts", "custody_events"].map(table =>
+          admin.$queryRawUnsafe<Array<{ count: bigint }>>(
+            `SELECT count(*)::bigint AS count FROM ${table} WHERE tenant_id=$1::uuid`, tenantId),
+        ),
+      ));
+      const assertInaccessible = async (token: string, target: string, item: string) => {
+        const before = await snapshotIsolation();
+        const nonexistent = randomUUID();
+        for (const endpoint of ["POST", "GET", "OPTIONS"] as const) {
+          const request = (id: string) => endpoint === "OPTIONS" ? options(token, id)
+            : invoke(token, id, endpoint, endpoint === "POST" ? { clientActionId: randomUUID(), items: [{ serviceCatalogId: item }] } : undefined);
+          const missing = await request(nonexistent);
+          const result = await request(target);
+          assert.equal(missing.status, 404, `inexistente ${endpoint}: ${JSON.stringify(missing.body)}`);
+          assert.equal(result.status, 404, `fora do recorte ${endpoint}: ${JSON.stringify(result.body)}`);
+          assert.equal(result.body.error.reason, "process_not_found");
+          assert.deepEqual(result.body.error, missing.body.error);
+        }
+        assert.deepEqual(await snapshotIsolation(), before, "não pode gravar encargos, recibos ou eventos");
+      };
+      await t.test("B-J5-PERM CA-4: outra organização = 404 uniforme e zero escrita", async () => {
+        await assertInaccessible(outsideOrg.token, a.processId, a.itemId);
+      });
+      if (process.env.B_J5_BYPASS_APPLICATION === "1") return;
+      await t.test("B-J5-PERM CA-5: outro pátio da mesma organização = 404 e zero escrita", async () => {
+        await assertInaccessible(outsideYard.token, a.processId, a.itemId);
+      });
       // Papéis que já lançavam mantêm o POST; papéis sem a chave continuam negados.
       for (const key of ["tenant_admin", "super_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "operator", "auditor", "finance", "field_technician"]) {
         const roleRow = systemRoles.find((r) => r.key === key);
@@ -186,6 +222,13 @@ if (!connectionString) {
         const snapshot = () => Promise.all(["process_charges", "charge_entry_receipts", "custody_events"].map(table =>
           admin.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*)::bigint AS count FROM ${table} WHERE tenant_id=$1::uuid AND process_id=$2::uuid`, fixture.id, fixture.processId),
         ));
+        const created = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
+        assert.equal(created.status, 201, JSON.stringify(created.body));
+        assert.equal(created.body.data.charges.length, 1);
+        assert.equal(created.body.data.charges[0].totalAmount, "10.00");
+        const receipt = await invoke(token, fixture.processId, "GET");
+        assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+        assert.equal(receipt.body.data.registered, true);
         const before = await snapshot();
         if (key === "legacy_yard_operator") {
           for (const endpoint of ["charges", "charges/removal", "charge-comments", "charges/settle"]) {
@@ -205,13 +248,6 @@ if (!connectionString) {
         assert.equal(empty.body.error.reason, "no_charge_items");
         const after = await snapshot();
         assert.deepEqual(after, before);
-        const created = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
-        assert.equal(created.status, 201, JSON.stringify(created.body));
-        assert.equal(created.body.data.charges.length, 1);
-        assert.equal(created.body.data.charges[0].totalAmount, "10.00");
-        const receipt = await invoke(token, fixture.processId, "GET");
-        assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
-        assert.equal(receipt.body.data.registered, true);
       }
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
