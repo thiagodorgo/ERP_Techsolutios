@@ -58,9 +58,10 @@ export class PrismaPayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
     const updated = await this.client.payoutRecipient.updateMany({
-      where: { tenant_id: tenantId, id: recipientId },
+      where: { tenant_id: tenantId, id: recipientId, ...(expectedYardId === undefined ? {} : { yard_id: expectedYardId }) },
       data: {
         status: "ACTIVE",
         ...(paymentAccountRef === undefined
@@ -367,6 +368,7 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
     return withTenantRls(this.client, tenantId, (tx) =>
       new PrismaPayoutRepository(tx, this.faults).confirmRecipientAccount(
@@ -375,6 +377,7 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
         paymentAccountRef,
         actorId,
         occurredAt,
+        expectedYardId,
       ),
     );
   }

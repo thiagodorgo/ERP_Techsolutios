@@ -80,14 +80,21 @@ export class PayoutService {
     });
   }
 
+  async confirmRecipientAccountInYard(actor: PayoutActor, rawYardId: string, recipientId: string, paymentAccountRef?: string): Promise<PayoutRecipient> {
+    const yardId = requiredUuid(rawYardId, "yardId");
+    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) throw notFound("not_found");
+    return this.confirmRecipientAccount(actor, recipientId, paymentAccountRef, yardId);
+  }
+
   async confirmRecipientAccount(
     actor: PayoutActor,
     recipientId: string,
     paymentAccountRef?: string,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient> {
     const id = requiredUuid(recipientId, "recipientId");
     const current = await this.repository.findRecipient(actor.tenantId, id);
-    if (!current) throw notFound("recipient_not_found");
+    if (!current || (expectedYardId !== undefined && current.yardId !== expectedYardId)) throw notFound("not_found");
     if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId: current.yardId })) {
       throw notFound("not_found");
     }
@@ -101,8 +108,9 @@ export class PayoutService {
       accountRef,
       actor.userId,
       this.clock(),
+      expectedYardId,
     );
-    if (!confirmed) throw notFound("recipient_not_found");
+    if (!confirmed) throw notFound("not_found");
     return confirmed;
   }
 
@@ -130,6 +138,14 @@ export class PayoutService {
       actorId: actor.userId,
       occurredAt: this.clock(),
     });
+  }
+
+  async activateDraftRuleInYard(actor: PayoutActor, rawYardId: string, draftRuleId: string, input: { readonly reason: string }): Promise<PayoutRule> {
+    const yardId = requiredUuid(rawYardId, "yardId");
+    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) throw notFound("not_found");
+    const draft = await this.repository.findRule(actor.tenantId, requiredUuid(draftRuleId, "draftRuleId"));
+    if (!draft || draft.yardId !== yardId) throw notFound("not_found");
+    return this.activateDraftRule(actor, draftRuleId, input);
   }
 
   async activateDraftRule(

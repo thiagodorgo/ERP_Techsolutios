@@ -66,6 +66,7 @@ export interface PayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined>;
   findRecipient(tenantId: string, recipientId: string): Promise<PayoutRecipient | undefined>;
   listRecipientsForYard(tenantId: string, yardId: string): Promise<PayoutRecipient[]>;
@@ -110,9 +111,10 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     paymentAccountRef: string | undefined,
     actorId: string,
     occurredAt: Date,
+    expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
     const current = this.recipients.get(recipientId);
-    if (!current || current.tenantId !== tenantId) return undefined;
+    if (!current || current.tenantId !== tenantId || (expectedYardId !== undefined && current.yardId !== expectedYardId)) return undefined;
     const confirmed: PayoutRecipient = {
       ...current,
       status: "ACTIVE",

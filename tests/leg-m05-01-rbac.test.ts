@@ -170,3 +170,41 @@ test("T-19: listagem de recebedores é filtrada por organização e pátio", asy
   await assert.rejects(service.listRecipients(actor, otherYard), (error: unknown) =>
     typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
 });
+
+test("T-19: confirmação não usa recebedor de outro pátio do mesmo tenant", async () => {
+  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const yardId = randomUUID();
+  const otherYard = randomUUID();
+  const repo = new InMemoryPayoutRepository();
+  const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } });
+  const recipient = await service.createRecipient(actor, { yardId: otherYard, displayName: "Outro", paymentAccountRef: "conta-sintetica" });
+  await assert.rejects(service.confirmRecipientAccountInYard(actor, yardId, recipient.id), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+  assert.equal((await repo.findRecipient(actor.tenantId, recipient.id))?.status, "PENDING_ACCOUNT");
+  assert.equal((await service.confirmRecipientAccountInYard(actor, otherYard, recipient.id)).status, "ACTIVE");
+});
+
+test("T-19: ativação não usa rascunho de outro pátio do mesmo tenant", async () => {
+  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const yardId = randomUUID();
+  const otherYard = randomUUID();
+  const repo = new InMemoryPayoutRepository();
+  const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } });
+  const recipient = await service.createRecipient(actor, { yardId: otherYard, displayName: "Outro", paymentAccountRef: "conta-sintetica" });
+  await service.confirmRecipientAccount(actor, recipient.id);
+  const draft = await service.createDraftRule(actor, { yardId: otherYard, scope: "YARD", recipientId: recipient.id, percentage: "10", reason: "teste" });
+  await assert.rejects(service.activateDraftRuleInYard(actor, yardId, draft.id, { reason: "teste" }), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+  assert.equal((await repo.findRule(actor.tenantId, draft.id))?.status, "DRAFT");
+  assert.equal((await service.activateDraftRuleInYard(actor, otherYard, draft.id, { reason: "teste" })).status, "ACTIVE");
+});
+
+test("T-19: confirmação Prisma inclui pátio no predicado de escrita", async () => {
+  const { PrismaPayoutRepository } = await import("../src/modules/payouts/payout-prisma.repository.js");
+  const tenantId = randomUUID(), yardId = randomUUID(), recipientId = randomUUID();
+  let where: unknown;
+  const client = { payoutRecipient: { async updateMany(input: { where: unknown }) { where = input.where; return { count: 0 }; } } };
+  const repo = new PrismaPayoutRepository(client as never);
+  assert.equal(await repo.confirmRecipientAccount(tenantId, recipientId, "conta-sintetica", randomUUID(), new Date(), yardId), undefined);
+  assert.deepEqual(where, { tenant_id: tenantId, id: recipientId, yard_id: yardId });
+});
