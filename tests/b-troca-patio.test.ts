@@ -207,6 +207,8 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
       assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
     }
     for (const [overrides, expected] of [
+      [{ destination_yard_id: undefined }, [400, "required_field"]],
+      [{ destination_spot_id: undefined }, [400, "required_field"]],
       [{ document_id: undefined }, [422, "release_document_required"]],
       [{ authority_reference: " " }, [422, "authority_reference_required"]],
       [{ document_kind: "POLICE_REPORT" }, [422, "exit_document_kind_mismatch"]],

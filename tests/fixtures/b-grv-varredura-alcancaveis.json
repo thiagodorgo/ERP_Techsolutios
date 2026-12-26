@@ -80,6 +80,7 @@
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
+    "GET /api/v1/impound-processes/yard-transfers",
     "GET /api/v1/impound-qr/:code",
     "GET /api/v1/legacy-archive/records",
     "GET /api/v1/legacy-archive/records/:recordId",

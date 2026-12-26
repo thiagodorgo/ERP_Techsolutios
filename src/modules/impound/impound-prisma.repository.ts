@@ -44,7 +44,7 @@ import {
   yardTransferClosed,
   yardTransferInTransit,
   yardTransferLotActive,
-  YardTransferReader,
+  type YardTransferReader,
   type CancelYardTransferInput,
   type ReceivedYardTransfer,
   type ReceiveYardTransferInput,
@@ -2721,8 +2721,17 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }));
   }
 
-  private get transfers(): YardTransferReader {
-    return new YardTransferReader(this.client as Prisma.TransactionClient);
+  private get transfers(): Pick<YardTransferReader, "assertNoOpen"> {
+    return { assertNoOpen: (tenantId, processId) => this.assertNoOpenYardTransfer(tenantId, processId) };
+  }
+
+  /** Mesma recusa de `YardTransferReader.assertNoOpen`; o chamador já travou o processo. */
+  private async assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void> {
+    const open = await this.client.yardTransfer.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, status: "IN_TRANSIT" },
+      select: { id: true },
+    });
+    if (open) throw yardTransferInTransit(); // TRANSFER_OPEN_BLOCKS
   }
 
   private async confirmTransferDestination(input: YardTransferDestination, fromYardId: string | null): Promise<void> {

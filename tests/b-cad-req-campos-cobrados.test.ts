@@ -24,6 +24,7 @@ const REGISTRO = JSON.parse(readFileSync(new URL("../config/requisitos-de-criaca
 const NAO_MEDIDOS: Record<string, string> = {
   checklistTemplateComponent: "não há rota que crie o componente isolado; ele nasce dentro do POST do modelo de checklist",
   vehicleTrackingBinding: "não há POST na API; o vínculo é gravado por script de operação",
+  yardTransfer: "não há rota que crie a troca isolada; ela nasce dentro da saída para outro pátio, medida em tests/b-troca-patio.test.ts",
 };
 
 type Corpo = Record<string, unknown>;

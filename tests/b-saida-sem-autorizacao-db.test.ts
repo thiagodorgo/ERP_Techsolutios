@@ -1248,7 +1248,6 @@ if (!connectionString) {
     const other = await spot(a.yardX);
     const otherInY = await spot(a.yardY);
     const auth = await order(processId);
-    const mandate = await document(processId, "mandado");
     const path = `/impound-processes/${processId}`;
     const event = await one(`INSERT INTO auction_events (tenant_id, name, auction_on, status, client_action_id, created_by, updated_by)
       VALUES ($1::uuid, 'Evento do trajeto', (now() + interval '10 days')::date, 'DRAFT', $2::uuid, $3::uuid, $3::uuid) RETURNING id`,
@@ -1256,9 +1255,6 @@ if (!connectionString) {
     const doors: ReadonlyArray<readonly [string, () => Promise<Reply>]> = [
       ["saída para outro destino", () => exit(people.supervisor, processId, auth)],
       ["nova troca", () => start(people.supervisor, processId, auth, otherInY)],
-      ["saída judicial", () => call(people.gestor, "POST", `${path}/judicial-exit`, {
-        court_case_number: "0001234-55.2026", court_name: "1ª Vara", officer_name: "Oficial", officer_functional_id: "123",
-        order_reference: "Mandado 9", exit_at: new Date().toISOString(), document_id: mandate })],
       ["dar vaga", () => call(people.admin, "POST", `${path}/spot`, { spot_id: other })],
       ["mudar a vaga", () => call(people.admin, "POST", `${path}/spot/move`, { from_spot_id: toSpot, to_spot_id: otherInY })],
       ["tirar a vaga", () => call(people.admin, "DELETE", `${path}/spot`, { spot_id: toSpot })],
@@ -1269,6 +1265,12 @@ if (!connectionString) {
       ["incluir em lote, em massa", () => call(people.admin, "POST", `/auction-events/${event}/lots`, { process_ids: [processId] })],
     ];
     for (const [label, door] of doors) await refused(label, processId, door, [409, "yard_transfer_in_transit"]);
+    // A saída judicial só chega à trava com débito em aberto: outro veículo, também em trajeto.
+    const { processId: court } = await inTransit({ paid: false });
+    const mandate = await document(court, "mandado");
+    await refused("saída judicial", court, () => call(people.gestor, "POST", `/impound-processes/${court}/judicial-exit`, {
+      court_case_number: "0001234-55.2026", court_name: "1ª Vara", officer_name: "Oficial", officer_functional_id: "123",
+      order_reference: "Mandado 9", exit_at: new Date().toISOString(), document_id: mandate }), [409, "yard_transfer_in_transit"]);
     assert.deepEqual([(await spotOf(fromSpot)).status, (await spotOf(other)).status, (await spotOf(otherInY)).status], ["FREE", "FREE", "FREE"]);
 
     // Bloqueio e desbloqueio judicial não movem o veículo: passam, e a chegada também.
@@ -1413,7 +1415,8 @@ if (!connectionString) {
     const moved = await vehicle({ tow: { charged: 150, now: 170 } });
     await expensive(await removal(moved));
     for (const yard of [a.yardY, far]) {
-      const begun = await ok("iniciar", start(people.admin, moved, await order(moved), await spot(yard), yard), 201);
+      const auth = await order(moved, { document_id: await document(moved, "oficio", people.admin) });
+      const begun = await ok("iniciar", start(people.admin, moved, auth, await spot(yard), yard), 201);
       await ok("receber", receiveTransfer(people.admin, moved, begun.data.id), 200);
     }
     assert.deepEqual(await adjustments(moved), [], "trocar de pátio não lança guincho");
