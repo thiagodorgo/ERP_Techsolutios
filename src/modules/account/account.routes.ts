@@ -7,7 +7,7 @@ import { getAccountPhotoService, type AccountPhotoService } from "./account-phot
 import { getAccountSessionsService, type AccountSessionActor, type AccountSessionsService } from "./account-sessions.js";
 import { AccountError } from "./account-preferences.js";
 import { getAccountService, type AccountService } from "./account.service.js";
-import { normalizePersonalCpf } from "../core-saas/services/personal-data.js";
+import { getPersonalDataService, type PersonalDataService } from "./personal-data.service.js";
 
 // B-CONFIGURACOES-USUARIO (F1 e F2) — rotas da própria pessoa. Montadas sob /api/v1 com attachAuthenticatedActor() (app.ts),
 // logo depois do router de `/me`. Nenhuma aceita id de pessoa ou de organização: os dois vêm do token. Sem token (ou com
@@ -16,6 +16,7 @@ import { normalizePersonalCpf } from "../core-saas/services/personal-data.js";
 type AccountServiceResolver = () => Promise<AccountService>;
 
 export type AccountRouterOptions = {
+  readonly resolvePersonalDataService?: () => Promise<Pick<PersonalDataService, "patch">>;
   readonly resolvePhotoService?: () => Promise<AccountPhotoService>;
   readonly resolveSessionsService?: () => Promise<AccountSessionsService>;
 };
@@ -39,17 +40,11 @@ export function createAccountRouter(
   router.patch(
     "/users/me/personal-data",
     handleAsyncRoute(async (request, response) => {
-      requireOwnActor(request);
-      if (request.body?.cpf !== undefined) {
-        try {
-          if (typeof request.body.cpf !== "string") throw new Error("cpf_invalido");
-          normalizePersonalCpf(request.body.cpf);
-        } catch {
-          response.status(422).json({ error: { code: "cpf_invalido" } });
-          return;
-        }
-      }
-      response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", reason: "personal_data_unavailable" } });
+      const actor = requireOwnActor(request);
+      const service = await (options.resolvePersonalDataService ?? getPersonalDataService)();
+      const data = await service.patch(actor, request.body);
+      response.setHeader("Cache-Control", "no-store");
+      response.status(200).json({ data });
     }),
   );
 
