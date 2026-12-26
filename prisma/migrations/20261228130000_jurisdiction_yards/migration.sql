@@ -1,3 +1,4 @@
+BEGIN;
 ALTER TABLE jurisdiction_profiles ADD COLUMN applies_to_all_yards boolean NOT NULL DEFAULT true;
 CREATE TABLE jurisdiction_profile_yards (
   tenant_id uuid NOT NULL,
@@ -12,3 +13,4 @@ ALTER TABLE jurisdiction_profile_yards FORCE ROW LEVEL SECURITY;
 CREATE POLICY jurisdiction_profile_yards_tenant_isolation ON jurisdiction_profile_yards
   USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+COMMIT;
