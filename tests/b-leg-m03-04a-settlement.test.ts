@@ -360,27 +360,27 @@ test("T-04/A-06: a rota exige poder+tela, cross-tenant é 404 e a resposta não 
     assert.equal(forbidden.status, 403);
     assert.equal((await forbidden.json() as { error?: { reason?: string } }).error?.reason, "permission_required");
 
-    // Ator autorizado com as três portas: a chamada chega ao
-    // serviço (processo inexistente → 404). Cabeçalho restrito sem tela efetiva segue 403.
+    // B-GRV-TELA-OPERACAO-PATIO: a Liberação tem charging:settle e a tela de liberações, então a chamada chega ao
+    // serviço (processo inexistente → 404 do serviço, sem quitar nada aqui). Sem a chave da tela, segue 403.
     const legacyReachesService = await fetch(`${baseUrl}/api/v1/impound-processes/${randomUUID()}/charges/settle`, {
       method: "POST",
-      headers: routeHeaders("tenant_admin", tenantId, userId),
+      headers: routeHeaders("legacy_release_operator", tenantId, userId),
       body,
     });
     assert.equal(legacyReachesService.status, 404);
     assert.equal((await legacyReachesService.json() as { error?: { reason?: string } }).error?.reason, "process_not_found");
     const legacyScreenGate = await fetch(url, {
       method: "POST",
-      headers: { ...routeHeaders("tenant_admin", tenantId, userId), "x-permissions": "charging:settle,financial_entries:create" },
+      headers: { ...routeHeaders("legacy_release_operator", tenantId, userId), "x-permissions": "charging:settle,screen:impound_settlement" },
       body,
     });
     assert.equal(legacyScreenGate.status, 403);
-    assert.equal((await legacyScreenGate.json() as { error?: { reason?: string } }).error?.reason, "permission_required");
+    assert.equal((await legacyScreenGate.json() as { error?: { reason?: string } }).error?.reason, "screen_permission_required");
 
     // Outra organização → 404 indistinguível de inexistente (nunca 403 que revele o processo).
     const crossTenant = await fetch(url, {
       method: "POST",
-      headers: routeHeaders("tenant_admin", randomUUID(), randomUUID()),
+      headers: routeHeaders("manager", randomUUID(), randomUUID()),
       body,
     });
     assert.equal(crossTenant.status, 404);
@@ -390,7 +390,7 @@ test("T-04/A-06: a rota exige poder+tela, cross-tenant é 404 e a resposta não 
     // referências do ato sem tenant_id/ator/caminho interno.
     const ok = await fetch(url, {
       method: "POST",
-      headers: routeHeaders("tenant_admin", tenantId, userId),
+      headers: routeHeaders("manager", tenantId, userId),
       body,
     });
     assert.equal(ok.status, 200);

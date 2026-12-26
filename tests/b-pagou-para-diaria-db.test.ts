@@ -18,7 +18,7 @@ const connectionString = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("pagou-para");
 const DAY = 86_400_000;
 const PERMISSIONS = [
-  "impound:read", "impound:transition", "charging:read", "charging:create", "charging:settle", "financial_entries:create", "charging:reverse_settlement",
+  "impound:read", "impound:transition", "charging:read", "charging:create", "charging:settle", "charging:reverse_settlement",
   "release:process", "release:approve", "screen:impound_charges", "screen:impound_settlement",
 ];
 

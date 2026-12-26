@@ -268,7 +268,7 @@ const EXPECTED_ROUTE_GATES = [
   "POST /impound-processes/:processId/charges CHARGING_PERMISSIONS.create M03_SCREEN_PERMISSIONS.charges",
   // B-FECHA-BALCAO-QUITACAO-TELA — a prévia: os mesmos dois portões do ato, nenhuma chave nova.
   "GET /impound-processes/:processId/charges/settlement-preview CHARGING_PERMISSIONS.settle M03_SCREEN_PERMISSIONS.settlement",
-  "POST /impound-processes/:processId/charges/settle CHARGING_PERMISSIONS.settle \"financial_entries:create\" M03_SCREEN_PERMISSIONS.settlement",
+  "POST /impound-processes/:processId/charges/settle CHARGING_PERMISSIONS.settle M03_SCREEN_PERMISSIONS.settlement",
   // B-LEG-M03-04d — a lista de recibos do processo: os mesmos dois portões da leitura por id, nenhuma chave nova.
   'GET /impound-processes/:processId/settlement-receipts "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',
   'GET /impound-processes/:processId/settlement-receipt/:id "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',

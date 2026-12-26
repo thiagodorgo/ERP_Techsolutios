@@ -52,7 +52,7 @@ const PROBES: readonly Probe[] = [
   { mutation: "portaoLiberarM1107", key: "late_entry:grant", method: "POST", path: "/impound-late-entry-grants", grantedStatus: "not-403" },
   { mutation: "portaoLiberarM1107", key: "impound:transition", method: "POST", path: `/impound-processes/${randomUUID()}/exits`, grantedStatus: "not-403" },
   // M4 portaoLiquidarM1107 — liquidação (settle encadeado com a tela de settlement; relatório de dinheiro).
-  { mutation: "portaoLiquidarM1107", key: "charging:settle", method: "POST", path: `/impound-processes/${randomUUID()}/charges/settle`, chain: ["screen:impound_settlement", "financial_entries:create"], grantedStatus: "not-403" },
+  { mutation: "portaoLiquidarM1107", key: "charging:settle", method: "POST", path: `/impound-processes/${randomUUID()}/charges/settle`, chain: ["screen:impound_settlement"], grantedStatus: "not-403" },
   // MEDIDO: com as duas chaves o portão ABRE e a rota chega à validação do relatório, que devolve 400
   // view_required (filtros ausentes) — 400 ≠ 403 prova que o portão abriu; a validação é domínio, não RBAC.
   { mutation: "portaoLiquidarM1107", key: "reports:money:read", method: "GET", path: "/reports/financial-titles", chain: ["reports:read"], grantedStatus: "not-403" },
@@ -67,7 +67,7 @@ const PROBES: readonly Probe[] = [
   { mutation: "portaoParteExternaM1107", key: "parties:external_lookup", method: "GET", path: "/parties/external-lookups/me", grantedStatus: "not-403" },
   { mutation: "portaoParteExternaM1107", key: "parties:screen_authorized_transporters", method: "GET", path: "/parties/authorized-transporters", grantedStatus: 200 },
   // M10 portaoTelaM1107 — a tela de settlement encadeada na MESMA rota de liquidação (AND com charging:settle).
-  { mutation: "portaoTelaM1107", key: "screen:impound_settlement", method: "POST", path: `/impound-processes/${randomUUID()}/charges/settle`, chain: ["charging:settle", "financial_entries:create"], grantedStatus: "not-403" },
+  { mutation: "portaoTelaM1107", key: "screen:impound_settlement", method: "POST", path: `/impound-processes/${randomUUID()}/charges/settle`, chain: ["charging:settle"], grantedStatus: "not-403" },
 ];
 
 // 3 chaves SEM portão de rota ativo (dormentes), registradas como fato, não inventadas como 200/403:

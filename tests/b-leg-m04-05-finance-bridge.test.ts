@@ -8,7 +8,7 @@ import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-test("T-A-01: quitação exige poder, escrita financeira e tela; cada ausência dá 403 antes do serviço", async () => {
+test("T-A-01: quitação exige poder e tela, sem pedir escrita financeira; cada ausência dá 403 antes do serviço", async () => {
   const app = express();
   app.use(express.json());
   app.use("/api/v1", createChargeRouter());
@@ -16,7 +16,7 @@ test("T-A-01: quitação exige poder, escrita financeira e tela; cada ausência 
   await new Promise<void>((resolve) => server.once("listening", resolve));
   try {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${randomUUID()}/charges/settle`;
-    const all = ["charging:settle", "financial_entries:create", "screen:impound_settlement"];
+    const all = ["charging:settle", "screen:impound_settlement"];
     for (const omitted of all) {
       const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-role": "tenant_admin", "x-permissions": all.filter((key) => key !== omitted).join(",") }, body: "{}" });
       assert.equal(response.status, 403, `sem ${omitted}`);
@@ -42,7 +42,7 @@ test("T-A-02: POST settle preserva allowlist, agregados no topo e settlement obj
   await new Promise<void>((resolve) => server.once("listening", resolve));
   try {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${ids[1]}/charges/settle`;
-    const headers = { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-role": "tenant_admin", "x-permissions": "charging:settle,financial_entries:create,screen:impound_settlement" };
+    const headers = { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-role": "tenant_admin", "x-permissions": "charging:settle,screen:impound_settlement" };
     const response = await fetch(url, { method: "POST", headers, body: "{}" });
     assert.equal(response.status, 200);
     const { data } = await response.json() as { data: Record<string, any> };
