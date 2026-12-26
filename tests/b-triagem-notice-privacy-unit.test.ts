@@ -37,3 +37,14 @@ test("aviso de conteúdo acessível não expõe pedido principal de outro pátio
   assert.equal(notices[0].actionUrl, undefined);
   assert.doesNotMatch(notices[0].message, /Abra o pedido/);
 });
+
+test("aviso sem acesso ao conteúdo não entrega identificador nem link", async () => {
+  let notices: any[] = [];
+  const send = createRemovalTriageNotice({
+    readAudience: async () => ({ authorityName: null, unitName: null, recipientUserIds: ["operador"], contentReaderIds: new Set<string>(), principalReaderIds: new Set(["operador"]) }),
+    notifications: async () => ({ createManyNotifications: async (items: any) => { notices = items; return [] as any; } }),
+  });
+  await send({ kind: "joined", tenantId: "org", credentialId: "cred", callId: "pedido", yardIds: ["a", "b"], contentYardId: "b", occurredAt: new Date() });
+  assert.equal(notices[0].sourceId, undefined);
+  assert.equal(notices[0].actionUrl, undefined);
+});

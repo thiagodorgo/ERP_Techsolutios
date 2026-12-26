@@ -63,12 +63,12 @@ export function createRemovalTriageNotice(deps: {
           type: text.type,
           title: text.title,
           message: !contentReaderIds.has(recipientUserId) // TRI:m-13
-            ? `Chegou informação nova no pedido. ${principalReaderIds.has(recipientUserId) ? text.next : ""}`
-            : `${authorityName ?? "Um órgão"}, ${unitName ?? "sem unidade"}, pediu a remoção do veículo ${event.plate ?? "sem placa informada"}. Endereço informado: ${event.address ?? "não informado"}. ${principalReaderIds.has(recipientUserId) ? text.next : ""}`, // TRI:m-09
+            ? `Chegou informação nova no pedido. ${principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? text.next : ""}`
+            : `${authorityName ?? "Um órgão"}, ${unitName ?? "sem unidade"}, pediu a remoção do veículo ${event.plate ?? "sem placa informada"}. Endereço informado: ${event.address ?? "não informado"}. ${principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? text.next : ""}`, // TRI:m-09
           severity: "critical" as const,
           sourceType: "authority_removal_request",
-          sourceId: principalReaderIds.has(recipientUserId) ? event.callId : undefined,
-          actionUrl: principalReaderIds.has(recipientUserId) ? "/patios/pedidos" : undefined,
+          sourceId: principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? event.callId : undefined,
+          actionUrl: principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? "/patios/pedidos" : undefined,
           idempotencyKey: `${text.type}:${event.callId}:${eventKey}`, // CHAMADO-PATIO:uma-vez
         })),
       );
