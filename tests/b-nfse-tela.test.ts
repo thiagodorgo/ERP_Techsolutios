@@ -344,3 +344,28 @@ test("T-01 M07-07: padrão emite 12 por página em ordem de emissão decrescente
   assert.deepEqual(second.items.map((item) => item.number), ["1"]);
   assert.equal(first.totalAmountCents, 1300);
 });
+
+test("T-02 M07-07: yard_id e page_size aplicam restrições, filtros de unidade não suportados falham fechados", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardA = randomUUID();
+  const yardB = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (let i = 0; i < 3; i++) repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "CONFIRMED", totalAmount: "1.00" }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardB, status: "CONFIRMED", totalAmount: "100.00" }) as never);
+  const service = serviceScoped([], true);
+  const who = actor(tenantId);
+  const query = { yard_id: yardA, page_size: "2" };
+  const page = await service.listFiscalDocuments(who, query);
+  const report = await service.reportFiscalDocuments(who, query);
+  assert.equal(page.items.length, 2);
+  assert.equal(page.pagination.totalItems, 3);
+  assert.equal(page.totalAmountCents, 300);
+  assert.equal(report.items.length, 3);
+  assert.equal(report.totalAmountCents, 300);
+  for (const bad of [{ yard_id: yardA, yardId: yardB }, { page_size: "2", pageSize: "3" }, { branch_id: randomUUID() }, { jurisdiction_profile_id: randomUUID() }]) {
+    await assert.rejects(service.listFiscalDocuments(who, bad), (e: {reason?: string}) => e.reason === "list_query_invalid");
+    await assert.rejects(service.reportFiscalDocuments(who, bad), (e: {reason?: string}) => e.reason === "list_query_invalid");
+  }
+});

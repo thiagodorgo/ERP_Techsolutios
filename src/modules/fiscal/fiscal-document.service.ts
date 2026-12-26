@@ -127,8 +127,11 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
   if (raw.sort !== undefined && raw.sort !== "issued_at:asc" && raw.sort !== "issued_at:desc") throw invalidListQuery();
   const q = typeof raw.q === "string" ? raw.q.trim() : "";
   const sort = raw.sort as "issued_at:asc" | "issued_at:desc" | undefined;
+  if ((raw.yard_id !== undefined && raw.yardId !== undefined) ||
+      (raw.page_size !== undefined && raw.pageSize !== undefined) ||
+      raw.branch_id !== undefined || raw.jurisdiction_profile_id !== undefined) throw invalidListQuery();
   const status = parseOptionalListStatus(raw.status);
-  const yardId = parseOptionalListUuid(raw.yardId);
+  const yardId = parseOptionalListUuid(raw.yard_id ?? raw.yardId);
   const processId = parseOptionalListUuid(raw.processId);
   const archived = parseOptionalListArchived(raw.archived);
   const from = raw.issued_from;
@@ -146,7 +149,7 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
   }
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
-    pageSize: parseListIntegerParam(raw.pageSize, 12, 1, 100),
+    pageSize: parseListIntegerParam(raw.page_size ?? raw.pageSize, 12, 1, 100),
     ...(q ? { q } : {}),
     ...(sort ? { sort } : {}),
     ...(status ? { status } : {}),
