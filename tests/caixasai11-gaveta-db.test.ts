@@ -53,9 +53,12 @@ test('estorno financeiro atualiza estado da saída e fechamento confere', {timeo
   let row=await db.cashOutRequest.findUniqueOrThrow({where:{id:paid.id}}); let counters=await db.financialEntry.count({where:{tenant_id:org.tenantId,reversal_of:paid.entryId}});
   console.log('ROLLBACK status=',row.status,'contrapartidas=',counters); assert.equal(row.status,'paid'); assert.equal(counters,0);
   const financial=new FinancialEntryService(new RlsPrismaFinancialEntryRepository(db),new RlsPrismaFinancialPeriodCloseRepository(db),new RlsPrismaAccountReader(db),async()=>{throw Error('não é título');},async()=>new PrismaFinancialUnitOfWork(db),async()=>({findActiveByLinkedEntry:async()=>undefined}),{yardAccess:new RlsPrismaFinancialYardAccess(db)});
+  const beforeRow = row;
+  const beforeEntry = await db.financialEntry.findUniqueOrThrow({where:{id:paid.entryId}});
   await assert.rejects(financial.reverse(actor,paid.entryId,{reason:'Correção'}), (e:any) => e.statusCode === 409 && /caixa/i.test(e.message));
   row=await db.cashOutRequest.findUniqueOrThrow({where:{id:paid.id}});
-  assert.equal(row.status,'paid');
+  assert.deepEqual(row,beforeRow);
+  assert.deepEqual(await db.financialEntry.findUniqueOrThrow({where:{id:paid.entryId}}),beforeEntry);
   assert.equal(await db.financialEntry.count({where:{tenant_id:org.tenantId,reversal_of:paid.entryId}}),0);
   assert.equal((await cashout.reverse(actor,paid.id,{reason:'Correção'})).status,'cancelled');
 });
