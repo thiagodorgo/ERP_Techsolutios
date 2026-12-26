@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { EmailChangeService } from "../src/modules/auth/services/email-change.service.js";
+
+test("pedido próprio é recusado antes de gravar ou enviar", async () => {
+  let writes = 0;
+  const service = new EmailChangeService({
+    replace: async () => { writes++; },
+    cancel: async () => {},
+    confirm: async () => false,
+  }, { sendConfirmation: async () => true }, "test-secret-with-at-least-32-characters");
+  await assert.rejects(service.request({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "user", actorUserId: "user", newEmail: "new@example.test" }), /self_change_forbidden/);
+  assert.equal(writes, 0);
+});
+
+test("pedido grava hash e preserva estado quando entrega está desligada", async () => {
+  let saved: any;
+  let issued = "";
+  const service = new EmailChangeService({
+    replace: async (input) => { saved = input; },
+    cancel: async () => {},
+    confirm: async () => false,
+  }, { sendConfirmation: async (input) => { issued = input.token; return false; } }, "test-secret-with-at-least-32-characters");
+  const result = await service.request({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "other", actorUserId: "admin", newEmail: " NEW@EXAMPLE.TEST " });
+  assert.equal(result.delivery, "not_sent");
+  assert.equal(saved.newEmail, "new@example.test");
+  assert.equal(saved.tokenHash.length, 64);
+  assert.notEqual(saved.tokenHash, issued);
+});
+
