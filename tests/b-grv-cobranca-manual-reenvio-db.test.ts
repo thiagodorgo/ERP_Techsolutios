@@ -30,6 +30,7 @@ const databaseUrl = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("cobranca-manual-reenvio");
 const PERMISSIONS = [
   "charging:create",
+  "charging:entry_items",
   "charging:read",
   "charging:settle",
   "impound:read",
