@@ -20,6 +20,8 @@ function fixture() {
   const periods: string[] = [];
   const finance = {
     titles, titleChanges: changes,
+    abatements: { findActiveByTitle: async () => undefined },
+    cheques: { findPendingByTitle: async () => [] },
     suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
     assertPeriodOpenShared: async (period: string) => { periods.push(period); },
   } as unknown as FinancialUowContext;
@@ -55,4 +57,35 @@ test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async 
   assert.equal(replay.fuelLog.id, first.fuelLog.id);
   assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"))?.id, title.id);
   assert.deepEqual(periods, ["2026-07"]);
+});
+
+test("[FI-03] corrigir o valor do gasto corrige a mesma conta e registra histórico", async () => {
+  const { service, titles, changes } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  const before = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.ok(before);
+  await service.update(actor, first.fuelLog.id, { total_value: 100 });
+  const after = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.equal(after?.id, before.id);
+  assert.equal(after?.amount, 100);
+  assert.ok((await changes.listByTitle(actor.tenantId, before.id, 20)).some((row) => row.kind === "updated"));
+});
+
+test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
+  const { service, titles } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  const before = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.ok(before);
+  await service.update(actor, first.fuelLog.id, { is_active: false });
+  assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"), undefined);
+  await service.update(actor, first.fuelLog.id, { is_active: true });
+  const after = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.ok(after);
+  assert.notEqual(after.id, before.id);
 });

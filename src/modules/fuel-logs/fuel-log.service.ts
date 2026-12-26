@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../config/business-time.js";
-import { createFuelTitleInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
 import { env } from "../../config/env.js";
@@ -268,7 +268,7 @@ export class FuelLogService {
 
           const created = await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
-          if (unit.finance) await createFuelTitleInUnit(unit.finance, actor, created, supplier?.name);
+          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, created, supplier?.name);
           return created;
         })
       : this.createWithCompensation(actor, input, exit));
@@ -348,6 +348,16 @@ export class FuelLogService {
     };
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
     const updated = await unitOfWork.run(actor, async (unit) => {
+      // O período precede a linha do gasto nas alterações que podem afetar a conta.
+      if (unit.finance && (input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.isActive !== undefined)) {
+        const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
+        if (activeTitle || (input.isActive === true && existing.paymentMode !== "not_informed" && existing.stationType === "external")) {
+          const { deriveCompetencia } = await import("../../config/business-time.js");
+          const { periodClosedError } = await import("../financial-titles/financial-title.repository.js");
+          for (const period of [...new Set([deriveCompetencia(existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])])].sort())
+            await unit.finance.assertPeriodOpenShared(period, periodClosedError);
+        }
+      }
       // Trava a linha antes de decidir: quem desativa e quem reativa ao mesmo tempo passam um de cada vez, e o segundo já
       // enxerga a devolução do primeiro.
       // (Grava quem editou porque uma edição sem campo nenhum vira só leitura no Prisma, e leitura não trava.)
@@ -361,8 +371,11 @@ export class FuelLogService {
 
       const saved = await unit.fuelLogs.update(input);
       // Ω4C PR-08b (RN-BAIXA-05) — desativar devolve a baixa, no mesmo ato (idempotente; no-op se não houver baixa ativa).
-      if (saved && deactivating) await unit.reverseExit(existing.id);
-
+      if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
+      if (saved && unit.finance) {
+        const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
+        await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name);
+      }
       return saved;
     });
 
