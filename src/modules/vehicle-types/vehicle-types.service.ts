@@ -42,12 +42,17 @@ export class VehicleTypeService {
 
   async create(actor: VehicleTypeActorContext, body: RawRecord): Promise<VehicleType> {
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
+    const name = parseName(body.name);
+    const isActive = readOptionalBoolean(body.is_active ?? body.isActive) ?? true;
+    if (isActive && await this.repository.findActiveByName(actor.tenantId, name)) {
+      throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "vehicle_type_name_exists", "A vehicle type with this name already exists.");
+    }
     return this.repository.create({
       tenantId: actor.tenantId,
-      name: parseName(body.name),
+      name,
       category: parseCategory(body.category),
       description: parseOptionalDescription(body.description),
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+      isActive,
       createdBy: actor.userId,
       updatedBy: actor.userId,
     });

@@ -3405,7 +3405,6 @@ model VehicleType {
   impound_processes ImpoundProcess[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, name])
   @@index([tenant_id, is_active])
   @@index([tenant_id, category])
   @@index([tenant_id, created_at])
