@@ -233,7 +233,7 @@ test("revisao nunca mostra o valor do leilao", async () => {
   await withApi(service, async (call) => {
     const { status, body } = await call("GET", `${ROUTES[1][1]}?through=2026-06-14`, headers("manager", ALL));
     assert.equal(status, 200, JSON.stringify(body));
-    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "currentPaidStop", "effect", "entryDay", "history", "lastCapDay", "legacy", "otherCharges", "status", "today"]);
+    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "currentPaidStop", "effect", "entryDay", "evidence", "history", "lastCapDay", "legacy", "otherCharges", "status", "suggestion", "today"]);
     assert.deepEqual(body.data.legacy, { paidOn: "2026-06-15", paidOnIssue: null, items: null });
     assert.equal(JSON.stringify(body).includes("9999"), false);
     assert.deepEqual(body.data.otherCharges, [{ id: removal.id, kind: "REMOVAL", kindLabel: "Reboque", description: "Reboque", amount: "150.00", settled: false }]);

@@ -27,7 +27,7 @@ export type ConferenceEvidence = {
   readonly signals: readonly ("paid_date" | "title_settled" | "gateway_paid" | "invoice")[];
   readonly frozenUnpaid: boolean;
   readonly openCharge: boolean;
-  readonly items: readonly { readonly description: string; readonly quantity: string | null; readonly unitAmount: string | null; readonly amount: string | null }[];
+  readonly items: readonly { readonly kind: null; readonly kindReason: "source_unspecified"; readonly description: string; readonly quantity: string | null; readonly unitAmount: string | null; readonly amount: string | null }[];
 };
 const SOURCE_NAMES: readonly ConferenceSourceName[] = ["veiculos_itens", "contas", "conta_corrente", "documentos_fiscais"];
 const sha = /^[a-f0-9]{64}$/i;
@@ -99,13 +99,13 @@ function decimal(value: bigint): string { return `${value / 100n}.${(value % 100
 function valueBasedItem(row: Row, index: PriceIndex | null): ConferenceEvidence["items"][number] {
   const description = text(row.vei_descricao) ?? "Item do legado";
   const raw = text(row.vei_valunit);
-  const unknown = { description, quantity: text(row.vei_quant), unitAmount: null, amount: null };
+  const unknown = { kind: null, kindReason: "source_unspecified" as const, description, quantity: text(row.vei_quant), unitAmount: null, amount: null };
   if (row.vei_travado !== "N") return unknown;
   if (row.vei_tipo_cobranca === "Por Valor") {
     const price = cents(raw);
     if (price === null) return { ...unknown, quantity: "1" };
     const amount = decimal(price);
-    return { description, quantity: "1", unitAmount: amount, amount };
+    return { ...unknown, quantity: "1", unitAmount: amount, amount };
   }
   if (!index || !["Unitária", "Por KM Rodado", "Por Hora"].includes(String(row.vei_tipo_cobranca))) return unknown;
   const company = text(row.vei_empresa), sectorId = text(row.vei_id_planilha_setor), itemId = text(row.vei_item);
@@ -122,7 +122,7 @@ function valueBasedItem(row: Row, index: PriceIndex | null): ConferenceEvidence[
   const rawQuantity = BigInt(quantity);
   const deductible = row.vei_tipo_cobranca === "Unitária" ? 0n : BigInt(free);
   const charged = rawQuantity > deductible ? rawQuantity - deductible : 0n;
-  return { description, quantity: String(charged), unitAmount: decimal(price), amount: decimal(price * charged) };
+  return { ...unknown, quantity: String(charged), unitAmount: decimal(price), amount: decimal(price * charged) };
 }
 
 export function buildConferenceEvidence(input: ConferenceEvidenceSources): ConferenceEvidence[] {

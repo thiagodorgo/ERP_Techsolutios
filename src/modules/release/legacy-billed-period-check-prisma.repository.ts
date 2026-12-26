@@ -1,3 +1,4 @@
+import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -105,6 +106,12 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   const postsTypedItems = (input.otherCharges?.newItems.length ?? 0) > 0; // TYPED_AMOUNT_UNDER_LOCK
   if (postsTypedItems) await assertOrganizationWideTx(tx, input.actor);
 
+  if (input.evidenceHash !== undefined) {
+    if (!await canReadFinancialEvidenceTx(tx, input.actor)) throw new ReleaseError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
+    const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: input.processId }, select: { source_key: true } });
+    const evidence = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { integrity_sha256: true } }) : null;
+    if (input.evidenceHash !== evidence?.integrity_sha256) throw new ReleaseError(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_billed_period_evidence_changed", "A evidência mudou; atualize a revisão.");
+  }
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
   if (!origin.legacyMapped) throw notMappedError(origin); // LEGACY_CHECK_P2
   if (await isReleaseActive(tx, input.tenantId, input.processId, locked.status)) throw releaseActiveError();
@@ -299,6 +306,14 @@ async function assertOrganizationWideTx(tx: Prisma.TransactionClient, actor: Cha
   if (!scope.organizationWide) throw legacyFinancialScopeError();
 }
 
+async function canReadFinancialEvidenceTx(tx: Prisma.TransactionClient, actor: ChargeActorContext): Promise<boolean> {
+  if (!actor.permissions.includes("legacy_archive:read_financial")) return false;
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) }, actor,
+  );
+  return scope.organizationWide;
+}
+
 async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource> {
   const { tenantId } = actor;
   const process = await readProcessForCheck(tx, tenantId, processId, { forUpdate: false });
@@ -328,11 +343,18 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     checkedAt: check.checked_at,
     checkedByName: names.get(check.checked_by) ?? null,
   }));
+  let evidence = null;
+  if (await canReadFinancialEvidenceTx(tx, actor)) {
+    const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId }, select: { source_key: true } });
+    const record = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { payload: true, integrity_sha256: true } }) : null;
+    evidence = projectReviewEvidence(record?.integrity_sha256 ?? null, record?.payload);
+  }
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
   return {
     status,
     block,
     history,
+    evidence,
     legacy: { paidOn: await readLegacyPaidOnTx(tx, tenantId, processId) },
     lines: await charges.listCharges({ tenantId, processId }),
     context,

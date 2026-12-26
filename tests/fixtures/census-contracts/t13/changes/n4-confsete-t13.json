@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-confsete-t13",
+  "reason": "D-T13-2612-LOTE-15: quatro consultas autorizadas no contexto da organização.",
+  "decisionRef": "D-T13-2612-LOTE-15",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.registerLegacyCheckInTx\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: registerLegacyCheckInTx recebe o tx de withTenantRlsBudget com a organização definida; legacyRecordMap.findMany filtra tenant_id da mesma organização e lê o vínculo ou a evidência histórica."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.registerLegacyCheckInTx\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: registerLegacyCheckInTx recebe o tx de withTenantRlsBudget com a organização definida; historicalRecord.findFirst filtra tenant_id da mesma organização e lê o vínculo ou a evidência histórica."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.readReviewTx\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: readReviewTx recebe o tx de withTenantRls com a organização definida; legacyRecordMap.findMany filtra tenant_id da mesma organização e lê o vínculo ou a evidência histórica."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.readReviewTx\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: readReviewTx recebe o tx de withTenantRls com a organização definida; historicalRecord.findFirst filtra tenant_id da mesma organização e lê o vínculo ou a evidência histórica."
+    }
+  ]
+}
