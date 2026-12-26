@@ -160,7 +160,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
   store.saveTenant({ id: tenantId, name: "Organização de teste", status: "active", modules: ["dashboard", "patios"], createdAt: new Date("2026-01-01T00:00:00.000Z") });
   const user = registry.createUser({ tenantId, name: "Operador de teste", email: `${randomUUID()}@example.test`, roles: ["manager"] });
   const other = registry.createUser({ tenantId, name: "Outro operador", email: `${randomUUID()}@example.test`, roles: ["manager"] });
-  const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
+  const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId, branchId: randomUUID(), name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
   const impound = impounds.getMemoryImpoundRepositoryForTests();
   const processId = (await impound.createProcess({
     tenantId, profileId: randomUUID(), yardId: yard.id, vehicleUnidentified: false,
@@ -225,7 +225,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
       assert.deepEqual(response.body, invalidBodies[0]!.body, suffix);
     }
     const foreignTenant = randomUUID();
-    const foreignYard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId: foreignTenant, name: "Outro pátio", address: "Rua de teste", timezone: "America/Sao_Paulo" });
+    const foreignYard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId: foreignTenant, branchId: randomUUID(), name: "Outro pátio", address: "Rua de teste", timezone: "America/Sao_Paulo" });
     const foreignProcess = await impound.createProcess({
       tenantId: foreignTenant, profileId: randomUUID(), yardId: foreignYard.id, vehicleUnidentified: false, vehiclePlate: "XYZ1A23", vehicleChassis: `CH-${randomUUID()}`, ownerName: "Outra pessoa", originAuthority: "Autoridade de teste",
       openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: new Date() },
@@ -338,6 +338,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const requirements = [{ code: "MANUAL_RELEASE_CHECK", label: "Documento de teste", required: true }];
     const standard = await releases.getMemoryReleaseRepositoryForTests().startReleaseAtomic({
       tenantId, processId: second.id, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements, recipientName: "Pessoa de teste", occurredAt: new Date(), actorId: user.id,
+      chargeBasis: { expectedDailyCount: 0, enteredAt: (await impound.findProcessById(tenantId, second.id))?.enteredAt ?? null, frozenAt: null },
     });
     const standardVersion = releaseVersionToken(standard.release);
     const check = await postTo(second.id, "/checks", { code: "MANUAL_RELEASE_CHECK", satisfied: true });
@@ -378,7 +379,7 @@ test("T-08 · validade com data lida velha não apaga a data gravada", async () 
   const user = registry.createUser({ tenantId: tenant.id, name: "Supervisor de teste", email: `${randomUUID()}@example.test`, roles: ["legacy_yard_supervisor"] } as never);
   suppliers.getMemorySupplierRepositoryForTests().accessDirectory.grant(tenant.id, user.id, { type: "ORGANIZATION", resourceId: null });
   const supplier = await suppliers.getMemorySupplierRepositoryForTests().create({ tenantId: tenant.id, name: "Prestador de teste", status: "active" });
-  const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId: tenant.id, branchId: randomUUID(), name: "Pátio de teste", address: "Rua de teste" });
+  const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId: tenant.id, branchId: randomUUID(), name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
   const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["legacy_yard_supervisor"] } as never);
   const server = createApp(new MemoryCoreSaasAdapter(registry)).listen(0, "127.0.0.1");
   try {
