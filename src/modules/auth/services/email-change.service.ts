@@ -3,13 +3,14 @@ import { hashOpaqueValue, openActionToken, sealActionToken } from "./account-sec
 const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface EmailChangeRepository {
-  replace(input: { tenantId: string; userId: string; actorUserId: string; newEmail: string; tokenHash: string; expiresAt: Date }): Promise<void>;
+  replace(input: { tenantId: string; userId: string; actorUserId: string; newEmail: string; tokenHash: string; expiresAt: Date }): Promise<string | void>;
   cancel(tenantId: string, userId: string, actorUserId: string): Promise<void>;
   confirm(input: { tenantId: string; tokenHash: string; now: Date }): Promise<boolean>;
 }
 
 export interface EmailChangeDelivery {
   sendConfirmation(input: { tenantId: string; userId: string; email: string; token: string; expiresAt: Date }): Promise<boolean>;
+  sendPreviousNotice?(input: { tenantId: string; userId: string; email: string }): Promise<void>;
 }
 
 export class EmailChangeService {
@@ -27,7 +28,10 @@ export class EmailChangeService {
     const now = this.clock();
     const expiresAt = new Date(now.getTime() + EMAIL_CHANGE_TTL_MS);
     const token = sealActionToken(input.tenantId, newEmail, this.secret, now.getTime());
-    await this.repository.replace({ ...input, newEmail, tokenHash: hashOpaqueValue(token), expiresAt });
+    const previousEmail = await this.repository.replace({ ...input, newEmail, tokenHash: hashOpaqueValue(token), expiresAt });
+    if (previousEmail && this.delivery.sendPreviousNotice) {
+      await this.delivery.sendPreviousNotice({ tenantId: input.tenantId, userId: input.userId, email: previousEmail }).catch(() => {});
+    }
     const sent = await this.delivery.sendConfirmation({ tenantId: input.tenantId, userId: input.userId, email: newEmail, token, expiresAt }).catch(() => false);
     return { delivery: sent ? "sent" : "not_sent" };
   }

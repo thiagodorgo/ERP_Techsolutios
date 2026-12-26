@@ -63,6 +63,16 @@ function createDefaultJobRegistry(): JobRegistry {
   registry.register("billing.reconcile-webhook", createBillingReconcileWebhookJobHandler());
   registry.register("billing.poll-pending", createBillingPollPendingJobHandler());
   registry.register("billing.poll-settled", createBillingPollSettledJobHandler());
+  registry.register("auth.email-change-notice", async (payload) => {
+    if (typeof payload.email !== "string") throw new Error("email_notice_invalid");
+    const [{ env }, { createTransactionalEmailSender, emailDeliveryConfigFromEnv }] = await Promise.all([import("../../config/env.js"), import("../email/create-email-sender.js")]);
+    const sender = createTransactionalEmailSender(emailDeliveryConfigFromEnv(env));
+    try {
+      await sender.send({ to: payload.email, subject: "Pedido de alteração de e-mail", text: "Foi solicitado alterar o e-mail de acesso desta conta. A alteração só será concluída após confirmação no novo endereço.", html: "<p>Foi solicitado alterar o e-mail de acesso desta conta. A alteração só será concluída após confirmação no novo endereço.</p>" });
+    } catch {
+      throw new Error("email_notice_delivery_failed");
+    }
+  });
   registry.register("notification-dispatch", createNotificationDispatchJobHandler());
   registry.register("notifications.scan-due", createNotificationsScanDueJobHandler());
   registry.register("audit-log-fanout", async () => {
