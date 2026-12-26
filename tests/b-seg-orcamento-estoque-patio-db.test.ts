@@ -60,6 +60,11 @@ if (!connectionString) {
   let entrada: Json;
   let contagem: Json;
   const deOutra = { item: "", movimento: "", contagem: "" };
+  // Orçamento (PR 2) — cenários de pátio efetivo da OS.
+  const orc = {} as {
+    catalogo: string; catalogo2: string; patioA: string; patioB: string; unidadeA: string; unidadeSem: string;
+    wos: Record<string, string>; orcs: Record<string, string>; doPatioB: Pessoa; autorB: Pessoa;
+  };
   // Números que não aparecem por acaso em id, data ou quantidade.
   const COMPRA = 913.37;
   const VENDA = 1721.53;
@@ -153,6 +158,73 @@ if (!connectionString) {
     })).id;
     const sessaoDeOutra = (await admin.$queryRawUnsafe(`INSERT INTO cycle_counts (tenant_id) VALUES ($1::uuid) RETURNING id::text`, outra)) as Json[];
     deOutra.contagem = sessaoDeOutra[0]!.id;
+
+    // ---- Orçamento (PR 2): pátios, unidade, OSs, pessoas e orçamentos ----
+    const catalogo = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Orçamento sintético" } });
+    // 2º catálogo: a chave natural de service_quotes (tenant, work_order, service_catalog, ativo) proíbe um 2º
+    // orçamento ativo para a MESMA OS e MESMO catálogo. Os cenários T-OE-02 que reusam as OSs já cobertas em
+    // `orc.orcs` usam este catálogo para não colidir.
+    const catalogo2 = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Orçamento sintético 2" } });
+    const filialB = await admin.branch.create({ data: { tenant_id: org, name: "Filial B", code: `B${randomUUID().slice(0, 6)}`, kind: "SETOR" } });
+    const patioB = await admin.yard.create({ data: { tenant_id: org, branch_id: filialB.id, name: "Pátio B", address: "Rua Dois" } });
+    const unidadeA = await admin.authorityUnit.create({ data: { tenant_id: org, kind: "ORGAO", name: "Unidade A", default_yard_id: patio.id } });
+    const unidadeSem = await admin.authorityUnit.create({ data: { tenant_id: org, kind: "ORGAO", name: "Unidade sem pátio", default_yard_id: null } });
+    const perfilOrc = await admin.jurisdictionProfile.create({
+      data: {
+        tenant_id: org, name: "Perfil orçamento", scope: "PUBLIC_AGREEMENT", owner_notif_days: 5, notice_edict_day: 10,
+        auction_eligible_day: 60, auction_edict_business_days: 15, daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
+      },
+    });
+    const abrirProcesso = async (workOrderId: string | null, yardId: string | null, status = "ACTIVE_CUSTODY") =>
+      admin.impoundProcess.create({
+        data: {
+          tenant_id: org, profile_id: perfilOrc.id, yard_id: yardId, origin_authority: "Autoridade sintética",
+          vehicle_plate: `${randomUUID().slice(0, 6).toUpperCase()}`, status,
+          regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+          regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H",
+          regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [], custody_seq_head: 1, custody_hash_head: "a".repeat(64),
+          ...(workOrderId ? { service_order_id: workOrderId } : {}),
+        },
+      });
+    const novaOs = async (authorityUnitId: string | null, yardId: string | null) =>
+      (await admin.workOrder.create({ data: { tenant_id: org, code: `OS${randomUUID().slice(0, 10)}`, title: "OS sintética", authority_unit_id: authorityUnitId, yard_id: yardId } })).id;
+
+    // As situações do §4.6 do plano do Financeiro (pátio efetivo da OS do orçamento). "dois processos" é
+    // INATINGÍVEL: o índice parcial único impound_processes_tenant_service_order_key (tenant_id, service_order_id)
+    // permite no máx. 1 processo por OS — o ramo defensivo do SQL/JS fica, mas não há fixture para ele.
+    const woGuardaB = await novaOs(unidadeA.id, null); // a unidade A sem custódia seria o pátio A;
+    await abrirProcesso(woGuardaB, patioB.id, "ACTIVE_CUSTODY"); // 1. a custódia no B vence a unidade A → B
+    const woSaiuB = await novaOs(null, null);
+    await abrirProcesso(woSaiuB, patioB.id, "RELEASED"); // 2. veículo já saiu → último pátio (B)
+    const woAbertoSemPatio = await novaOs(null, null);
+    await abrirProcesso(woAbertoSemPatio, null, "IN_REMOVAL"); // 3. aberto sem pátio → nenhum
+    const woSocorroA = await novaOs(unidadeA.id, null); // 4. nenhuma custódia → a unidade (pátio A)
+    const woSocorroSem = await novaOs(unidadeSem.id, null); // 5. nenhuma custódia e unidade sem pátio → nenhum
+
+    restritos["só do pátio B"] = await pessoa("orc-patio-b", { scope_type: "YARD", yard_id: patioB.id });
+    orc.catalogo = catalogo.id;
+    orc.catalogo2 = catalogo2.id;
+    orc.patioA = patio.id;
+    orc.patioB = patioB.id;
+    orc.unidadeA = unidadeA.id;
+    orc.unidadeSem = unidadeSem.id;
+    orc.wos = { guardaB: woGuardaB, saiuB: woSaiuB, abertoSemPatio: woAbertoSemPatio, socorroA: woSocorroA, socorroSem: woSocorroSem };
+    orc.doPatioB = restritos["só do pátio B"]!;
+    orc.autorB = await pessoa("orc-patio-b-autor", { scope_type: "YARD", yard_id: patioB.id });
+
+    const inserirOrcamento = async (workOrderId: string | null, createdBy: string | null): Promise<string> => {
+      const rows = (await admin.$queryRawUnsafe(
+        `INSERT INTO service_quotes (tenant_id, service_catalog_id, work_order_id, created_by, frozen_unit_price, frozen_total, quantity, price_source, status)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 100, 100, 1, 'manual', 'draft') RETURNING id::text`,
+        org, orc.catalogo, workOrderId, createdBy,
+      )) as Json[];
+      return rows[0]!.id as string;
+    };
+    // Um orçamento por situação, todos do autor de empresa inteira (amplo), para a lista e o detalhe.
+    orc.orcs = {};
+    for (const [situacao, wo] of Object.entries(orc.wos)) {
+      orc.orcs[situacao] = await inserirOrcamento(wo, amplo.userId);
+    }
   });
 
   after(async () => {
@@ -253,9 +325,9 @@ if (!connectionString) {
       assert.equal(ranking.status, 200, ranking.texto);
     });
 
-    await t.test("o orçamento não abriu junto", async () => {
+    await t.test("o orçamento abriu pelo recorte, não pela trava de área", async () => {
       const resposta = await chamar(restritos["só do pátio A"]!, "GET", "/service-quotes");
-      assert.deepEqual([resposta.status, motivo(resposta)], [403, "area_needs_whole_company"], resposta.texto);
+      assert.equal(resposta.status, 200, resposta.texto);
     });
 
     await t.test("mesmo sem a trava: ranking recusado; estorno e fechamento da contagem sem valor", async () => {
@@ -337,6 +409,123 @@ if (!connectionString) {
       // (10 × 10 + 5 × 20) / 15, com as 6 casas da coluna.
       assert.deepEqual(medias, ["13.333333", "13.333333"]);
     });
+  });
+
+  test("T-OE-01 orçamento de outro pátio é igual a inexistente", async (t) => {
+    const alheio = orc.orcs.guardaB!;
+    const doPatioA = restritos["só do pátio A"]!;
+
+    await t.test("a lista não traz o orçamento do pátio B", async () => {
+      const lista = await chamar(doPatioA, "GET", "/service-quotes");
+      assert.equal(lista.status, 200, lista.texto);
+      const ids = ((lista.corpo as Json).items as Json[]).map((q) => q.id as string);
+      assert.ok(!ids.includes(alheio), "pátio A não lista o orçamento guardado no pátio B");
+      const inteira = await chamar(amplo, "GET", "/service-quotes");
+      assert.ok(((inteira.corpo as Json).items as Json[]).some((q) => q.id === alheio), "a empresa inteira lista");
+    });
+
+    await t.test("ler, mexer, situação, aprovar, compartilhar e itens dão o 404 do inexistente", async () => {
+      const acoes: ReadonlyArray<readonly [string, string, Json?]> = [
+        ["GET", ""],
+        ["PATCH", "", { quantity: 2 }],
+        ["PATCH", "/status", { status: "approved" }],
+        ["POST", "/approve", {}],
+        ["POST", "/share", {}],
+        ["GET", "/items"],
+        ["POST", "/items", { description: "x", source: "manual", quantity: 1, unit_amount: 10, currency: "BRL" }],
+        ["PATCH", "/items/00000000-0000-0000-0000-000000000000", { quantity: 2 }],
+        ["DELETE", "/items/00000000-0000-0000-0000-000000000000"],
+      ];
+      for (const [metodo, sufixo, corpo] of acoes) {
+        const alheia = await chamar(doPatioA, metodo, `/service-quotes/${alheio}${sufixo}`, corpo);
+        const inexistente = await chamar(doPatioA, metodo, `/service-quotes/${randomUUID()}${sufixo}`, corpo);
+        assert.equal(alheia.status, inexistente.status, `${metodo} ${sufixo}: alheia=${alheia.texto} inexistente=${inexistente.texto}`);
+        assert.equal(alheia.texto, inexistente.texto, `${metodo} ${sufixo}: resposta ≠ inexistente`);
+      }
+    });
+
+    await t.test("aprovar o alheio não cria OS", async () => {
+      const contarOs = async () => ((await admin.$queryRawUnsafe(`SELECT count(*)::int AS n FROM work_orders WHERE tenant_id = $1::uuid`, org)) as Json[])[0]!.n as number;
+      const antes = await contarOs();
+      const r = await chamar(doPatioA, "POST", `/service-quotes/${alheio}/approve`, {});
+      assert.equal(r.status, 404, r.texto);
+      assert.equal(await contarOs(), antes, "nenhuma OS nasceu");
+    });
+  });
+
+  test("T-OE-02 o autor não perde o próprio orçamento", async (t) => {
+    const autor = orc.autorB;
+    const colega = orc.doPatioB;
+    const inserir = async (workOrderId: string | null, createdBy: string | null): Promise<string> =>
+      ((await admin.$queryRawUnsafe(
+        `INSERT INTO service_quotes (tenant_id, service_catalog_id, work_order_id, created_by, frozen_unit_price, frozen_total, quantity, price_source, status)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 100, 100, 1, 'manual', 'draft') RETURNING id::text`,
+        org, orc.catalogo2, workOrderId, createdBy,
+      )) as Json[])[0]!.id as string;
+    // Orçamento JÁ APROVADO: a OS nasceu da aprovação (created_work_order_id), o work_order_id segue nulo.
+    const inserirAprovado = async (createdWorkOrderId: string | null, createdBy: string | null): Promise<string> =>
+      ((await admin.$queryRawUnsafe(
+        `INSERT INTO service_quotes (tenant_id, service_catalog_id, work_order_id, created_work_order_id, created_by, frozen_unit_price, frozen_total, quantity, price_source, status)
+         VALUES ($1::uuid, $2::uuid, NULL, $3::uuid, $4::uuid, 100, 100, 1, 'manual', 'approved') RETURNING id::text`,
+        org, orc.catalogo2, createdWorkOrderId, createdBy,
+      )) as Json[])[0]!.id as string;
+
+    await t.test("rascunho sem OS: o autor vê, o colega do mesmo pátio não", async () => {
+      const semOs = await gravou(autor, "POST", "/service-quotes", { service_catalog_id: orc.catalogo, quantity: 1, price_source: "manual", unit_price: 100, currency: "BRL" });
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${semOs.id}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${semOs.id}`)).status, 404, "colega do mesmo pátio não vê o rascunho sem OS");
+    });
+
+    await t.test("orçamento de OS sem pátio: só o autor vê", async () => {
+      const semPatio = await inserir(orc.wos.abertoSemPatio, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${semPatio}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${semPatio}`)).status, 404);
+    });
+
+    await t.test("veículo guardado no pátio B: passa aos do pátio B, não ao pátio A", async () => {
+      const noB = await inserir(orc.wos.guardaB, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${noB}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${noB}`)).status, 200);
+      assert.equal((await chamar(restritos["só do pátio A"]!, "GET", `/service-quotes/${noB}`)).status, 404);
+    });
+
+    await t.test("aprovado: a OS nova sem pátio fica só do autor", async () => {
+      const aprovadoSemPatio = await inserirAprovado(orc.wos.abertoSemPatio, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${aprovadoSemPatio}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${aprovadoSemPatio}`)).status, 404, "a OS nova ainda não tem pátio");
+    });
+
+    await t.test("aprovado: a OS nova guardada no pátio B passa aos do pátio B", async () => {
+      const aprovadoNoB = await inserirAprovado(orc.wos.guardaB, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${aprovadoNoB}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${aprovadoNoB}`)).status, 200);
+      assert.equal((await chamar(restritos["só do pátio A"]!, "GET", `/service-quotes/${aprovadoNoB}`)).status, 404);
+    });
+
+    await t.test("criar com OS fora do alcance: 404 work_order_not_found e nada nasce", async () => {
+      const contarOrc = async () => ((await admin.$queryRawUnsafe(`SELECT count(*)::int AS n FROM service_quotes WHERE tenant_id = $1::uuid`, org)) as Json[])[0]!.n as number;
+      const antes = await contarOrc();
+      const fora = await chamar(autor, "POST", "/service-quotes", { service_catalog_id: orc.catalogo, work_order_id: orc.wos.socorroA, quantity: 1, price_source: "manual", unit_price: 100, currency: "BRL" });
+      assert.deepEqual([fora.status, motivo(fora)], [404, "work_order_not_found"], fora.texto);
+      assert.equal(await contarOrc(), antes, "nada gravado");
+    });
+  });
+
+  test("T-OE-03 lista e detalhe usam a mesma regra de pátio", async () => {
+    const pessoas: Pessoa[] = [restritos["só do pátio A"]!, orc.doPatioB, restritos["sem pátio"]!];
+    for (const quem of pessoas) {
+      const lista = await chamar(quem, "GET", "/service-quotes");
+      assert.equal(lista.status, 200, lista.texto);
+      const ids = new Set(((lista.corpo as Json).items as Json[]).map((q) => q.id as string));
+      for (const [situacao, id] of Object.entries(orc.orcs)) {
+        const naLista = ids.has(id);
+        const det = await chamar(quem, "GET", `/service-quotes/${id}`);
+        assert.equal(det.status === 200, naLista, `${situacao}: lista=${naLista} detalhe=${det.status} (${det.texto})`);
+      }
+    }
+    const inteira = await chamar(amplo, "GET", "/service-quotes");
+    const idsInteira = new Set(((inteira.corpo as Json).items as Json[]).map((q) => q.id as string));
+    for (const id of Object.values(orc.orcs)) assert.ok(idsInteira.has(id), "a empresa inteira lista todas as situações");
   });
 
   test("troca para equipamento limpa preços no banco, sem permitir alteração indireta pelo pátio", async () => {
