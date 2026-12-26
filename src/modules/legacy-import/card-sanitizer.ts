@@ -22,11 +22,11 @@ export function sanitizeLegacyCardRow(
   table = "",
   occurrences: Array<{ table: string; column: string }> = [],
 ): Record<string, unknown> {
-  const visit = (value: unknown, key: string): unknown => {
+  const visit = (value: unknown, key: string, depth = 0): unknown => {
     const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
     if (/(card|cartao|cvv|cvc|cccartnum)/.test(normalized)) return "[REDACTED]";
     if (typeof value === "string" && /(?:card|cartao|cvv|cvc)/i.test(value)) return "[REDACTED]";
-    if (typeof value === "string" && !IDENTIFIERS.has(`${table}.${key}`)) {
+    if (typeof value === "string" && !(depth === 1 && IDENTIFIERS.has(`${table}.${key}`))) {
       return value.replace(/\d(?:[ -]?\d){12,18}/g, (candidate) => {
         const digits = candidate.replace(/\D/g, "");
         if (!isCardNumber(digits)) return candidate;
@@ -34,8 +34,8 @@ export function sanitizeLegacyCardRow(
         return `************${digits.slice(-4)}`;
       });
     }
-    if (Array.isArray(value)) return value.map((entry) => visit(entry, ""));
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, k)]));
+    if (Array.isArray(value)) return value.map((entry) => visit(entry, "", depth + 1));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, k, depth + 1)]));
     return value;
   };
   return visit(row, "") as Record<string, unknown>;

@@ -34,3 +34,17 @@ test("known gateway identifier remains intact", () => {
   assert.equal(result.ct_idtransaction, "4111111111111111");
   assert.deepEqual(occurrences, []);
 });
+
+test("gateway identifier exemption never applies to nested untrusted data", () => {
+  const occurrences: Array<{ table: string; column: string }> = [];
+  const result = sanitizeLegacyCardRow({ payload: { ct_idtransaction: "4111111111111111" } }, "contas", occurrences);
+  assert.deepEqual(result.payload, { ct_idtransaction: "************1111" });
+  assert.equal(occurrences.length, 1);
+});
+
+test("gateway identifier exemption does not extend through arrays", () => {
+  const occurrences: Array<{ table: string; column: string }> = [];
+  const result = sanitizeLegacyCardRow({ payload: [{ ct_idtransaction: "4111111111111111" }] }, "contas", occurrences);
+  assert.deepEqual(result.payload, [{ ct_idtransaction: "************1111" }]);
+  assert.equal(occurrences.length, 1);
+});
