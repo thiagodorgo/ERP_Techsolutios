@@ -176,7 +176,7 @@ test("[referencia] team_id valido e armazenado e ecoado; invalido retorna 400 in
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Equipe Guincho Norte" },
+      body: { name: "Equipe Guincho Norte", leader_user_id: randomUUID(), branch_id: randomUUID() },
     });
     const teamId = team.body.data.id as string;
 
@@ -266,7 +266,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Equipe Integrada" },
+      body: { name: "Equipe Integrada", leader_user_id: randomUUID(), branch_id: randomUUID() },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
