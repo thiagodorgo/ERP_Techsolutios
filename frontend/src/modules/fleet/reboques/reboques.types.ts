@@ -111,6 +111,8 @@ export type ReboqueUpdatePayload = {
   readonly supplierId?: string | null;
   readonly yardId?: string;
   readonly renewAuthorization?: true;
+  /** A validade que a pessoa viu (`null` = sem data). O servidor recusa se ela já for outra. */
+  readonly expectedAuthorizedUntil?: string | null;
 };
 
 export type ReboqueAuthorizationTotals = Readonly<Record<ReboqueAuthorizationFilter, number | null>>;

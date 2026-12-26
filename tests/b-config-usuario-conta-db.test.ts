@@ -160,12 +160,12 @@ if (!url) {
     assert.equal(antes.status, 200, "na main a rota dá 404");
     assert.deepEqual(antes.json.data, {});
 
-    const gravou = await call(xC, "PATCH", "/me/preferences", { nickname: "Carlota", colorScheme: "branca", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
+    const gravou = await call(xC, "PATCH", "/me/preferences", { nickname: "Carlota", colorScheme: "azul", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
     assert.equal(gravou.status, 200);
 
     // Outro computador: outro token da mesma pessoa, nenhum estado no navegador.
     const outra = await call(xC, "GET", "/me/preferences");
-    assert.deepEqual(outra.json.data, { nickname: "Carlota", colorScheme: "branca", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
+    assert.deepEqual(outra.json.data, { nickname: "Carlota", colorScheme: "azul", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
     assert.deepEqual((await stored(xC.id))?.account, outra.json.data);
 
     // Chave fora da lista (sozinha ou junto de uma boa) e valor fora da lista: 422, e nada muda (M-01).

@@ -7,12 +7,22 @@ import {
   createDefaultFinancialCashSessionService,
   type FinancialCashSessionService,
 } from "./financial-cash-session.service.js";
+import { deriveBusinessDate } from "../../config/business-time.js";
 import type {
   CashSessionFlows,
   CounterBoardRow,
   FinancialCashSession,
   FinancialCashSessionActor,
+  YardCashMovementRow,
 } from "./financial-cash-session.types.js";
+import {
+  mountHistory,
+  mountMovements,
+  parseHistoryQuery,
+  parseMovementsQuery,
+  type YardCashHistoryResponse,
+  type YardCashMovementsResponse,
+} from "./yard-cash-movements.js";
 
 /**
  * B-FECHA-BALCAO-CAIXA C1a — serviço do caixa do balcão.
@@ -37,7 +47,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 export type CounterReceiptDto = {
   readonly amount: string;
   readonly occurredAt: string;
-  readonly receivedBy: string;
+  readonly receivedBy: string | null;
   readonly origin: string;
   readonly postClosure: boolean;
 };
@@ -74,6 +84,15 @@ export type CounterBoardLineDto = {
     readonly received: string;
     readonly expected: string;
   } | null;
+  /** Fechamento anterior: contado, quando e por quem (para o "troco" da abertura). */
+  readonly previous: { readonly counted: string; readonly closedAt: string; readonly closedBy: string } | null;
+  /** Caixas ainda abertos em conta que não é a do pátio (trocada/paralela). */
+  readonly others: readonly {
+    readonly id: string;
+    readonly openedAt: string;
+    readonly openedBy: string;
+    readonly accountName: string | null;
+  }[];
 };
 
 export class YardCashSessionService {
@@ -165,7 +184,7 @@ export class YardCashSessionService {
         receipts: receipts.map((movement) => ({
           amount: money(movement.amountCents),
           occurredAt: movement.occurredAt.toISOString(),
-          receivedBy: names.get(movement.createdBy) ?? REMOVED_USER_LABEL, // WHO_RECEIVED
+          receivedBy: movement.origin === "other_out" ? null : names.get(movement.createdBy) ?? REMOVED_USER_LABEL, // WHO_RECEIVED
           origin: movement.origin,
           postClosure:
             session.closedAt !== undefined && movement.occurredAt.getTime() > session.closedAt.getTime(),
@@ -183,10 +202,11 @@ export class YardCashSessionService {
         actor.tenantId,
         scope.organizationWide ? null : scope.yardIds,
       );
-      const names = await ctx.findUserNames(
-        actor.tenantId,
-        rows.map((row) => row.openSessionOpenedBy ?? ""),
-      );
+      const names = await ctx.findUserNames(actor.tenantId, [
+        ...rows.map((row) => row.openSessionOpenedBy ?? ""),
+        ...rows.map((row) => row.previousClosedBy ?? ""),
+        ...rows.flatMap((row) => row.otherOpenSessions.map((other) => other.openedBy ?? "")),
+      ]);
       const flowsBySession = await ctx.sumSessionFlows(
         actor.tenantId,
         rows.flatMap((row) => (row.openSessionId === null ? [] : [row.openSessionId])),
@@ -196,11 +216,13 @@ export class YardCashSessionService {
         yardName: row.yardName,
         accountName: row.accountName,
         problem:
-          row.accountName === null
-            ? "yard_account_missing"
-            : row.accountIsActive === false
-              ? "yard_account_inactive"
-              : null,
+          row.yardActive === false
+            ? "yard_disabled" // DISABLED_YARD_REAL_REASON
+            : row.accountName === null
+              ? "yard_account_missing"
+              : row.accountIsActive === false
+                ? "yard_account_inactive"
+                : null,
         current:
           row.openSessionId === null
             ? null
@@ -212,11 +234,43 @@ export class YardCashSessionService {
                   REMOVED_USER_LABEL,
                 ...openTotals(row.openSessionOpeningCents ?? 0n, flowsBySession.get(row.openSessionId) ?? NO_FLOWS),
               },
+        previous:
+          row.previousCountedCents === null
+            ? null
+            : {
+                counted: money(row.previousCountedCents),
+                closedAt: row.previousClosedAt?.toISOString() ?? "",
+                closedBy: (row.previousClosedBy !== null ? names.get(row.previousClosedBy) : undefined) ?? REMOVED_USER_LABEL,
+              },
+        others: row.otherOpenSessions.map((other) => ({
+          id: other.id,
+          openedAt: other.openedAt.toISOString(),
+          openedBy: (other.openedBy !== null ? names.get(other.openedBy) : undefined) ?? REMOVED_USER_LABEL,
+          accountName: other.accountName,
+        })),
       }));
     });
   }
 
-  /** Guarda de escopo do detalhe/fechamento: sessão existe, pátio acessível e conta é a do pátio (M-25/M-26). */
+  /** B-PAGINA-DO-CAIXA F1 — movimento do dia do caixa nos pátios que o ator alcança. */
+  async movements(actor: FinancialCashSessionActor, rawQuery: unknown): Promise<YardCashMovementsResponse> {
+    const query = parseMovementsQuery(rawQuery);
+    return this.uow.run(actor.tenantId, async (ctx) => {
+      const scope = await ctx.resolveScopeYards(actor.tenantId, actor.userId);
+      return mountMovements(ctx, actor, scope, query);
+    });
+  }
+
+  /** B-PAGINA-DO-CAIXA F1 — caixas fechados (histórico) nos pátios que o ator alcança. */
+  async history(actor: FinancialCashSessionActor, rawQuery: unknown): Promise<YardCashHistoryResponse> {
+    const query = parseHistoryQuery(rawQuery);
+    return this.uow.run(actor.tenantId, async (ctx) => {
+      const scope = await ctx.resolveScopeYards(actor.tenantId, actor.userId);
+      return mountHistory(ctx, actor, scope, query);
+    });
+  }
+
+  /** Guarda de escopo do detalhe/fechamento: sessão existe e o pátio é acessível. O recorte é o pátio, não a conta (CA-04). */
   private async guardSession(
     ctx: CashSessionTransaction,
     actor: FinancialCashSessionActor,
@@ -226,8 +280,6 @@ export class YardCashSessionService {
     if (found === undefined) throw counterCashNotFound();
     const session = found.session;
     if (!(await ctx.canAccessYard(actor.tenantId, actor.userId, session.yardId))) throw counterCashNotFound(); // YARD_SCOPE
-    const yard = { financialAccountId: found.yardFinancialAccountId };
-    if (session.accountId !== yard.financialAccountId) throw counterCashNotFound(); // YARD_ACCOUNT_ONLY
     return session;
   }
 }

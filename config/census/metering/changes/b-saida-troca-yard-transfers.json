@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-SAIDA-TROCA-yard_transfers",
+  "reason": "B-SAIDA-SEM-AUTORIZACAO (troca de pátio) cria a tabela tenant-scoped das trocas do mesmo processo, com RLS forcado.",
+  "decisionRef": "prisma/migrations/20261226010000_yard_transfers",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "yard_transfers"
+    }
+  ]
+}

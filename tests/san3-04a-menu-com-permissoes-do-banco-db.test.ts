@@ -116,7 +116,8 @@ if (!connectionString) {
         where: { key: "finance", tenant_id: null },
         select: { id: true, _count: { select: { role_permissions: true } } },
       });
-      const braco: 1 | 2 = financeGlobais.some((r) => r._count.role_permissions > 0) ? 1 : 2;
+      // Base provisionada tem dezenas de concessões; outra suíte do lote pode criar um global de 1 ou 2 por instantes.
+      const braco: 1 | 2 = financeGlobais.some((r) => r._count.role_permissions >= 20) ? 1 : 2;
       const tag = `[braço ${braco} — base ${braco === 1 ? "PROVISIONADA (papéis globais)" : "SÓ-MIGRADA (papéis da organização)"}]`;
 
       const tenant = await client.tenant.create({

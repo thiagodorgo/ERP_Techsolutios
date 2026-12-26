@@ -1,6 +1,6 @@
 import { env } from "../../config/env.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
+import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
@@ -597,14 +597,17 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
-      // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único, a
+      // B-SEG-FINANCEIRO-PATIO (§4.1, §4.5-4) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui
+      // (404, como o lançamento inexistente); retirada depois espera esta escrita.
+      const scope = await ctx.lockActorYardScope(actor.userId); // patio na exclusao
+      // Ordem global de locks: usuário → advisory de período ANTES de qualquer outro row lock (regra do lar único, a
       // MESMA do `reverse`) — sem isso o delete×reverse cruzaria a ordem de aquisição e poderia travar.
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
 
       // FOR UPDATE do próprio lançamento: o PERDEDOR da corrida acorda AQUI, no row lock. Sumiu/deletado
       // por quem chegou antes → 404 (mesmo erro do controle sequencial), nunca um softDelete cego.
       const locked = await ctx.entries.findByIdForUpdate(actor.tenantId, current.id);
-      if (!locked || locked.deletedAt != null) {
+      if (!locked || locked.deletedAt != null || !canSeeFinancialRow(scope, locked.yardId)) {
         throw entryNotFoundError();
       }
       this.assertMutable(locked);
@@ -675,7 +678,11 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
-      // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
+      // B-SEG-FINANCEIRO-PATIO (§4.1, §4.5-4) — a primeira trava é a da pessoa; o pátio do original é re-conferido
+      // com a releitura presa (concessão retirada antes → 404; retirada depois → espera esta escrita).
+      const scope = await ctx.lockActorYardScope(actor.userId); // patio no estorno
+      if (!canSeeFinancialRow(scope, original.yardId)) throw entryNotFoundError();
+      // Ordem global de locks: usuário → advisory de período ANTES de qualquer outro row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
       // B-GRV-FIN-DEADLOCK — o TÍTULO antes do lançamento e do INSERT: o INSERT prende a conta pela chave estrangeira, e a
       // baixa pede título → conta. Na ordem inversa as duas se travavam (40P01). O título do lançamento nunca muda depois
@@ -910,13 +917,15 @@ export class FinancialEntryService {
         // lançamento → CAS (+ classificação/retry).
         // B-SEG-FINANCEIRO-PATIO (§4.2-2) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui (404, como o
         // título inexistente); retirada depois espera esta escrita.
-        // Sem `yardAccess` o serviço não recorta (mesma convenção das pré-checagens).
-        const scope = this.extras.yardAccess === undefined ? undefined : await ctx.lockActorYardScope(actor.userId);
+        const scope = await ctx.lockActorYardScope(actor.userId); // patio na baixa
         await assertTitlePaymentPeriodInUnit(ctx, competencia);
         // Título, pátio do dinheiro e conta (que serve ao pátio) reconferidos pelo alcance relido, sob a trava do título.
         const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, title.id);
         if (!locked || !canSeeFinancialRow(scope, locked.yardId) || !canSeeFinancialRow(scope, yardId)) {
           throw titleNotFoundError();
+        }
+        if (this.extras.yardAccess !== undefined) {
+          assertMoneyYardAfterLock({ readTitleYardId: titleYardId, lockedTitleYardId: locked.yardId, requestedYardId, moneyYardId: yardId, mismatchError: titleNotFoundError });
         }
         return applyTitlePaymentInUnit(ctx, {
           tenantId: actor.tenantId,
@@ -1167,7 +1176,10 @@ export class FinancialEntryService {
   ): Promise<{ readonly consolidated: boolean; readonly visibleYardIds: readonly string[] }> {
     const access = this.extras.yardAccess;
     if (access === undefined) return { consolidated: true, visibleYardIds: [] };
-    return consolidatedAccountView(await access.resolveScope(actor), await access.involvedYardIds(actor.tenantId, accountId));
+    const reach = await access.accountReach(actor);
+    if (!reach.organizationWide && !reach.reachable.has(accountId)) throw accountNotFoundError();
+    const scope = await access.resolveScope(actor);
+    return { consolidated: reach.organizationWide || reach.consolidated.has(accountId), visibleYardIds: [...scope.yardIds] };
   }
 
   private async assertTitleYardVisible(
@@ -1326,17 +1338,6 @@ export class FinancialEntryService {
 export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, competencia: string): Promise<void> {
   // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
   await ctx.assertPeriodOpenShared(competencia, periodClosedError);
-}
-
-/** B-J4 (EJ-1.4) — quem vê todos os pátios da conta vê o consolidado; quem vê parte, só as linhas dos dele. */
-export function consolidatedAccountView(
-  scope: EffectiveUserAccessScope,
-  involvedYardIds: readonly string[],
-): { readonly consolidated: boolean; readonly visibleYardIds: readonly string[] } {
-  const visibleYardIds = involvedYardIds.filter((yardId) => scope.yardIds.has(yardId));
-  if (!scope.organizationWide && visibleYardIds.length === 0) throw accountNotFoundError();
-  const consolidated = scope.organizationWide || involvedYardIds.every((yardId) => scope.yardIds.has(yardId));
-  return { consolidated, visibleYardIds };
 }
 
 /** B-J4 (EC-2) — a regra única da categoria do histórico, para a baixa, o avulso e o lote. Sem resolvedor, recusa. */

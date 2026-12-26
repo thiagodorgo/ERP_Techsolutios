@@ -30,6 +30,7 @@ const databaseUrl = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("cobranca-manual-reenvio");
 const PERMISSIONS = [
   "charging:create",
+  "charging:entry_items",
   "charging:read",
   "charging:settle",
   "impound:read",
@@ -68,6 +69,13 @@ if (!databaseUrl) {
   });
 
   async function call(actor: Actor, method: string, route: string, body?: unknown): Promise<Reply> {
+    const versioned = method === "POST" && /^(\/impound-processes\/[^/]+\/release)\/(?:recipient|transport|consume)$/.exec(route);
+    if (versioned) {
+      const current = await call(actor, "GET", versioned[1]!);
+      const version = current.body.data?.version;
+      if (current.status !== 200 || typeof version !== "string") throw new Error(`Falha lendo versão: ${current.status}`);
+      body = { ...(body as Record<string, unknown>), expected_version: version };
+    }
     const response = await fetch(`${baseUrl}/api/v1${route}`, {
       method,
       headers: {

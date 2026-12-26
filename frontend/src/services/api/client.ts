@@ -20,6 +20,9 @@ export type ApiErrorProcess = { readonly id: string; readonly status?: string; r
 // a ligação (cadastro da própria organização), nunca outro texto livre.
 export type ApiErrorCustodyLink = { readonly linkedServiceName: string };
 
+// B-LIBERACAO-VERSAO — 409 da liberação que mudou depois de lida: a versão de agora e os NOMES dos campos, nunca o valor.
+export type ApiErrorReleaseConflict = { readonly currentVersion: string; readonly changedFields: readonly string[] };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -32,6 +35,7 @@ export class ApiError extends Error {
     readonly sharedAccount?: ApiErrorSharedAccount,
     readonly processes?: readonly ApiErrorProcess[],
     readonly custodyLink?: ApiErrorCustodyLink,
+    readonly releaseConflict?: ApiErrorReleaseConflict,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -61,11 +65,11 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -133,6 +137,22 @@ function readCustodyLinkConflict(reason: unknown, details: unknown): ApiErrorCus
   return { linkedServiceName: linkedServiceName.trim().slice(0, CUSTODY_LINKED_SERVICE_NAME_MAX) };
 }
 
+// Os campos que o servidor versiona na liberação. Nome fora da lista cai fora.
+const RELEASE_CONTENT_FIELDS = new Set([
+  "recipientPartyId", "recipientName", "recipientDocument", "recipientRelationship", "invoiceRecipientRole", "releaseDateInformed",
+  "recipientPhone", "recipientPostalCode", "recipientStreet", "recipientNumber", "recipientComplement", "recipientNeighborhood",
+  "recipientCity", "recipientState", "transportMode", "carrierPlate",
+]);
+const RELEASE_VERSION = /^[A-Za-z0-9-]{1,64}:\d{1,10}$/;
+
+// Leitura fechada: só o 409 "release_version_stale", só a versão e nomes conhecidos.
+function readReleaseConflict(status: number, reason: unknown, details: unknown): ApiErrorReleaseConflict | undefined {
+  if (status !== 409 || reason !== "release_version_stale" || !details || typeof details !== "object") return undefined;
+  const { currentVersion, changedFields } = details as { currentVersion?: unknown; changedFields?: unknown };
+  if (typeof currentVersion !== "string" || !RELEASE_VERSION.test(currentVersion) || !Array.isArray(changedFields)) return undefined;
+  return { currentVersion, changedFields: changedFields.filter((name): name is string => typeof name === "string" && RELEASE_CONTENT_FIELDS.has(name)) };
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -141,6 +161,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   sharedAccount?: ApiErrorSharedAccount;
   processes?: readonly ApiErrorProcess[];
   custodyLink?: ApiErrorCustodyLink;
+  releaseConflict?: ApiErrorReleaseConflict;
 }> {
   try {
     const body: unknown = await response.json();
@@ -161,6 +182,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           sharedAccount: readSharedAccount(response.status, code, details),
           processes: readErrorProcesses(response.status, reason, details),
           custodyLink: readCustodyLinkConflict(reason, details),
+          releaseConflict: readReleaseConflict(response.status, reason, details),
         };
       }
     }

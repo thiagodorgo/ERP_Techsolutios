@@ -40,6 +40,16 @@
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
+    "GET /api/v1/yard-cash-sessions/history": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "GET /api/v1/yard-cash-sessions/movements": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "PATCH /api/v1/yard-areas/:areaId": [
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
@@ -162,6 +172,8 @@
     "GET /api/v1/tariffs/:tariffId",
     "GET /api/v1/yard-cash-sessions",
     "GET /api/v1/yard-cash-sessions/:cashSessionId",
+    "GET /api/v1/yard-cash-sessions/history",
+    "GET /api/v1/yard-cash-sessions/movements",
     "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     "PATCH /api/v1/jurisdiction-profiles/:profileId",
     "PATCH /api/v1/operations/dispatches/:dispatchId/reassign",
@@ -251,6 +263,7 @@
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
+    "GET /api/v1/impound-processes/yard-transfers",
     "GET /api/v1/inventory-items",
     "GET /api/v1/inventory-items/:itemId",
     "GET /api/v1/inventory-items/:itemId/custody-summary",
@@ -305,6 +318,8 @@
     "GET /api/v1/yard-areas/:areaId/spots",
     "GET /api/v1/yard-cash-sessions",
     "GET /api/v1/yard-cash-sessions/:cashSessionId",
+    "GET /api/v1/yard-cash-sessions/history",
+    "GET /api/v1/yard-cash-sessions/movements",
     "GET /api/v1/yards",
     "GET /api/v1/yards/:yardId",
     "GET /api/v1/yards/:yardId/areas",

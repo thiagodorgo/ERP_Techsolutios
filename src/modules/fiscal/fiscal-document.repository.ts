@@ -79,6 +79,8 @@ export type FiscalDocumentTransitionEvent = {
 export type FiscalLedgerProcess = {
   readonly status: string;
   readonly yardId: string | null;
+  readonly branchId?: string | null;
+  readonly profileId?: string | null;
   readonly removalDocumentNumber: string | null;
 };
 
@@ -110,6 +112,8 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
     return {
       status: process.status,
       yardId: process.yardId ?? null,
+      branchId: process.branchId ?? null,
+      profileId: process.profileId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
     };
   }
@@ -164,17 +168,26 @@ export function isoBusinessDateUtc(now: Date): string {
 // constante e o ensaio da bateria a ataca diretamente.
 export const STUCK_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
 
+export type FiscalDocumentListSort = `${"issued_at" | "number" | "amount_cents" | "status"}:${"asc" | "desc"}`;
+
 export type FiscalDocumentListQuery = {
   readonly page: number;
   readonly pageSize: number;
   readonly status?: FiscalDocumentStatus;
   readonly yardId?: string;
+  readonly branchId?: string;
+  readonly profileId?: string;
   // B-NFSE-TELA F3 — o painel da ficha pede as notas de UM processo. Diferente de status/pátio (lentes que só filtram a
   // lista), o processo é o CONTEXTO: entra no universo, então o resumo também é só daquele processo, sob o mesmo escopo.
   readonly processId?: string;
   // B-NFSE-TELA F5 — nota arquivada só aparece no filtro explícito (`P-07B-D4 = A`). Ausente/false: as arquivadas ficam
   // fora dos itens, da contagem e do resumo; true: só elas. Entra no UNIVERSO, como o processo.
   readonly archived?: boolean;
+  readonly issuedFrom?: Date;
+  readonly issuedTo?: Date;
+  readonly q?: string;
+  readonly searchPersonalName?: boolean;
+  readonly sort?: FiscalDocumentListSort;
   // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
   // sem grant ORGANIZATION não enxerga nada.
   readonly scopeYardIds: readonly string[] | null;
@@ -206,8 +219,16 @@ export type FiscalDocumentListSummary = {
 export type FiscalDocumentListPage = {
   readonly items: readonly FiscalDocumentListRow[];
   readonly summary: FiscalDocumentListSummary;
+  readonly totalAmountCents: number;
   readonly pagination: { readonly page: number; readonly pageSize: number; readonly totalItems: number; readonly totalPages: number };
 };
+
+export function safeAmountCents(amount: string): number {
+  const cents = parseCanonicalAmountCents(amount);
+  const result = Number(cents);
+  if (!Number.isSafeInteger(result)) throw new RangeError("Fiscal document total exceeds safe integer range");
+  return result;
+}
 
 export function isStuckFiscalDocument(status: FiscalDocumentStatus, issuedAt: Date | null | undefined, now: Date): boolean {
   return status === "PROCESSING" && issuedAt != null && now.getTime() - issuedAt.getTime() >= STUCK_AFTER_MS;
@@ -233,7 +254,7 @@ export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalD
     chargeId: row.chargeId,
     yardId: row.yardId,
     documentType: row.documentType,
-    status: row.status,
+    status: row.status === "DRAFT" || row.status === "UNKNOWN" ? "PROCESSING" : row.status,
     isStuck: isStuckFiscalDocument(row.status, row.issuedAt, now),
     totalAmount: row.totalAmount,
     currency: row.currency,
@@ -245,19 +266,37 @@ export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalD
 
 // `universe` já vem filtrado por tenant + escopo. O resumo conta ESSE UNIVERSO (as "contagens do universo
 // da organização" da referência), enquanto itens e paginação aplicam ainda status/pátio. O ordenador é
-// created_at DESC, id DESC — um determinismo estável para paginação; o totalAmount do resumo soma o
+// issued_at DESC, id DESC (nulos por último) — determinismo estável para paginação; o totalAmount do resumo soma o
 // universo inteiro, nunca a página.
 export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[], query: FiscalDocumentListQuery): FiscalDocumentListPage {
   const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
   let stuck = 0;
   const amounts: string[] = [];
   for (const row of universe) {
-    byStatus[row.status] += 1;
+    byStatus[row.status === "DRAFT" || row.status === "UNKNOWN" ? "PROCESSING" : row.status] += 1;
     if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
     amounts.push(row.totalAmount);
   }
-  const filtered = universe.filter((row) => (!query.status || row.status === query.status) && (!query.yardId || row.yardId === query.yardId));
-  const ordered = [...filtered].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
+  const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase()))) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
+  const ordered = [...filtered].sort((left, right) => {
+    const [field, direction] = (query.sort ?? "issued_at:desc").split(":");
+    let delta = 0;
+    if (field === "issued_at") {
+      if (!left.issuedAt || !right.issuedAt) return (left.issuedAt ? -1 : right.issuedAt ? 1 : 0) || right.id.localeCompare(left.id);
+      delta = left.issuedAt.getTime() - right.issuedAt.getTime();
+    } else if (field === "number") {
+      if (left.number == null || right.number == null) return (left.number != null ? -1 : right.number != null ? 1 : 0) || right.id.localeCompare(left.id);
+      delta = Buffer.compare(Buffer.from(left.number), Buffer.from(right.number));
+    } else if (field === "amount_cents") {
+      const a = parseCanonicalAmountCents(left.totalAmount);
+      const b = parseCanonicalAmountCents(right.totalAmount);
+      delta = a < b ? -1 : a > b ? 1 : 0;
+    } else {
+      const displayed = (status: FiscalDocumentStatus) => status === "DRAFT" || status === "UNKNOWN" ? "PROCESSING" : status;
+      delta = Buffer.compare(Buffer.from(displayed(left.status)), Buffer.from(displayed(right.status)));
+    }
+    return (direction === "asc" ? delta : -delta) || right.id.localeCompare(left.id);
+  });
   const totalItems = ordered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
   const start = (query.page - 1) * query.pageSize;
@@ -265,6 +304,7 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   return {
     items,
     summary: { total: universe.length, byStatus, stuck, totalAmount: sumCanonicalAmounts(amounts) },
+    totalAmountCents: safeAmountCents(sumCanonicalAmounts(filtered.map((row) => row.totalAmount))),
     pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
   };
 }
@@ -473,7 +513,15 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       if (query.archived ? !row.archivedAt : row.archivedAt) return false;
       return true;
     });
-    return buildFiscalDocumentListPage(universe, query);
+    if (!query.branchId && !query.profileId) return buildFiscalDocumentListPage(universe, query);
+    const processes = new Map(await Promise.all([...new Set(universe.map((row) => row.processId))].map(async (processId) =>
+      [processId, await this.ledger.loadProcess(tenantId, processId)] as const)));
+    const narrowed = universe.filter((row) => {
+      const process = processes.get(row.processId);
+      return process !== undefined && (!query.branchId || process.branchId === query.branchId) &&
+        (!query.profileId || process.profileId === query.profileId);
+    });
+    return buildFiscalDocumentListPage(narrowed, query);
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {

@@ -117,7 +117,7 @@ if (!connectionString) {
         select: { id: true, _count: { select: { role_permissions: true } } },
         orderBy: { created_at: "asc" },
       });
-      const braco: 1 | 2 = financeGlobais.some((r) => r._count.role_permissions > 0) ? 1 : 2;
+      const braco: 1 | 2 = financeGlobais.some((r) => r._count.role_permissions >= 20) ? 1 : 2;
       const tag = `[braço ${braco} — base ${braco === 1 ? "PROVISIONADA (papel global)" : "SÓ-MIGRADA (papel da organização)"}]`;
 
       const tenant = await client.tenant.create({

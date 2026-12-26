@@ -260,6 +260,7 @@ if (!connectionString) {
     await db.legacyImportBatch.deleteMany({ where: { tenant_id: tenantId } });
     await db.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
     await db.yard.deleteMany({ where: { tenant_id: tenantId } });
+    await db.$executeRawUnsafe("DELETE FROM legacy_import_tenant_branch_bindings WHERE tenant_id = $1::uuid", tenantId);
     await db.branch.deleteMany({ where: { tenant_id: tenantId } });
     await db.tenant.deleteMany({ where: { id: tenantId } });
   }

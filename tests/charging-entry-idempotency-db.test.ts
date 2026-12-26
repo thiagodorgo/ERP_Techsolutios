@@ -208,7 +208,7 @@ if (!adminUrl) {
           "x-tenant-id": fixture.tenantId,
           "x-user-id": fixture.actorUserId,
           "x-role": "tenant_admin",
-          "x-permissions": "charging:create,screen:impound_charges",
+          "x-permissions": "charging:create,charging:entry_items,screen:impound_charges",
         },
         body: JSON.stringify({ clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" }),
       });

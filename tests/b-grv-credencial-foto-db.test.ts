@@ -38,16 +38,15 @@ if (!connectionString) {
       (await h.admin.role.create({
         data: { tenant_id: tenantId, key: "tenant_admin", name: "Administrador", scope: "tenant" },
       }));
-    const permission = await h.admin.permission.upsert({
-      where: { key: "authority_credentials:manage" },
-      update: {},
-      create: { key: "authority_credentials:manage", description: "Gerenciar credenciais da autoridade" },
-    });
-    await h.admin.rolePermission.upsert({
-      where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
-      update: {},
-      create: { role_id: role.id, permission_id: permission.id },
-    });
+    // B-CRED-AUTORIDADE-LINK: o cadastro cria a unidade escrita, e isso pede também authority_units:create.
+    for (const key of ["authority_credentials:manage", "authority_units:create"]) {
+      const permission = await h.admin.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });
+      await h.admin.rolePermission.upsert({
+        where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
+        update: {},
+        create: { role_id: role.id, permission_id: permission.id },
+      });
+    }
     const user = await h.admin.user.create({
       data: {
         tenant_id: tenantId,
@@ -59,6 +58,9 @@ if (!connectionString) {
     await h.admin.userRoleAssignment.create({
       data: { tenant_id: tenantId, user_id: user.id, role_id: role.id },
     });
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+    });
     const token = await signAccessToken({
       user_id: user.id,
       tenant_id: tenantId,
@@ -68,27 +70,12 @@ if (!connectionString) {
     return { headers: { authorization: `Bearer ${token}` }, userId: user.id };
   }
 
-  async function unidade(
-    h: SessaoRealHarness,
-    tenantId: string,
-    tag: string,
-    withYard: boolean,
-  ): Promise<string> {
-    const yard = withYard
-      ? await h.admin.yard.create({
-          data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` },
-        })
-      : undefined;
-    const unit = await h.admin.authorityUnit.create({
-      data: {
-        tenant_id: tenantId,
-        kind: "ORGAO",
-        name: `Unidade ${tag}`,
-        default_yard_id: yard?.id,
-      },
-    });
-    return unit.id;
+  // A unidade é escrita em texto no cadastro; aqui nasce só o pátio que ela atende.
+  async function unidade(h: SessaoRealHarness, tenantId: string, tag: string): Promise<{ readonly name: string; readonly yardId: string }> {
+    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` } });
+    return { name: `Unidade ${tag}`, yardId: yard.id };
   }
+  type Unidade = Awaited<ReturnType<typeof unidade>>;
 
   let setupPromise: Promise<{
     h: SessaoRealHarness;
@@ -98,10 +85,10 @@ if (!connectionString) {
     actorA: Awaited<ReturnType<typeof gestor>>;
     actorB: Awaited<ReturnType<typeof gestor>>;
     actorC: Awaited<ReturnType<typeof gestor>>;
-    unitA1: string;
-    unitA2: string;
-    unitB: string;
-    unitC: string;
+    unitA1: Unidade;
+    unitA2: Unidade;
+    unitB: Unidade;
+    unitC: Unidade;
   }> | undefined;
 
   const setup = () =>
@@ -113,17 +100,17 @@ if (!connectionString) {
       const actorA = await gestor(h, orgA.tenantId);
       const actorB = await gestor(h, orgB.tenantId);
       const actorC = await gestor(h, orgC.tenantId);
-      const unitA1 = await unidade(h, orgA.tenantId, "a-p1", true);
-      const unitA2 = await unidade(h, orgA.tenantId, "a-p2", true);
-      const unitB = await unidade(h, orgB.tenantId, "b", true);
-      const unitC = await unidade(h, orgC.tenantId, "c", true);
+      const unitA1 = await unidade(h, orgA.tenantId, "a-p1");
+      const unitA2 = await unidade(h, orgA.tenantId, "a-p2");
+      const unitB = await unidade(h, orgB.tenantId, "b");
+      const unitC = await unidade(h, orgC.tenantId, "c");
       return { h, orgA, orgB, orgC, actorA, actorB, actorC, unitA1, unitA2, unitB, unitC };
     })());
 
   async function criar(
     h: SessaoRealHarness,
     headers: Record<string, string>,
-    authorityUnitId: string,
+    unit: Unidade,
     username: string,
     canUploadPhotos = false,
   ) {
@@ -133,7 +120,10 @@ if (!connectionString) {
       body: {
         authority_name: "Órgão Central",
         username,
-        authority_unit_id: authorityUnitId,
+        authority_unit_name: unit.name,
+        yard_id: unit.yardId,
+        agent_phone: "11988887777",
+        agent_email: "agente@example.com",
         can_upload_photos: canUploadPhotos,
       },
     });
@@ -198,23 +188,23 @@ if (!connectionString) {
 
   test("GRV-CRED-09-db unidade com pátio é obrigatória e cross-org não cria", async () => {
     const { h, orgA, actorA, unitB: foreign } = await setup();
-    const yardless = await unidade(h, orgA.tenantId, "t09-sem-patio", false);
-    const valid = await unidade(h, orgA.tenantId, "t09-valida", true);
+    const valid = await unidade(h, orgA.tenantId, "t09-valida");
     const before = await h.admin.authorityCredential.count({ where: { tenant_id: orgA.tenantId } });
 
-    const missing = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
+    const enviar = (campos: Record<string, unknown>) => requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
       headers: actorA.headers,
-      body: { authority_name: "Órgão", username: "grv.t09.missing" },
+      body: { authority_name: "Órgão", agent_phone: "11988887777", agent_email: "agente@example.com", ...campos },
     });
-    const noYard = await criar(h, actorA.headers, yardless, "grv.t09.no-yard");
+    const missing = await enviar({ username: "grv.t09.missing", yard_id: valid.yardId });
+    const noYard = await enviar({ username: "grv.t09.no-yard", authority_unit_name: valid.name });
     const otherTenant = await criar(h, actorA.headers, foreign, "grv.t09.foreign");
     assert.equal(missing.status, 400);
-    assert.equal(missing.body.error.reason, "authority_unit_required");
+    assert.equal(missing.body.error.reason, "authority_unit_name_required");
     assert.equal(noYard.status, 400);
-    assert.equal(noYard.body.error.reason, "authority_unit_yard_required");
+    assert.equal(noYard.body.error.reason, "yard_id_required");
     assert.equal(otherTenant.status, 404);
-    assert.equal(otherTenant.body.error.reason, "unit_not_found");
+    assert.equal(otherTenant.body.error.reason, "yard_not_found");
     assert.equal(await h.admin.authorityCredential.count({ where: { tenant_id: orgA.tenantId } }), before);
 
     const accepted = await criar(h, actorA.headers, valid, "grv.t09.valid");

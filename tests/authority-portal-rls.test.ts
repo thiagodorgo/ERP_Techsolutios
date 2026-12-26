@@ -132,8 +132,8 @@ async function insertCredential(
   const passwordHash = await input.hashFast(input.password);
   await withTenantRls(client, tenantId, (tx) =>
     tx.$executeRaw`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${input.username}, ${passwordHash})
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, access_status)
+      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${input.username}, ${passwordHash}, 'PASSWORD_SET')
     `,
   );
 }

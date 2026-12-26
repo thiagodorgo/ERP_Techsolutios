@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "b-patio-filial-obrigatoria-branch-binding-t13",
+  "reason": "Registra no ratchet T13 as 2 consultas do vínculo da carga do sistema antigo a uma filial só por organização, autorizadas pelo dono.",
+  "decisionRef": "D-DONO-2512-RESPOSTAS-1842",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-branch-binding.ts\t-.claimLegacyImportBranchForWrite\ttx\tRAW-SQL($executeRaw)\tlegacy_import_tenant_branch_bindings\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-RESPOSTAS-1842 (autorização do dono, 2026-12-25, só para estas 2 chaves deste bloco): grava o vínculo (tenant_id, branch_id) com `ON CONFLICT DO NOTHING` na transação da primeira escrita da carga, recebida de um chamador que já abriu o contexto da organização; não devolve dado. Provado em tests/b-patio-filial-f2-legacy-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-branch-binding.ts\t-.readLegacyImportBranchBindingInTx\ttx\tRAW-SQL($queryRaw)\tlegacy_import_tenant_branch_bindings\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-RESPOSTAS-1842 (autorização do dono, 2026-12-25, só para estas 2 chaves deste bloco): lê só a filial vinculada da própria organização (`WHERE tenant_id = tenantId`), no `tx` com o contexto da organização. Provado em tests/b-patio-filial-f2-legacy-db.test.ts."
+    }
+  ]
+}

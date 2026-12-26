@@ -8,13 +8,14 @@ import type {
   UpdateCustomerInput,
 } from "./customer.types.js";
 import { CustomerError } from "./customer.types.js";
+import { documentForms } from "./customer.validators.js";
 
 export interface CustomerRepository {
   create(input: CreateCustomerInput): Promise<Customer>;
   list(input: ListCustomersInput): Promise<ListCustomersResult>;
   findById(tenantId: string, customerId: string): Promise<Customer | undefined>;
-  // B-LEG-M04-01 — lookup DETERMINÍSTICO por documento EXATO no tenant (ponte do cadastro rápido).
-  // A unicidade [tenant_id, document] garante no máximo 1; devolve array para uniformidade com fornecedor.
+  // B-LEG-M04-01 — lookup DETERMINÍSTICO por documento no tenant, nas duas formas (só dígitos e pontuada).
+  // Cadastro antigo pode ter as duas: a forma só com dígitos vem primeiro.
   findByDocument(tenantId: string, document: string): Promise<Customer[]>;
   update(input: UpdateCustomerInput): Promise<Customer | undefined>;
   reset?(): void;
@@ -62,8 +63,12 @@ export class InMemoryCustomerRepository implements CustomerRepository {
   }
 
   async findByDocument(tenantId: string, document: string): Promise<Customer[]> {
-    return [...this.customers.values()].filter(
-      (customer) => customer.tenantId === tenantId && customer.document === document,
+    const forms = documentForms(document);
+    return canonicalFirst(
+      [...this.customers.values()].filter(
+        (customer) => customer.tenantId === tenantId && customer.document !== undefined && forms.includes(customer.document),
+      ),
+      forms,
     );
   }
 
@@ -109,13 +114,25 @@ export class InMemoryCustomerRepository implements CustomerRepository {
   }
 }
 
+export function canonicalFirst(customers: Customer[], forms: readonly string[]): Customer[] {
+  return customers.sort((left, right) => Number(right.document === forms[0]) - Number(left.document === forms[0]));
+}
+
 function matchesSearch(customer: Customer, search: string | undefined): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
+  if (customer.document && documentSearchDigits(search).some((digits) => customer.document?.includes(digits))) return true;
 
   return [customer.name, customer.document, customer.phone, customer.email, customer.city]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(normalized));
+}
+
+// Busca digitada com pontuação também acha o documento gravado só com dígitos.
+export function documentSearchDigits(search: string): string[] {
+  if (!/^[0-9./-]+$/.test(search)) return [];
+  const digits = search.replace(/\D/g, "");
+  return digits && digits !== search ? [digits] : [];
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

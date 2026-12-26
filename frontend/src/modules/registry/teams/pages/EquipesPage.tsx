@@ -20,8 +20,7 @@ import {
   getTeamStatusLabel,
   getTeamTypeLabel,
   getTeamStatusTone,
-  isAdministrativeTeam,
-} from "../teams.adapter";
+  isAdministrativeTeam, teamMissingFields } from "../teams.adapter";
 import { getTeam, listTenantUsers, updateTeam } from "../teams.service";
 import type { Team, TeamsFilters, TeamsStatusFilter, TenantUser } from "../teams.types";
 import { useTeams } from "../useTeams";
@@ -200,7 +199,19 @@ function EquipesContent() {
   }
 
   const columns: DenseColumn<Team>[] = [
-    { key: "name", header: "Nome", width: "24%", sortable: true, sortValue: (team) => team.name, render: (team) => <strong>{team.name}</strong> },
+    { key: "name", header: "Nome", width: "24%", sortable: true, sortValue: (team) => team.name, render: (team) => {
+      const missing = teamMissingFields(team);
+      return (
+        <>
+          <strong>{team.name}</strong>
+          {missing.length > 0 ? (
+            <span title={`Falta: ${missing.join(", ")}`} style={{ marginLeft: "var(--space-8)" }}>
+              <Chip tone="warning">Falta completar</Chip>
+            </span>
+          ) : null}
+        </>
+      );
+    } },
     {
       key: "type",
       header: "Tipo",

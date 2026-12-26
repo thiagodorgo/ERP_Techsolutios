@@ -136,7 +136,7 @@ async function makeLinkedPendingProcess(
     removalServiceCatalogId: randomUUID(),
     requestedAt: new Date(),
   });
-  const workOrderId = result.workOrderId as string;
+  const workOrderId = await h.removals.acceptForTests(tenantId, result.requestId); // a OS nasce no aceite (decisoes-dono.md:3034)
   h.approvals.linkServiceOrderToUnit(workOrderId, unitId);
 
   const impound = getMemoryImpoundRepositoryForTests();

@@ -86,7 +86,8 @@ test("branches valida obrigatórios (nome/código/CNPJ) e limites; busca cobre n
   assert.ok(validateBranch({ name: "Filial", code: "c".repeat(41) }).some((e) => e.field === "code"));
   // B-LEG-M12-11b — CNPJ virou obrigatório no formulário (t3-01), com DV conferido já na UI.
   assert.ok(validateBranch({ name: "Filial Centro", code: "CTR-01" }).some((e) => e.field === "cnpj"));
-  assert.equal(validateBranch({ name: "Filial Centro", code: "CTR-01", cnpj: "11222333000181" }).length, 0);
+  assert.equal(validateBranch({ name: "Filial Centro", code: "CTR-01", cnpj: "11222333000181", postalCode: "01000000", street: "Rua Um", city: "Cidade", state: "SP" }).length, 0);
+  assert.ok(validateBranch({ name: "Filial Centro", code: "CTR-01", cnpj: "11222333000181" }).some((e) => e.field === "postalCode"));
 
   const base = { createdAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z" } as const;
   const items = [

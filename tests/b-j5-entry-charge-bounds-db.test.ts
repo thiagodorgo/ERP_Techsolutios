@@ -9,7 +9,7 @@ import test, { after, before } from "node:test";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
-const PERMISSIONS = "charging:create,screen:impound_charges";
+const PERMISSIONS = "charging:create,charging:entry_items,screen:impound_charges";
 
 type Actor = { readonly tenantId: string; readonly userId: string };
 type Reply = { readonly status: number; readonly body: Record<string, any> };

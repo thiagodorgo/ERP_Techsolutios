@@ -57,7 +57,7 @@ export function parseApproval(body: RawRecord): ReleaseApprovalRequest {
 }
 
 // Motivo fora do tamanho conta como motivo não escrito: a recusa só aparece para quem precisa dele.
-function parseSamePersonReason(value: unknown): string | undefined {
+export function parseSamePersonReason(value: unknown): string | undefined {
   const reason = typeof value === "string" ? value.trim() : "";
   const letters = reason.match(/\p{L}/gu)?.length ?? 0;
   return letters >= SAME_PERSON_REASON_MIN_LETTERS && reason.length <= SAME_PERSON_REASON_MAX ? reason : undefined;

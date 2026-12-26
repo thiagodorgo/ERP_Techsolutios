@@ -60,6 +60,7 @@ export class LegacyArchivePromotionService {
   async requestPromotionApproval(actor: AuthenticatedActor, recordId: string, request: LegacyPromotionRequest) {
     this.assertTenantActor(actor);
     this.assertPromotePermission(actor);
+    assertPromotionYard(request.target);
     const record = await this.findPromotableRecord(actor.tenantId, recordId);
     await this.assertTargetInScope(actor, request.target);
     const approval = await (await this.resolveApprovalService()).request({
@@ -75,6 +76,7 @@ export class LegacyArchivePromotionService {
   async executePromotion(actor: AuthenticatedActor, recordId: string, approvalId: string, request: LegacyPromotionRequest): Promise<LegacyPromotionExecution> {
     this.assertTenantActor(actor);
     this.assertPromotePermission(actor);
+    assertPromotionYard(request.target);
     // Permissões e estado do registro são REVALIDADOS na execução (a aprovação não carrega poder antigo).
     const record = await this.findPromotableRecord(actor.tenantId, recordId);
     await this.assertTargetInScope(actor, request.target);
@@ -214,6 +216,12 @@ function buildProcessInput(actor: AuthenticatedActor, target: LegacyPromotionTar
       actorId: actor.userId,
     },
   };
+}
+
+function assertPromotionYard(target: LegacyPromotionTarget): void {
+  if (!target.yardId) {
+    throw new LegacyArchiveError(422, "LEGACY_ARCHIVE_PROMOTION_NOT_ALLOWED", "promotion_yard_required", "Escolha o pátio.");
+  }
 }
 
 function promotionNotFound(): LegacyArchiveError {

@@ -1,3 +1,4 @@
+import type { M06ArchiveInput, M06ArchiveCounters } from "./importers/m06.import.js";
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
@@ -119,6 +120,13 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyImportCounters;
   readonly actorUserId?: string | null;
+};
+
+export type LegacyDepartmentProjectionCounters = {
+  readonly total: number;
+  readonly created: number;
+  readonly existing: number;
+  readonly held: number;
 };
 
 export type ProjectLegacyDepartmentTeamsInput = {
@@ -287,7 +295,7 @@ export interface LegacyImportRepository {
     lease?: LegacyImportLeaseIdentity,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
   /** Projeção vertical opcional; o repositório Prisma a implementa no caminho real. */
-  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyDepartmentProjectionCounters>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
@@ -298,16 +306,30 @@ export interface LegacyImportRepository {
   ): Promise<LegacyGeographyCounters>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
+  /** Acervo histórico M06 adicional ao manifesto fechado M14. */
+  projectM06Archive?(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
+  /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */
+  projectM03ConferenceEvidence?(tenantId: string, input: import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
   projectM01Processes?(tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity): Promise<LegacyM01ProjectionCounters>;
   /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */
   readTenantModules?(tenantId: string): Promise<readonly string[]>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
   projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM02InspectionCounters>;
-  /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
-  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
+  /** Devolve, dentre `branchIds`, só as filiais da organização `tenantId` (RLS + filtro explícito), com tipo e situação. */
+  listTenantBranches(
+    tenantId: string,
+    branchIds: readonly string[],
+  ): Promise<readonly { readonly id: string; readonly kind: string; readonly status: string }[]>;
+  /** Filial à qual a carga da organização já está vinculada, ou null antes da primeira gravação. */
+  readLegacyImportBranchBinding(tenantId: string): Promise<string | null>;
+  /** Chave antiga do pátio → pátio do ERP e a filial dele, só da organização do lote. */
+  readLegacyYardBranchLinks?(
+    tenantId: string,
+    sourceSystem: string,
+  ): Promise<ReadonlyMap<string, { readonly yardId: string; readonly branchId: string | null }>>;
   listRecordMapsByNormalizedSource(
     tenantId: string,
     sourceSystem: string,

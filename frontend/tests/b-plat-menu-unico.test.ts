@@ -96,7 +96,8 @@ test("B-PLAT-MENU-UNICO T-03 o PlatformLayout montado mostra os 5 itens em ordem
   seed(FULL_PLATFORM_ACCESS.permissions);
   const mounted = await mount(layoutTree(h("div", null, "pagina")));
   try {
-    const links = elements(mounted.container, (element) => element.localName === "a" && (element.getAttribute("href") ?? "").startsWith("/platform/"));
+    // Só o menu: a engrenagem do cartão ("Minhas configurações") não é item de menu.
+    const links = elements(mounted.container, (element) => element.localName === "nav").flatMap((nav) => elements(nav, (element) => element.localName === "a"));
     assert.deepEqual(links.map((link) => [text(link).trim(), link.getAttribute("href")]), [
       ["Visão Geral", "/platform/overview"],
       ["Organizações", "/platform/tenants"],

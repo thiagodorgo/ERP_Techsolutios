@@ -1,26 +1,34 @@
+import { createHash } from "node:crypto";
+
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
 
-// Ω5P PR-18b — validador do corpo de POST /portal/v1/authority/removals. Erro de FORMATO é genérico (400
-// BAD_REQUEST) — independe da sessão/credencial, não é oráculo. Limites apertados (corpo minúsculo). A placa é
-// NORMALIZADA (maiúsculas + alfanumérico) → é a MESMA chave anti-spam da partial-unique (tenant, plate) WHERE OPEN.
-// credentialId/authority_name/tenant/service_catalog/requestedAt do corpo são IGNORADOS aqui (o serviço usa a SESSÃO +
-// resolução server-side — anti-spoof). B-LEG-M09-04a: contrato completo E-204 (tudo opcional exceto plate).
+// Ω5P PR-18b — leitor do corpo de POST /portal/v1/authority/removals. O pedido do policial NUNCA é recusado pelo conteúdo
+// (decisoes-dono.md:3034): cada campo sai como valor válido ou ausente, e o que ele escreveu fica inteiro em `rawInput`,
+// para a triagem completar. Só o corpo que não é um objeto responde 400. A placa é NORMALIZADA (maiúsculas +
+// alfanumérico), a mesma chave da partial-unique (tenant, plate) WHERE OPEN. credentialId/authority_name/tenant/
+// service_catalog/requestedAt do corpo são IGNORADOS (o serviço usa a SESSÃO + resolução server-side — anti-spoof).
 
 const PLATE_MIN = 5;
 const PLATE_MAX = 10; // BR = 7; folga para formatos vizinhos, sem aceitar lixo
 const LEGAL_BASIS_MAX = 240;
 const LOCATION_MAX = 500;
-// B-LEG-M09-04a — limites do contrato E-204 (campos opcionais; acima do teto → 400 genérico).
 const TOW_TYPE_MAX = 30;
 const OCCURRENCE_TYPE_MAX = 30;
 const CITY_MAX = 80;
+const OWNER_NAME_MAX = 160;
 const VEHICLE_KIND_MAX = 40;
 const VEHICLE_MAKE_MAX = 40;
 const VEHICLE_MODEL_MAX = 30;
+const VEHICLE_COLOR_MAX = 30;
 const VEHICLE_NOTE_MAX = 500;
+const CLIENT_ACTION_ID_MAX = 100;
+const RAW_FIELD_MAX = 4000;
 
 const STATE_RE = /^[A-Z]{2}$/;
+// O banco não guarda o caractere nulo nem metade de um par UTF-16: os dois saem antes de qualquer gravação.
+// eslint-disable-next-line no-control-regex
+const UNSTORABLE_RE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 export type VehicleDetail = {
   readonly kind?: string;
@@ -29,15 +37,17 @@ export type VehicleDetail = {
   readonly note?: string;
 };
 
-export type ParsedLocation = {
-  readonly address: string | undefined;
-  readonly latitude: number | undefined;
-  readonly longitude: number | undefined;
-  readonly locationNote: string | undefined;
+// O que o órgão escreveu, campo a campo. `truncated` nomeia o campo que passou do limite e foi cortado.
+export type RemovalRawInput = {
+  readonly fields: Readonly<Record<string, string>>;
+  readonly truncated: readonly string[];
+  readonly hash: string; // do conteúdo inteiro, sem o clientActionId: diz se um reenvio trouxe algo diferente
+  readonly clientActionId?: string | null; // metadado do envio, não entra no hash nem substitui a chave única
 };
 
 export type RemovalRequestBody = {
-  readonly plate: string; // normalizada
+  readonly plate?: string; // normalizada; ausente = não informada ou fora do formato
+  readonly ownerName?: string;
   readonly legalBasis?: string;
   readonly locationNote?: string;
   readonly address?: string;
@@ -49,131 +59,132 @@ export type RemovalRequestBody = {
   readonly state?: string;
   readonly vehicleQuantity?: number;
   readonly vehicleDetail?: VehicleDetail;
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
+  readonly clientActionId?: string;
+  readonly rawInput?: RemovalRawInput;
 };
 
-function optionalTrimmed(value: unknown, max: number): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") throw new AuthorityPortalBadRequestError();
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  if (trimmed.length > max) throw new AuthorityPortalBadRequestError();
-  return trimmed;
+export function stripUnstorableText(value: string): string {
+  return value.replace(UNSTORABLE_RE, "");
 }
 
-// B-LEG-M09-04a — par lat/lng (ou latitude/longitude): número finito nas faixas lat ∈ [-90,90], lng ∈ [-180,180].
-// Ausência dos dois → undefined; só um presente, não-número ou fora da faixa → 400 genérico.
-function parseCoordinates(lat: unknown, lng: unknown): { readonly latitude: number; readonly longitude: number } | undefined {
-  if (lat === undefined && lng === undefined) return undefined;
-  if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) {
-    throw new AuthorityPortalBadRequestError();
-  }
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw new AuthorityPortalBadRequestError();
+// A MESMA leitura da placa na entrada e na triagem: fora do formato, ausente.
+export function readRemovalPlate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const plate = normalizePlateKey(stripUnstorableText(value));
+  return plate.length < PLATE_MIN || plate.length > PLATE_MAX ? undefined : plate;
+}
+
+function readText(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = stripUnstorableText(value).trim();
+  return text.length === 0 || text.length > max ? undefined : text;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+// Par lat/lng: número finito nas faixas. Faltando um, ou fora da faixa, o par inteiro fica ausente.
+function readCoordinates(lat: unknown, lng: unknown): { readonly latitude: number; readonly longitude: number } | undefined {
+  if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return undefined;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return undefined;
   return { latitude: lat, longitude: lng };
 }
 
-// Local do bem (art.14 do Termo): aceita `location` string, `location{address}` estruturado, `location{lat,lng}`
-// ou `freeText`. Mantém o NOTE curto colapsado (retrocompat) E extrai `address` + `latitude`/`longitude` numéricos
-// (§2.8: sem PII exigida do proprietário). Coordenada deixa de ser SÓ texto (A-02): a coluna numérica é a fonte.
-function parseLocation(body: Record<string, unknown>): ParsedLocation {
-  const location = body.location;
-  const parts: string[] = [];
-  let address: string | undefined;
-  let latitude: number | undefined;
-  let longitude: number | undefined;
-
-  if (typeof location === "string") {
-    const note = optionalTrimmed(location, LOCATION_MAX);
-    if (note) {
-      parts.push(note);
-      address = note;
-    }
-  } else if (location && typeof location === "object" && !Array.isArray(location)) {
-    const record = location as Record<string, unknown>;
-    const parsedAddress = optionalTrimmed(record.address, LOCATION_MAX);
-    if (parsedAddress) {
-      parts.push(parsedAddress);
-      address = parsedAddress;
-    }
-    const lat = record.lat ?? record.latitude;
-    const lng = record.lng ?? record.longitude;
-    const coordinates = parseCoordinates(lat, lng);
-    if (coordinates) {
-      latitude = coordinates.latitude;
-      longitude = coordinates.longitude;
-      parts.push(`(${latitude.toFixed(5)}, ${longitude.toFixed(5)})`);
-    }
-  }
-
-  const free = optionalTrimmed(body.freeText, LOCATION_MAX);
-  if (free) {
-    parts.push(free);
-    address ??= free;
-  }
-
-  const note = parts.join(" ").trim();
+// Local do bem (art.14 do Termo): `location` string, `location{address}`, `location{lat,lng}` ou `freeText`. O NOTE junta tudo
+// (location_note é TEXT, sem corte) e `address` + `latitude`/`longitude` vão para as colunas próprias.
+function readLocation(body: Record<string, unknown>): Pick<RemovalRequestBody, "address" | "latitude" | "longitude" | "locationNote"> {
+  const record = asRecord(body.location);
+  const written = readText(record ? record.address : body.location, LOCATION_MAX);
+  const coordinates = record ? readCoordinates(record.lat ?? record.latitude, record.lng ?? record.longitude) : undefined;
+  const free = readText(body.freeText, LOCATION_MAX);
+  const note = [
+    written,
+    coordinates ? `(${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)})` : undefined,
+    free,
+  ].filter((part): part is string => part !== undefined).join(" ");
   return {
-    address,
-    latitude,
-    longitude,
-    // B-LEG-M09-04b R2.6 — NÃO truncar: location_note é TEXT sem CHECK e recebe a concatenação INTEIRA
-    // (endereço ≤500 + coordenada + freeText ≤500 ≈ 1030 chars). O antigo slice perdia o fim do freeText.
+    address: written ?? free,
+    latitude: coordinates?.latitude,
+    longitude: coordinates?.longitude,
     locationNote: note.length === 0 ? undefined : note,
   };
 }
 
-function parseState(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") throw new AuthorityPortalBadRequestError();
-  const trimmed = value.trim();
-  if (!STATE_RE.test(trimmed)) throw new AuthorityPortalBadRequestError();
-  return trimmed;
+function readState(value: unknown): string | undefined {
+  const text = readText(value, 10);
+  return text && STATE_RE.test(text) ? text : undefined;
 }
 
-function parseVehicleQuantity(value: unknown): number | undefined {
-  if (value === undefined || value === null) return undefined;
-  const raw = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : NaN;
-  if (!Number.isInteger(raw) || raw < 1 || raw > 20) throw new AuthorityPortalBadRequestError();
-  return raw;
+function readQuantity(value: unknown): number | undefined {
+  const raw = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value.trim()) : NaN;
+  return Number.isInteger(raw) && raw >= 1 && raw <= 20 ? raw : undefined;
 }
 
-function parseVehicle(value: unknown): VehicleDetail | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "object" || Array.isArray(value)) throw new AuthorityPortalBadRequestError();
-  const record = value as Record<string, unknown>;
-  const kind = optionalTrimmed(record.kind, VEHICLE_KIND_MAX);
-  const make = optionalTrimmed(record.make, VEHICLE_MAKE_MAX);
-  const model = optionalTrimmed(record.model, VEHICLE_MODEL_MAX);
-  const note = optionalTrimmed(record.note, VEHICLE_NOTE_MAX);
+function readVehicle(vehicle: Record<string, unknown> | undefined): VehicleDetail | undefined {
+  if (!vehicle) return undefined;
+  const kind = readText(vehicle.kind, VEHICLE_KIND_MAX);
+  const make = readText(vehicle.make, VEHICLE_MAKE_MAX);
+  const model = readText(vehicle.model, VEHICLE_MODEL_MAX);
+  const note = readText(vehicle.note, VEHICLE_NOTE_MAX);
   if (kind === undefined && make === undefined && model === undefined && note === undefined) return undefined;
   return { kind, make, model, note };
 }
 
-export function parseRemovalRequest(body: Record<string, unknown>): RemovalRequestBody {
-  const rawPlate = body.plate;
-  if (typeof rawPlate !== "string") throw new AuthorityPortalBadRequestError();
-  const plate = normalizePlateKey(rawPlate);
-  if (plate.length < PLATE_MIN || plate.length > PLATE_MAX) throw new AuthorityPortalBadRequestError();
-  // legalBasis OU reason (fundamento do art.14); ambos opcionais.
-  const legalBasis = optionalTrimmed(body.legalBasis ?? body.reason, LEGAL_BASIS_MAX);
-  const parsedLocation = parseLocation(body);
-  const towType = optionalTrimmed(body.towType, TOW_TYPE_MAX);
-  const occurrenceType = optionalTrimmed(body.occurrenceType, OCCURRENCE_TYPE_MAX);
-  const city = optionalTrimmed(body.city, CITY_MAX);
-  const state = parseState(body.state);
-  const vehicleQuantity = parseVehicleQuantity(body.quantity);
-  const vehicleDetail = parseVehicle(body.vehicle);
+function readRawInput(body: Record<string, unknown>): RemovalRawInput {
+  const location = asRecord(body.location);
+  const vehicle = asRecord(body.vehicle);
+  const received: Record<string, unknown> = {
+    plate: body.plate,
+    ownerName: body.ownerName,
+    legalBasis: body.legalBasis ?? body.reason,
+    ...(location
+      ? { address: location.address, latitude: location.lat ?? location.latitude, longitude: location.lng ?? location.longitude }
+      : { address: body.location }),
+    freeText: body.freeText,
+    towType: body.towType,
+    occurrenceType: body.occurrenceType,
+    city: body.city,
+    state: body.state,
+    quantity: body.quantity,
+    ...(vehicle
+      ? { vehicleKind: vehicle.kind, vehicleMake: vehicle.make, vehicleModel: vehicle.model, vehicleColor: vehicle.color, vehicleNote: vehicle.note }
+      : { vehicle: body.vehicle }),
+  };
+  const fields: Record<string, string> = {};
+  const truncated: string[] = [];
+  const whole: Array<readonly [string, string]> = [];
+  for (const [name, value] of Object.entries(received)) {
+    if (value === undefined || value === null) continue;
+    const text = stripUnstorableText(typeof value === "string" ? value : JSON.stringify(value));
+    if (text.trim() === "") continue;
+    whole.push([name, text]);
+    if (text.length > RAW_FIELD_MAX) truncated.push(name);
+    fields[name] = stripUnstorableText(text.slice(0, RAW_FIELD_MAX));
+  }
+  return { fields, truncated, hash: createHash("sha256").update(JSON.stringify(whole)).digest("hex") };
+}
+
+export function parseRemovalRequest(input: unknown): RemovalRequestBody {
+  const body = asRecord(input);
+  if (!body) throw new AuthorityPortalBadRequestError();
+  const vehicle = asRecord(body.vehicle);
   return {
-    plate,
-    legalBasis,
-    locationNote: parsedLocation.locationNote,
-    address: parsedLocation.address,
-    latitude: parsedLocation.latitude,
-    longitude: parsedLocation.longitude,
-    towType,
-    occurrenceType,
-    city,
-    state,
-    vehicleQuantity,
-    vehicleDetail,
+    plate: readRemovalPlate(body.plate), // TRI:m-01
+    ownerName: readText(body.ownerName, OWNER_NAME_MAX),
+    legalBasis: readText(body.legalBasis ?? body.reason, LEGAL_BASIS_MAX), // legalBasis OU reason (fundamento do art.14)
+    ...readLocation(body),
+    towType: readText(body.towType, TOW_TYPE_MAX),
+    occurrenceType: readText(body.occurrenceType, OCCURRENCE_TYPE_MAX),
+    city: readText(body.city, CITY_MAX),
+    state: readState(body.state),
+    vehicleQuantity: readQuantity(body.quantity),
+    vehicleDetail: readVehicle(vehicle),
+    vehicleModel: readText(vehicle?.model, VEHICLE_MODEL_MAX),
+    vehicleColor: readText(vehicle?.color, VEHICLE_COLOR_MAX),
+    clientActionId: readText(body.clientActionId, CLIENT_ACTION_ID_MAX),
+    rawInput: readRawInput(body),
   };
 }

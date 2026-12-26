@@ -10,7 +10,6 @@ process.env.LOG_LEVEL = "silent";
 import { createPortalApp } from "../src/portal-app.js";
 import { AuthorityRemovalService } from "../src/modules/authority/authority-removal.service.js";
 import { createAuthorityPortalRouter } from "../src/modules/authority/authority-portal.routes.js";
-import { AuthorityPortalBadRequestError } from "../src/modules/authority/authority-portal.validators.js";
 import { parseRemovalRequest } from "../src/modules/authority/authority-removal.validators.js";
 import { AuthorityRemovalConsumptionAdapter, InMemoryAuthorityRemovalRepository } from "../src/modules/authority/authority-removal.repository.js";
 import { InMemoryAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
@@ -96,7 +95,7 @@ async function postRemoval(baseUrl: string, token: string, body: unknown): Promi
 }
 
 // ── T-01 — validadores E-204 ───────────────────────────────────────────────────────────────────────────────
-test("T-01 validadores E-204: lat/lng fora da faixa, state e quantity inválidos, string acima do limite → 400; contrato completo parseia", () => {
+test("T-01 validadores E-204: lat/lng fora da faixa, state e quantity inválidos, string acima do limite → campo vazio, com o original guardado; contrato completo parseia", () => {
   const invalidBodies: Array<{ body: Record<string, unknown>; label: string }> = [
     { body: { plate: "ABC1D23", location: { lat: 91, lng: -46.6 } }, label: "lat > 90" },
     { body: { plate: "ABC1D23", location: { lat: -23.5, lng: 181 } }, label: "lng > 180" },
@@ -113,7 +112,11 @@ test("T-01 validadores E-204: lat/lng fora da faixa, state e quantity inválidos
     { body: { plate: "ABC1D23", vehicle: [] }, label: "vehicle array (não objeto plano)" },
   ];
   for (const { body, label } of invalidBodies) {
-    assert.throws(() => parseRemovalRequest(body), AuthorityPortalBadRequestError, label);
+    // decisoes-dono.md:3034 — valor inválido nunca recusa o pedido.
+    const kept = parseRemovalRequest(body);
+    assert.equal(kept.plate, "ABC1D23", label);
+    assert.ok(Object.keys(kept.rawInput?.fields ?? {}).length > 1, `${label}: o original fica guardado`);
+    assert.deepEqual([kept.latitude, kept.longitude, kept.state, kept.vehicleQuantity, kept.towType, kept.city, kept.vehicleDetail?.kind], Array(7).fill(undefined), label);
   }
 
   const parsed = parseRemovalRequest({
@@ -158,8 +161,9 @@ function normalizePlateKeyForTest(plate: string): string {
   return plate.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+// decisoes-dono.md:3034 — só o próprio órgão lê que o pedido dele se somou ao anterior.
 // ── T-04 — resposta genérica nos 3 desfechos ─────────────────────────────────────────────────────────────
-test("T-04 resposta genérica: originada/enfileirada/duplicada devolvem o MESMO corpo {received:true} e mesmo status", async () => {
+test("T-04 resposta genérica: com e sem serviço devolvem o MESMO corpo; o repetido do próprio órgão diz que juntou", async () => {
   const originada = buildHarness(randomUUID());
   const enfileirada = buildHarness(null);
   const duplicada = buildHarness(randomUUID());
@@ -182,10 +186,9 @@ test("T-04 resposta genérica: originada/enfileirada/duplicada devolvem o MESMO 
   });
 
   assert.equal(duplicada.removals.readForTests().length, 1, "duplicata não cria 2ª linha");
-  const expectBody = JSON.stringify({ data: { received: true } });
   for (const [index, result] of results.entries()) {
     assert.equal(result.status, 200, `desfecho ${index} → 200`);
-    assert.equal(result.text, expectBody, `desfecho ${index} → corpo idêntico, sem oráculo`);
+    assert.equal(result.text, JSON.stringify({ data: { received: true, joined: index === 3 } }), `desfecho ${index} → corpo idêntico, sem oráculo`);
   }
 });
 

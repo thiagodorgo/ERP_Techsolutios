@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Alert, Button, Card, Chip } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Modal } from "../../../../components/ui";
 import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { ApiError } from "../../../../services/api/client";
@@ -22,7 +22,7 @@ import {
   TRANSPORT_NOT_INFORMED,
 } from "../release.adapter";
 import { checkCarrier } from "../release.service";
-import type { CarrierCheckDto, CarrierState, ReleaseApiContext, ReleaseDto, TransportInput, TransportMode } from "../release.types";
+import type { CardSaveResult, CarrierCheckDto, CarrierState, ReleaseApiContext, ReleaseConflict, ReleaseDto, TransportInput, TransportMode } from "../release.types";
 
 // B-LEG-M01-06b — como o veículo sai: conveniado ou por terceiro, com a placa do reboque. A tela avisa ANTES da autorização
 // e resolve na mesma liberação (informar a validade, trocar de reboque ou usar conveniado). Nada é gravado até "Salvar
@@ -103,39 +103,93 @@ function StateBox({ tone, title, children }: { readonly tone: "ok" | "perigo" | 
   );
 }
 
-export type ServerChange = { readonly key: string; readonly label: string; readonly now: string; readonly mine: string };
+/** `now` nulo = dado que esta pessoa não pode ver: a janela diz que mudou, sem valor nem máscara. */
+export type ServerChange = { readonly key: string; readonly label: string; readonly now: string | null; readonly mine?: string };
 
-/** Outra pessoa gravou enquanto esta editava: mostra os dois valores e só grava por cima com confirmação. */
-export function MudouNoServidor({ items, note: text, onKeepSaved, onOverwrite }: { readonly items: readonly ServerChange[]; readonly note?: string; readonly onKeepSaved: () => void; readonly onOverwrite?: () => void }) {
+const changeGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: "var(--space-8)", margin: 0 };
+const changeBox: CSSProperties = { minWidth: 0, padding: "var(--space-8) var(--space-10)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", fontSize: "var(--text-sm)" };
+const changeValue: CSSProperties = { margin: 0, overflowWrap: "anywhere" };
+
+/**
+ * O servidor recusou porque estes dados mudaram depois de lidos: mostra o que está gravado e o que a pessoa informou, e só
+ * grava por cima com confirmação. Não diz quem mudou: pode ter sido a própria pessoa, com a resposta perdida no caminho.
+ */
+export function MudouNoServidor({
+  items,
+  note: text,
+  busy = false,
+  onKeepSaved,
+  onOverwrite,
+  onRetry,
+  onClose,
+}: {
+  /** `null` = não deu para ler o que está gravado agora: só se tenta de novo. */
+  readonly items: readonly ServerChange[] | null;
+  readonly note?: string;
+  readonly busy?: boolean;
+  readonly onKeepSaved: () => void;
+  readonly onOverwrite?: () => void;
+  readonly onRetry: () => void;
+  /** Fechar sem escolher: nada é gravado e o que a pessoa digitou continua no campo. */
+  readonly onClose: () => void;
+}) {
   return (
-    <div role="alert" data-mudou-no-servidor="" style={{ display: "grid", gap: "var(--space-8)", padding: "var(--space-12)", borderRadius: "var(--radius-8)", border: "1px solid var(--ps-aviso-borda)", background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)", fontSize: "var(--text-sm)" }}>
-      <strong>Outra pessoa mudou estes dados enquanto você editava</strong>
-      <ul style={{ margin: 0, paddingLeft: "var(--space-20)" }}>
-        {items.map((item) => (
-          <li key={item.key}>{`${item.label}: gravado agora "${item.now}"; você informou "${item.mine}".`}</li>
-        ))}
-      </ul>
-      <span>{text ?? "Nada foi gravado ainda. Qual vale?"}</span>
-      <div style={actions}>
-        <Button type="button" variant="secondary" onClick={onKeepSaved}>
-          Ficar com o que está gravado
-        </Button>
-        {onOverwrite ? (
-          <Button type="button" onClick={onOverwrite}>
-            Gravar o que eu informei
-          </Button>
-        ) : null}
-      </div>
+    <div
+      data-mudou-no-servidor=""
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <Modal title="Estes dados mudaram depois que você abriu a tela" open onClose={onClose} size="lg">
+        <div style={{ display: "grid", gap: "var(--space-12)" }}>
+          <p role="alert" style={{ ...note, color: "var(--text-primary)" }}>
+            {items === null
+              ? "Não foi possível ler o que está gravado agora. Nada foi gravado e o que você informou continua aqui."
+              : (text ?? "Nada foi gravado agora. Se gravar o que você informou, o resto fica como está.")}
+          </p>
+          {items && items.length > 0 ? (
+            <dl style={changeGrid}>
+              {items.map((item) => (
+                <div key={item.key} style={changeBox} data-campo-mudou={item.key}>
+                  <dt style={{ fontWeight: 700 }}>{item.label}</dt>
+                  <dd style={changeValue}>{item.now === null ? "Foi alterado depois que você abriu a tela." : `Gravado agora: ${item.now || "não informado"}`}</dd>
+                  {item.mine ? <dd style={{ ...changeValue, color: "var(--text-secondary)" }}>{`Você informou: ${item.mine}`}</dd> : null}
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          <div className="exit-process-footer" style={{ ...actions, justifyContent: "flex-end" }}>
+            {items === null ? (
+              <Button type="button" autoFocus disabled={busy} onClick={onRetry} style={{ minHeight: 44 }}>
+                <RefreshCw size={14} aria-hidden /> {busy ? "Lendo…" : "Tentar novamente"}
+              </Button>
+            ) : (
+              <>
+                <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={onKeepSaved} style={{ minHeight: 44 }}>
+                  Ficar com o que está gravado
+                </Button>
+                {onOverwrite ? (
+                  <Button type="button" disabled={busy} onClick={onOverwrite} style={{ minHeight: 44 }}>
+                    {busy ? "Gravando…" : "Gravar o que eu informei"}
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
 
-export function NaoConferido() {
-  return (
-    <p role="alert" style={{ ...note, color: "var(--ps-perigo)" }}>
-      Não foi possível conferir os dados no servidor. Nada foi gravado e o que você informou continua aqui. Tente salvar de novo.
-    </p>
-  );
+/**
+ * A versão com que se grava por cima: a dos valores mostrados na janela. Se a releitura trouxe outra que não a da recusa, a
+ * lista de campos não cobre o que se vê: vai a versão do rascunho, e o servidor devolve a lista completa.
+ */
+export function shownVersion(conflict: ReleaseConflict | null): string | undefined {
+  return conflict?.current?.version === conflict?.currentVersion ? conflict?.currentVersion : undefined;
 }
 
 export function TransporteLiberacao({
@@ -147,7 +201,7 @@ export function TransporteLiberacao({
   readOnly = false,
   busy,
   error,
-  readCurrent,
+  onReread,
   onSave,
 }: {
   readonly processId: string;
@@ -160,9 +214,9 @@ export function TransporteLiberacao({
   readonly readOnly?: boolean;
   readonly busy: boolean;
   readonly error: string | null;
-  /** Relê a liberação antes de gravar; `undefined` = não deu para reler, e nada é gravado. */
-  readonly readCurrent?: () => Promise<ReleaseDto | undefined>;
-  readonly onSave: (input: TransportInput) => Promise<boolean>;
+  /** Relê a liberação para mostrar o que mudou, quando a leitura depois da recusa falhou. */
+  readonly onReread?: () => Promise<ReleaseDto | null | undefined>;
+  readonly onSave: (input: TransportInput) => Promise<CardSaveResult>;
 }) {
   const { can } = usePermissions();
   const canAuthorizeHere = can("provider_vehicles:read") && can("provider_vehicles:update");
@@ -173,18 +227,11 @@ export function TransporteLiberacao({
   const [draftPlate, setDraftPlate] = useState<string | null>(null);
   const [plateIncomplete, setPlateIncomplete] = useState(false);
   const plateRef = useRef<HTMLInputElement>(null);
-  // O transporte gravado quando a pessoa começou a mexer.
-  const baseRef = useRef<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const checkingRef = useRef(false);
-  const [unread, setUnread] = useState(false);
-  const [conflict, setConflict] = useState<(ServerChange & { readonly raw: string }) | null>(null);
-  const edit = (change: { readonly mode?: TransportMode; readonly plate?: string }) => {
-    if (draftMode === null && draftPlate === null) baseRef.current = transportOf(release);
-    setConflict(null);
-    if (change.mode !== undefined) setDraftMode(change.mode);
-    if (change.plate !== undefined) setDraftPlate(change.plate);
-  };
+  // A versão que estava na tela no primeiro toque. Fica presa enquanto houver rascunho, mesmo que a atualização automática
+  // traga dado novo: é ela que diz ao servidor o que esta pessoa viu.
+  const [draftVersion, setDraftVersion] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<ReleaseConflict | null>(null);
+  const [rereading, setRereading] = useState(false);
 
   const mode = draftMode ?? release.transportMode ?? null;
   const savedPlate = normalizeCarrierPlate(release.carrierPlate);
@@ -194,40 +241,42 @@ export function TransporteLiberacao({
   const { state: carrierState, authorizedUntil, recheck: recheckCarrier, setState: setCarrierState } = isSavedPlate ? savedCheck : draftCheck;
 
   const dirty = mode !== null && (mode !== release.transportMode || (mode === "THIRD_PARTY" && plate !== savedPlate));
-  const canSave = editable && !busy && !checking && dirty && (mode === "CONVENIADO" || isCarrierPlate(plate));
+  const canSave = editable && !busy && dirty && (mode === "CONVENIADO" || isCarrierPlate(plate));
 
   function dropDrafts(): void {
     setDraftMode(null);
     setDraftPlate(null);
+    setDraftVersion(null);
     setConflict(null);
   }
 
+  function edit(change: { readonly mode?: TransportMode; readonly plate?: string }): void {
+    const nextMode = change.mode ?? mode;
+    const nextPlate = change.plate ?? draftPlate;
+    // Voltou ao que está na tela: não há rascunho.
+    if (nextMode === release.transportMode && (nextMode !== "THIRD_PARTY" || normalizeCarrierPlate(nextPlate ?? release.carrierPlate) === savedPlate)) return dropDrafts();
+    setDraftVersion((held) => held ?? release.version);
+    setConflict(null);
+    setDraftMode(nextMode);
+    setDraftPlate(nextPlate);
+  }
+
   async function save(accepted?: string): Promise<void> {
-    if (!canSave || !mode || checkingRef.current) return;
-    if (readCurrent) {
-      checkingRef.current = true;
-      setChecking(true);
-      setUnread(false);
-      try {
-        const fresh = await readCurrent();
-        if (!fresh) {
-          setUnread(true);
-          return;
-        }
-        const now = transportOf(fresh);
-        const mine = transportOf({ transportMode: mode, carrierPlate: plate });
-        if (now !== baseRef.current && now !== mine && now !== accepted) {
-          setConflict({ key: "transport", label: "Como o veículo sai", now: now || TRANSPORT_NOT_INFORMED, mine, raw: now });
-          return;
-        }
-        setConflict(null);
-      } finally {
-        checkingRef.current = false;
-        setChecking(false);
-      }
-    }
-    const saved = await onSave(mode === "THIRD_PARTY" ? { transportMode: mode, carrierPlate: plate } : { transportMode: mode });
+    if (!canSave || !mode) return;
+    const { saved, conflict: refused } = await onSave({
+      transportMode: mode,
+      ...(mode === "THIRD_PARTY" ? { carrierPlate: plate } : {}),
+      expectedVersion: accepted ?? draftVersion ?? release.version,
+    });
     if (saved) dropDrafts();
+    else setConflict(refused ?? null);
+  }
+
+  async function retryRead(refused: ReleaseConflict): Promise<void> {
+    setRereading(true);
+    const current = await onReread?.();
+    setRereading(false);
+    if (current) setConflict({ ...refused, current });
   }
 
   async function refreshCheck(): Promise<void> {
@@ -342,13 +391,21 @@ export function TransporteLiberacao({
               </>
             ) : null}
 
-            {unread ? <NaoConferido /> : null}
-            {conflict ? <MudouNoServidor items={[conflict]} onKeepSaved={dropDrafts} onOverwrite={() => void save(conflict.raw)} /> : null}
+            {conflict ? (
+              <MudouNoServidor
+                items={conflict.current ? [{ key: "transport", label: "Como o veículo sai", now: transportOf(conflict.current) || TRANSPORT_NOT_INFORMED, mine: mode ? transportOf({ transportMode: mode, carrierPlate: plate }) : undefined }] : null}
+                busy={busy || rereading}
+                onKeepSaved={dropDrafts}
+                onOverwrite={dirty ? () => void save(shownVersion(conflict)) : undefined}
+                onRetry={() => void retryRead(conflict)}
+                onClose={() => setConflict(null)}
+              />
+            ) : null}
 
             <div style={{ ...actions, justifyContent: "flex-end", alignItems: "center" }}>
               {dirty ? <span style={note}>Alteração ainda não salva.</span> : null}
               <Button type="button" onClick={() => void save()} disabled={!canSave} aria-label="Salvar transporte">
-                <Truck size={15} aria-hidden /> {busy ? "Salvando…" : checking ? "Conferindo…" : "Salvar transporte"}
+                <Truck size={15} aria-hidden /> {busy ? "Salvando…" : "Salvar transporte"}
               </Button>
             </div>
           </>
@@ -424,26 +481,26 @@ function InformarValidade({ context, plate, onSaved, onChangedElsewhere }: { rea
     setSaving(true);
     setError(null);
     try {
-      // Outra pessoa pode ter informado a data enquanto esta tela estava aberta: relê antes de gravar por cima.
+      // A data que está na tela vai junto: se já for outra, o servidor recusa e nada é gravado por cima.
+      const seen = found.items.find((item) => item.id === chosenId)?.authorizedUntil ?? null;
+      const saved = await updateReboque(contextRef.current, chosenId, { authorizedUntil: date, expectedAuthorizedUntil: seen });
+      const until = saved?.authorizedUntil ?? date;
+      setFound({ status: "ready", items: found.items.map((item) => (item.id === chosenId ? { ...item, authorizedUntil: until } : item)) });
+      await onSaved();
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.status === 409 && cause.reason === "authorization_changed")) {
+        setError(validityErrorMessage(cause));
+        return;
+      }
       const fresh = await findActiveVehicles(contextRef.current, plate);
       const now = fresh?.find((item) => item.id === chosenId);
       if (!fresh || !now) {
-        setError("Não foi possível conferir o cadastro do reboque. Nada foi gravado. Tente de novo.");
+        setError("A validade deste reboque mudou depois que você abriu a tela, e não foi possível ler a data atual. Nada foi gravado agora. Tente de novo.");
         return;
       }
-      const seen = formatAuthorizationDay(found.items.find((item) => item.id === chosenId)?.authorizedUntil);
-      if (formatAuthorizationDay(now.authorizedUntil) !== seen) {
-        setFound({ status: "ready", items: fresh });
-        setError(`Outra pessoa já mudou a validade deste reboque: agora está ${now.authorizedUntil ? `até ${formatAuthorizationDay(now.authorizedUntil)}` : "sem data"}. Nada foi gravado. Confira e informe de novo se ainda for preciso.`);
-        await onChangedElsewhere();
-        return;
-      }
-      await updateReboque(contextRef.current, chosenId, { authorizedUntil: date });
-      // A data que esta pessoa acabou de gravar não é mudança de outra: a próxima comparação parte dela.
-      setFound({ status: "ready", items: fresh.map((item) => (item.id === chosenId ? { ...item, authorizedUntil: date } : item)) });
-      await onSaved();
-    } catch (cause) {
-      setError(validityErrorMessage(cause));
+      setFound({ status: "ready", items: fresh });
+      setError(`A validade deste reboque mudou depois que você abriu a tela: agora está ${now.authorizedUntil ? `até ${formatAuthorizationDay(now.authorizedUntil)}` : "sem data"}. Nada foi gravado agora. Confira e informe de novo se ainda for preciso.`);
+      await onChangedElsewhere();
     } finally {
       savingRef.current = false;
       setSaving(false);

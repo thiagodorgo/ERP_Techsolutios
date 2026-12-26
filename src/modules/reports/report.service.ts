@@ -1,4 +1,8 @@
 import { env } from "../../config/env.js";
+import { deriveBusinessDate } from "../../config/business-time.js";
+import { buildCashFlowProjection } from "./report.cash-flow.js";
+import { parseCashFlowProjectionFilters } from "./report.validators.js";
+import type { CashFlowProjectionFilters, CashFlowProjectionResult } from "./report.types.js";
 import { parseStockCapDays, stockCappedDueCents, stockDays, stockIntegralDueCents } from "../charging/charge.stock.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -29,6 +33,15 @@ export class ReportService {
     this.jobs = jobs ?? new ExportJobStore(clock);
     this.executor = executor;
     this.clock = clock;
+  }
+
+  async listCashFlowProjection(actor: ReportActor, filters: CashFlowProjectionFilters, now: Date = new Date(this.clock())): Promise<CashFlowProjectionResult> {
+    const parsed = parseCashFlowProjectionFilters({ ...filters });
+    const today = deriveBusinessDate(now);
+    if (parsed.from < today) throw new ReportError(422, "projection_from_in_past", "projection_from_in_past", "A data inicial não pode estar no passado.");
+    const scope = await this.scope(actor);
+    const input = { ...parsed, tenantId: actor.tenantId, today, organizationWide: scope.organizationWide, allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] };
+    return buildCashFlowProjection(input, await this.repository.getCashFlowProjection(input));
   }
 
   async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {

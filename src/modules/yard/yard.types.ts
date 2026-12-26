@@ -26,6 +26,7 @@ export type Yard = {
   readonly id: string;
   readonly tenantId: string;
   readonly branchId?: string;
+  readonly yardGroupId?: string;
   readonly name: string;
   readonly address: string;
   readonly capacityHint?: number;
@@ -105,6 +106,8 @@ export type CreateYardInput = {
   readonly tenantId: string;
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (D-DONO-1812 PATIO-SEMPRE-COM-FILIAL).
   readonly branchId: string;
+  // B-CADASTROS-COMPLETOS (F3) — todo pátio tem grupo (Obrigatório via POST /yards; o repositório Prisma exige).
+  readonly yardGroupId?: string;
   readonly name: string;
   readonly address: string;
   readonly capacityHint?: number;
@@ -145,6 +148,8 @@ export type UpdateYardInput = {
   readonly yardId: string;
   // B-PATIO-FILIAL-OBRIGATORIA — a filial só troca, nunca sai: sem `null`.
   readonly branchId?: string;
+  // B-CADASTROS-COMPLETOS (F3) — mover pátio de grupo (só empresa inteira); sem `null` (grupo nunca sai).
+  readonly yardGroupId?: string;
   readonly name?: string;
   readonly address?: string;
   readonly capacityHint?: number | null;

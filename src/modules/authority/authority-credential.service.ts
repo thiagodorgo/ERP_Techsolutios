@@ -2,6 +2,7 @@ import { env } from "../../config/env.js";
 import { generateInitialPassword, hashPassword, AUTHORITY_SCRYPT_PARAMS, type ScryptParams } from "./authority-password.js";
 import {
   getMemoryAuthorityCredentialRepository,
+  PrismaAuthorityCredentialRepository,
   type AuthorityCredentialListFilter,
   type AuthorityCredentialRepository,
 } from "./authority-credential.repository.js";
@@ -9,23 +10,50 @@ import { AuthorityCredentialError, type AuthorityActorContext, type AuthorityCre
 import {
   parseAuthorityName,
   parseAgentFields,
+  parseAuthorityUnitName,
   parseCanUploadPhotos,
-  parseOptionalPassword,
+  parseRequiredAgentEmail,
+  parseRequiredAgentPhone,
   parseUsername,
+  parseYardId,
+  rejectLegacyCreateFields,
 } from "./authority-credential.validators.js";
 import {
   getMemoryAuthorityUnitRepository,
+  PrismaAuthorityUnitRepository,
   type AuthorityUnitRepository,
   type AuthorityUnitYard,
 } from "./authority-unit.repository.js";
+import { AUTHORITY_UNIT_PERMISSIONS } from "./authority-unit.routes.js";
+import type { AuthorityUnitScopeReader } from "./authority-unit.service.js";
+import { yardNotFound } from "./authority-unit-text.js";
+import type { AuthorityUnit } from "./authority-unit.types.js";
+import {
+  canAccessRequiredYard,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { createDefaultAuthorityAccessLinkDelivery } from "./authority-access-link.delivery.js";
+import {
+  InMemoryAuthorityAccessLinkRepository,
+  PrismaAuthorityAccessLinkRepository,
+  type AuthorityAccessLinkRepository,
+} from "./authority-access-link.repository.js";
+import { AuthorityAccessLinkService, type AccessLinkSendResult } from "./authority-access-link.service.js";
 
 type RawRecord = Record<string, unknown>;
 
-// Resultado de create/rotate: a credencial + a senha em CLARO SÓ quando o serviço a GEROU (admin não definiu). A
-// senha gerada é devolvida UMA vez ao admin (nunca persistida em claro; no banco só o hash scrypt).
+// O que o cadastro fez, para a auditoria. Nenhuma senha: o agente cria a dele pelo link (B-CRED-AUTORIDADE-LINK).
 export type ProvisionResult = {
   readonly credential: AuthorityCredential;
-  readonly generatedPassword?: string;
+  readonly delivery: "sent" | "unavailable" | "failed";
+  readonly createdUnits: readonly AuthorityUnit[];
+  readonly yardFilledUnitId: string | null;
+};
+
+export type AuthorityCredentialServiceOptions = {
+  readonly scopeReader?: AuthorityUnitScopeReader; // sem leitor de alcance o cadastro falha fechado (503)
+  readonly accessLinks?: AuthorityAccessLinkService; // sem ele, o e-mail vale como desligado
 };
 
 // Ω5P PR-18a — serviço de PROVISIONAMENTO da AuthorityCredential (console /api/v1, sob RBAC authority_credentials:
@@ -33,45 +61,71 @@ export type ProvisionResult = {
 // permissão) ≠ a própria autoridade que faz login no portal. `scryptParams` injetável (default OWASP) para testes
 // rápidos; produção usa OWASP.
 export class AuthorityCredentialService {
-  // B-LEG-M09-02 — `units` valida o vínculo authority_unit_id no provisionamento (unidade inexistente ou de
-  // outro tenant → 404; a FK composta tenant-first é invisível ≠ inexistente). OPCIONAL para não quebrar a
-  // construção antiga (testes de 18a); o wiring default injeta o repositório de unidades do mesmo env-gate.
+  // `units` resolve o rótulo e o pátio da unidade no console e a exigência de pátio ativo na reativação.
   constructor(
     private readonly repository: AuthorityCredentialRepository,
     private readonly scryptParams: ScryptParams = AUTHORITY_SCRYPT_PARAMS,
     private readonly units?: AuthorityUnitRepository,
+    private readonly options: AuthorityCredentialServiceOptions = {},
   ) {}
 
+  // B-CRED-AUTORIDADE-LINK — órgão e unidade em texto, pátio do alcance do ator, telefone e e-mail obrigatórios. Todas as
+  // guardas vêm antes da primeira escrita.
   async create(actor: AuthorityActorContext, body: RawRecord): Promise<ProvisionResult> {
+    rejectLegacyCreateFields(body);
     const authorityName = parseAuthorityName(body.authority_name ?? body.authorityName);
-    const username = parseUsername(body.username);
-    const provided = parseOptionalPassword(body.password);
-    const password = provided ?? generateInitialPassword();
-    const passwordHash = await hashPassword(password, this.scryptParams);
-    // B-LEG-M09-02 — campos do agente + unidade (opcionais). A unidade é validada no tenant do ator ANTES do
-    // INSERT: inexistente/cross-tenant → 404 uniforme (não vira oráculo de id de outra organização).
+    const unitName = parseAuthorityUnitName(body.authority_unit_name ?? body.authorityUnitName);
+    const yardId = parseYardId(body.yard_id ?? body.yardId).toLowerCase();
     const agentFields = parseAgentFields(body);
-    if (!agentFields.authorityUnitId) throw this.unitRequired();
-    if (!this.units) throw this.unitRequired();
-    const unit = await this.units.findById(actor.tenantId, agentFields.authorityUnitId);
-    if (!unit) throw this.unitNotFound();
-    await this.requireActiveYard(actor.tenantId, unit.id);
-    // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO) — flag opcional, fail-closed: ausente/null → false (o serviço grava o
-    // boolean EXPLÍCITO, sem depender só do DEFAULT do banco, e a memória segue a mesma regra). Não booleano → 400.
+    const agentPhone = parseRequiredAgentPhone(body.agent_phone ?? body.agentPhone);
+    const agentEmail = parseRequiredAgentEmail(body.agent_email ?? body.agentEmail);
+    const username = parseUsername(body.username);
+    // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO) — flag opcional, fail-closed: ausente/null → false. Não booleano → 400.
     const canUploadPhotos = parseCanUploadPhotos(body.can_upload_photos ?? body.canUploadPhotos) ?? false;
-    const credential = await this.repository.create({
+
+    const scope = await this.resolveScope(actor);
+    if (!canAccessRequiredYard(scope, yardId)) throw yardNotFound();
+    // Unidade é cadastro da organização: além da permissão, só o alcance de organização inteira cria ou completa uma
+    // (mesma regra do cadastro de unidades, B-SEG-RECORTE-PATIO F10c).
+    const mayChangeUnit = (permission: string): boolean => scope.organizationWide && (actor.permissions ?? []).includes(permission);
+    const { credential, createdUnits, yardFilledUnitId } = await this.repository.provisionWithUnitText({
       tenantId: actor.tenantId,
       authorityName,
+      unitName,
+      yardId,
       username,
-      passwordHash,
+      passwordHash: await hashPassword(generateInitialPassword(), this.scryptParams),
       createdBy: actor.userId,
       registrationNumber: agentFields.registrationNumber ?? null,
       functionalCard: agentFields.functionalCard ?? null,
       agentName: agentFields.agentName ?? null,
-      authorityUnitId: agentFields.authorityUnitId ?? null,
+      agentPhone,
+      agentEmail,
       canUploadPhotos,
+      mayCreateUnit: mayChangeUnit(AUTHORITY_UNIT_PERMISSIONS.create),
+      mayUpdateUnit: mayChangeUnit(AUTHORITY_UNIT_PERMISSIONS.update),
     });
-    return { credential, generatedPassword: provided ? undefined : password };
+    const sent = await this.sendLink(credential, actor.userId);
+    return {
+      credential: sent.delivery === "sent" ? sent.credential : credential,
+      delivery: sent.delivery,
+      createdUnits,
+      yardFilledUnitId,
+    };
+  }
+
+  // Envia de novo o link de criar senha, sempre para o e-mail gravado. A senha atual vale até a nova ser criada.
+  async sendAccessLink(actor: AuthorityActorContext, id: string): Promise<AccessLinkSendResult & { readonly current: AuthorityCredential }> {
+    const current = await this.get(actor, id);
+    if (current.status === "REVOKED") throw this.revokedIsTerminal();
+    if (current.status !== "ACTIVE") throw this.conflict("credential_not_active", "The credential is not active.");
+    if (!current.agentEmail) throw this.conflict("agent_email_missing", "The credential has no agent e-mail on record.");
+    return { ...(await this.sendLink(current, actor.userId)), current };
+  }
+
+  // Validade do link enviado e ainda em aberto, por credencial.
+  async accessLinkExpiries(actor: AuthorityActorContext, ids: readonly string[]): Promise<ReadonlyMap<string, Date>> {
+    return this.options.accessLinks && ids.length > 0 ? this.options.accessLinks.openExpiries(actor.tenantId, ids) : new Map();
   }
 
   // B-LEG-M09-02 — lista do console com filtros (status, authority_unit_id); ausente = tudo do tenant.
@@ -101,15 +155,10 @@ export class AuthorityCredentialService {
     return credential;
   }
 
-  // Rotaciona a senha (gerada aleatória OU definida pelo admin). Também ZERA o lockout (senha nova = conta
-  // destravada) — é o caminho administrativo de desbloqueio.
-  async rotatePassword(actor: AuthorityActorContext, id: string, body: RawRecord): Promise<ProvisionResult> {
-    const provided = parseOptionalPassword(body.password);
-    const password = provided ?? generateInitialPassword();
-    const passwordHash = await hashPassword(password, this.scryptParams);
-    const credential = await this.repository.rotatePassword(actor.tenantId, id, passwordHash);
-    if (!credential) throw this.notFound();
-    return { credential, generatedPassword: provided ? undefined : password };
+  // P-CRED-3 — ninguém da empresa define nem vê a senha da autoridade: a rota fica, e responde que é só pelo link.
+  async rotatePassword(actor: AuthorityActorContext, id: string): Promise<never> {
+    await this.get(actor, id);
+    throw this.conflict("password_by_link_only", "Passwords are created by the agent through the access link.");
   }
 
   async suspend(actor: AuthorityActorContext, id: string): Promise<AuthorityCredential> {
@@ -174,8 +223,16 @@ export class AuthorityCredentialService {
     return new AuthorityCredentialError(404, "AUTHORITY_CREDENTIAL_NOT_FOUND", "not_found", "Authority credential was not found.");
   }
 
-  private unitNotFound(): AuthorityCredentialError {
-    return new AuthorityCredentialError(404, "AUTHORITY_UNIT_NOT_FOUND", "unit_not_found", "Authority unit was not found.");
+  private async sendLink(credential: AuthorityCredential, createdBy: string): Promise<AccessLinkSendResult> {
+    return this.options.accessLinks ? this.options.accessLinks.issueAndSend(credential, createdBy) : { delivery: "unavailable" };
+  }
+
+  private async resolveScope(actor: AuthorityActorContext): Promise<EffectiveUserAccessScope> {
+    const reader = this.options.scopeReader;
+    if (!reader) {
+      throw new AuthorityCredentialError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    return reader.readEffectiveReachForTenant ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId) : resolveActorAccessScope(reader, actor);
   }
 
   private unitRequired(): AuthorityCredentialError {
@@ -187,15 +244,32 @@ export class AuthorityCredentialService {
   }
 
   private revokedIsTerminal(): AuthorityCredentialError {
-    return new AuthorityCredentialError(409, "AUTHORITY_CREDENTIAL_CONFLICT", "revoked_is_terminal", "A revoked credential is terminal.");
+    return this.conflict("revoked_is_terminal", "A revoked credential is terminal.");
+  }
+
+  private conflict(reason: string, message: string): AuthorityCredentialError {
+    return new AuthorityCredentialError(409, "AUTHORITY_CREDENTIAL_CONFLICT", reason, message);
   }
 }
 
 // ── wiring DEFAULT (memory×prisma pelo env-gate) ───────────────────────────────────────────────────────────────
 let defaultServicePromise: Promise<AuthorityCredentialService> | undefined;
 
+function defaultAccessLinks(links: AuthorityAccessLinkRepository): AuthorityAccessLinkService {
+  return new AuthorityAccessLinkService({
+    links,
+    delivery: createDefaultAuthorityAccessLinkDelivery(),
+    portalUrl: env.AUTHORITY_PORTAL_PUBLIC_URL,
+  });
+}
+
 export function createMemoryAuthorityCredentialService(scryptParams?: ScryptParams): AuthorityCredentialService {
-  return new AuthorityCredentialService(getMemoryAuthorityCredentialRepository(), scryptParams, getMemoryAuthorityUnitRepository());
+  const repository = getMemoryAuthorityCredentialRepository();
+  return new AuthorityCredentialService(repository, scryptParams, getMemoryAuthorityUnitRepository(), {
+    // Em memória não há concessão persistida: o leitor devolve ORGANIZATION de forma EXPLÍCITA (nunca por ausência).
+    scopeReader: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    accessLinks: defaultAccessLinks(new InMemoryAuthorityAccessLinkRepository(repository)),
+  });
 }
 
 export async function createDefaultAuthorityCredentialService(): Promise<AuthorityCredentialService> {
@@ -203,14 +277,18 @@ export async function createDefaultAuthorityCredentialService(): Promise<Authori
     return createMemoryAuthorityCredentialService();
   }
   defaultServicePromise ??= (async () => {
-    const [{ createPrismaAuthorityCredentialRepository }, { createPrismaAuthorityUnitRepository }] = await Promise.all([
-      import("./authority-credential.repository.js"),
-      import("./authority-unit.repository.js"),
+    const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+      import("../../database/prisma.js"),
+      import("../core-saas/repositories/user-access-scope.repository.js"),
     ]);
     return new AuthorityCredentialService(
-      await createPrismaAuthorityCredentialRepository(),
+      new PrismaAuthorityCredentialRepository(prisma),
       AUTHORITY_SCRYPT_PARAMS,
-      await createPrismaAuthorityUnitRepository(),
+      new PrismaAuthorityUnitRepository(prisma),
+      {
+        scopeReader: new RlsUserAccessScopeRepository(prisma),
+        accessLinks: defaultAccessLinks(new PrismaAuthorityAccessLinkRepository(prisma)),
+      },
     );
   })();
   return defaultServicePromise;

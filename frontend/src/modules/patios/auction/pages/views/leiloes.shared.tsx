@@ -386,10 +386,12 @@ function EventLotTable({ detail, empty }: { readonly detail: LeiloesViewModel["d
       </div>
     );
   }
+  const activeCount = detail.lots.filter((lot) => !lot.withdrawnAt).length;
+  const withdrawnCount = detail.lots.filter((lot) => Boolean(lot.withdrawnAt)).length;
   return (
     <div className="leiloes-lote">
       <div className="leiloes-lote__top">
-        Veículos do leilão <span>{detail.lots.length} no lote</span>
+        Veículos do leilão <span>{activeCount} no lote{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
       </div>
       <table className="leiloes-lote__table">
         <thead>
@@ -424,6 +426,9 @@ function LotRow({ lot }: { readonly lot: AuctionLotRow }) {
       </tr>
     );
   }
+  const withdrawnNote = lot.withdrawnAt
+    ? (lot.withdrawReason === "owner_settled_before_auction" ? `Retirado do leilão: débitos quitados em ${formatDateBr(lot.withdrawnAt)}` : `Retirado do leilão em ${formatDateBr(lot.withdrawnAt)}`)
+    : null;
   return (
     <tr>
       <td>
@@ -433,7 +438,7 @@ function LotRow({ lot }: { readonly lot: AuctionLotRow }) {
       <td>{lot.vehicleTypeName ?? "—"}</td>
       <td className="pat-mono">{formatDateBr(lot.enteredAt)}</td>
       <td>{lot.classificationLabel ?? <span style={{ color: NEUTRAL_FG }}>A definir</span>}</td>
-      <td>{lot.restrictionAlerts.length > 0 ? <span style={{ color: TOKEN.escalated }} title={lot.restrictionAlerts.join(" · ")}>{lot.restrictionAlerts.join(" · ")}</span> : <span style={{ color: NEUTRAL_FG }}>Nada registrado</span>}</td>
+      <td>{withdrawnNote ? <span style={{ color: NEUTRAL_FG }}>{withdrawnNote}</span> : lot.restrictionAlerts.length > 0 ? <span style={{ color: TOKEN.escalated }} title={lot.restrictionAlerts.join(" · ")}>{lot.restrictionAlerts.join(" · ")}</span> : <span style={{ color: NEUTRAL_FG }}>Nada registrado</span>}</td>
     </tr>
   );
 }
