@@ -154,3 +154,24 @@ test("consumo exige pedido ainda não utilizado", async () => {
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
   assert.match(consume, /used_at IS NULL/);
 });
+
+test("administrador fora do pátio não solicita troca", async () => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const actorUserId = "00000000-0000-4000-8000-000000000002";
+  const userId = "00000000-0000-4000-8000-000000000003";
+  const writes: string[] = [];
+  const tx = {
+    $executeRaw: async (parts: TemplateStringsArray) => { writes.push(parts.join("?")); return 1; },
+    $queryRaw: async () => [],
+    user: { findFirst: async (args: any) => {
+      if (args.select?.role_assignments) return { role_assignments: args.where.id === actorUserId ? [{ role: { key: "tenant_admin", role_permissions: [] } }] : [], permission_grants: [] };
+      if (args.select?.email) return { email: "old@example.test" };
+      return null;
+    } },
+    userAccessScope: { findMany: async (args: any) => [{ id: args.where.user_id, scope_type: "YARD", yard_id: args.where.user_id === actorUserId ? "yard-a" : "yard-b", branch_id: null, team_id: null, jurisdiction_profile_id: null }] },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never);
+  await assert.rejects(repo.replace({ tenantId, userId, actorUserId, newEmail: "new@example.test", tokenHash: "x".repeat(64), expiresAt: new Date() }), (error: any) => error.statusCode === 404 && error.reason === "user_not_found");
+  assert.ok(writes.every((sql) => !/INSERT INTO user_email_changes|UPDATE user_email_changes/.test(sql)));
+});
