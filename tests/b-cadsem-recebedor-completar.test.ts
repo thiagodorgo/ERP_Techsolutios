@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
+
+const actor = { tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002" };
+const yardId = "00000000-0000-4000-8000-000000000003";
+test("financeiro completa vigência histórica antes de confirmar", async () => {
+  const repository = new InMemoryPayoutRepository();
+  const historic = await repository.createRecipient({ tenantId: actor.tenantId, yardId, displayName: "Histórico", effectiveFrom: undefined as unknown as Date, actorId: actor.userId, occurredAt: new Date() });
+  const service = new PayoutService(repository);
+  await service.updateRecipientVigency(actor, historic.id, "2026-01-01");
+  const active = await service.confirmRecipientAccount(actor, historic.id, "conta");
+  assert.equal(active.status, "ACTIVE");
+  assert.equal(active.effectiveFrom?.toISOString(), "2026-01-01T00:00:00.000Z");
+  await assert.rejects(service.updateRecipientVigency(actor, historic.id, "2026-02-01"), { statusCode: 404, reason: "recipient_not_found" });
+  await assert.rejects(service.updateRecipientVigency(actor, historic.id, "inválida"), { statusCode: 422, reason: "payout_recipient_vigency_required" });
+});

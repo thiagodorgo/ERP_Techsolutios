@@ -61,6 +61,7 @@ export type ActivatePayoutDraftRecord = {
 
 export interface PayoutRepository {
   recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean>;
+  updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined>;
   createRecipient(input: CreatePayoutRecipientRecord): Promise<PayoutRecipient>;
   confirmRecipientAccount(
     tenantId: string,
@@ -87,6 +88,13 @@ export class InMemoryPayoutRepository implements PayoutRepository {
   private readonly recipients = new Map<string, PayoutRecipient>();
   async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
     return [...this.recipients.values()].some((recipient) => recipient.tenantId === tenantId && recipient.yardId === yardId && recipient.displayName === name && recipient.status !== "INACTIVE" && recipient.id !== exceptId);
+  }
+  async updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined> {
+    const current = await this.findRecipient(tenantId, recipientId);
+    if (!current || current.effectiveFrom) return undefined;
+    const updated = { ...current, effectiveFrom, updatedBy: actorId, updatedAt: occurredAt };
+    this.recipients.set(recipientId, updated);
+    return updated;
   }
   private readonly rules = new Map<string, PayoutRule>();
   private readonly profiles = new Map<string, YardPayoutProfile>();

@@ -107,6 +107,17 @@ export class PayoutService {
     return confirmed;
   }
 
+  async updateRecipientVigency(actor: PayoutActor, recipientId: string, value: string | Date): Promise<PayoutRecipient> {
+    const id = requiredUuid(recipientId, "recipientId");
+    const effectiveFrom = value ? new Date(value) : undefined;
+    if (!effectiveFrom || !Number.isFinite(effectiveFrom.getTime())) {
+      throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
+    }
+    const updated = await this.repository.updateRecipientVigency(actor.tenantId, id, effectiveFrom, actor.userId, this.clock());
+    if (!updated) throw notFound("recipient_not_found");
+    return updated;
+  }
+
   async createDraftRule(actor: PayoutActor, input: DraftRuleInput): Promise<PayoutRule> {
     const yardId = requiredUuid(input.yardId, "yardId");
     const recipientId = requiredUuid(input.recipientId, "recipientId");

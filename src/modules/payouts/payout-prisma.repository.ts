@@ -35,6 +35,10 @@ export class PrismaPayoutRepository {
   async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
     return !!(await this.client.payoutRecipient.findFirst({ where: { tenant_id: tenantId, yard_id: yardId, display_name: name, status: { not: "INACTIVE" }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } }));
   }
+  async updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined> {
+    const updated = await this.client.payoutRecipient.updateMany({ where: { tenant_id: tenantId, id: recipientId, ...{ effective_from: null } }, data: { ...{ effective_from: effectiveFrom }, updated_by: actorId, updated_at: occurredAt } });
+    return updated.count ? this.findRecipient(tenantId, recipientId) : undefined;
+  }
 
   async createRecipient(
     input: CreatePayoutRecipientRecord,
@@ -323,6 +327,9 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
 
   recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
     return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).recipientNameExists(tenantId, yardId, name, exceptId));
+  }
+  updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).updateRecipientVigency(tenantId, recipientId, effectiveFrom, actorId, occurredAt));
   }
 
   createRecipient(
