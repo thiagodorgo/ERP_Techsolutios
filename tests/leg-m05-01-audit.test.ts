@@ -193,3 +193,39 @@ test("T-12: motivo da auditoria omite credenciais e controles", async () => {
   assert.equal(metadata.reason, "alteração [redacted-url]");
   assert.equal(metadata.reason.length <= 500, true);
 });
+
+function confirmHarness(failAudit = false) {
+  const tenantId = randomUUID(), yardId = randomUUID(), recipientId = randomUUID(), actorId = randomUUID();
+  const date = new Date("2026-01-01T00:00:00Z");
+  let committed = { id: recipientId, tenant_id: tenantId, yard_id: yardId, display_name: "Recebedor", status: "PENDING_ACCOUNT",
+    payment_account_ref: "conta-sintetica", account_confirmed_at: null as Date | null, created_by: actorId, updated_by: actorId, created_at: date, updated_at: date };
+  const audits: Record<string, unknown>[] = [];
+  const client = { async $transaction(work: (tx: unknown) => Promise<unknown>) {
+    const row = { ...committed }; const pending: Record<string, unknown>[] = [];
+    const tx = { async $executeRaw() { return 1; }, payoutRecipient: {
+      async findFirst() { return { ...row }; },
+      async updateMany({ data }: { data: Record<string, unknown> }) { Object.assign(row, data); return { count: 1 }; },
+    }, auditLog: { async create({ data }: { data: Record<string, unknown> }) { if (failAudit) throw new Error("audit failure"); pending.push(data); return data; } } };
+    const result = await work(tx); committed = row; audits.push(...pending); return result;
+  } };
+  return { repository: new RlsPrismaPayoutRepository(client as never), tenantId, yardId, recipientId, actorId, date, audits,
+    get row() { return committed; } };
+}
+
+test("T-12: confirmação de conta audita apenas estado na mesma transação", async () => {
+  const h = confirmHarness();
+  const recipient = await h.repository.confirmRecipientAccount(h.tenantId, h.recipientId, "conta-sintetica", h.actorId, h.date, h.yardId);
+  assert.equal(recipient?.status, "ACTIVE");
+  assert.deepEqual(h.audits, [{ tenant_id: h.tenantId, actor_user_id: h.actorId, action: "payout_recipient.account_confirm",
+    entity: "payout_recipient", entity_id: h.recipientId,
+    metadata: { before: null, after: { status: "ACTIVE", account_confirmed: true }, reason: null, outcome: "success" } }]);
+  assert.equal(JSON.stringify(h.audits).includes("conta-sintetica"), false);
+});
+
+test("T-12: falha da auditoria reverte confirmação de conta", async () => {
+  const h = confirmHarness(true);
+  await assert.rejects(h.repository.confirmRecipientAccount(h.tenantId, h.recipientId, "conta-sintetica", h.actorId, h.date, h.yardId), /audit failure/);
+  assert.equal(h.row.status, "PENDING_ACCOUNT");
+  assert.equal(h.row.account_confirmed_at, null);
+  assert.deepEqual(h.audits, []);
+});

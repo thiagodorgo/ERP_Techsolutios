@@ -370,16 +370,28 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     occurredAt: Date,
     expectedYardId?: string,
   ): Promise<PayoutRecipient | undefined> {
-    return withTenantRls(this.client, tenantId, (tx) =>
-      new PrismaPayoutRepository(tx, this.faults).confirmRecipientAccount(
-        tenantId,
-        recipientId,
-        paymentAccountRef,
-        actorId,
-        occurredAt,
-        expectedYardId,
-      ),
-    );
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const recipient = await new PrismaPayoutRepository(tx, this.faults).confirmRecipientAccount(
+        tenantId, recipientId, paymentAccountRef, actorId, occurredAt, expectedYardId,
+      );
+      if (!recipient) return undefined;
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          actor_user_id: actorId,
+          action: "payout_recipient.account_confirm",
+          entity: "payout_recipient",
+          entity_id: recipient.id,
+          metadata: {
+            before: null,
+            after: { status: recipient.status, account_confirmed: recipient.accountConfirmedAt != null },
+            reason: null,
+            outcome: "success",
+          },
+        },
+      });
+      return recipient;
+    });
   }
 
   findRecipient(
