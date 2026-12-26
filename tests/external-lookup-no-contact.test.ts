@@ -26,4 +26,3 @@ test("busca encontrada sem contato não cria pessoa nem vínculo e preserva a co
   assert.equal(roles, 0);
   assert.deepEqual(saved.result_opaque, { reference: "synthetic" });
 });
-
