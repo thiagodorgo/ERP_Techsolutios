@@ -1,11 +1,13 @@
 import { env } from "../../config/env.js";
+import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { createDefaultUserAccessScopeStore } from "../core-saas/services/user-access-scope.service.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
-import { findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
+import { assertAuctionPickupScope, findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
 import { getMemoryAuctionRepositoryForTests } from "./auction.service.js";
 import { distributeCascade, InMemoryAuctionSettlementRepository, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
 import {
@@ -37,6 +39,7 @@ export class AuctionSettlementService {
     private readonly cascadeClaim: SettlementCascadeClaimPort,
     private readonly closeDailies: SettlementCloseDailiesPort,
     private readonly chargeState: SettlementChargeStatePort,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   // GET /impound-processes/:id/auction/settlement (impound:read) — a liquidação + allocations ordenadas. 404 se sem
@@ -61,6 +64,10 @@ export class AuctionSettlementService {
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new AuctionSettlementError(404, "SETTLEMENT_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (this.accessScopes) {
+      const scope = await resolveActorAccessScope(this.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "" });
+      assertAuctionPickupScope(scope, process);
     }
     // Barra cedo (reason claro p/ a UI; o repo RE-VERIFICA sob FOR UPDATE via expectedFrom): a liquidação só ocorre em
     // AUCTION_CLOSED (ACTIVE_CUSTODY/AUCTIONED/DIRECT_RECYCLING → 409 settlement_wrong_state; a sucata não tem produto).
@@ -253,5 +260,6 @@ async function createPrismaAuctionSettlementService(): Promise<AuctionSettlement
     ports.cascadeClaim,
     ports.closeDailies,
     ports.chargeState,
+    await createDefaultUserAccessScopeStore(),
   );
 }

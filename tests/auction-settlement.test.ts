@@ -218,6 +218,18 @@ test("(4) saldo ao ex-dono = resíduo; =0 na insuficiência; positivo quando sob
 });
 
 // ── (3) base = SOLD EFETIVA (findActiveSoldRound) — NUNCA a soma da revenda ──────────────────────────────────────
+test("leiloado: pátio fora do alcance recebe 404 antes de conhecer a origem", async () => {
+  const tenantId = reset();
+  const processId = await makeClosedProcess(tenantId);
+  const sale = makeAttempt(tenantId, processId, { roundNumber: 1, outcome: "SOLD", origin: "LEGACY_IMPORT", soldAmount: "100.00" });
+  const service = new AuctionSettlementService(
+    getMemoryAuctionSettlementRepositoryForTests(), getMemoryImpoundRepositoryForTests(),
+    stubAuction("AUCTION_CLOSED", [sale]), zeroClaim, closeDailiesOk, chargeStateReady,
+    { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: randomUUID() }] },
+  );
+  await assert.rejects(service.distribute({ tenantId, userId: randomUUID() }, processId, {}), { statusCode: 404, reason: "process_not_found" });
+});
+
 test("leiloado: reparticao recusa antes de fechar diarias, com ou sem valor", async () => {
   const tenantId = reset();
   const processId = await makeClosedProcess(tenantId);

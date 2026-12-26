@@ -32,7 +32,7 @@ import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./a
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertNoAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
-import { assertSecondPerson, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
+import { assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
 import { parseSamePersonReason } from "../release/release-approval.js";
 import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
@@ -154,6 +154,7 @@ export class AuctionService {
     const samePersonExceptionAvailable = viaJwt && !!actor.userId &&
       (snapshot.status === "AUCTIONED" || snapshot.status === "AUCTION_CLOSED") &&
       isSaleAuthor(snapshot.attempts, actor.userId) &&
+      findActiveSale(snapshot.attempts)?.origin !== "LEGACY_IMPORT" &&
       await this.repository.isActiveGroupManager(actor.tenantId, actor.userId, new Date());
     return {
       ...this.toView(snapshot, process.financialInstitutionId, process.financialInstitutionName),

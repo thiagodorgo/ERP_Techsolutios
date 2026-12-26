@@ -108,6 +108,7 @@ export async function resolveSecondPerson(
     assertSecondPerson(attempts, actorId, refusal);
     return null;
   }
+  if (findActiveSale(attempts)?.origin === "LEGACY_IMPORT") throw samePersonError(refusal);
   if (!(await isGroupManager())) throw samePersonError(refusal);
   if (!request.reason) throw samePersonReasonRequiredError();
   return request.reason;
@@ -121,7 +122,7 @@ export function isSaleAuthor(attempts: readonly AuctionAttempt[], userId: string
   return userId !== undefined && findActiveSale(attempts)?.recordedBy === userId;
 }
 
-function findActiveSale(attempts: readonly AuctionAttempt[]): AuctionAttempt | undefined {
+export function findActiveSale(attempts: readonly AuctionAttempt[]): AuctionAttempt | undefined {
   const saleRound = findActiveSoldRound(attempts);
   return attempts.find((attempt) => attempt.outcome === "SOLD" && attempt.roundNumber === saleRound);
 }
