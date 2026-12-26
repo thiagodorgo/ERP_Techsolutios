@@ -10,7 +10,7 @@
 export const PASSWORD_CHANGE_SCOPE = "password_change" as const;
 
 export type AccessTokenScope = {
-  readonly scope?: typeof PASSWORD_CHANGE_SCOPE;
+  readonly scope?: typeof PASSWORD_CHANGE_SCOPE | "personal_data_restricted";
   readonly roles: readonly string[];
   readonly restricted: boolean;
 };
@@ -18,9 +18,14 @@ export type AccessTokenScope = {
 export function resolveAccessTokenScope(
   mustChangePassword: boolean,
   roles: readonly string[],
+  personalRestricted = false,
 ): AccessTokenScope {
   if (mustChangePassword !== false) {
     return { scope: PASSWORD_CHANGE_SCOPE, roles: [], restricted: true };
+  }
+
+  if (personalRestricted) {
+    return { scope: "personal_data_restricted", roles: [], restricted: true };
   }
 
   return { roles: [...roles], restricted: false };
