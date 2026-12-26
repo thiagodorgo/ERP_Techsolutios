@@ -1240,6 +1240,36 @@
     }
   },
   "internos": {
+    "role": {
+      "classe": "INTERNO", "door": "internal", "exige": ["key", "name", "scope"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Perfil criado por provisionamento interno; não existe porta de criação de perfil pelo usuário."
+    },
+    "referenceDocument": {
+      "classe": "INTERNO", "door": "internal", "exige": ["title", "version", "archive_ref"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Documento de referência é fornecido internamente e suas rotas existentes são somente de leitura."
+    },
+    "paymentConnection": {
+      "classe": "INTERNO", "door": "internal", "exige": ["provider", "scope", "methods"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Conexão de pagamento é configurada pela plataforma e não tem porta de criação da organização."
+    },
+    "financialCategoryGlobal": {
+      "classe": "INTERNO", "door": "internal", "exige": ["name"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Categoria global nasce por semente da plataforma; a porta de organização cria categoria própria."
+    },
+    "trackerDevice": {
+      "classe": "INTERNO", "door": "internal", "exige": ["instance_key", "external_device_key"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Dispositivo de rastreamento é configurado externamente; o vínculo veicular tem registro próprio."
+    },
+    "organizationInternal": {
+      "classe": "INTERNO", "door": "internal", "exige": ["name"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Fluxo interno de organização permanece controlado pela plataforma e não abre nova porta pública."
+    },
     "legacy_import_tenant_branch_bindings": {
       "classe": "INTERNO",
       "exige": [
@@ -1984,7 +2014,6 @@
     "MODELO purchaseQuoteItem",
     "MODELO releaseInternalApprovalUndo",
     "MODELO releaseRequirementCheck",
-    "MODELO role",
     "MODELO scheduledNotification",
     "MODELO serviceQuote",
     "MODELO serviceQuoteItem",
