@@ -42,9 +42,15 @@ test("autorização paga com lançamento do solicitante e aprovação do gestor"
   assert.deepEqual(calls, ["begin", "limit-lock", "actor-lock", "period-lock", "scope", "session-lock", "yard-lock", "request-lock", "entry:user", "approved:manager", "commit"]);
 });
 
-test("autorizar respeita soma diária e não grava se o limite foi excedido", async () => {
+test("gestor autoriza saída acima do limite", async () => {
   const { service, calls } = harness({ sumCashOutsByDestinationDay: async () => 6000n });
-  await assert.rejects(service.approve(actor, "request"), (error: unknown) => (error as { reason?: string }).reason === "cash_out_limit_exceeded_on_approval");
+  assert.equal ( (await service.approve(actor, "request")).status, "paid" );
+  assert.ok(calls.includes("approved:manager"));
+});
+
+test("solicitante não aprova o próprio pedido", async () => {
+  const { service, calls } = harness();
+  await assert.rejects(service.approve({ ...actor, userId: "user" }, "request"));
   assert.ok(!calls.includes("entry:user"));
 });
 

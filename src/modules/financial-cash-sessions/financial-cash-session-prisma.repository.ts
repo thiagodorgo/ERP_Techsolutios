@@ -117,7 +117,6 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
                AND ((status = 'pending' AND requested_at >= ${start} AND requested_at < ${end})
                  OR (status = 'paid' AND COALESCE(approved_at, requested_at) >= ${start}
                      AND COALESCE(approved_at, requested_at) < ${end}))
-               AND lower(btrim(regexp_replace(destination, '\\s+', ' ', 'g'))) = lower(btrim(regexp_replace(${destination}::text, '\\s+', ' ', 'g')))
           `;
           return rows[0]?.cents ?? 0n;
         },

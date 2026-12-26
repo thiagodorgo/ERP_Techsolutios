@@ -65,6 +65,7 @@ export class CashOutReviewService {
       const locked = await ctx.findCashOutForUpdate(actor.tenantId, requestId);
       if (!locked || locked.yardId !== found.yardId || locked.cashSessionId !== session.id) throw notFound();
       if (locked.status !== "pending") throw notPending();
+      if (locked.requestedBy === actor.userId) throw new FinancialCashSessionError(403, "cash_out_self_approval_forbidden", "O solicitante não pode autorizar a própria saída.");
       if (locked.input.kind === "expense" && !locked.input.receipt) {
         throw new FinancialCashSessionError(422, "cash_out_receipt_required", "Comprovante obrigatório.");
       }
@@ -82,9 +83,6 @@ export class CashOutReviewService {
       const total = same + (currentIsInSum ? 0n : BigInt(locked.input.amountCents));
       const limit = await ctx.getCashOutLimit(actor.tenantId);
       assertCashOutDayUnchanged(now);
-      if (total > BigInt(limit)) {
-        throw new FinancialCashSessionError(422, "cash_out_limit_exceeded_on_approval", "O limite atual foi excedido.");
-      }
       const entryId = await ctx.createCashOutEntry(actor.tenantId, session, locked.requestedBy, locked.input, locked.id, now);
       return ctx.markCashOutApproved(actor.tenantId, locked.id, entryId, actor.userId, now);
     });
