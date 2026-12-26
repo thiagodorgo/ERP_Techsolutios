@@ -25,7 +25,13 @@ export class PrismaNoticeEdictRepository implements NoticeEdictRepository {
       SELECT ip.incident_report_number AS "occurrenceNumber",
              to_char(wo.removal_requested_at AT TIME ZONE COALESCE(y.timezone, 'America/Sao_Paulo'), 'YYYY-MM-DD') AS "occurrenceDate",
              ip.owner_name AS owner, fi.name AS creditor,
-             (ip.financial_institution_id IS NOT NULL) AS "hasLien",
+             (ip.financial_institution_id IS NOT NULL OR EXISTS (
+               SELECT 1 FROM process_legal_restrictions r
+               WHERE r.tenant_id = ip.tenant_id AND r.process_id = ip.id
+                 AND r.type = 'FINANCING'
+                 AND r.valid_from < CURRENT_TIMESTAMP
+                 AND (r.valid_to IS NULL OR r.valid_to >= CURRENT_TIMESTAMP)
+             )) AS "hasLien",
              ip.vehicle_plate AS plate, ip.vehicle_chassis AS chassis,
              ip.vehicle_brand AS brand, ip.vehicle_model AS model, ip.vehicle_color AS color
       FROM process_notifications n

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaNoticeEdictRepository } from "../src/modules/impound/impound.notification-edict.repository.js";
+import { buildNoticeEdictPreview } from "../src/modules/impound/impound.notification-edict.service.js";
 import { PrismaNotificationEdictRepository } from "../src/modules/reports/notification-edict.repository.js";
 import type { NotificationEdictQuery } from "../src/modules/reports/notification-edict.types.js";
 import { NOTIFICATION_EDICT_KIND } from "../src/modules/reports/notification-edict.types.js";
@@ -310,6 +311,31 @@ if (!connectionString) {
     const repository = new PrismaNoticeEdictRepository(role!.client);
     const rows = await repository.list({ tenantId: tenant, month: "2026-11" });
     assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002", "AAA0007"]);
+  });
+
+  test("credor distingue financiamento ativo, encerrado e inexistente", async () => {
+    assert.ok(db && role);
+    const tenant = await seedTenant(db, "m0507-credor");
+    const profile = await seedProfile(db, tenant, "Perfil credor");
+    const institution = await seedFinancialInstitution(db, tenant, "Credor");
+    const dueAt = new Date("2026-11-15T12:00:00Z");
+    const missing = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0011", dueAt });
+    const named = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0012", dueAt, financialInstitutionId: institution });
+    const closed = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0013", dueAt });
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0014", dueAt });
+    for (const processId of [missing.processId, named.processId]) {
+      await db.$executeRaw`INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from) VALUES (${tenant}::uuid, ${processId}::uuid, 'FINANCING', 'Financiamento', 'MANUAL', '2020-01-01'::timestamptz)`;
+    }
+    await db.$executeRaw`INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from, valid_to, closure_reason) VALUES (${tenant}::uuid, ${closed.processId}::uuid, 'FINANCING', 'Financiamento', 'MANUAL', '2020-01-01'::timestamptz, '2021-01-01'::timestamptz, 'Encerrada')`;
+    const rows = await new PrismaNoticeEdictRepository(role!.client).list({ tenantId: tenant, month: MONTH });
+    const items = buildNoticeEdictPreview(MONTH, rows).items;
+    assert.equal(items[0]!.creditor, null);
+    assert.ok(items[0]!.missingFields.includes('creditor'));
+    assert.equal(items[1]!.creditor, 'Credor');
+    assert.equal(items[2]!.creditor, 'não se aplica');
+    assert.equal(items[3]!.creditor, 'não se aplica');
+    assert.ok(!items[2]!.missingFields.includes('creditor'));
+    assert.ok(!items[3]!.missingFields.includes('creditor'));
   });
 
   test("T-06 T-08 T-09 edital mensal respeita pátio e unidade", async () => {
