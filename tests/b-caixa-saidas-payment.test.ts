@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CashOutPaymentService } from "../src/modules/financial-cash-sessions/cash-out-payment.service.js";
+
+const actor = { tenantId: "tenant", userId: "user", roles: [], permissions: [] } as const;
+const session = { id: "session", tenantId: "tenant", yardId: "yard", accountId: "account", status: "open" as const, openingAmountCents: 5000n, openedBy: "user", openedAt: new Date() };
+const action = "9a1a2a3a-1111-4111-8111-111111111111";
+const receipt = "9a1a2a3a-2222-4222-8222-222222222222";
+const withdrawal = { kind: "withdrawal", amount: "20.00", destination: "Banco", responsible_name: "Pessoa", client_action_id: action };
+
+function harness(overrides: Record<string, unknown> = {}) {
+  const calls: string[] = [];
+  const ctx = {
+    findOpenForUpdate: async () => { calls.push("lock"); return session; },
+    canAccessYard: async () => { calls.push("scope"); return true; },
+    lockYardForCashOut: async () => { calls.push("yard-lock"); },
+    findCashOutByClientAction: async () => { calls.push("replay"); return undefined; },
+    receiptAvailable: async () => { calls.push("receipt"); return true; },
+    sumCashMovements: async () => { calls.push("drawer"); return { inflowCents: 0n, outflowCents: 0n }; },
+    getCashOutLimit: async () => { calls.push("limit"); return 5000; },
+    sumCashOutsByDestinationDay: async () => { calls.push("destination"); return 0n; },
+    createCashOut: async (_tenant: string, _session: unknown, _user: string, _input: unknown, status: string) => { calls.push(`request:${status}`); return { id: "request", status }; },
+    createCashOutEntry: async () => { calls.push("entry"); return "entry"; },
+    markCashOutPaid: async () => { calls.push("paid"); return { id: "request", status: "paid", entryId: "entry" }; },
+    ...overrides,
+  };
+  const uow = { run: async (_tenant: string, work: (tx: typeof ctx) => Promise<unknown>) => { calls.push("begin"); const value = await work(ctx); calls.push("commit"); return value; } };
+  return { service: new CashOutPaymentService(uow as never), calls };
+}
+
+test("paga com trava, alcance e lançamento na mesma transação", async () => {
+  const { service, calls } = harness();
+  const result = await service.register(actor, "session", withdrawal);
+  assert.equal(result.status, "paid");
+  assert.deepEqual(calls, ["begin", "lock", "scope", "yard-lock", "replay", "drawer", "limit", "destination", "request:registered", "entry", "paid", "commit"]);
+});
+
+test("soma pendente ultrapassa limite sem inserir lançamento", async () => {
+  const { service, calls } = harness({ sumCashOutsByDestinationDay: async () => 4000n });
+  const result = await service.register(actor, "session", withdrawal);
+  assert.equal(result.status, "pending");
+  assert.ok(!calls.includes("entry"));
+});
+
+test("gaveta insuficiente não cria pedido nem lançamento", async () => {
+  const { service, calls } = harness({ sumCashMovements: async () => ({ inflowCents: 0n, outflowCents: 4000n }) });
+  await assert.rejects(service.register(actor, "session", withdrawal), (error: unknown) => (error as { reason?: string }).reason === "cash_out_insufficient_drawer");
+  assert.ok(!calls.includes("entry"));
+  assert.ok(!calls.includes("request:registered"));
+});
+
+test("comprovante indisponível é recusado antes de qualquer escrita", async () => {
+  const { service, calls } = harness({ receiptAvailable: async () => false });
+  await assert.rejects(service.register(actor, "session", { ...withdrawal, kind: "expense", description: "Material", receipt }), (error: unknown) => (error as { reason?: string }).reason === "cash_out_receipt_not_found");
+  assert.ok(!calls.includes("entry"));
+  assert.ok(!calls.includes("request:registered"));
+});

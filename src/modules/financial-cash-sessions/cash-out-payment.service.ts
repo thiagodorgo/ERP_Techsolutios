@@ -1,0 +1,74 @@
+import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { cashOutInsufficientDrawerError, normalizeDestinationKey, parseCashOut, type CashOutInput } from "./cash-out.js";
+import { FinancialCashSessionError } from "./financial-cash-session.service.js";
+import type { FinancialCashSession, FinancialCashSessionActor } from "./financial-cash-session.types.js";
+
+export type CashOutResult = {
+  readonly id: string;
+  readonly status: string;
+  readonly entryId?: string;
+  readonly requestedBy?: string;
+  readonly cashSessionId?: string;
+};
+
+/** Todas as operações deste contrato pertencem à MESMA transação da organização. */
+export interface CashOutPaymentTransaction {
+  findOpenForUpdate(tenantId: string, sessionId: string): Promise<FinancialCashSession | undefined>;
+  canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
+  lockYardForCashOut(tenantId: string, yardId: string): Promise<void>;
+  findCashOutByClientAction(tenantId: string, actionId: string): Promise<CashOutResult | undefined>;
+  /** Trava o anexo e o verifica como não usado, da sessão, organização e autor. */
+  receiptAvailable(tenantId: string, sessionId: string, userId: string, receiptId: string): Promise<boolean>;
+  sumCashMovements(tenantId: string, sessionId: string): Promise<{ inflowCents: bigint; outflowCents: bigint }>;
+  getCashOutLimit(tenantId: string): Promise<number>;
+  sumCashOutsByDestinationDay(tenantId: string, yardId: string, destination: string, start: Date, end: Date): Promise<bigint>;
+  createCashOut(tenantId: string, session: FinancialCashSession, userId: string, input: CashOutInput, status: "pending" | "registered"): Promise<CashOutResult>;
+  createCashOutEntry(tenantId: string, session: FinancialCashSession, userId: string, input: CashOutInput, requestId: string, now: Date): Promise<string>;
+  markCashOutPaid(tenantId: string, requestId: string, entryId: string): Promise<CashOutResult>;
+}
+
+export interface CashOutPaymentUow {
+  run<T>(tenantId: string, work: (ctx: CashOutPaymentTransaction) => Promise<T>): Promise<T>;
+}
+
+const fields = new Set(["kind", "amount", "destination", "description", "responsible_name", "client_action_id", "receipt"]);
+function notFound(): FinancialCashSessionError {
+  return new FinancialCashSessionError(404, "cash_session_not_found", "Caixa não encontrado para este pátio.");
+}
+
+export class CashOutPaymentService {
+  constructor(private readonly uow: CashOutPaymentUow) {}
+
+  async register(actor: FinancialCashSessionActor, cashSessionId: string, raw: Record<string, unknown>): Promise<CashOutResult> {
+    if (Object.keys(raw).some((key) => !fields.has(key))) {
+      throw new FinancialCashSessionError(400, "invalid_body_field", "Campo não reconhecido no corpo.");
+    }
+    const input = parseCashOut(raw);
+    return this.uow.run(actor.tenantId, async (ctx) => {
+      const session = await ctx.findOpenForUpdate(actor.tenantId, cashSessionId); // CASH_OUT_SESSION_LOCK
+      if (!session || !(await ctx.canAccessYard(actor.tenantId, actor.userId, session.yardId))) throw notFound();
+      await ctx.lockYardForCashOut(actor.tenantId, session.yardId);
+      const known = await ctx.findCashOutByClientAction(actor.tenantId, input.clientActionId); // CASH_OUT_REPLAY
+      if (known) {
+        if (known.cashSessionId !== session.id || known.requestedBy !== actor.userId) throw notFound();
+        return known;
+      }
+      if (input.receipt && !(await ctx.receiptAvailable(actor.tenantId, session.id, actor.userId, input.receipt))) {
+        throw new FinancialCashSessionError(404, "cash_out_receipt_not_found", "Comprovante não encontrado.");
+      }
+      const totals = await ctx.sumCashMovements(actor.tenantId, session.id);
+      const drawerCents = session.openingAmountCents + totals.inflowCents - totals.outflowCents;
+      if (BigInt(input.amountCents) > drawerCents) throw cashOutInsufficientDrawerError(Number(drawerCents));
+      const now = new Date();
+      const dayStart = parseBusinessDate(deriveBusinessDate(now));
+      const dayEnd = new Date(dayStart.getTime() + 86_400_000);
+      const limitCents = await ctx.getCashOutLimit(actor.tenantId);
+      const sameDestDayCents = await ctx.sumCashOutsByDestinationDay(actor.tenantId, session.yardId, normalizeDestinationKey(input.destination), dayStart, dayEnd);
+      const needsApproval = BigInt(input.amountCents) + sameDestDayCents > BigInt(limitCents);
+      const request = await ctx.createCashOut(actor.tenantId, session, actor.userId, input, needsApproval ? "pending" : "registered");
+      if (needsApproval) return request;
+      const entryId = await ctx.createCashOutEntry(actor.tenantId, session, actor.userId, input, request.id, now);
+      return ctx.markCashOutPaid(actor.tenantId, request.id, entryId);
+    });
+  }
+}
