@@ -74,7 +74,7 @@ test("T-65: grupo nasce com gestor elegível — grupo, marca e as duas trilhas 
     assert.equal(managers[0]!.identity_id, identityId);
     assert.equal(managers[0]!.revoked_at, null);
 
-    const orgTrail = (await db.$queryRaw`SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = ${tenantId}::uuid AND action = 'economic_group.manager_granted' AND resource_id::text = ${group.id}`) as Array<{ n: number }>;
+    const orgTrail = (await db.$queryRaw`SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = ${tenantId}::uuid AND action = 'economic_group.manager_granted' AND entity = 'economic_group' AND entity_id = ${group.id}`) as Array<{ n: number }>;
     assert.equal(orgTrail[0]!.n, 1, "a trilha da organização de origem foi gravada");
     const platformTrail = (await db.$queryRaw`SELECT count(*)::int AS n FROM platform_audit_logs WHERE action = 'economic_group.manager_granted' AND entity_id IN (SELECT id::text FROM economic_group_managers WHERE group_id = ${group.id}::uuid)`) as Array<{ n: number }>;
     assert.equal(platformTrail[0]!.n, 1, "a trilha da plataforma foi gravada");
