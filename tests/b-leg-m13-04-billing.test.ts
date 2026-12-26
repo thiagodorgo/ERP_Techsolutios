@@ -29,3 +29,10 @@ test("T-04a-05: arredonda meio centavo para longe de zero e lida com conjunto va
 test("T-04a-05: rejeita identificador de processo vazio", () => {
   assert.throws(() => sumCanonicalMoney([{ amount: "1.00", currency: "BRL", processId: "" }]), /INVALID_MONEY/);
 });
+
+test("F1: relatório informa explicitamente a exclusão do período anterior", async () => {
+  const { buildBillingReport } = await import("../src/modules/reports/billing/billing.report.js");
+  const report = buildBillingReport([]);
+  assert.match(report.notice, /período do sistema antigo não está incluído/i);
+  assert.equal(report.totals.total, "0.00");
+});
