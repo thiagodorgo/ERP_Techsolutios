@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -164,8 +162,8 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
 
     const profileA = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantA.id, name: "Perfil M0105 A", scope: "PUBLIC_AGREEMENT" } });
     const profileB = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: "Perfil M0105 B", scope: "PUBLIC_AGREEMENT" } });
-    const branchA = await insertFilialSql(admin, tenantA.id);
-    const branchB = await insertFilialSql(admin, tenantB.id);
+    const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA.id);
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
     const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio A", address: "Endereço A" } });
     const yardB = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio B", address: "Endereço B" } });
     const yardC = await admin.yard.create({ data: { tenant_id: tenantB.id, branch_id: branchB, name: "Pátio C", address: "Endereço C" } });

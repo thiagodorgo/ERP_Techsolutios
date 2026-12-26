@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -52,7 +50,7 @@ test("T-07/T-23/T-24: snapshot judicial gravado sem quitar; auditoria allowlist;
     await admin.user.create({ data: { id: user.id, tenant_id: tenant.id, name: user.name, email: user.email } });
     await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil T-07", scope: "PUBLIC_AGREEMENT" } });
-    const branchId = await insertFilialSql(admin, tenant.id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
     const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio T-07", address: "Endereco" } });
 
     const seed = async (tag: string, enteredAt: Date) => {

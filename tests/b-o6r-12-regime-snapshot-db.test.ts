@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -103,7 +101,7 @@ if (!connectionString) {
   // em custódia com entrada em t0.
   async function abrir(c: Cenario, t0?: Date): Promise<string> {
     // B-LEG-M12-12 — o pátio é obrigatório na entrada manual (RN-PP-016); pátio sintético da organização.
-    const branchId = await insertFilialSql(admin, c.tenantId);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, c.tenantId);
     const yard = await admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: branchId, name: `Pátio ${c.profileId.slice(0, 8)}`, address: "Rua Sintética, 1" } });
     const processo = await impound.create(c.actor as never, {
       profile_id: c.profileId,

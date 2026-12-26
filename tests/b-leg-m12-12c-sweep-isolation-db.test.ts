@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
@@ -135,7 +133,7 @@ if (!connectionString) {
     const profile = await admin.jurisdictionProfile.create({
       data: { tenant_id: tenant.id, name: `Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: daily.id },
     });
-    const branchId = await insertFilialSql(admin, tenant.id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
     const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio Central", address: "Rua Exemplo, 1" } });
     return {
       tenantId: tenant.id,

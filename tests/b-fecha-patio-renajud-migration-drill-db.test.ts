@@ -3,8 +3,6 @@
 // próprio arquivo, prova que cada prefixo interrompido não deixa resíduo e reaplica.
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -78,7 +76,7 @@ if (!connectionString) {
       // Um veículo com Renajud, no pátio A; a prova é SQL cru.
       const tenant = await client.tenant.create({ data: { name: "Organização do drill", slug: `renajud-drill-${randomUUID()}` } });
       const profile = await client.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
-      const branchId = await insertFilialSql(client, tenant.id);
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
       const spots: string[] = [];
       const yards: string[] = [];
       for (const name of ["A", "B"]) {

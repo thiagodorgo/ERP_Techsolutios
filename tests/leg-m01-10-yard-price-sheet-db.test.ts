@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -46,7 +44,7 @@ if (!rawConnection) {
     const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
     const tenant = await prisma.tenant.create({ data: { name: `${label} ${suffix}`, slug: `${label.toLowerCase()}-${suffix}`, status: "active", modules: [] } });
     tenantIdsToCleanup.push(tenant.id);
-    const branchId = await insertFilialSql(prisma, tenant.id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenant.id);
     const yard = await prisma.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${label}`, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true } });
     return { tenantId: tenant.id, yardId: yard.id };
   }

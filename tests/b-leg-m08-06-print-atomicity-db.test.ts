@@ -9,8 +9,6 @@
 // privilegiada (superusuário), como nos moldes -db da casa.
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -64,7 +62,7 @@ if (!adminUrl) {
         profile.id,
       )) as Array<{ id: string }>;
       // O impresso lê o pátio do processo (ERRATA-R2 2); sem pátio a rota responde 404.
-      const branchId = await insertFilialSql(admin, tenantId);
+      const branchId = (await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial sintética", code: `TD11-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" }, select: { id: true } })).id;
       const yardRows = (await admin.$queryRawUnsafe(
         `INSERT INTO yards (tenant_id, branch_id, name, address, street, address_number, address_neighborhood, address_city, address_state)
          VALUES ($1::uuid, $2::uuid, 'Pátio Sintético T-D11', 'Endereço Sintético', 'Rua Sintética', '1', 'Bairro Sintético', 'Cidade Sintética', 'SP')

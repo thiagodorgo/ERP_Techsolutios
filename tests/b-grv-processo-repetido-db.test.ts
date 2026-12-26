@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -88,7 +86,7 @@ if (!connectionString) {
     const tag = randomUUID().slice(0, 8);
     const { id: tenant_id } = await admin.tenant.create({ data: { name: `Repetido ${label} ${tag}`, slug: `repetido-${label.toLowerCase()}-${tag}`, modules: ["dashboard", "patios", "impound", "finance", "users", "audit"] } });
     tenants.push(tenant_id);
-    const branchId = await insertFilialSql(admin, tenant_id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant_id);
     const yards: string[] = [];
     const spots: string[] = [];
     for (const n of [1, 2]) {

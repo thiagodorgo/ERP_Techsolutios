@@ -2,7 +2,6 @@
 // E5.1/E5.2: família de ids 00000613-0003-…). Só dado fictício.
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
@@ -66,7 +65,7 @@ if (!url) {
         notice_edict_day: 10, auction_eligible_day: 60, auction_edict_business_days: 15,
         daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
       } });
-      const branchId = await insertFilialSql(admin, tenantId);
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
       const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `Pátio ${letter}`, address: `Rua ${letter}`, address_city: "Cidade", address_state: "SP" } });
       const process = await admin.impoundProcess.create({ data: {
         tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id,

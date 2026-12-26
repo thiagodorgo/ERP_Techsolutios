@@ -4,8 +4,6 @@
 // Todo caso confere o MOTIVO da recusa, nunca só "deu erro": o banco recusaria mesmo sem a guarda do código.
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -87,7 +85,7 @@ if (!baseUrl) {
   }
 
   async function yard(org: Organization): Promise<YardSeed> {
-    const branchId = await insertFilialSql(admin, org.tenantId);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org.tenantId);
     const created = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: branchId, name: `Pátio ${randomUUID().slice(0, 8)}`, address: "Rua X, 1" } });
     const area = await admin.yardArea.create({ data: { tenant_id: org.tenantId, yard_id: created.id, kind: "BLOCK", name: "Q1" } });
     const spots: string[] = [];

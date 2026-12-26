@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -42,8 +40,8 @@ test("T-B2-04..13 DB: consulta única fecha a referência 106/12, reconcilia lis
     const tenantB = await admin.tenant.create({ data: { name: `B2 agg B ${randomUUID()}`, slug: `b2ab-${randomUUID()}` } });
     const profileA = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantA.id, name: "Perfil A", scope: "PUBLIC_AGREEMENT" } });
     const profileB = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: "Perfil B", scope: "PUBLIC_AGREEMENT" } });
-    const branchA = await insertFilialSql(admin, tenantA.id);
-    const branchB = await insertFilialSql(admin, tenantB.id);
+    const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA.id);
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
     const yardCentral = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio Central", address: "A" } });
     const yardNorth = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio Norte", address: "B" } });
     const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, branch_id: branchB, name: "Pátio de outra organização", address: "C" } });
