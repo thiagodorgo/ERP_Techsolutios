@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import { PrismaAuthorityRemovalQueueRepository } from "../src/modules/authority/authority-removal-queue.repository.js";
+
+const actor = { tenantId: "org", userId: "operador", canReceive: true, canReadPersonal: true };
+function setup() {
+  const date = new Date("2026-01-01T00:00:00Z");
+  const row: any = { id: "pedido", plate: "ABC1D23", owner_name: null, vehicle_model: null, vehicle_color: null, status: "OPEN", requested_at: date, received_at: null, updated_at: date, new_info_at: date, joined_count: 1, authority_unit_id: null, authority_unit_name: null, authority_name: null, tow_type: null, occurrence_type: null, city: null, state: null, address: null, location_note: null, latitude: null, longitude: null, vehicle_quantity: null, work_order_id: null, yard_id: "a", yard_name: null, yard_ready: true, service_ready: true, legal_basis: null, service_catalog_id: null, service_name: null, merged_into_id: null, agent_name: null, registration_number: null, raw_input: null, credential_id: "cred", joined_entries: [{ id: "novo", receivedAt: date.toISOString(), credentialId: "outra", authorityUnitId: null, yardId: "b", clientActionId: null, fields: { plate: "XYZ1A23" }, truncated: [], hash: "x", joined: false }] };
+  const writes: string[] = [];
+  const tx = {
+    userAccessScope: { findMany: async () => [{ id: "scope", scope_type: "YARD", yard_id: "a", branch_id: null, team_id: null, jurisdiction_profile_id: null }] },
+    $executeRaw: async (sql: TemplateStringsArray) => { const text = sql.join("?"); if (!text.includes("set_config")) writes.push(text); return 1; },
+    $queryRaw: async (sql: any) => { const text = Array.isArray(sql) ? sql.join("?") : sql.sql; if (text.includes("authority_credentials") && !text.includes("authority_removal_requests")) return []; return [row]; },
+  };
+  const client = { $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+  return { row, writes, repository: new PrismaAuthorityRemovalQueueRepository(client) };
+}
+
+test("abrir detalhe sem acesso à novidade preserva o sinal", async () => {
+  const { repository, writes } = setup();
+  const detail = await repository.find(actor, "pedido", true);
+  assert.equal(detail?.joined.length, 0);
+  assert.deepEqual(writes, []);
+});
+
+test("mesma credencial não revela conteúdo em pátio inacessível", async () => {
+  const { repository, row } = setup();
+  row.joined_entries[0].credentialId = "cred";
+  const detail = await repository.find(actor, "pedido", false);
+  assert.equal(detail?.joined.length, 0);
+  assert.equal(detail?.joinedHiddenCount, 1);
+});
+
+test("abrir novidade acessível remove o sinal", async () => {
+  const { repository, row, writes } = setup();
+  row.joined_entries[0].yardId = "a";
+  await repository.find(actor, "pedido", true);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0]!, /new_info_at = NULL/);
+});

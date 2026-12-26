@@ -278,4 +278,19 @@ if (!databaseUrl) {
     assert.deepEqual([r.status, r.body.error?.reason], [403, "organization_scope_required"]);
     assert.deepEqual(await linha(m, alvo.id), antes);
   });
+  test("TRI novidade de outro pátio não aparece nem perde o sinal ao abrir", async () => {
+    const m = await mundo();
+    const credential = await novaCredencial(m, m.unidade);
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate, yardId: m.p1 })).status, 200);
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate, yardId: m.p2, freeText: "conteúdo protegido" })).status, 200);
+    const pedido = (await linhasDa(m, credential))[0]!;
+    const antes = await linha(m, pedido.id);
+    assert.ok(antes.new_info_at);
+    const operador = await pessoa(m, "operator", { patios: [m.p1] });
+    const resposta = await noConsole(m, operador, "GET", `/${pedido.id}`);
+    assert.equal(resposta.status, 200);
+    assert.ok(!JSON.stringify(resposta.body).includes("conteúdo protegido"));
+    assert.deepEqual((await linha(m, pedido.id)).new_info_at, antes.new_info_at);
+  });
 }

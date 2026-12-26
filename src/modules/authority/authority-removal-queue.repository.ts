@@ -28,8 +28,8 @@ function buildRemovalYardAccessPredicate(scope: EffectiveUserAccessScope): Prism
 
 // O pedido juntado de OUTRO órgão segue a mesma regra do pedido: o pátio dele, ou a empresa inteira. O que o próprio órgão do
 // pedido mandou depois é do mesmo pedido e aparece sempre. O que fica de fora é contado, nunca mostrado.
-function canReadJoinedEntry(scope: EffectiveUserAccessScope, credentialId: string, entry: JoinedRemovalEntry): boolean {
-  return scope.organizationWide || entry.credentialId === credentialId || (entry.yardId !== null && scope.yardIds.has(entry.yardId)); // TRI:m-12
+function canReadJoinedEntry(scope: EffectiveUserAccessScope, entry: JoinedRemovalEntry): boolean {
+  return scope.organizationWide || (entry.yardId !== null && scope.yardIds.has(entry.yardId)); // TRI:m-12
 }
 
 const ITEM_FROM = Prisma.sql`
@@ -114,12 +114,13 @@ export class PrismaAuthorityRemovalQueueRepository {
       `);
       const row = rows[0];
       if (!row) return undefined;
-      const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, row.credential_id, entry));
+      const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, entry));
       const credentialIds = [...new Set(joinedEntries.map((entry) => entry.credentialId))];
       const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
         SELECT id, authority_name FROM authority_credentials
         WHERE tenant_id = ${actor.tenantId}::uuid AND id = ANY(${credentialIds}::uuid[])`;
-      if (open && actor.canReceive && row.new_info_at !== null) {
+      const latestEntry = row.joined_entries.at(-1);
+      if (open && actor.canReceive && row.new_info_at !== null && latestEntry && canReadJoinedEntry(reach, latestEntry)) {
         await tx.$executeRaw`
           UPDATE authority_removal_requests SET new_info_at = NULL
           WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND new_info_at = ${row.new_info_at}`;
