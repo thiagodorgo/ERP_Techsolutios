@@ -29,7 +29,7 @@ function buildRemovalYardAccessPredicate(scope: EffectiveUserAccessScope): Prism
 // O pedido juntado de OUTRO órgão segue a mesma regra do pedido: o pátio dele, ou a empresa inteira. O que o próprio órgão do
 // pedido mandou depois é do mesmo pedido e aparece sempre. O que fica de fora é contado, nunca mostrado.
 export function canReadJoinedEntry(scope: EffectiveUserAccessScope, entry: JoinedRemovalEntry, principal: { credentialId: string; authorityUnitId: string | null }): boolean {
-  return scope.organizationWide || entry.credentialId === principal.credentialId || (principal.authorityUnitId !== null && entry.authorityUnitId === principal.authorityUnitId) || (entry.yardId !== null && scope.yardIds.has(entry.yardId)); // TRI:m-12
+  return scope.organizationWide || (entry.yardId !== null && scope.yardIds.has(entry.yardId)) || (entry.yardId === null && (entry.credentialId === principal.credentialId || (principal.authorityUnitId !== null && entry.authorityUnitId === principal.authorityUnitId))); // TRI:m-12
 }
 
 const ITEM_FROM = Prisma.sql`

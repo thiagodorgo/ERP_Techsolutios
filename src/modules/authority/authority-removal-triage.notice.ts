@@ -68,7 +68,7 @@ export function createRemovalTriageNotice(deps: {
           metadata: { removalContentYardId: event.contentYardId },
           severity: "critical" as const,
           sourceType: "authority_removal_request",
-          sourceId: event.callId,
+          sourceId: principalReaderIds.has(recipientUserId) ? event.callId : undefined,
           actionUrl: principalReaderIds.has(recipientUserId) && contentReaderIds.has(recipientUserId) ? "/patios/pedidos" : undefined,
           idempotencyKey: `${text.type}:${event.callId}:${eventKey}`, // CHAMADO-PATIO:uma-vez
         })),

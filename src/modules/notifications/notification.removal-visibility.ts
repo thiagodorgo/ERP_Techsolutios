@@ -33,7 +33,7 @@ export function removalNoticeResolver(client: PrismaClient): ReadableRemovalNoti
     const principal = new Set(items.filter((item) => !!item.sourceId && visible.has(item.sourceId)).map((item) => item.id));
     const content = new Set(items.filter((item) => {
       const contentYard = item.metadata.removalContentYardId;
-      return !!item.sourceId && (reach.organizationWide || (typeof contentYard === "string" ? reach.yardIds.has(contentYard) : contentYard === undefined && visible.has(item.sourceId)));
+      return reach.organizationWide || (typeof contentYard === "string" ? reach.yardIds.has(contentYard) : contentYard === undefined && !!item.sourceId && visible.has(item.sourceId));
     }).map((item) => item.id));
     return { content, principal };
   });
