@@ -64,6 +64,13 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     assert.deepEqual(saved.yardIds, [yards[0]!.id]);
     const persisted = await db.$queryRaw<Array<{ yard_id: string }>>`SELECT yard_id::text FROM jurisdiction_profile_yards WHERE tenant_id = ${tenantId}::uuid AND profile_id = ${saved.id}::uuid`;
     assert.deepEqual(persisted.map((row) => row.yard_id), [yards[0]!.id]);
+    const otherYard = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${`${tag}-outro`}, 'Rua de teste') RETURNING id::text`;
+    const hidden = await service.create(actor, { name: `${tag}-fora`, scope: "PUBLIC_AGREEMENT", yardIds: [otherYard[0]!.id] });
+    const limited = new JurisdictionService(createPrismaJurisdictionRepository(db), { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yards[0]!.id }] });
+    const visible = await limited.list(actor, {});
+    assert.ok(visible.items.some((item) => item.id === saved.id));
+    assert.equal(visible.items.some((item) => item.id === hidden.id), false);
+    await assert.rejects(() => limited.get(actor, hidden.id), (error: any) => error.statusCode === 404);
   } finally {
     await db.$disconnect();
   }
