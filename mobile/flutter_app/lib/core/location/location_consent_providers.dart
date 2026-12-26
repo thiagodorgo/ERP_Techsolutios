@@ -1,3 +1,4 @@
+import 'location_buffer_owner_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_notifier.dart';
@@ -43,12 +44,16 @@ final locationConsentApiProvider = Provider<LocationConsentApi>((ref) {
 /// O envio das decisões de consentimento, ESTÁVEL: não vigia nada (S9b). O
 /// dono, a API e os dois buffers são resolvidos na hora de cada uso.
 final locationConsentSyncProvider = Provider<LocationConsentSync>((ref) {
+  final store = ref.read(locationConsentStoreProvider);
   return LocationConsentSync(
-    store: ref.read(locationConsentStoreProvider),
+    store: store,
     currentOwner: () => locationConsentOwnerOf(ref),
     api: () => ref.read(locationConsentApiProvider),
     fieldLocationStore: () => ref.read(fieldLocationStoreProvider),
     telemetryStore: () => ref.read(telemetryLocalStoreProvider),
+    bufferOwner: store is LocationBufferOwnerStore
+        ? store as LocationBufferOwnerStore
+        : null,
     currentSession: () => ref.read(bootstrapSessionProvider).asData?.value,
   );
 });

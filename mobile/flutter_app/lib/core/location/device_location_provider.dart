@@ -9,6 +9,15 @@ abstract class DeviceLocationStatusReader {
   Future<bool> openAppSettings();
 }
 
+/// Mantém a posição chegando durante o trabalho, também com o app minimizado
+/// ou a tela apagada. Não grava nada: só mantém o aparelho entregando posições;
+/// quem captura e guarda continua sendo o serviço de telemetria, por
+/// [DeviceLocationProvider.currentLocation].
+abstract interface class ContinuousLocationTracker {
+  void startTracking();
+  void stopTracking();
+}
+
 class DeviceLocationStatus {
   const DeviceLocationStatus({
     required this.consentAccepted,

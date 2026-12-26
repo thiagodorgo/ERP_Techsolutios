@@ -261,6 +261,28 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
 
   async update(tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      // F3 — trocar ou retirar o pátio padrão não arrasta as OS de antes: elas guardam o padrão que já vigorava. A unidade é
+      // travada primeiro, e o padrão antigo é lido sob a trava.
+      if (patch.defaultYardId !== undefined) {
+        const unit = await tx.$queryRaw<Array<{ default_yard_id: string | null }>>`SELECT default_yard_id::text AS default_yard_id FROM authority_units WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR NO KEY UPDATE`; // OS-PATIO-F3:trava-unidade
+        const previous = unit[0]?.default_yard_id ?? null;
+        if (previous !== null && previous !== patch.defaultYardId?.toLowerCase()) {
+          const actorId = patch.updatedBy ?? null;
+          const frozen = await tx.$queryRaw<Array<{ id: string }>>`UPDATE work_orders SET yard_id = ${previous}::uuid, updated_by = COALESCE(${actorId}::uuid, updated_by), updated_at = now() WHERE tenant_id = ${tenantId}::uuid AND authority_unit_id = ${id}::uuid AND yard_id IS NULL RETURNING id::text AS id`; // OS-PATIO-F3:padrao-antigo
+          if (frozen.length > 0) {
+            await tx.workOrderEvent.createMany({
+              data: frozen.map((workOrder) => ({
+                tenant_id: tenantId,
+                work_order_id: workOrder.id,
+                event_type: "work_order_yard_changed",
+                actor_user_id: actorId,
+                message: "Pátio responsável informado pela troca do pátio padrão da unidade.",
+                metadata: { fromYardId: null, toYardId: previous, source: "authority_unit_default_yard" },
+              })),
+            });
+          }
+        }
+      }
       // O pátio escolhido tem de estar ativo, e fica preso até o fim: quem o desativa ao mesmo tempo espera e já vê esta unidade.
       if (patch.defaultYardId) {
         const yard = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${patch.defaultYardId}::uuid AND active = true FOR SHARE`; // CHAMADO-PATIO:ativo

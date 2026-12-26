@@ -27,7 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>A localização é condição para usar o app. Ela é usada só com o app aberto, para o mapa do despacho, o trajeto e a quilometragem do seu trabalho.</string>
+	<string>A localização é condição para usar o app. Ela é enviada durante todo o uso do app, também com o app minimizado ou a tela apagada, para o mapa do despacho, o trajeto e a quilometragem do seu trabalho. Se você encerrar o app, o envio para.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

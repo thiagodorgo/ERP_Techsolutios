@@ -20,6 +20,7 @@ import type {
   WorkOrderStatus,
   WorkOrderStatusPayload,
   WorkOrderUpdatePayload,
+  WorkOrderYardChangePayload,
   WorkOrderYardOption,
 } from "./work-orders.types";
 
@@ -81,6 +82,27 @@ export async function createWorkOrder(context: WorkOrdersApiContext, payload: Wo
     body: payload,
   });
   return requireWorkOrder(response);
+}
+
+/**
+ * Quantas OS estão sem pátio gravado. `null` = a pessoa não vê a empresa inteira (403): a tela não mostra o bloco nem o
+ * "Completar pátio", pela mesma conta do servidor. Outra falha lança.
+ */
+export async function countYardPendingWorkOrders(context: WorkOrdersApiContext): Promise<number | null> {
+  if (isMockMode()) return 0;
+  try {
+    const response = await apiRequest<unknown>("/work-orders?yard=none&limit=1", context);
+    if (!hasWorkOrdersList(response)) throw new Error("invalid_yard_pending_response");
+    return adaptWorkOrdersResponse(response, "api").pagination.total;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return null;
+    throw error;
+  }
+}
+
+export async function changeWorkOrderYard(context: WorkOrdersApiContext, workOrderId: string, payload: WorkOrderYardChangePayload): Promise<void> {
+  if (isMockMode()) return;
+  await apiRequest<unknown>(`/work-orders/${encodeURIComponent(workOrderId)}/yard`, { ...context, method: "PATCH", body: payload });
 }
 
 /**
@@ -368,5 +390,6 @@ function buildQuery(params: Partial<WorkOrdersFilters>): string {
   if (params.assignedOperatorId) query.set("assignedOperatorId", params.assignedOperatorId);
   if (params.from) query.set("from", params.from);
   if (params.to) query.set("to", params.to);
+  if (params.yard) query.set("yard", params.yard);
   return query.size ? `?${query.toString()}` : "";
 }

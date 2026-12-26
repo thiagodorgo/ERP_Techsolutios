@@ -18,9 +18,12 @@ export class PrismaTelemetryRepository implements TelemetryRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async insert(input: IngestTelemetryEventInput): Promise<IngestResult> {
-    try {
-      const created = await this.client.telemetryEvent.create({
-        data: {
+    // Idempotência: o lote reenviado repete a chave (tenant, profissional, client_action_id). `skipDuplicates` é
+    // ON CONFLICT DO NOTHING: a violação não acontece e a transação não aborta (ler depois de um P2002, na mesma
+    // transação, falha com 25P02 e derrubava o lote inteiro). Semântica do mobile-sync: already_applied.
+    const [created] = await this.client.telemetryEvent.createManyAndReturn({
+      data: [
+        {
           tenant_id: input.tenantId,
           operator_profile_id: input.operatorProfileId,
           event_type: input.eventType,
@@ -38,25 +41,23 @@ export class PrismaTelemetryRepository implements TelemetryRepository {
           refusal_reason: input.refusalReason ?? null,
           work_order_id: input.workOrderId ?? null,
         },
-        select: { id: true },
-      });
-      return { outcome: "accepted", id: created.id };
-    } catch (error) {
-      // Idempotência: reprocessar o lote colide na UNIQUE (tenant, profissional, client_action_id) → P2002.
-      // Semântica de lote do mobile-sync: already_applied (NÃO duplica, NÃO 409). Recupera o id existente.
-      if (isPrismaError(error, "P2002")) {
-        const existing = await this.client.telemetryEvent.findFirst({
-          where: {
-            tenant_id: input.tenantId,
-            operator_profile_id: input.operatorProfileId,
-            client_action_id: input.clientActionId,
-          },
-          select: { id: true },
-        });
-        return { outcome: "already_applied", id: existing?.id ?? "" };
-      }
-      throw error;
-    }
+      ],
+      skipDuplicates: true,
+      select: { id: true },
+    });
+    if (created) return { outcome: "accepted", id: created.id };
+
+    const existing = await this.client.telemetryEvent.findFirst({
+      where: {
+        tenant_id: input.tenantId,
+        operator_profile_id: input.operatorProfileId,
+        client_action_id: input.clientActionId,
+      },
+      select: { id: true },
+    });
+    // Nada nasceu e a chave não existe: o conflito é outro, e outro erro continua erro.
+    if (!existing) throw new Error("Telemetry event was not written.");
+    return { outcome: "already_applied", id: existing.id };
   }
 
   async listPoints(input: ListTelemetryInput): Promise<readonly TelemetryEvent[]> {
@@ -184,8 +185,4 @@ function mapTelemetryRecord(record: {
     workOrderId: record.work_order_id ?? undefined,
     createdAt: record.created_at,
   };
-}
-
-function isPrismaError(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === code;
 }

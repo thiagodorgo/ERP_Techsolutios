@@ -398,8 +398,9 @@ void main() {
       },
     );
 
-    testWidgets('L6c. no mapa da OS, enviar sem localização mostra o texto de '
-        'dono', (t) async {
+    testWidgets('L6c. no mapa da OS não há botão de enviar localização', (
+      t,
+    ) async {
       fixarTela(t, const Size(390, 2400));
       await t.pumpWidget(
         _app(
@@ -408,11 +409,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      await t.tap(
-        find.widgetWithText(FilledButton, 'Enviar localização agora'),
-      );
-      await t.pumpAndSettle();
-      expect(find.text(_semLocalizacao), findsOneWidget);
+      expect(find.text('Enviar localização agora'), findsNothing);
       expect(find.textContaining('indisponivel nesta versao'), findsNothing);
     });
   });

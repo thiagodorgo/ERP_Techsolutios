@@ -105,6 +105,9 @@ type AuthRouterOptions = {
   // POST /login é o de username (login ÚNICO). Ausente (produção deste app) → a via MÓVEL responde 500 fechado
   // (o BFF móvel é deploy separado; só os testes o injetam).
   readonly getAuthorityMobileAuthService?: () => Promise<AuthorityMobileAuthService>;
+  // B-SENHA-CONVITE (F2, CA-09) — quantos proxies confiáveis acrescentam entrada ao X-Forwarded-For antes do
+  // app. Só para os testes da porta pública injetarem o número medido; em produção vale o padrão (`env`).
+  readonly trustedProxyHops?: number;
 };
 
 type SecondFactorSession = {
@@ -184,7 +187,11 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     loginIpRateLimit.config ?? LOGIN_IP_BUCKET,
   );
   const loginIpClock = loginIpRateLimit.clock ?? Date.now;
-  const resolveLoginClientIp = loginIpRateLimit.resolveClientIp ?? readSocketIp;
+  // B-SENHA-CONVITE (F2, CA-09) — IP real atrás do balanceador: com 1 salto, a última entrada do
+  // X-Forwarded-For é escrita pelo balanceador e não pode ser forjada. Sem saltos, o cabeçalho é ignorado.
+  const trustedProxyHops = options.trustedProxyHops ?? env.BILLING_WEBHOOK_TRUSTED_PROXY_HOPS;
+  const resolveLoginClientIp =
+    loginIpRateLimit.resolveClientIp ?? ((request: Request) => readSocketIp(request, trustedProxyHops));
   const recoveryBucket = new TokenBucket(new InMemoryTokenBucketStore(), {
     capacity: 5,
     refillTokens: 5,
@@ -846,7 +853,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
       const nowMs = Date.now();
       // O balde é por IP, não por e-mail: trocar o endereço consultado não contorna o freio.
-      const rateKey = loginIpBucketKey(env.JWT_SECRET, `recovery:${readSocketIp(request)}`);
+      const rateKey = loginIpBucketKey(env.JWT_SECRET, `recovery:${readSocketIp(request, trustedProxyHops)}`);
       if (!recoveryBucket.wouldAllow(rateKey, nowMs)) {
         response.status(429).json({
           error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." },
@@ -854,7 +861,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
       recoveryBucket.consume(rateKey, nowMs);
-      const requestFingerprint = `${request.ip ?? "unknown"}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`;
+      const requestFingerprint = `${readSocketIp(request, trustedProxyHops)}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`;
       const accountSecurity = await resolveAccountSecurityService();
       // A consulta, a gravação e o envio rodam DEPOIS da resposta: o tempo dela não depende de a conta existir.
       const issue = async (): Promise<void> => {
@@ -893,7 +900,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   );
 
   router.post("/password-recovery/complete", async (request, response) => {
-    const ipKey = loginIpBucketKey(env.JWT_SECRET, `recovery-complete:${webhookClientIp(request, env.BILLING_WEBHOOK_TRUSTED_PROXY_HOPS)}`);
+    const ipKey = loginIpBucketKey(env.JWT_SECRET, `recovery-complete:${readSocketIp(request, trustedProxyHops)}`);
     const nowMs = loginIpClock();
     if (!recoveryCompleteBucket.wouldAllow(ipKey, nowMs)) {
       response.status(429).json({ error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." } });
@@ -1412,9 +1419,17 @@ function sendSecondFactorRequirement(
 }
 
 function sendAccountSecurityError(response: Response, error: unknown): void {
+  if (!(error instanceof AccountSecurityError)) {
+    // C-08 (CA-10) — falha de servidor não vira "link vencido": a classe do erro vai ao log, sem
+    // mensagem nem dado pessoal, e a resposta é 503 (o link continua valendo, tente de novo).
+    response.req.log?.error(
+      { errorClass: error instanceof Error ? error.name : typeof error },
+      "account_security_unavailable",
+    );
+  }
   const failure = error instanceof AccountSecurityError
     ? error
-    : new AccountSecurityError("invalid_or_expired_token", 400);
+    : new AccountSecurityError("account_security_unavailable", 503);
   response.status(failure.statusCode).json({
     error: {
       code: failure.reason === "invalid_or_expired_challenge"
@@ -1442,14 +1457,13 @@ function sendAccountSecurityError(response: Response, error: unknown): void {
   });
 }
 
-// B-O6R-07a (§3.5) — IP do SOCKET. `trust proxy` fica DESLIGADO (default do Express), então
-// `request.ip` é o peer real e não um X-Forwarded-For spoofável — mesmo raciocínio já escrito em
-// `owner-portal.controller.ts:16` e `authority-portal.controller.ts:16`. Atrás de proxy confiável
-// a configuração de `trust proxy` é decisão de INFRA, fora deste bloco
-// (`P-O6R-B07-RATE-LIMIT-DISTRIBUIDO`). Origem indeterminável cai num balde único "unknown" —
-// fail-closed: some com o freio, não sem ele.
-function readSocketIp(request: Request): string {
-  return request.ip ?? request.socket.remoteAddress ?? "unknown";
+// B-SENHA-CONVITE (F2, CA-09) — IP de verdade atrás do balanceador: mesma leitura do webhook de
+// cobrança (`webhookClientIp`). Com `trustedProxyHops` = 1, a última entrada do X-Forwarded-For é a
+// escrita pelo balanceador; o que o cliente forjou à esquerda não conta. Sem saltos, o cabeçalho é
+// ignorado e vale o socket. Origem indeterminável cai num balde único "unknown" — fail-closed:
+// some com o freio, não sem ele.
+function readSocketIp(request: Request, trustedProxyHops: number): string {
+  return webhookClientIp(request, trustedProxyHops);
 }
 
 function readHeader(value: string | string[] | undefined): string | undefined {

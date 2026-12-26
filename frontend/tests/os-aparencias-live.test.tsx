@@ -69,6 +69,8 @@ function installFetch() {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
+    // A contagem das OS antigas sem pátio (F3) é outro pedido: nesta suíte não há nenhuma.
+    if (url.includes("yard=none&limit=1")) return json(200, { items: [], pagination: { limit: 1, offset: 0, total: 0 } });
     calls.push(`${init?.method ?? "GET"} ${url}`);
     if (/^\/work-orders(\?|$)/.test(url)) return json(200, { items: OS_FIXTURE.map(toListDto), pagination: { limit: 20, offset: 0, total: OS_FIXTURE.length } });
     if (/^\/work-orders\/options\/yards$/.test(url)) return json(200, { data: { yards: [{ id: "patio-1", name: "Pátio Sintético" }] } });
