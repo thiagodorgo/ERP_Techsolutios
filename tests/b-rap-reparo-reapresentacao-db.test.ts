@@ -212,20 +212,24 @@ if (!connectionString) {
         return row;
       };
       const beforeFailure = await snapshot();
-      await admin.$executeRawUnsafe(`
-        CREATE FUNCTION b_rap_reparo_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-          IF NEW.tenant_id = '${tenantA}'::uuid AND NEW.process_id = '${processA1}'::uuid
-             AND ((NEW.type = 'PRESENTATION' AND NEW.payload->>'event' IN ('due_at_corrected', 'presented'))
-               OR (NEW.type = 'NOTIFICATION' AND NEW.payload->>'event' = 'issued')) THEN
-            RAISE EXCEPTION 'b_rap_reparo_forced_event_failure';
-          END IF;
-          RETURN NEW;
-        END;
-        $$;
-        CREATE TRIGGER b_rap_reparo_fail_event BEFORE INSERT ON custody_events
-        FOR EACH ROW EXECUTE FUNCTION b_rap_reparo_fail_event();
-      `);
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`
+          CREATE FUNCTION b_rap_reparo_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF NEW.tenant_id = '${tenantA}'::uuid AND NEW.process_id = '${processA1}'::uuid
+               AND ((NEW.type = 'PRESENTATION' AND NEW.payload->>'event' IN ('due_at_corrected', 'presented'))
+                 OR (NEW.type = 'NOTIFICATION' AND NEW.payload->>'event' = 'issued')) THEN
+              RAISE EXCEPTION 'b_rap_reparo_forced_event_failure';
+            END IF;
+            RETURN NEW;
+          END;
+          $$;
+        `);
+        await tx.$executeRawUnsafe(`
+          CREATE TRIGGER b_rap_reparo_fail_event BEFORE INSERT ON custody_events
+          FOR EACH ROW EXECUTE FUNCTION b_rap_reparo_fail_event()
+        `);
+      });
       failureTriggerInstalled = true;
       const failed = await request("PATCH", `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`, tenantA, userA, {
         due_at: "2026-12-21T12:00:00.000Z", reason: "Falha injetada depois da projeção", expected_version: 1,
@@ -253,7 +257,10 @@ if (!connectionString) {
         assert.deepEqual(await readNoticeAct(), beforeNotice);
         assert.deepEqual(await snapshot(), beforeFailure);
       });
-      await admin.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events; DROP FUNCTION b_rap_reparo_fail_event()");
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events");
+        await tx.$executeRawUnsafe("DROP FUNCTION b_rap_reparo_fail_event()");
+      });
       failureTriggerInstalled = false;
 
       const target = `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`;
@@ -340,7 +347,10 @@ if (!connectionString) {
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       if (failureTriggerInstalled) {
-        await admin.$executeRawUnsafe("DROP TRIGGER IF EXISTS b_rap_reparo_fail_event ON custody_events; DROP FUNCTION IF EXISTS b_rap_reparo_fail_event()");
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("DROP TRIGGER IF EXISTS b_rap_reparo_fail_event ON custody_events");
+          await tx.$executeRawUnsafe("DROP FUNCTION IF EXISTS b_rap_reparo_fail_event()");
+        });
       }
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");

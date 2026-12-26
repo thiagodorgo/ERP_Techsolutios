@@ -198,6 +198,10 @@ if (!connectionString) {
       const previousOids = await relationOids();
       const additions = [
         {
+          name: "20261229113100_link_impound_presentation_notice",
+          reverse: ["ALTER TABLE impound_presentations DROP COLUMN notification_id"],
+        },
+        {
           name: "20261229113200_snapshot_impound_presentations",
           reverse: [
             "DROP TRIGGER impound_presentations_record_original ON impound_presentations",
