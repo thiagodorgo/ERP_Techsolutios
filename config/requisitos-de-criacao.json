@@ -357,16 +357,11 @@
       "tela": "frontend/src/modules/registry/customers/components/CustomerFormModal.tsx",
       "teste": "tests/b-cad-cliente-criterio-db.test.ts",
       "rotas": [
-        "POST /api/v1/customers"
+        "POST /api/v1/customers",
+        "POST /api/v1/financial-titles",
+        "POST /api/v1/financial-titles/installments"
       ],
-      "falta": {
-        "bloco": "F14",
-        "nota": "documento+contato (linha 16); ainda não cobrados pelo servidor: document, contact"
-      },
-      "naoCobrados": [
-        "document",
-        "contact"
-      ]
+      "falta": null
     },
     "party": {
       "classe": "CADASTRO",

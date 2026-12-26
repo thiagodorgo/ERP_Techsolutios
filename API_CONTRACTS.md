@@ -1369,6 +1369,13 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
 
 - **`GET /financial-accounts` (B-LEG-M04-01):** o filtro `search` acima de 160 caracteres → `400
   FINANCIAL_ACCOUNT_FILTER_INVALID` `invalid_search`.
+- **Cliente nasce completo (F14, `POST`/`PATCH` `/customers` e cadastro rápido do título):** cliente novo exige
+  `document` (CPF ou CNPJ) e um contato (`phone` ou `email`); sem eles → `422 CUSTOMER_INVALID`
+  `customer_incomplete` ("Cliente incompleto. Informe: …"), nada gravado. CPF/CNPJ com dígito errado → `400
+  CUSTOMER_INVALID` `invalid_document` (no atalho, `400 FINANCIAL_TITLE_INVALID`); o documento é gravado só com
+  dígitos. Documento já cadastrado, com ou sem pontuação → `409 CUSTOMER_CONFLICT` `duplicate_document`; o
+  atalho do título reaproveita o cliente achado. Em `PATCH`, campo ausente ou vazio não apaga o que está gravado,
+  e o `document` enviado passa pela mesma conferência. Cadastro antigo incompleto não é alterado.
 - **`POST`/`PATCH` `/financial-titles` com cadastro rápido de pessoa (campo `party`, B-LEG-M04-01):** `party`
   precisa ser um objeto com os campos do cadastro (senão `400 FINANCIAL_TITLE_INVALID` `invalid_party`);
   `party` e `party_id` juntos → `400 FINANCIAL_TITLE_INVALID` `party_conflict`; `party_id` que não existe na

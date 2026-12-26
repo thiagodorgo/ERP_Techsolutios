@@ -118,7 +118,7 @@ async function main(): Promise<void> {
     await creds.upsertCredentialForUser({ tenant_id: tenantId, user_id: operator2.id, email: operator2.email, password: operatorPassword });
 
     // Cliente + Equipe (contexto de OS).
-    const customer = await tx.customer.create({ data: { tenant_id: tenantId, name: "Indústria Alfa Ltda", document: "12.345.678/0001-90", city: "São Paulo", state: "SP", is_active: true, created_by: adminId } });
+    const customer = await tx.customer.create({ data: { tenant_id: tenantId, name: "Indústria Alfa Ltda", document: "12345678000195", phone: "1130000000", city: "São Paulo", state: "SP", is_active: true, created_by: adminId } });
     const team = await tx.team.create({ data: { tenant_id: tenantId, name: "Equipe Norte", status: "active", is_active: true, leader_user_id: operator.id, created_by: adminId } });
 
     // Toda OS nasce com um pátio responsável: o primeiro da organização ou um de demonstração.

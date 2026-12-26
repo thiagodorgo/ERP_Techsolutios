@@ -418,6 +418,7 @@ export function parseQuickPartyPayload(value: unknown, partyType: QuickPartyType
     return {
       name,
       document: parsePartyField(() => parseCustomerDocument(record.document)),
+      documentText: typeof record.document === "string" ? record.document.trim() || undefined : undefined,
       phone: parsePartyField(() => parseCustomerPhone(record.phone)),
       email: parsePartyField(() => parseCustomerEmail(record.email)),
       address: parsePartyField(() => parseCustomerAddress(record.address)),

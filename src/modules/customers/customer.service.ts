@@ -30,6 +30,20 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+// Cliente novo nasce com CPF/CNPJ e um contato. Vale para a rota de clientes e para o cadastro rápido do título.
+export function assertNewCustomerComplete(input: { document?: string; phone?: string; email?: string }): void {
+  const missing: string[] = [];
+  if (!input.document) missing.push("documento (CPF ou CNPJ)");
+  if (!input.phone && !input.email) missing.push("contato (telefone ou e-mail)");
+  if (missing.length > 0) {
+    throw new CustomerError(422, "CUSTOMER_INVALID", "customer_incomplete", `Cliente incompleto. Informe: ${missing.join(", ")}.`);
+  }
+}
+
+function duplicateDocumentError(): CustomerError {
+  return new CustomerError(409, "CUSTOMER_CONFLICT", "duplicate_document", "A customer with this document already exists.");
+}
+
 export class CustomerService {
   constructor(private readonly repository: CustomerRepository) {}
 
@@ -46,7 +60,7 @@ export class CustomerService {
   }
 
   async create(actor: CustomerActorContext, body: RawRecord): Promise<Customer> {
-    const customer = await this.repository.create({
+    const input = {
       tenantId: actor.tenantId,
       name: assertNonEmptyString(body.name, "name"),
       document: parseOptionalDocument(body.document),
@@ -60,9 +74,14 @@ export class CustomerService {
       notes: parseOptionalNotes(body.notes),
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    assertNewCustomerComplete(input);
+    // A busca leva o texto enviado: acha também o cadastro antigo gravado com essa mesma pontuação.
+    if (input.document && (await this.repository.findByDocument(actor.tenantId, String(body.document).trim())).length > 0) {
+      throw duplicateDocumentError();
+    }
 
-    return customer;
+    return this.repository.create(input);
   }
 
   async get(actor: CustomerActorContext, customerId: string): Promise<Customer> {
@@ -76,7 +95,7 @@ export class CustomerService {
   }
 
   async update(actor: CustomerActorContext, customerId: string, body: RawRecord): Promise<Customer> {
-    await this.get(actor, customerId);
+    const current = await this.get(actor, customerId);
     const input: UpdateCustomerInput = {
       tenantId: actor.tenantId,
       customerId: parseRequiredUuid(customerId, "customerId"),
@@ -92,6 +111,11 @@ export class CustomerService {
       notes: parseOptionalNotes(body.notes),
       updatedBy: actor.userId,
     };
+    // Só quando o documento muda: repetir o próprio documento não é cadastrar outro.
+    if (input.document && input.document !== current.document?.replace(/\D/g, "")) {
+      const others = await this.repository.findByDocument(actor.tenantId, String(body.document).trim());
+      if (others.some((other) => other.id !== current.id)) throw duplicateDocumentError();
+    }
     const updated = await this.repository.update(input);
 
     if (!updated) {
