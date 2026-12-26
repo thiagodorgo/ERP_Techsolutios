@@ -124,7 +124,9 @@ async function snapshot(where: { tenant_id: string }) {
     sales: await db.auctionAttempt.count({ where }),
     maps: await db.legacyRecordMap.count({ where }),
     events: await db.custodyEvent.count({ where }),
-    reviews: await db.legacyImportIssue.count({ where, severity: "review", reason: "venda_importada_conferir" }),
+    // A razão entra em união canônica com ";" (mergeLegacyImportIssueReasons, E1-04): a pendência da venda nasce
+    // primeiro com a razão pura, e os avisos do passo (p.ex. placa repetida) se juntam a ela. contains, não igual.
+    reviews: await db.legacyImportIssue.count({ where: { ...where, severity: "review", reason: { contains: "venda_importada_conferir" } } }),
     charges: await db.processCharge.count({ where }),
     settlements: await db.settlement.count({ where }),
     allocations: await db.settlementAllocation.count({ where }),
@@ -253,13 +255,20 @@ test("leiloado: repetir nao duplica e valor ausente fica nulo", async (t) => {
   const sales = await db.auctionAttempt.findMany({ where: fx.where, orderBy: { sold_amount: "asc" } });
   assert.deepEqual(sales.map((sale) => sale.sold_amount?.toFixed(2) ?? null), ["100.00", null, null]);
   assert.equal(state.reviews, 3);
+  // As 3 pendências são as das vendas: a razão da venda é a primeira parte da união (ordem de primeira aparição).
+  const reviewReasons = await db.legacyImportIssue.findMany({
+    where: { ...fx.where, severity: "review", reason: { contains: "venda_importada_conferir" } },
+    select: { reason: true },
+  });
+  assert.deepEqual(reviewReasons.map((issue) => issue.reason.split(";")[0]),
+    ["venda_importada_conferir", "venda_importada_conferir", "venda_importada_conferir"]);
   const maps = await db.legacyRecordMap.findMany({ where: fx.where, orderBy: { source_key: "asc" } });
   assert.deepEqual(maps.map((map) => map.source_key), ["1", "2", "5"]);
   const record = await db.historicalRecord.findFirstOrThrow({ where: { ...fx.where, source_key: "5" } });
   assert.equal((record.payload as Record<string, unknown>).ve_valor_pago, "0.25");
 });
 
-test("leiloado: outra organizacao e outro patio dao 404", async (t) => {
+test("leiloado: outra organizacao da 404 e patio fora do alcance nao ve nem reparte", async (t) => {
   const first = await fixture(t);
   const other = await fixture(t);
   await first.project();
@@ -270,6 +279,13 @@ test("leiloado: outra organizacao e outro patio dao 404", async (t) => {
   const visible = await first.request(process.id);
   assert.equal(visible.status, 200, JSON.stringify(visible.body));
   assert.equal(visible.body.attempts[0].saleOrigin, "LEGACY_IMPORT");
+  // Empresa inteira: o processo de outra organização não existe para a leitura nem para a repartição (404 uniforme).
+  for (const post of [false, true]) {
+    const result = await first.request(foreign.id, post);
+    assert.equal(result.status, 404, JSON.stringify(result.body));
+    assert.equal(result.body.error.reason, "process_not_found");
+  }
+  const state = await snapshot(first.where);
   const yard = await db.yard.create({ data: {
     ...first.where, branch_id: first.branch.id, name: "Pátio B", address: "Rua de teste",
   } });
@@ -277,11 +293,22 @@ test("leiloado: outra organizacao e outro patio dao 404", async (t) => {
   await db.userAccessScope.create({ data: {
     ...first.where, user_id: first.userId, scope_type: "YARD", yard_id: yard.id, created_by: first.userId, updated_by: first.userId,
   } });
-  for (const post of [false, true]) {
-    for (const id of [process.id, foreign.id]) {
-      const result = await first.request(id, post);
-      assert.equal(result.status, 404, JSON.stringify(result.body));
-      assert.equal(result.body.error.reason, "process_not_found");
-    }
+  // Pátio fora do alcance: a leitura segue o 404 uniforme (assertAuctionPickupScope); a repartição está em área
+  // FECHADA (yard-area-gate) e responde 403 area_needs_whole_company antes de descobrir o processo, próprio ou alheio.
+  for (const id of [process.id, foreign.id]) {
+    const read = await first.request(id);
+    assert.equal(read.status, 404, JSON.stringify(read.body));
+    assert.equal(read.body.error.reason, "process_not_found");
+    const settle = await first.request(id, true);
+    assert.equal(settle.status, 403, JSON.stringify(settle.body));
+    assert.equal(settle.body.error.reason, "area_needs_whole_company");
+    assert.equal(settle.body.error.code, "FORBIDDEN");
   }
+  // Nada foi gravado: os processos seguem congelados e as contagens não se movem nos dois lados.
+  assert.deepEqual(await snapshot(first.where), state);
+  assert.equal((await first.process()).status, "AUCTION_CLOSED");
+  assert.equal((await other.process()).status, "AUCTION_CLOSED");
+  assert.equal(await db.settlement.count({ where: first.where }), 0);
+  assert.equal(await db.auctionPickup.count({ where: first.where }), 0);
+  assert.equal(await db.processExit.count({ where: first.where }), 0);
 });
