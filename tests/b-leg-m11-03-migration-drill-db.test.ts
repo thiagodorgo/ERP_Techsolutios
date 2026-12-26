@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import {
   LEGACY_ACCESS_ROLE_PERMISSIONS,
   LEGACY_ACCESS_ROLE_KEYS,
@@ -228,7 +229,11 @@ test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações seque
 
   for (const role of LEGACY_ACCESS_ROLE_KEYS) {
     assert.deepEqual(
-      [...LEGACY_ACCESS_ROLE_PERMISSIONS[role]].sort(),
+      [
+        ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
+        // Triagem é suplemento M09 no catálogo final, não na base dos perfis fixos.
+        ...ROLE_PERMISSIONS[role].filter((key) => key === "authority_removals:read" || key === "authority_removals:receive"),
+      ].sort(),
       [...(migrated.get(role) ?? [])].sort(),
       `perfil divergente: ${role}`,
     );

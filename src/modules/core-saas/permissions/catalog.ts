@@ -1072,6 +1072,11 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
+  // Triagem: as duas chaves são reservadas ao administrador da organização, não à plataforma.
+  { permission: "authority_removals:read", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:receive", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:read", role: "platform_admin", decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:receive", role: "platform_admin", decisionRef: "decisoes-dono.md:1951" },
   { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
   // B-LEG-M03-08a — estornar a quitação do pátio devolve o mesmo dinheiro: a regra do estorno do Financeiro vale aqui
