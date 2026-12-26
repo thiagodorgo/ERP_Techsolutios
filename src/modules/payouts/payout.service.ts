@@ -183,6 +183,15 @@ export class PayoutService {
       throw new PayoutError(422, "invalid_receipt_mode", "Modo de recebimento do perfil é inválido.");
     }
     if (input.receiptMode === "PLATFORM_ACCOUNT") {
+      for (const share of input.shares) {
+        const recipient = await this.repository.findRecipient(actor.tenantId, requiredUuid(share.recipientId, "recipientId"));
+        if (!recipient || recipient.yardId !== yardId) {
+          throw new PayoutError(422, "payout_share_recipient_out_of_yard", "O recebedor deve pertencer ao pátio do perfil.");
+        }
+        if (recipient.status !== "ACTIVE" || !recipient.paymentAccountRef || !recipient.accountConfirmedAt) {
+          throw new PayoutError(422, "payout_share_recipient_not_confirmed", "O recebedor deve estar ativo e ter conta confirmada.");
+        }
+      }
       assertPayoutProfileShares(input.shares);
     } else if (input.shares.length !== 0) {
       throw new PayoutError(422, "payout_profile_shares_forbidden", "Perfil de maquininha não aceita partes.");

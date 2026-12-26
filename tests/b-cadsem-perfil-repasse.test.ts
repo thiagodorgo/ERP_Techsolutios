@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
+
+const actor = { tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002" };
+const yard = "00000000-0000-4000-8000-000000000003";
+const otherYard = "00000000-0000-4000-8000-000000000004";
+
+test("perfil exige recebedor confirmado do mesmo pátio", async () => {
+  const service = new PayoutService(new InMemoryPayoutRepository());
+  const other = await service.createRecipient(actor, { yardId: otherYard, displayName: "Outro", paymentAccountRef: "account" });
+  await service.confirmRecipientAccount(actor, other.id);
+  const pending = await service.createRecipient(actor, { yardId: yard, displayName: "Pendente" });
+  const valid = await service.createRecipient(actor, { yardId: yard, displayName: "Confirmado", paymentAccountRef: "account" });
+  await service.confirmRecipientAccount(actor, valid.id);
+  const publish = (recipientId: string) => service.publishYardPayoutProfile(actor, { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId, percentage: "100" }] });
+  await assert.rejects(publish(other.id), { reason: "payout_share_recipient_out_of_yard", statusCode: 422 });
+  await assert.rejects(publish(pending.id), { reason: "payout_share_recipient_not_confirmed", statusCode: 422 });
+  assert.equal((await publish(valid.id)).shares[0].recipientId, valid.id);
+});
