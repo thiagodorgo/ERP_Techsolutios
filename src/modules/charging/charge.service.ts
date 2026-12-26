@@ -932,6 +932,7 @@ export class ChargeService {
       settlementId: normalizedSettlementId,
       reason: parsed.reason,
       vehicleLocation: parsed.vehicleLocation,
+      spotId: parsed.spotId,
     });
     const runner = await this.resolveSettlementUnit(this.postDailies);
     // Fora da unidade: o ato (só para saber o mês do recebimento) e a repetição do MESMO pedido, que devolve o gravado
