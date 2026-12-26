@@ -18,7 +18,7 @@ import type { ImpoundStatus } from "../../impound/impound.types.js";
 import { resolveLegacyWallClock } from "../legacy-wall-clock.js";
 
 export const M01_LOAD_CONTRACT_VERSION = "m01_load@1";
-export const M01_STATUS_MAP_VERSION = "ve_status@1";
+export const M01_STATUS_MAP_VERSION = "ve_status@2";
 
 export class M01LoadContractError extends Error {
   readonly code = "invalid_m01_load_contract";
@@ -236,6 +236,9 @@ export type M01StatusRow = Readonly<Record<(typeof M01_STATUS_CSV_HEADER)[number
 
 // ── Espera (área de espera do M14): motivo controlado + código do produto ──────────────────────────────────
 export const M01_HOLD_REASONS = {
+  saida_registrada_com_situacao_aberta: "AMBIGUOUS_OPEN_STATE",
+  leiloado_no_antigo_aguarda_ato_de_venda: "AMBIGUOUS_OPEN_STATE",
+  fora_da_lista_em_patio: "NO_EXIT_DATE",
   status_desconhecido: "UNKNOWN_CODE",
   codigo_sem_ocorrencia: "AMBIGUOUS_OPEN_STATE",
   sem_data_saida_fisica: "NO_EXIT_DATE",
@@ -438,7 +441,7 @@ export function compileM01StatusMap(rows: readonly Record<string, string>[]): Re
     const occurred = row.ocorrencia_dump === "com_ocorrencia";
     if (!occurred && row.ocorrencia_dump !== "sem_ocorrencia") problems.push(`occurrence:${code}`);
     // §8-D1 opção C: régua do modo A produz trabalho (com ou sem saída).
-    if (modeA && (withExit !== "trabalho" || withoutExit !== "trabalho")) problems.push(`mode_a_not_work:${code}`);
+    if (modeA && (withExit !== "espera" || withoutExit !== "trabalho")) problems.push(`mode_a_not_work:${code}`);
     // Fora do modo A nada vira trabalho; sem saída física vai à espera com motivo.
     if (!modeA && (withExit === "trabalho" || withoutExit !== "espera")) problems.push(`outside_a_rule:${code}`);
     // Código do domínio sem ocorrência: reserva → espera (Emenda 1/2).
@@ -671,7 +674,7 @@ export function decideM01VehicleRow(row: M01VehicleRow, context: M01DecisionCont
 
   if (!entry.modeA) {
     if (entry.classWithExit === "espera") return hold(entry.holdReason ?? "status_desconhecido");
-    if (exit.kind === "absent") return hold("sem_data_saida_fisica");
+    if (exit.kind === "absent") return hold(["20", "21", "23"].includes(statusCode) ? "fora_da_lista_em_patio" : "sem_data_saida_fisica");
     if (exit.kind === "invalid") return hold("data_saida_invalida");
     const entryDate = parseM01LegacyDate(row.entryDate, context.ceiling);
     return {
@@ -683,6 +686,9 @@ export function decideM01VehicleRow(row: M01VehicleRow, context: M01DecisionCont
       exitCivilDate: exit.civilDate,
     };
   }
+
+  if (exit.kind !== "absent") return hold("saida_registrada_com_situacao_aberta");
+  if (statusCode === "8") return hold("leiloado_no_antigo_aguarda_ato_de_venda");
 
   // Régua do modo A → trabalho. `ve_confirmado = N` só entra como trabalho quando o próprio estado diz que o
   // veículo ainda está a caminho (Em Trânsito → IN_REMOVAL); fora disso não vira custódia por chute.

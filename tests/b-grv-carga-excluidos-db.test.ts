@@ -50,6 +50,59 @@ function vehicle(id: string, overrides: Row = {}): Row {
 if (!connectionString) {
   test("B-GRV-CARGA-EXCLUIDOS DB exige DATABASE_URL", { skip: "Executado no backend-postgres do CI." });
 } else {
+  test("carga: quitado no antigo nao e cobrado nem sai sem conferencia", async () => {
+    const { ChargeService } = await import("../src/modules/charging/charge.service.js");
+    const { RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+    const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+    const world = await createWorld("t12");
+    try {
+      const rows = [vehicle("1", { ve_status: "9" })];
+      const catalog = await world.db.serviceCatalog.create({ data: { tenant_id: world.tenantId, name: "Diaria ficticia" } });
+      const table = await world.db.priceTable.create({ data: { tenant_id: world.tenantId, name: "Tabela ficticia", currency: "BRL", status: "published", is_active: true } });
+      const tariff = await world.db.tariff.create({ data: { tenant_id: world.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diaria ficticia", unit_price: "10.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+      await world.db.jurisdictionProfile.update({ where: { id: world.profileId }, data: { daily_service_catalog_id: catalog.id } });
+      await world.archive(rows);
+      await world.project({ excludedSignals: signalsOf(rows) });
+      const processId = await world.processIdOf("1");
+      const charges = new ChargeService(new RlsPrismaChargeRepository(world.role.client as PrismaClient), async () => ({ id: tariff.id, unitPrice: 10, currency: "BRL" }) as never);
+      const at = new Date("2026-03-20T18:00:00Z");
+      assert.deepEqual(await charges.accrueProcess(world.tenantId, processId, at), { examined: true, accrued: 0, errors: 1 });
+      assert.equal(await world.db.processCharge.count({ where: { tenant_id: world.tenantId, process_id: processId } }), 0);
+      await world.db.impoundProcess.update({ where: { id: processId }, data: { status: "RELEASE_IN_PROGRESS", frozen_at: at } });
+      const release = await world.db.impoundRelease.create({ data: {
+        tenant_id: world.tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Pessoa ficticia",
+        recipient_phone: "11000000000", recipient_street: "Rua ficticia", authority_approved_at: at, authority_approved_by: world.userId,
+      } });
+      const repo = new RlsPrismaReleaseRepository(world.role.client as PrismaClient);
+      await assert.rejects(repo.consumeReleaseAtomic({ tenantId: world.tenantId, processId, releaseId: release.id,
+        expectedFrom: "RELEASE_IN_PROGRESS", settledTotal: "0.00", overAccruedDailyIds: [], eventPayload: { event: "RELEASE" },
+        actorId: world.userId, occurredAt: at, chargeBasis: { expectedDailyCount: 0, enteredAt: new Date("2026-03-10T17:05:00Z"), frozenAt: at },
+      }), (error: unknown) => (error as { reason?: string }).reason === "legacy_billed_period_unconfirmed");
+      assert.equal((await world.db.impoundRelease.findUniqueOrThrow({ where: { id: release.id } })).status, "AUTHORIZED");
+      await world.db.impoundProcess.update({ where: { id: processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null } });
+      await world.db.legacyBilledPeriodCheck.create({ data: { tenant_id: world.tenantId, impound_process_id: processId, status: "confirmed", checked_by: world.userId, legacy_billed_through: new Date("2026-03-14T00:00:00Z"), other_charges: "none", other_charge_ids: [] } });
+      await charges.accrueProcess(world.tenantId, processId, at);
+      const daily = await world.db.processCharge.findMany({ where: { tenant_id: world.tenantId, process_id: processId, kind: "DAILY" }, orderBy: { ref_date: "asc" } });
+      assert.deepEqual(daily.map((item) => item.ref_date?.toISOString().slice(0, 10)), ["2026-03-15", "2026-03-16", "2026-03-17", "2026-03-18", "2026-03-19"]);
+    } finally { await world.close(); }
+  });
+
+  test("carga: restricoes do antigo entram e nada consta nao", async () => {
+    const world = await createWorld("t13");
+    try {
+      const rows = [vehicle("1"), vehicle("2")];
+      await world.archive(rows, world.batch, [
+        { vea_id: "2", vea_id_veic: "1", vea_tem_renajud: "S", vea_bloqueio: "1", vea_empresa: "E1" },
+        { vea_id: "9", vea_id_veic: "2", vea_bloqueio: "1", vea_empresa: "E1" },
+      ]);
+      await world.project({ excludedSignals: signalsOf(rows) });
+      const [first, second] = [await world.processIdOf("1"), await world.processIdOf("2")];
+      const restrictions = await world.db.processLegalRestriction.findMany({ where: { tenant_id: world.tenantId }, orderBy: { type: "asc" } });
+      assert.deepEqual(restrictions.map((r) => [r.process_id, r.type]), [[first, "RENAJUD"]]);
+      assert.notEqual(first, second);
+    } finally { await world.close(); }
+  });
+
   test("carga: excluido fica no arquivo e a conta fecha", async () => {
     const world = await createWorld("t02");
     try {
@@ -555,11 +608,11 @@ async function createWorld(label: string) {
   type Signals = Pick<LegacyM01ProjectionSource, "excludedSignals">;
   const where = { tenant_id: tenantId };
   return {
-    db, role, tenantId, userId: org.userId, yardId: yard1.id, batch, batchId: batch.id, newBatch,
+    db, role, tenantId, userId: org.userId, yardId: yard1.id, profileId: profile.id, batch, batchId: batch.id, newBatch,
     /** M08 de verdade: grava o arquivo `veiculos@2` e as pessoas. */
-    async archive(rows: readonly Row[], target: { readonly id: string } = batch) {
+    async archive(rows: readonly Row[], target: { readonly id: string } = batch, additional: readonly Row[] = [{ vea_id: "999999", vea_id_veic: "999999", vea_empresa: "E1" }]) {
       return applyLegacyM08People({
-        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows },
+        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additional },
         target: await createPrismaM08PeopleTarget(role.client as PrismaClient, { actor, importBatchId: target.id, accessScopeReader }),
       });
     },

@@ -21,6 +21,8 @@ import {
   type M01ProjectionStep,
 } from "./m01-projection.js";
 
+import { planM01Restrictions } from "./m01-restrictions.js";
+
 export const LEGACY_M01_SLICE_SIZE = 50;
 
 type ArchivedM01Vehicle = LegacyM01ProjectionRecord & { readonly recordId: string };
@@ -82,6 +84,12 @@ export async function applyLegacyM01Projection(
   }));
   // Lote novo com os mesmos veículos também cai aqui: o arquivo guarda cada um no lote de origem.
   if (records.length === 0) throw new Error("legacy_m01_source_empty");
+  const additional = await withTenantRls(client, tenantId, (tx) => tx.historicalRecord.findMany({
+    where: { tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: "veiculos_adicional" },
+    select: { payload: true },
+  }));
+  if (additional.length === 0) throw new Error("legacy_m01_restrictions_source_missing");
+  const restrictionsByVehicle = planM01Restrictions(additional.map((row) => jsonObject(row.payload)), records);
   const steps = planM01Projection(records, {
     actorTenantId: tenantId,
     statusMap: input.statusMap,
@@ -110,7 +118,7 @@ export async function applyLegacyM01Projection(
         where: { tenant_id: tenantId, relation: PROMOTION_LINK_RELATION, historical_record_id: { in: recordIds } },
         select: { historical_record_id: true },
       });
-      return applySlice(tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)));
+      return applySlice(tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), restrictionsByVehicle);
     });
     for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
     for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
@@ -148,6 +156,7 @@ async function applySlice(
   lease: LegacyImportLeaseIdentity,
   slice: readonly { readonly record: ArchivedM01Vehicle; readonly step: M01ProjectionStep }[],
   promotedRecordIds: ReadonlySet<string>,
+  restrictionsByVehicle: ReturnType<typeof planM01Restrictions>,
 ): Promise<LegacyM01ProjectionCounters> {
   await lockAndAssertLegacyImportLease(tx, tenantId, lease);
   const sliceKeys = slice.map(({ record }) => record.sourceKey);
@@ -294,6 +303,16 @@ async function applySlice(
         updated_by: input.actorUserId ?? null,
       },
     });
+    const restrictionPlan = restrictionsByVehicle.get(record.sourceKey);
+    for (const restriction of restrictionPlan?.restrictions ?? []) {
+      await tx.processLegalRestriction.create({ data: {
+        tenant_id: tenantId, process_id: process.id, type: restriction.type, origin: "MANUAL",
+        reason: "Registrado no sistema antigo", valid_from: new Date(`${input.cutoverDate}T00:00:00.000Z`),
+        legacy_block_code: restriction.legacyBlockCode ?? null,
+        created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
+      } });
+    }
+    for (const warning of restrictionPlan?.notices ?? []) await notice(record.sourceKey, warning);
     await tx.legacyRecordMap.create({
       data: buildM01MapData({
         tenantId,
