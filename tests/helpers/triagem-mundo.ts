@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
@@ -7,7 +8,6 @@ import { closeServer, getBaseUrl, requestJson } from "./auth-identity-fixture.js
 import { TODOS_OS_MODULOS } from "./san3-18-modulos.js";
 import { desmontarSessaoReal, montarSessaoReal, novaOrganizacao, type SessaoRealHarness } from "./users-seg-desativado-sessao.js";
 import { novaPessoa, type Alcance, type Pessoa } from "./work-order-yard.js";
-import { insertFilialSql } from "./yard-branch-seed.js";
 
 // Pedidos do órgão, da entrada ao aceite: portal com sessão assinada e console com login real, sobre o app inteiro, no
 // Postgres e sob papel sem superusuário e sem bypass de RLS. Quem chama força CORE_SAAS_PERSISTENCE antes de importar.
@@ -32,6 +32,9 @@ export type MundoTriagem = {
 };
 
 export async function montarMundoTriagem(connectionString: string): Promise<MundoTriagem> {
+  const { env } = await import("../../src/config/env.js");
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "A triagem -db precisa carregar o aplicativo em modo prisma");
+  const { insertFilialSql } = await import("./yard-branch-seed.js");
   const h = await montarSessaoReal(connectionString);
   const org = (await novaOrganizacao(h, "triagem-1")).tenantId;
   const outraOrg = (await novaOrganizacao(h, "triagem-2")).tenantId;
@@ -45,7 +48,6 @@ export async function montarMundoTriagem(connectionString: string): Promise<Mund
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${org}::uuid, 'Perfil sintético', 'PUBLIC_AGREEMENT') RETURNING id::text`;
   const servico = await novoServico(h.admin, org, perfil!.id);
   const unidade = await novaUnidade(h.admin, org, p1);
-  const { env } = await import("../../src/config/env.js");
   (env as { PORTAL_TENANT_ID: string }).PORTAL_TENANT_ID = org;
   const { createPortalApp } = await import("../../src/portal-app.js");
   const servidorDoPortal = createPortalApp().listen(0);
