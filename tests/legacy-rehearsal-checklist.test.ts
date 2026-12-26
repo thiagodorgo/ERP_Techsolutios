@@ -206,3 +206,10 @@ test("T-10A-10: rollback exige integridade, paridade e zero perda ou duplicidade
   }
   assert.equal(validateRollbackProof({ ...makeRollbackProof("post_open"), integrity_sha256: "0".repeat(64) }, "post_open").status, "blocked");
 });
+
+test("T-10A-06: recibo com um centavo inexplicado bloqueia mesmo com hash válido", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const payload = { ...receiptPayload, money_difference_cents: "1" };
+  const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+});
