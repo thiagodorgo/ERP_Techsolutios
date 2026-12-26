@@ -635,9 +635,15 @@ export class ChargeService {
       : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
         ? "1.00"
         : rawQuantity;
-    const unitAmountCandidate = billingMode === "AMOUNT" ? rawUnitAmount : String(tariff.unitPrice);
+    // B-J5-PERM-OPERADOR: valor digitado é de quem lança cobrança. Quem só tem os itens da entrada usa o preço da tarifa.
+    const typesAmount = billingMode === "AMOUNT" && actor.permissions.includes("charging:create");
+    if (billingMode === "AMOUNT" && !typesAmount && rawUnitAmount !== undefined && rawUnitAmount !== null && rawUnitAmount !== ""
+      && parseMoney(rawUnitAmount, "unitAmount") !== toMoneyString(tariff.unitPrice)) {
+      throw new ChargeError(403, "CHARGE_FORBIDDEN", "entry_amount_forbidden", "Informar valor diferente da tarifa exige permissão específica.");
+    }
+    const unitAmountCandidate = typesAmount ? rawUnitAmount : String(tariff.unitPrice);
     assertEntryChargeDecimal12_2(quantityCandidate, unitAmountCandidate);
-    const unitAmount = billingMode === "AMOUNT" ? parseMoney(rawUnitAmount, "unitAmount") : toMoneyString(tariff.unitPrice);
+    const unitAmount = typesAmount ? parseMoney(rawUnitAmount, "unitAmount") : toMoneyString(tariff.unitPrice);
     const informedQuantity = billingMode === "AMOUNT" || billingMode === "DAILY"
       ? "1.00"
       : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
