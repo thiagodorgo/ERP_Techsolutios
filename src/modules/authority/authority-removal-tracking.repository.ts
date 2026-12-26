@@ -64,7 +64,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
            AND v.id = d.tow_vehicle_id
           JOIN work_orders w
             ON w.tenant_id = r.tenant_id
-           AND w.id = r.work_order_id
+           AND w.id = p.work_order_id
           LEFT JOIN authority_units au
             ON au.tenant_id = r.tenant_id
            AND au.id = r.authority_unit_id
