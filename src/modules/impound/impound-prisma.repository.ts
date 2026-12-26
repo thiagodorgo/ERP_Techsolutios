@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { canAccessRequiredYard, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
@@ -2549,7 +2549,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.actorId}::uuid FOR SHARE
     `;
     if (users.length === 0) throw exitNotFound();
-    return resolveActorAccessScope(
+    return resolveEffectiveActorAccessScope(
       { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
       { tenantId: input.tenantId, userId: input.actorId },
     );

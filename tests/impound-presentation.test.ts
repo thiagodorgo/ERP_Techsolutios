@@ -414,3 +414,15 @@ test("reapresentação: criação e correção exigem autor autenticado", async 
   assert.deepEqual(results.map((result) => result.status === "rejected" && unauthorized(result.reason)), [true, true]);
 
 });
+
+test("alcance efetivo do administrador é usado na listagem de reapresentações", async () => {
+  const user = actor();
+  let observed: unknown;
+  const repository = { list: async (query: { scope: unknown }) => { observed = query.scope; return { items: [], total: 0 }; } };
+  const effective = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const scopes = { listByUserForTenant: async () => [], readEffectiveReachForTenant: async () => effective };
+  const { PresentationService } = await import("../src/modules/impound/impound.presentation.service.js");
+  const service = new PresentationService(repository as never, undefined, undefined, scopes);
+  await service.list(user, {});
+  assert.equal(observed, effective);
+});

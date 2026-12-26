@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveEffectiveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { buildImpoundAccessScopeSql, type ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
@@ -596,7 +596,7 @@ async function createPerformedProjection(tx: PrismaExecutor, input: RegisterPerf
     throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
   }
   const performedReader = { listByUserForTenant: (u: string, t: string) => resolveCanonicalUserAccessScopes(tx as Prisma.TransactionClient, u, t) };
-  const performedScope = await resolveActorAccessScope(performedReader, { userId: input.actorId, tenantId: input.tenantId });
+  const performedScope = await resolveEffectiveActorAccessScope(performedReader, { userId: input.actorId, tenantId: input.tenantId });
   const performedResource = { yardId: located.yard_id ?? undefined, authorityId: located.profile_id ?? undefined };
   if (!canRegisterPerformedResource(performedScope, performedResource)) {
     throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");

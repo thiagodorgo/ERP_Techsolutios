@@ -2,7 +2,7 @@ import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -232,7 +232,7 @@ export class PresentationService {
   }
 
   private async resolveScope(actor: PresentationActorContext): Promise<EffectiveUserAccessScope> {
-    if (this.accessScopes) return resolveActorAccessScope(this.accessScopes, actor);
+    if (this.accessScopes) return resolveEffectiveActorAccessScope(this.accessScopes, actor);
     return {
       organizationWide: true,
       branchIds: new Set(),

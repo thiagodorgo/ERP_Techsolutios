@@ -23,7 +23,7 @@ import { readChecklistStorageConfig } from "../checklists/storage/checklist-stor
 import {
   canAccessRequiredYard,
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -1469,7 +1469,7 @@ export class ImpoundService {
         authorityIds: new Set(),
       };
     }
-    return resolveActorAccessScope(this.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
   // B-LEG-M12-12 — leitor de filiais da entrada manual. Opcional por DI (teste); o padrão segue a persistência

@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
-import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
 import { InMemoryImpoundCustodyHistoryRepository, type ImpoundCustodyHistoryRepository } from "./impound.custody-history.repository.js";
 import type { CustodyHistoryItem } from "./impound.custody-history.types.js";
@@ -25,7 +25,7 @@ export class ImpoundCustodyHistoryService {
     if (!this.scopeReader) {
       throw new ImpoundCustodyHistoryError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
     }
-    const access = await resolveActorAccessScope(this.scopeReader, actor);
+    const access = await resolveEffectiveActorAccessScope(this.scopeReader, actor);
     const scope: ImpoundAccessScopeFilter = access.organizationWide
       ? {}
       : { allowedYardIds: [...access.yardIds], allowedBranchIds: [...access.branchIds], allowedProfileIds: [...access.authorityIds] };

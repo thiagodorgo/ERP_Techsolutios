@@ -4,7 +4,7 @@ import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.
 import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { DOCUMENT_TYPE_LABELS } from "./impound.document.dto.js";
@@ -330,7 +330,7 @@ export class ImpoundDocumentService {
     }
     const validProcessId = parseRequiredUuid(processId, "processId");
     const process = await this.repository.findProcessScope(actor.tenantId, validProcessId);
-    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
     const inScope = process !== undefined && canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.authorityId }); // segrecorte:F06 predicate
     if (!process || !inScope) {
       if (notFoundKind === "qr") {
