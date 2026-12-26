@@ -94,6 +94,29 @@ export function assertSecondPerson(
   if (sale.recordedBy === actorId) throw samePersonError(reason);
 }
 
+export type SamePersonRequest = { readonly reason?: string };
+
+// A exceção não concede acesso: só autor, sessão admitida e marca ativa chegam a precisar do motivo.
+export async function resolveSecondPerson(
+  attempts: readonly AuctionAttempt[],
+  actorId: string | undefined,
+  refusal: "self_confirmation_forbidden" | "self_pickup_forbidden",
+  request: SamePersonRequest | undefined,
+  isGroupManager: () => Promise<boolean>,
+): Promise<string | null> {
+  if (!request || !isSaleAuthor(attempts, actorId)) {
+    assertSecondPerson(attempts, actorId, refusal);
+    return null;
+  }
+  if (!(await isGroupManager())) throw samePersonError(refusal);
+  if (!request.reason) throw samePersonReasonRequiredError();
+  return request.reason;
+}
+
+function samePersonReasonRequiredError(): AuctionError {
+  return new AuctionError(422, "AUCTION_INVALID", "same_person_reason_required", "A valid reason is required for this exception.");
+}
+
 export function isSaleAuthor(attempts: readonly AuctionAttempt[], userId: string | undefined): boolean {
   return userId !== undefined && findActiveSale(attempts)?.recordedBy === userId;
 }
@@ -606,6 +629,7 @@ export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "app
 export type AuctionActiveReleaseCheck = (tenantId: string, processId: string) => Promise<boolean>;
 
 export interface AuctionRepository {
+  isActiveGroupManager(tenantId: string, userId: string, at: Date): Promise<boolean>;
   // Estado consultável (GET): status do processo + tentativas + editais ordenados por round_number.
   getState(tenantId: string, processId: string): Promise<AuctionStateSnapshot | undefined>;
   // B-LEG-M06-01c-P2 (P2-1.3) — leitura isolada do evento para a guarda de filial/organização antes de escrever.
@@ -811,6 +835,21 @@ export function assertPickupRoleBinding(
 }
 
 // Dependências de memória da retirada (paridade com o Prisma, injetadas pela fábrica do serviço).
+export type MemorySamePersonDeps = {
+  readonly isGroupManager: (tenantId: string, userId: string, at: Date) => Promise<boolean>;
+  readonly listAdministrators: (tenantId: string, actorId: string) => Promise<readonly string[]>;
+  readonly notify: (notice: unknown) => Promise<void>;
+  readonly audit: (event: unknown) => Promise<void>;
+  // O adaptador precisa desfazer os efeitos externos se qualquer passo do ato falhar.
+  readonly transaction?: <T>(work: () => Promise<T>) => Promise<T>;
+};
+
+type MemorySamePersonException = {
+  readonly id: string; readonly tenantId: string; readonly processId: string; readonly soldRound: number;
+  readonly act: "PAYMENT_CONFIRMATION" | "PICKUP_AUTHORIZATION" | "PICKUP" | "PICKUP_AUTHORIZATION_REPLACEMENT";
+  readonly reason: string; readonly actorId: string; readonly occurredAt: Date; readonly authorizationId?: string;
+};
+
 export type MemoryAuctionPickupDeps = {
   readonly findParty: (tenantId: string, partyId: string) => Promise<MemoryPickupParty | undefined>;
   readonly findActiveRoles: (tenantId: string, processId: string, role: string) => Promise<readonly MemoryPickupRole[]>;
@@ -830,6 +869,17 @@ const NO_PICKUP_SCOPE: EffectiveUserAccessScope = { organizationWide: false, bra
 // repo de MEMÓRIA (ler o processo + transicionar/encadear a cadeia) + a checagem de liberação em curso. Perfis são
 // injetados por teste (auction.service os lê via port, não por aqui).
 export class InMemoryAuctionRepository implements AuctionRepository {
+  private samePersonDeps?: MemorySamePersonDeps;
+  private readonly samePersonExceptions: MemorySamePersonException[] = [];
+  private readonly samePersonAuditEvents: unknown[] = [];
+  setSamePersonDeps(deps: MemorySamePersonDeps): void { this.samePersonDeps = deps; }
+  setSamePersonDefaultDeps(deps: MemorySamePersonDeps): void { this.samePersonDeps ??= deps; }
+  listSamePersonExceptionsForTests(): readonly MemorySamePersonException[] { return [...this.samePersonExceptions]; }
+  listSamePersonAuditEventsForTests(): readonly unknown[] { return [...this.samePersonAuditEvents]; }
+  isActiveGroupManager(tenantId: string, userId: string, at: Date): Promise<boolean> {
+    return this.samePersonDeps?.isGroupManager(tenantId, userId, at) ?? Promise.resolve(false);
+  }
+
   private eventRepository?: AuctionEventRepository;
   setEventRepository(repository: AuctionEventRepository): void { this.eventRepository = repository; }
 
@@ -853,6 +903,41 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     // de reproduzir: sem estado apurável, por conferência pendente, a venda recusa).
     private readonly readChargeState?: (tenantId: string, processId: string, now: Date) => Promise<unknown>,
   ) {}
+
+  private async withSamePersonException<T>(record: MemorySamePersonException, work: () => Promise<T>): Promise<T> {
+    const deps = this.samePersonDeps;
+    if (!deps?.transaction) throw new Error("auction_memory_exception_transaction_unavailable");
+    const previousLength = this.samePersonExceptions.length;
+    const previousAuditLength = this.samePersonAuditEvents.length;
+    try {
+      return await deps.transaction(async () => {
+        const administrators = [...new Set(await deps.listAdministrators(record.tenantId, record.actorId))].filter((id) => id !== record.actorId);
+        const message = {
+          PAYMENT_CONFIRMATION: "O gestor do grupo confirmou o pagamento de um arremate que ele mesmo registrou.",
+          PICKUP_AUTHORIZATION: "O gestor do grupo autorizou a retirada de um veículo cujo arremate ele mesmo registrou.",
+          PICKUP: "O gestor do grupo registrou a saída de um veículo cujo arremate ele mesmo registrou.",
+          PICKUP_AUTHORIZATION_REPLACEMENT: "O gestor do grupo corrigiu a autorização de retirada de um veículo cujo arremate ele mesmo registrou.",
+        }[record.act];
+        for (const recipientUserId of administrators) {
+          await deps.notify({ tenantId: record.tenantId, recipientUserId, type: "auction.same_person_exception",
+            title: "Leilão: a mesma pessoa registrou e confirmou", message, severity: "warning", sourceType: "impound_process",
+            sourceId: record.processId, actionUrl: `/patios/processos/${record.processId}`,
+            idempotencyKey: `auction_same_person:${record.id}`, metadata: { processId: record.processId, act: record.act } });
+        }
+        const event = { tenantId: record.tenantId, actorUserId: record.actorId, action: "auction.same_person_exception",
+          entity: "auction_same_person_exception", entityId: record.id,
+          metadata: { processId: record.processId, act: record.act, soldRound: record.soldRound, notifiedCount: administrators.length } };
+        await deps.audit(event);
+        this.samePersonAuditEvents.push(event);
+        this.samePersonExceptions.push(record);
+        return work();
+      });
+    } catch (error) {
+      this.samePersonExceptions.length = previousLength;
+      this.samePersonAuditEvents.length = previousAuditLength;
+      throw error;
+    }
+  }
 
   // Perfil injetado por teste (o service o lê via port). Prisma lê jurisdiction_profiles; aqui é o store de memória.
   async getAuctionProfile(tenantId: string, processId: string): Promise<AuctionProfile | undefined> {
@@ -1328,23 +1413,33 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    assertSecondPerson(this.attemptsFor(input.tenantId, input.processId), input.actorId, "self_confirmation_forbidden");
+    const attempts = this.attemptsFor(input.tenantId, input.processId);
+    const exceptionReason = await resolveSecondPerson(attempts, input.actorId, "self_confirmation_forbidden", input.samePerson,
+      () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt));
     // B-LEG-M06-04 §2.2: o frozen_at já foi setado no arremate — o close NÃO recongela nem descongela; exige o do arremate.
     if (!process.frozenAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
     }
-    // O certame consuma: a rodada LOTADA passa a CLOSED (status honesto — AUCTION_CLOSED é terminal).
-    this.closeLottedEdicts(input.tenantId, input.processId);
-    await this.impound.applyTransition({
-      tenantId: input.tenantId,
-      processId: input.processId,
-      expectedFrom: input.expectedFrom,
-      to: "AUCTION_CLOSED",
-      setEnteredAt: false,
-      setFrozenAt: false,
-      event: { type: "AUCTION_CLOSED", payload: buildAuctionSaleClosedEventPayload(input.roundNumber), occurredAt: input.occurredAt, actorId: input.actorId },
-    });
-    return { status: "AUCTION_CLOSED", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+    const close = async (): Promise<AuctionStateSnapshot> => {
+      const edictsBefore = [...this.edicts];
+      try {
+        this.closeLottedEdicts(input.tenantId, input.processId);
+        await this.impound.applyTransition({
+          tenantId: input.tenantId, processId: input.processId, expectedFrom: input.expectedFrom,
+          to: "AUCTION_CLOSED", setEnteredAt: false, setFrozenAt: false,
+          event: { type: "AUCTION_CLOSED", payload: buildAuctionSaleClosedEventPayload(input.roundNumber), occurredAt: input.occurredAt, actorId: input.actorId },
+        });
+        return { status: "AUCTION_CLOSED", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+      } catch (error) {
+        this.edicts.splice(0, this.edicts.length, ...edictsBefore);
+        throw error;
+      }
+    };
+    if (exceptionReason === null) return close();
+    const soldRound = findActiveSoldRound(attempts);
+    if (!input.actorId || soldRound === undefined) throw saleAuthorUnknownError();
+    return this.withSamePersonException({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+      soldRound, act: "PAYMENT_CONFIRMATION", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, close);
   }
 
   // INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
@@ -1629,20 +1724,22 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return process;
   }
 
-  private async assertPickupSaleConsummated(tenantId: string, processId: string, actorId: string, process: { readonly status: string; readonly frozenAt?: Date }): Promise<number> {
+  private async assertPickupSaleConsummated(tenantId: string, processId: string, actorId: string, process: { readonly status: string; readonly frozenAt?: Date }, samePerson: SamePersonRequest | undefined, occurredAt: Date): Promise<{ soldRound: number; exceptionReason: string | null }> {
     if (process.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
     const attempts = this.attemptsFor(tenantId, processId);
     const soldRound = findActiveSoldRound(attempts);
     if (soldRound === undefined) throw pickupError(409, "pickup_sale_missing");
     if (!process.frozenAt) throw pickupError(409, "pickup_payment_unconfirmed");
-    assertSecondPerson(attempts, actorId, "self_pickup_forbidden");
-    return soldRound;
+    const exceptionReason = await resolveSecondPerson(attempts, actorId, "self_pickup_forbidden", samePerson,
+      () => this.isActiveGroupManager(tenantId, actorId, occurredAt));
+    return { soldRound, exceptionReason };
   }
 
   private async buildPickupAuthorization(
     input: { tenantId: string; processId: string; actorId: string; fields: AuctionPickupAuthorizationFields; occurredAt: Date },
     soldRound: number,
     supersedesId: string | null,
+    authorizationId = randomUUID(),
   ): Promise<AuctionPickupAuthorizationRecord> {
     const deps = this.requirePickupDeps();
     const winner = assertPickupParty(await deps.findParty(input.tenantId, input.fields.winnerPartyId));
@@ -1659,7 +1756,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     const restrictions = await deps.listLegalRestrictions(input.tenantId, input.processId);
     return {
       ...input.fields,
-      id: randomUUID(),
+      id: authorizationId,
       tenantId: input.tenantId,
       processId: input.processId,
       soldRound,
@@ -1687,10 +1784,14 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       if (root && samePickupAuthorizationFields(root, input.fields)) return { authorization: root, created: false };
       throw pickupError(409, "pickup_authorization_conflict");
     }
-    const soldRound = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process);
-    const authorization = await this.buildPickupAuthorization(input, soldRound, null);
-    this.pickupAuthorizations.push(authorization);
-    return { authorization, created: true };
+    const { soldRound, exceptionReason } = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process, input.samePerson, input.occurredAt);
+    const work = async (): Promise<AuthorizeAuctionPickupResult> => {
+      const authorization = await this.buildPickupAuthorization(input, soldRound, null);
+      this.pickupAuthorizations.push(authorization);
+      return { authorization, created: true };
+    };
+    if (exceptionReason === null) return work();
+    return this.withSamePersonException({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP_AUTHORIZATION", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, work);
   }
 
   async recordAuctionPickupAtomic(input: RecordAuctionPickupInput): Promise<RecordAuctionPickupResult> {
@@ -1700,7 +1801,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (existing) return { pickup: existing, created: false };
     const authorization = this.currentPickupAuthorization(input.tenantId, input.processId);
     if (!authorization) throw pickupError(409, "pickup_authorization_missing");
-    await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process);
+    const { soldRound, exceptionReason } = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process, input.samePerson, input.occurredAt);
     assertPickupRoleBinding(await deps.findRoleById(input.tenantId, authorization.winnerRoleId), { processId: input.processId, partyId: authorization.winnerPartyId, roles: ["AUCTION_WINNER"] });
     assertPickupRoleBinding(await deps.findRoleById(input.tenantId, authorization.collectorRoleId), { processId: input.processId, partyId: authorization.collectorPartyId, roles: ["AUCTION_WINNER", "RECIPIENT"] });
     assertPickupCollectorDocument(assertPickupParty(await deps.findParty(input.tenantId, authorization.collectorPartyId)));
@@ -1717,18 +1818,18 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       recordedBy: input.actorId,
       termTemplateVersion: AUCTION_PICKUP_TERM_TEMPLATE_VERSION,
     };
-    await this.impound.applyTransition({
-      tenantId: input.tenantId,
-      processId: input.processId,
-      expectedFrom: decision.from,
-      to: decision.to,
-      setEnteredAt: decision.setEnteredAt,
-      setFrozenAt: decision.setFrozenAt,
-      event: { type: "STATUS_CHANGE", payload: { from: decision.from, to: decision.to, reason: "auction_pickup", exitId: pickup.processExitId, pickupId: pickup.id }, occurredAt: input.occurredAt, actorId: input.actorId },
-    });
-    await deps.vacateSpots(input.tenantId, input.processId, input.actorId);
-    this.pickups.push(pickup);
-    return { pickup, created: true };
+    const work = async (): Promise<RecordAuctionPickupResult> => {
+      await this.impound.applyTransition({
+        tenantId: input.tenantId, processId: input.processId, expectedFrom: decision.from, to: decision.to,
+        setEnteredAt: decision.setEnteredAt, setFrozenAt: decision.setFrozenAt,
+        event: { type: "STATUS_CHANGE", payload: { from: decision.from, to: decision.to, reason: "auction_pickup", exitId: pickup.processExitId, pickupId: pickup.id }, occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+      await deps.vacateSpots(input.tenantId, input.processId, input.actorId);
+      this.pickups.push(pickup);
+      return { pickup, created: true };
+    };
+    if (exceptionReason === null) return work();
+    return this.withSamePersonException({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, work);
   }
 
   async replacePickupAuthorizationAtomic(input: ReplacePickupAuthorizationInput): Promise<PickupReplacementResult> {
@@ -1747,12 +1848,17 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       throw pickupReplacementError(409, "pickup_authorization_superseded");
     }
     if (target.authorizedBy === input.actorId) throw pickupReplacementError(403, "self_revocation_forbidden");
-    const soldRound = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process);
-    const replacement = await this.buildPickupAuthorization(input, soldRound, target.id);
-    const revocation = { id: randomUUID(), tenantId: input.tenantId, processId: input.processId, revokedAuthorizationId: target.id, replacementAuthorizationId: replacement.id, reason: input.reason, revokedBy: input.actorId, revokedAt: input.occurredAt };
-    this.pickupAuthorizations.push(replacement);
-    this.pickupRevocations.push(revocation);
-    return { authorization: replacement, revocation, created: true };
+    const { soldRound, exceptionReason } = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process, input.samePerson, input.occurredAt);
+    const replacementId = randomUUID();
+    const work = async (): Promise<PickupReplacementResult> => {
+      const replacement = await this.buildPickupAuthorization(input, soldRound, target.id, replacementId);
+      const revocation = { id: randomUUID(), tenantId: input.tenantId, processId: input.processId, revokedAuthorizationId: target.id, replacementAuthorizationId: replacement.id, reason: input.reason, revokedBy: input.actorId, revokedAt: input.occurredAt };
+      this.pickupAuthorizations.push(replacement);
+      this.pickupRevocations.push(revocation);
+      return { authorization: replacement, revocation, created: true };
+    };
+    if (exceptionReason === null) return work();
+    return this.withSamePersonException({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP_AUTHORIZATION_REPLACEMENT", authorizationId: replacementId, reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, work);
   }
 
   async getPickupState(tenantId: string, processId: string): Promise<AuctionPickupState> {
@@ -1825,5 +1931,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     this.pickupAuthorizations.length = 0;
     this.pickupRevocations.length = 0;
     this.pickups.length = 0;
+    this.samePersonDeps = undefined;
+    this.samePersonExceptions.length = 0;
+    this.samePersonAuditEvents.length = 0;
   }
 }

@@ -160,6 +160,7 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       resalePending: view.resalePending,
       custodySeq: view.custodySeq ?? null,
       closeBlockedReason: view.closeBlockedReason ?? null,
+      ...(view.samePersonExceptionAvailable === undefined ? {} : { samePersonExceptionAvailable: view.samePersonExceptionAvailable }),
       financialInstitutionId: view.financialInstitutionId ?? null,
       financialInstitutionName: view.financialInstitutionName ?? null,
       // Elegível quando ainda não esgotou o teto de rodadas (visão HINT p/ a UI; o backend é a autoridade).

@@ -1223,6 +1223,19 @@
     }
   },
   "internos": {
+    "auctionSamePersonException": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-prisma.repository.ts",
+        "funcao": "recordSamePersonExceptionTx"
+      },
+      "tela": null,
+      "teste": "tests/b-grv-leilao-segregacao-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "registro gravado pelo sistema quando o gestor do grupo usa a exceção no leilão; não tem porta de criação própria"
+    },
     "geographicCode": {
       "classe": "INTERNO",
       "exige": [],
