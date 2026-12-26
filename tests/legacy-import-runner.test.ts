@@ -586,3 +586,43 @@ test("M03 screens every legacy row carrier before any repository call", async ()
   assert.equal(encoded.includes("839"), false);
   assert.equal(encoded.includes("************1111"), true);
 });
+
+test("M14 reserves a shared physical row for the M03 page and resumes from its confirmed cursor", async () => {
+  const { M03_ARCHIVE_FINANCIAL_SOURCES } = await import("../src/modules/legacy-import/importers/m03.js");
+  const raw = syntheticInput();
+  const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m03.csv", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).slice(1).map((line) => {
+      const [table, column, description, usage] = line.split(";");
+      return { itemId: table + "." + column, description, usage };
+    });
+  const tables = raw.tables.map((table) => table.name === "itens_planilha" ? {
+    ...table, keyColumns: ["it_id"], rows: [{ it_id: "10", it_franquia: "0.90", it_cobranca_max: null }],
+  } : table);
+  const manifest = Object.fromEntries(M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [table, table === "itens_planilha" ? 1 : 0])) as
+    Record<(typeof M03_ARCHIVE_FINANCIAL_SOURCES)[number], number>;
+  const repository = new MemoryRepository();
+  const pages: Readonly<Record<string, unknown>>[] = [];
+  const projectM03Archive: NonNullable<LegacyImportRepository["projectM03Archive"]> = async (_tenantId, input) => {
+    const batch = repository.batch!;
+    assert.equal(input.expected, null);
+    assert.equal(input.page.length, 1);
+    assert.equal(input.complete, true);
+    for (const entry of input.page) pages.push(entry.record.payload);
+    const totals = { read: 1, written: 1, held: 0, structureOnly: 0, work: 0 };
+    const checkpoint = { ...batch.checkpoint as object, m03: {
+      identity: input.identity, table: "itens_planilha", lastKey: "10", complete: true, totals, byTable: { itens_planilha: totals },
+    } };
+    return repository.batch = { ...batch, checkpoint, rows_read: batch.rows_read + 1n, rows_written: batch.rows_written + 1n };
+  };
+  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive }));
+  const input = {
+    ...raw, tables, manifest: syntheticManifest(tables),
+    m03Projection: { inventory, manifest, rows: { itens_planilha: [{ it_id: "10", it_descricao: "Item sintético", it_apagado: "N" }] } },
+  };
+  const result = await runner.run(input);
+  const replay = await runner.run({ ...input, existingBatchId: result.id });
+  assert.deepEqual(pages, [{ it_id: "10", it_franquia: "90", it_cobranca_max: null, it_descricao: "Item sintético", it_apagado: "N" }]);
+  assert.equal([...repository.records.values()].some((record) => record.source_table === "itens_planilha"), false);
+  assert.equal(replay.rows_read, result.rows_read);
+  assert.deepEqual(replay.checkpoint, result.checkpoint);
+});
