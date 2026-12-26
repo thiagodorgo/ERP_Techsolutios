@@ -108,3 +108,27 @@ test("T-USR-60 · débito e crédito, recusa sem alterar B ou AB, inclusive no r
   }
   await assert.rejects(service.createAdjustment(actor, adjustment(profiles.self)), { statusCode: 403, reason: "target_not_manageable" });
 });
+
+test("T-USR-61 · extrato e grupo de B equivalem ao UUID aleatório, AB é legível", async (t) => {
+  const { actor, profiles, service, call, allowBoth, restrict } = await fixture(t);
+  allowBoth();
+  const [b] = await service.createAdjustment(actor, adjustment(profiles.B));
+  const [ab] = await service.createAdjustment(actor, adjustment(profiles.AB));
+  restrict();
+  const read = (id: string) => call("GET", "?operator_profile_id=" + id);
+  const group = (id: string) => call("GET", "/" + id);
+  const missing = await read(randomUUID());
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error.reason, "operator_profile_not_found");
+  assert.deepEqual(await read(profiles.B), missing);
+  const missingGroup = await group(randomUUID());
+  assert.equal(missingGroup.status, 404);
+  assert.equal(missingGroup.body.error.reason, "statement_group_not_found");
+  assert.deepEqual(await group(b!.groupId), missingGroup);
+
+  const visible = await read(profiles.AB);
+  assert.equal(visible.status, 200);
+  assert.equal(visible.body.pagination.total, 2);
+  assert.equal((await group(ab!.groupId)).status, 200);
+  assert.equal((await read(profiles.self)).status, 200);
+});

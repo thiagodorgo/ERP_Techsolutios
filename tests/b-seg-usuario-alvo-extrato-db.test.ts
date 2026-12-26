@@ -194,3 +194,29 @@ test("Integração · a trava da área ainda antecede o roteador no app completo
     assert.equal(reply.body.error.reason, "area_needs_whole_company");
   }
 });
+
+test("T-USR-61 · RF e RT leem AB e recebem o mesmo 404 para B e UUID aleatório", async () => {
+  const created = await call(wide, "POST", "", adjustment(b.id));
+  assert.equal(created.status, 201);
+  const groupB = created.body.data.groupId;
+  const visible = await call(wide, "POST", "", adjustment(ab.id));
+  assert.equal(visible.status, 201);
+  const groupAB = visible.body.data.groupId;
+  for (const token of [rf, rt]) {
+    const ledger = (id: string) => call(token, "GET", "?operator_profile_id=" + id);
+    const group = (id: string) => call(token, "GET", "/" + id);
+    const missing = await ledger(randomUUID());
+    hidden(missing, "operator_profile_not_found");
+    assert.deepEqual(await ledger(b.id), missing);
+    assert.deepEqual(await ledger(foreign.id), missing);
+    const missingGroup = await group(randomUUID());
+    hidden(missingGroup, "statement_group_not_found");
+    assert.deepEqual(await group(groupB), missingGroup);
+    for (const response of [await ledger(ab.id), await group(groupAB), await ledger(a.id)]) {
+      assert.equal(response.status, 200);
+      const json = JSON.stringify(response.body);
+      assert.ok(!json.includes(ab.user_id) && !json.includes(a.user_id));
+      assert.doesNotMatch(json, /"(?:userId|user_id)"/);
+    }
+  }
+});

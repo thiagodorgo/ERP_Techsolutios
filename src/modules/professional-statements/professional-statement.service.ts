@@ -217,10 +217,8 @@ export class ProfessionalStatementService {
       throw operatorProfileRequiredError();
     }
     const operatorProfileId = parseRequiredUuid(rawOperatorProfileId, "operatorProfileId");
-    const professional = await this.operatorProfileLookup(actor.tenantId, operatorProfileId);
-    if (!professional) {
-      throw operatorProfileNotFoundError();
-    }
+    const { professional, actorScope, targetScope, sameUser } = await this.resolveTarget(actor, operatorProfileId, operatorProfileNotFoundError);
+    if (!canReadUserTarget(actorScope, targetScope, sameUser)) throw operatorProfileNotFoundError(); // usuario-alvo=extrato-ler
 
     const limit = parseLimit(query.limit);
     const offset = parseOffset(query.offset);
@@ -245,10 +243,15 @@ export class ProfessionalStatementService {
   }
 
   async getGroup(actor: ProfessionalStatementActorContext, groupId: string): Promise<ProfessionalStatementEntry[]> {
+    return this.loadGroup(actor, groupId);
+  }
+
+  private async loadGroup(actor: ProfessionalStatementActorContext, groupId: string): Promise<ProfessionalStatementEntry[]> {
     const group = await this.repository.findGroup(actor.tenantId, parseRequiredUuid(groupId, "groupId"));
-    if (group.length === 0) {
-      throw groupNotFoundError();
-    }
+    const head = group[0];
+    if (!head) throw groupNotFoundError();
+    const { actorScope, targetScope, sameUser } = await this.resolveTarget(actor, head.operatorProfileId, groupNotFoundError);
+    if (!canReadUserTarget(actorScope, targetScope, sameUser)) throw groupNotFoundError(); // usuario-alvo=extrato-grupo
     return group;
   }
 
