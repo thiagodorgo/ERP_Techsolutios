@@ -151,7 +151,7 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
-function parseRequestContact(body: RawRecord, owner: string | undefined, details: Record<string, unknown> | undefined) {
+function parseRequestContact(body: RawRecord) {
   const raw = body.requestSource;
   if (raw === undefined || raw === null || raw === "") return {};
   const sources: readonly string[] = ["whatsapp", "telefone", "presencial", "portal_autoridade", "outro"];
@@ -166,9 +166,6 @@ function parseRequestContact(body: RawRecord, owner: string | undefined, details
   }
   if (requestSource === "outro" && !requestSourceDescription) {
     throw new WorkOrderError(400, "WORK_ORDER_INVALID", "request_source_description_required", "Descrição da origem é obrigatória.");
-  }
-  if (!owner || !optionalString(details?.plate) || !optionalString(details?.vehicle) || !optionalString(details?.color)) {
-    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "incomplete_request", "Proprietário, placa, modelo e cor são obrigatórios.");
   }
   return { requestSource, requesterPhone, requestSourceDescription };
 }
@@ -764,7 +761,7 @@ export class WorkOrderService {
     // Ω3F-2a — destino (espelho da origem) + campos dinâmicos por tipo.
     const destination = this.parseDestination(body);
     const serviceDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
-    const requestContact = parseRequestContact(body, customerSnapshot?.name ?? optionalString(body.customerName), serviceDetails);
+    const requestContact = parseRequestContact(body);
 
     // Ω3F-2a — reboque exige destino: bloqueia o create quando o tipo do catálogo pede destino e nenhum
     // campo de destino veio no corpo. Antes do nextCode/create para não consumir número de OS.
@@ -772,6 +769,13 @@ export class WorkOrderService {
     // o eixo `serviceType` da aplicabilidade (a ordem não tem essa coluna; quem chama a resolução deriva).
     const serviceTypeInfo = await this.resolveServiceCatalogTypeInfo(actor, serviceCatalogId);
     await this.assertDestinationForType(actor, serviceCatalogId, hasDestination(destination), serviceTypeInfo);
+    const isRemoval = serviceTypeInfo?.serviceType === "reboque";
+    const isUnclassifiedCall = !serviceTypeInfo?.serviceType && Boolean(requestContact.requestSource);
+    if ((isRemoval || isUnclassifiedCall) &&
+      (!(customerSnapshot?.name ?? optionalString(body.customerName)) || !optionalString(serviceDetails?.plate) ||
+        !optionalString(serviceDetails?.vehicle) || !optionalString(serviceDetails?.color))) {
+      throw new WorkOrderError(400, "WORK_ORDER_INVALID", "incomplete_request", "Proprietário, placa, modelo e cor são obrigatórios.");
+    }
 
     // Ω3F-3b (#4, spec §1.2) — quando a OS vincula cliente E serviço, o tipo precisa ter tarifa vigente
     // na tabela do cliente. Antes do nextCode/create para não consumir número de OS. Ω3F-4b: o approve→cria

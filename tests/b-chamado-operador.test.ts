@@ -42,6 +42,30 @@ test("[CA-02/03] origem e telefone do solicitante são validados e preservados",
   } finally { resetWorkOrderRuntimeForTests(); }
 });
 
+test("remoção exige dados completos mesmo sem origem; serviço sem veículo continua aceito", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { WorkOrderService } = await import("../src/modules/work-orders/work-order.service.js");
+  const { InMemoryWorkOrderRepository } = await import("../src/modules/work-orders/work-order.repository.js");
+  const removal = randomUUID();
+  const residential = randomUUID();
+  const service = new WorkOrderService(new InMemoryWorkOrderRepository(), {
+    resolveServiceCatalog: async (_actor, id) => id === removal || id === residential,
+    resolveServiceCatalogTypeInfo: async (_actor, id) => ({ serviceType: id === removal ? "reboque" : "residencial", requiresDestination: false }),
+  });
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
+  const complete = { title: "Remoção", serviceCatalogId: removal, customerName: "Proprietário", service_details: { plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
+  for (const missing of ["customerName", "plate", "vehicle", "color"]) {
+    const body = { ...complete, customerName: missing === "customerName" ? "" : complete.customerName,
+      service_details: { ...complete.service_details, [missing]: "" } };
+    await assert.rejects(() => service.create(actor, body), (error: { reason?: string }) => error.reason === "incomplete_request", missing);
+  }
+  const saved = await service.create(actor, complete);
+  assert.equal(saved.requestSource, undefined);
+  assert.equal(saved.requesterPhone, undefined);
+  const other = await service.create(actor, { title: "Serviço residencial", serviceCatalogId: residential });
+  assert.ok(other.id);
+});
+
 test("[CA-07] liberação individual de chamado admite prazo ou concessão permanente", async () => {
   const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
   const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
