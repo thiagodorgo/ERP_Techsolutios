@@ -78,6 +78,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./importers/m05.import.js").M05ArchiveInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  /** B-LEG-M04-08 F1: acervo financeiro privado (`m04fin__*`) e espera, fora do manifesto M14. Não grava dinheiro. */
+  readonly m04Projection?: Omit<
+    import("./importers/m04.import.js").M04ArchiveInput,
+    "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
+  >;
   /** Resumo financeiro F6: provas vêm do recibo físico das fontes. */
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
@@ -212,6 +217,7 @@ export class LegacyImportBatchRunner {
       }
       await this.projectM09Foundation(input, batch.id, lease);
       await this.projectM05Archive(input, batch.id, lease);
+      await this.projectM04Archive(input, batch.id, lease);
       if (input.m06Projection) {
         if (!this.repository.projectM06Archive) throw new Error("legacy_m06_archive_target_missing");
         await this.repository.projectM06Archive(input.tenantId, { ...input.m06Projection, sourceSystem: input.sourceSystem, importBatchId: batch.id, actorUserId: input.actorUserId, sourceOrganizationMap: input.sourceOrganizationMap }, lease);
@@ -369,6 +375,22 @@ export class LegacyImportBatchRunner {
     if (!this.repository.projectM05Archive) throw new Error("legacy_m05_archive_target_missing");
     await this.repository.projectM05Archive(input.tenantId, {
       ...input.m05Projection,
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sourceOrganizationMap: input.sourceOrganizationMap,
+    }, lease);
+  }
+
+  private async projectM04Archive(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<void> {
+    if (!input.m04Projection) return;
+    if (!this.repository.projectM04Archive) throw new Error("legacy_m04_archive_target_missing");
+    await this.repository.projectM04Archive(input.tenantId, {
+      ...input.m04Projection,
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
