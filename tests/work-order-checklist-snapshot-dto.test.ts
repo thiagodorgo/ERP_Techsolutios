@@ -83,7 +83,7 @@ test("snapshotPublishedTemplate: template publicado → snapshot; draft/inexiste
     // draft → null
     assert.equal(await svc.snapshotPublishedTemplate(tenantId, draft.id), null);
     // publica → snapshot
-    await svc.publishTemplate(actor, draft.id);
+    await svc.publishTemplate(actor, draft.id, draft.updatedAt, [{ role: "custody_yard", vehicleInspectionType: "CAR" }]);
     const snap = await svc.snapshotPublishedTemplate(tenantId, draft.id);
     assert.ok(snap);
     assert.equal(snap!.template_id, draft.id);

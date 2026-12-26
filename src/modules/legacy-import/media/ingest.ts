@@ -1,6 +1,7 @@
 import type { UploadVerification } from "../../evidence/upload-gate.js";
 import { verifyLegacyMediaBuffer, type LegacyMediaVerification } from "./verify.js";
 import { LegacyMediaIngestError } from "./ingest-error.js";
+import { isLegacyPaymentCredential, sanitizeLegacyCardRow } from "../card-sanitizer.js";
 import type {
   HistoricalAttachmentOrigin,
   HistoricalAttachmentPlacementSeed,
@@ -123,6 +124,9 @@ export class LegacyMediaIngestor {
     readonly base64: string;
     readonly manifestRef: string;
   }): Promise<LegacyMediaPublicReference> {
+    if (isLegacyPaymentCredential(input.sourceTable, input.sourceColumn)) {
+      throw new LegacyMediaIngestError("legacy_card_carrier_not_attachable");
+    }
     const buffer = decodeBase64Strict(input.base64);
     const verified = await this.verify({ tenantId: input.tenantId, evidenceId: input.manifestRef, buffer });
     const stored = await this.objects.storeVerified({
@@ -167,6 +171,9 @@ export class LegacyMediaIngestor {
     if (!this.persistence.storePendingSignature) {
       throw new LegacyMediaIngestError("pending_persistence_unavailable");
     }
+    if (isLegacyPaymentCredential(input.sourceTable, input.sourceColumn)) {
+      throw new LegacyMediaIngestError("legacy_card_carrier_not_attachable");
+    }
     const buffer = decodeBase64Strict(input.base64);
     const verified = await this.verify({ tenantId: input.tenantId, evidenceId: input.manifestRef, buffer });
     const stored = await this.objects.storeVerified({
@@ -204,10 +211,12 @@ export class LegacyMediaIngestor {
     readonly body: string;
     readonly manifestRef: string;
   }): Promise<LegacyMediaPublicReference> {
+    const { wh_resposta: body } = sanitizeLegacyCardRow({ wh_resposta: input.body }, "webhook");
+    if (typeof body !== "string") throw new LegacyMediaIngestError("legacy_webhook_body_invalid");
     const stored = await this.objects.storeEncrypted({
       tenantId: input.tenantId,
       importBatchId: input.importBatchId,
-      plaintext: Buffer.from(input.body, "utf8"),
+      plaintext: Buffer.from(body, "utf8"),
     });
     const attachment = await this.persistence.storeAttachment({
       tenantId: input.tenantId,

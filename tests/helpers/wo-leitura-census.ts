@@ -28,6 +28,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { executarCenso } from "./o6r07c-census.js";
+import { regraSemEfeito } from "./regra-de-publicacao.js";
 
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 export const RAIZ_DO_REPO = path.resolve(path.dirname(ESTE_ARQUIVO), "..", "..");
@@ -265,7 +266,7 @@ export async function semear(http: Http, h: Cabecalhos, u: Usuarios, opcoes: { r
     201,
     "modelo",
   ).data;
-  exigir(await http("POST", `/api/v1/tenant/checklists/${tpl.id}/publish`, G, { expectedUpdatedAt: tpl.updatedAt }), 200, "publicar");
+  exigir(await http("POST", `/api/v1/tenant/checklists/${tpl.id}/publish`, G, { expectedUpdatedAt: tpl.updatedAt, applicability: regraSemEfeito() }), 200, "publicar");
   const componentId = tpl.components[0].id as string;
   const os1 = exigir(
     await http("POST", "/api/v1/work-orders", G, {

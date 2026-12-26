@@ -8,6 +8,7 @@ import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permission
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -109,9 +110,9 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
 
   const impoundService = impound.createMemoryImpoundService();
   const actor = (tenantId: string) => ({ tenantId, userId: users.get(`${tenantId}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never);
-  const processA = await impoundService.create(actor(ORG_A), minimumEntry(yardA, { branch_id: entryBranch.id, uop_id: uop.id }));
-  const processB = await impoundService.create(actor(ORG_B), minimumEntry(yardB, { vehicle_plate: "XYZ9K87" }));
-  const noBranch = await impoundService.create(actor(ORG_A), minimumEntry(yardWithoutBranch, { vehicle_plate: "DEF4G56" }));
+  const processA = await impoundService.create(actor(ORG_A), withVehicleType(actor(ORG_A), minimumEntry(yardA, { branch_id: entryBranch.id, uop_id: uop.id })));
+  const processB = await impoundService.create(actor(ORG_B), withVehicleType(actor(ORG_B), minimumEntry(yardB, { vehicle_plate: "XYZ9K87" })));
+  const noBranch = await impoundService.create(actor(ORG_A), withVehicleType(actor(ORG_A), minimumEntry(yardWithoutBranch, { vehicle_plate: "DEF4G56" })));
 
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));

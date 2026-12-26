@@ -136,6 +136,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /yard-cash-sessions/cash-out-limit",
   ]),
 
+  // Qual vistoria vale para qual veículo (F21): a regra de outro pátio não aparece e responde como a inexistente.
+  ...area({
+    area: "aplicabilidade-de-vistoria", class: "SEPARA", owner: null,
+    reach: ["tenant_checklists:read", "tenant_checklists:create", "tenant_checklists:update"],
+    evidence: "tests/b-cadsem-aplicabilidade-rotas-db.test.ts",
+  }, [
+    "GET /tenant/checklists/applicability",
+    "POST /tenant/checklists/applicability",
+    "PATCH /tenant/checklists/applicability/:ruleId",
+  ]),
+
   // Títulos e cheques (B-SEG-FINANCEIRO-PATIO, parte A): lista, totais, detalhe e escrita pelo pátio gravado na linha.
   ...area({
     area: "titulos-do-patio", class: "SEPARA", owner: null,
@@ -250,6 +261,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /authority-removals/preferences",
     "PUT /authority-removals/preferences",
     "GET /authority-removals/:callId",
+    "GET /authority-removals/:callId/handoff",
     "GET /authority-removals/:callId/options",
     "PATCH /authority-removals/:callId/triage",
     "POST /authority-removals/:callId/receive",
@@ -719,11 +731,27 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:money:read", "reports:read"],
+    evidence: "tests/b-leg-m13-04-billing-db.test.ts",
+  }, [
+    "GET /reports/billing",
+    "GET /reports/billing/export",
+    "GET /reports/billing/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["reports:export", "reports:read"],
     evidence: "tests/leg-m13-05-edicts-db.test.ts",
   }, [
     "GET /reports/notification-edicts",
     "GET /reports/notification-edicts/print",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["impound:notice_edict"],
+    evidence: "tests/b-deploy-trava-area-db.test.ts",
+  }, [
+    "GET /reports/notification-edicts/monthly",
   ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
@@ -737,6 +765,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
     "GET /legacy-archive/summary",
     "POST /approvals/legacy-archive-exports",
+  ]),
+  // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem. Recorta de fato por pátio (where no serviço),
+  // então nasce SEPARA; o portão real (`read` + `read_yard`) continua no requirePermission da rota.
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["legacy_archive:read", "legacy_archive:read_yard"],
+    evidence: "tests/b-leg-m02-15b-fix-counters-route-db.test.ts",
+  }, [
+    "GET /legacy-archive/media-counters",
   ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
@@ -905,8 +942,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "estoque-e-orcamentos", class: "FECHADA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
     reach: [
       "cycle_counts:create", "cycle_counts:read", "inventory_items:create", "inventory_items:read",
-      "inventory_items:update", "service_quotes:approve", "service_quotes:create", "service_quotes:read",
-      "service_quotes:update", "stock_movements:create", "stock_movements:read",
+      "inventory_items:update", "stock_movements:create", "stock_movements:read",
     ],
     evidence: null,
   }, [
@@ -918,6 +954,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /cycle-counts/:cycleCountId/cancel",
     "POST /cycle-counts/:cycleCountId/close",
     "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
+  ]),
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o orçamento separa por pátio: o autor vê o que criou e o pátio da OS dele;
+  // o de outro pátio/outra organização responde 404 como o inexistente. As rotas de itens seguem o mesmo 404 do get.
+  ...area({
+    area: "orcamento-por-patio", class: "SEPARA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
+    reach: ["service_quotes:approve", "service_quotes:create", "service_quotes:read", "service_quotes:update"],
+    evidence: "tests/b-seg-orcamento-estoque-patio-db.test.ts",
+  }, [
     "GET /service-quotes",
     "POST /service-quotes",
     "GET /service-quotes/:serviceQuoteId",
@@ -1105,6 +1149,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /financial-institutions/:financialInstitutionId",
     "GET /expense-categories",
     "GET /expense-policies",
+    "POST /expense-policies",
+    "PATCH /expense-policies/:policyId",
     "GET /faq",
     "POST /faq",
     "GET /faq/:faqId",

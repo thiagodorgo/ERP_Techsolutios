@@ -1,10 +1,12 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   createDefaultNotificationService,
   createMemoryNotificationService,
   type NotificationService,
 } from "./notification.service.js";
 import { hiddenFleetSources } from "./fleet-notice-access.js";
+import { memoryScheduledSourceExists, prismaScheduledSourceLookup } from "./scheduled-notification-sources.js";
 import type { CreateNotificationInput } from "./notification.types.js";
 import {
   duplicateClientActionError,
@@ -27,12 +29,13 @@ import {
   parseOptionalClientActionId,
   parseOptionalFilterDate,
   parseOptionalStatus,
-  parseOptionalUuid,
   parseRemindBeforeMinutes,
   parseRequiredText,
   parseRequiredUuid,
   parseSourceType,
   parseVisibility,
+  validateScheduledSource,
+  type ScheduledSourceLookup,
 } from "./scheduled-notification.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -59,6 +62,7 @@ export class ScheduledNotificationService {
     // A camada de ENTREGA (inbox/sino) + a resolução de destinatários vêm do NotificationService existente —
     // o fan-out cai na tabela `notifications` (INTOCADA) e alimenta o sino/central automaticamente.
     private readonly notificationService: NotificationService,
+    private readonly sourceExists: ScheduledSourceLookup = memoryScheduledSourceExists,
   ) {}
 
   // POST — cria a DEFINIÇÃO (o popup do AutEM). Dispara INLINE se já vencida (mesmo caminho idempotente) →
@@ -72,8 +76,9 @@ export class ScheduledNotificationService {
     const visibility = parseVisibility(body.visibility);
     const customRecipientIds = parseCustomRecipientIds(body.custom_recipient_ids ?? body.customRecipientIds, visibility);
     const sourceType = parseSourceType(body.source_type ?? body.sourceType);
-    const sourceId = parseOptionalUuid(body.source_id ?? body.sourceId, "source_id");
+    const sourceId = await validateScheduledSource(actor.tenantId, sourceType, body.source_id ?? body.sourceId, this.sourceExists);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    assertCreationRequirements("scheduledNotification", { title, message, notify_at: notifyAt, visibility });
 
     const created = await this.repository.create({
       tenantId: actor.tenantId,
@@ -128,11 +133,34 @@ export class ScheduledNotificationService {
     const notifyAtTo = parseOptionalFilterDate(query.to ?? query.notifyAtTo, "to");
     const visible = { hiddenSourceTypes: hiddenFleetSources(actor.permissions) }; // central
     const filters = { status, notifyAtFrom, notifyAtTo, limit, offset, ...visible };
+    if ((query.invalid_source ?? query.invalidSource) === "true") {
+      const items: ScheduledNotification[] = [];
+      let found = 0;
+      const batchSize = 100;
+      for (let batchOffset = 0; ; batchOffset += batchSize) {
+        const batch = await this.repository.listByTenant(actor.tenantId, { ...filters, limit: batchSize, offset: batchOffset });
+        for (const entry of batch) {
+          if (await this.hasInvalidSource(actor.tenantId, entry)) {
+            if (found >= offset && items.length < limit) items.push(entry);
+            found += 1;
+          }
+        }
+        if (batch.length < batchSize) break;
+      }
+      return { items, limit, offset, total: found };
+    }
     const [items, total] = await Promise.all([
       this.repository.listByTenant(actor.tenantId, filters),
       this.repository.countByTenant(actor.tenantId, filters),
     ]);
     return { items, limit, offset, total };
+  }
+
+  private async hasInvalidSource(tenantId: string, entry: ScheduledNotification): Promise<boolean> {
+    const sourceType = entry.sourceType;
+    if (!sourceType || sourceType === "manual") return false;
+    if (sourceType !== "fine" && sourceType !== "insurance_policy" && sourceType !== "maintenance_item" && sourceType !== "financial_title") return true;
+    return !entry.sourceId || !await this.sourceExists(tenantId, sourceType, entry.sourceId);
   }
 
   // Excluir da central = soft-cancel tenant-wide (RN-NOTIFCEN-04): cancela QUALQUER PENDENTE do tenant, não só
@@ -272,7 +300,7 @@ async function createPrismaScheduledNotificationService(): Promise<ScheduledNoti
     createPrismaScheduledNotificationRepository(),
     createDefaultNotificationService(),
   ]);
-  return new ScheduledNotificationService(repository, notificationService);
+  return new ScheduledNotificationService(repository, notificationService, await prismaScheduledSourceLookup());
 }
 
 // Módulo-função nomeada no plano (D-Ω4C-NOTIF-SCHEDULER): dispara a janela devida de UM tenant usando o serviço

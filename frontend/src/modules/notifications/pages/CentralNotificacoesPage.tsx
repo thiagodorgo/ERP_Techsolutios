@@ -61,6 +61,8 @@ export type CentralNotificacoesViewProps = {
   readonly statusFilter: CentralScheduledNotificationStatusFilter;
   readonly from: string;
   readonly to: string;
+  readonly invalidSource?: boolean;
+  readonly onInvalidSourceChange?: (value: boolean) => void;
   readonly canCreate: boolean;
   readonly cancelingId: string | null;
   readonly onStatusFilterChange: (value: CentralScheduledNotificationStatusFilter) => void;
@@ -81,6 +83,8 @@ export function CentralNotificacoesView({
   statusFilter,
   from,
   to,
+  invalidSource,
+  onInvalidSourceChange,
   canCreate,
   cancelingId,
   onStatusFilterChange,
@@ -160,6 +164,9 @@ export function CentralNotificacoesView({
           </Select>
           <Input label="De" type="date" value={from} onChange={(event) => onFromChange(event.target.value)} />
           <Input label="Até" type="date" value={to} onChange={(event) => onToChange(event.target.value)} />
+          {canCreate && onInvalidSourceChange ? (
+            <label><input type="checkbox" checked={invalidSource} onChange={(event) => onInvalidSourceChange(event.target.checked)} /> Avisos com fonte inválida</label>
+          ) : null}
           {canCreate ? (
             <Button type="button" onClick={onCreateClick}>
               <Plus size={16} aria-hidden /> Cadastrar notificação
@@ -236,6 +243,7 @@ export function CentralNotificacoesPage() {
   const [statusFilter, setStatusFilter] = useState<CentralScheduledNotificationStatusFilter>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [invalidSource, setInvalidSource] = useState(false);
   const [items, setItems] = useState<CentralScheduledNotificationView[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -258,6 +266,7 @@ export function CentralNotificacoesPage() {
           status: statusFilter === "all" ? undefined : statusFilter,
           from: from || undefined,
           to: to || undefined,
+          invalidSource,
         });
         setItems(result.items);
         setForbidden(result.forbidden);
@@ -273,7 +282,7 @@ export function CentralNotificacoesPage() {
         setIsRefreshing(false);
       }
     },
-    [context, statusFilter, from, to],
+    [context, statusFilter, from, to, invalidSource],
   );
 
   useEffect(() => {
@@ -325,6 +334,8 @@ export function CentralNotificacoesPage() {
         statusFilter={statusFilter}
         from={from}
         to={to}
+        invalidSource={invalidSource}
+        onInvalidSourceChange={setInvalidSource}
         canCreate={canCreate}
         cancelingId={cancelingId}
         onStatusFilterChange={setStatusFilter}

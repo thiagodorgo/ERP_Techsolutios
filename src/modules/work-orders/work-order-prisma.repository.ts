@@ -90,6 +90,19 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+// Usar o cliente da unidade de escrita para manter a derivação no mesmo commit da conclusão.
+export async function deriveTowKmOnCompletion(tx: PrismaExecutor, tenantId: string, workOrderId: string): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE work_orders
+       SET tow_km_to_delivery = mileage_end - mileage_start
+     WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid
+       AND status = 'completed' AND removal_requested_at IS NOT NULL
+       AND tow_km_to_delivery IS NULL
+       AND mileage_start IS NOT NULL AND mileage_end IS NOT NULL
+       AND mileage_end >= mileage_start
+  `;
+}
+
 // O pátio da OS com o nome: o gravado nela e, nas de antes, o padrão da unidade do órgão.
 const yardRef = { select: { id: true, name: true } } as const;
 const withYard = { yard: yardRef, authority_unit: { select: { default_yard: yardRef } } } as const;
@@ -674,6 +687,10 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       }),
     });
 
+    if (updated[0] && input.status === "completed") {
+      await deriveTowKmOnCompletion(this.client, input.tenantId, input.workOrderId);
+    }
+
     // B-APROVACOES-DURAVEIS (item 67; plano §3.6) — o pedido de validação da conclusão nasce NA MESMA TRANSAÇÃO do status:
     // `this.client` é a transação do invólucro (`RlsPrismaWorkOrderRepository` → `withTenantRls`), e o repositório de
     // aprovações é construído com ela no próprio invólucro (a forma A de N1). Status, pedido e a linha `approval.requested` commitam juntos, ou
@@ -770,7 +787,9 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
               updated_by: input.actorUserId,
             },
           });
-          return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
+          if (!updated[0]) return undefined;
+          await deriveTowKmOnCompletion(tx, input.tenantId, input.workOrderId);
+          return mapWorkOrderRecord(updated[0]);
         },
         createCompletionEvent: async (event: CreateWorkOrderEventInput): Promise<WorkOrderEvent> => {
           const created = await tx.workOrderEvent.create({

@@ -24,6 +24,7 @@ import {
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 const APP_NAME = buildApplicationName("m0704c-d7");
 const baseConnectionString = process.env.DATABASE_URL;
@@ -311,6 +312,7 @@ async function setupEntryCorrection(tenantId: string) {
   const approverId = await seedUser(tenantId, "Aprovador");
   const profileId = await seedProfile(tenantId);
   const yardId = await seedYard(tenantId);
+  await seedVehicleType(admin, tenantId);
   const config = await seedFiscalConfig(tenantId, yardId, approverId);
 
   const serviceCatalog = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Diaria ${randomUUID().slice(0, 6)}` } });
@@ -334,12 +336,12 @@ async function setupEntryCorrection(tenantId: string) {
   await impound.grantLateEntry(approver as never, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
 
   async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
-    const process = await impound.create(creator as never, {
+    const process = await impound.create(creator as never, withSeededVehicleType(creator, {
       vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata",
       removal_document_number: `REM-${randomUUID().slice(0, 8)}`,
       yard_id: yardId, profile_id: profileId, origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
-    });
+    }));
     await admin.impoundProcess.updateMany({ where: { tenant_id: tenantId, id: process.id }, data: { entered_at: entry, status: "ACTIVE_CUSTODY" } });
     await charging.accrueProcess(tenantId, process.id, asOf);
     return process.id;
@@ -396,7 +398,7 @@ const TEARDOWN_TABLES = [
   "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts",
   "fiscal_documents", "process_party_roles", "process_charges", "impound_outbox_events",
   "daily_accrual_runs", "impound_late_entry_grants", "impound_daily_suspensions", "authority_removal_requests",
-  "custody_events", "impound_processes", "work_orders", "fiscal_service_classifications", "fiscal_tax_rules",
+  "custody_events", "impound_processes", "vehicle_types", "work_orders", "fiscal_service_classifications", "fiscal_tax_rules",
   "tenant_fiscal_settings", "tariffs", "price_tables", "service_catalog", "user_access_scopes", "audit_logs",
   "authority_credentials", "authority_units", "portal_access_logs", "yards", "jurisdiction_profiles", "parties", "users",
 ];

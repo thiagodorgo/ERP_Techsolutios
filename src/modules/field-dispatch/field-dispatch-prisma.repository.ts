@@ -3,6 +3,7 @@ import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceipt
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
+import { deriveTowKmOnCompletion } from "../work-orders/work-order-prisma.repository.js";
 import { isWorkOrderUuid } from "../work-orders/work-order.validators.js";
 import { workOrderYardReadWhere } from "../work-orders/work-order-yard-scope.js";
 import type {
@@ -423,6 +424,34 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
         const result = await new PrismaFieldDispatchRepository(tx).transitionWithEvent(input);
         if (result.kind === "not_found") throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
         if (result.kind === "conflict") throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
+        if (result.kind === "ok" && input.patch.kind === "status" && input.patch.status === "completed") {
+          if (input.mileage && (input.mileage.start !== undefined || input.mileage.end !== undefined)) {
+            // A OS já está travada por transitionWithEvent. Preserve a validação de faixa do caminho de km,
+            // mas não impeça a etapa quando o aplicativo enviou odômetros inconsistentes.
+            const current = await tx.workOrder.findFirst({
+              where: { tenant_id: input.tenantId, id: result.dispatch.workOrderId },
+              select: { mileage_start: true, mileage_end: true },
+            });
+            if (!current) throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Work order was not found.");
+            const start = input.mileage.start ?? (current.mileage_start === null ? undefined : Number(current.mileage_start));
+            const end = input.mileage.end ?? (current.mileage_end === null ? undefined : Number(current.mileage_end));
+            if (start !== undefined && end !== undefined && end < start) {
+              return { dispatchId: input.dispatchId, workOrderId: result.dispatch.workOrderId };
+            }
+            const updated = await tx.workOrder.updateManyAndReturn({
+              where: { tenant_id: input.tenantId, id: result.dispatch.workOrderId },
+              data: { mileage_start: input.mileage.start, mileage_end: input.mileage.end, mileage_source: "app", updated_by: receipt.actorUserId },
+            });
+            if (!updated[0]) throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Work order was not found.");
+            await tx.workOrderEvent.create({ data: {
+              tenant_id: input.tenantId, work_order_id: result.dispatch.workOrderId,
+              event_type: "work_order_mileage_updated", actor_user_id: receipt.actorUserId,
+              message: "Quilometragem da ordem de servico atualizada.",
+              metadata: { source: "app", mileageStart: updated[0].mileage_start === null ? null : Number(updated[0].mileage_start), mileageEnd: updated[0].mileage_end === null ? null : Number(updated[0].mileage_end) },
+            } });
+          }
+          await deriveTowKmOnCompletion(tx, input.tenantId, result.dispatch.workOrderId);
+        }
         return { dispatchId: input.dispatchId, workOrderId: result.kind === "ok" ? result.dispatch.workOrderId : workOrderId };
       });
     }, { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS });

@@ -19,6 +19,7 @@ import {
   SVG_BYTES,
   TRUNCATED_PNG_BYTES,
 } from "./helpers/upload-fixtures.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-O6R-07b (Ω6R-SEC-004) · §6.1 do plano — aceites A1–A11 nas CINCO vias de ingresso de bytes.
 //
@@ -627,7 +628,7 @@ async function createPublishedRun(ctx: UploadApiContext): Promise<{ runId: strin
   const published = await requestJson(ctx.baseUrl, `/api/v1/tenant/checklists/${created.body.data.id}/publish`, {
     method: "POST",
     headers: headers(ctx),
-    body: { expectedUpdatedAt: created.body.data.updatedAt },
+    body: { expectedUpdatedAt: created.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(published.status, 200, JSON.stringify(published.body));
   const run = await requestJson(ctx.baseUrl, "/api/v1/mobile/checklist-runs", {

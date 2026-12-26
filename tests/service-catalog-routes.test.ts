@@ -4,13 +4,14 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 
 test("POST /service-catalog cria servico e retorna 201 com objeto completo", async () => {
   await withServiceCatalogApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: {
+      body: exigenciasDoServico({
         name: "Guincho de Veiculo Leve",
         description: "Remocao de veiculos ate 3.5t.",
         category: "guincho",
@@ -19,7 +20,7 @@ test("POST /service-catalog cria servico e retorna 201 com objeto completo", asy
         free_allowance: 2.5,
         quantity_cap: 30,
         status: "available",
-      },
+      }),
     });
 
     assert.equal(created.status, 201);
@@ -42,7 +43,7 @@ test("POST /service-catalog base_price trafega como number no JSON (nao string/o
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico Precificado", base_price: 1250.75 },
+      body: exigenciasDoServico({ name: "Servico Precificado", base_price: 1250.75 }),
     });
     const detailed = await requestJson(baseUrl, `/api/v1/service-catalog/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -61,12 +62,14 @@ test("POST /service-catalog sem status usa 'active' por padrao e campos opcionai
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Chaveiro Automotivo" },
+      body: exigenciasDoServico({ name: "Chaveiro Automotivo" }),
     });
 
     assert.equal(created.status, 201);
     assert.equal(created.body.data.status, "active");
-    assert.equal(created.body.data.category, null);
+    // F15: categoria não é mais opcional; o que segue opcional nasce nulo.
+    assert.equal(created.body.data.category, "other");
+    assert.equal(created.body.data.description, null);
     assert.equal(created.body.data.estimatedDurationMinutes, null);
     assert.equal(created.body.data.basePrice, null);
     assert.equal(created.body.data.freeAllowance, null);
@@ -79,12 +82,12 @@ test("GET /service-catalog pagina e filtra por nome/categoria via ?search", asyn
     await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Guincho Pesado", category: "reboque" },
+      body: exigenciasDoServico({ name: "Guincho Pesado", category: "reboque" }),
     });
     await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Troca de Pneu", category: "mecanica" },
+      body: exigenciasDoServico({ name: "Troca de Pneu", category: "mecanica" }),
     });
 
     const paged = await requestJson(baseUrl, "/api/v1/service-catalog?limit=1", {
@@ -108,7 +111,7 @@ test("GET /service-catalog/:id retorna o servico", async () => {
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Bateria - Auxilio de Partida" },
+      body: exigenciasDoServico({ name: "Bateria - Auxilio de Partida" }),
     });
     const detailed = await requestJson(baseUrl, `/api/v1/service-catalog/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -125,7 +128,7 @@ test("PATCH /service-catalog/:id atualiza campos", async () => {
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Transporte de Container", status: "available", base_price: 100 },
+      body: exigenciasDoServico({ name: "Transporte de Container", status: "available", base_price: 100 }),
     });
     const updated = await requestJson(baseUrl, `/api/v1/service-catalog/${created.body.data.id}`, {
       method: "PATCH",
@@ -147,7 +150,7 @@ test("PATCH /service-catalog/:id { is_active:false } desativa e o filtro ?is_act
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico Ativo" },
+      body: exigenciasDoServico({ name: "Servico Ativo" }),
     });
     const deactivated = await requestJson(baseUrl, `/api/v1/service-catalog/${created.body.data.id}`, {
       method: "PATCH",
@@ -174,7 +177,7 @@ test("[isolamento] GET /service-catalog/:id de outra organizacao retorna 404", a
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico Tenant A" },
+      body: exigenciasDoServico({ name: "Servico Tenant A" }),
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/service-catalog/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -190,17 +193,17 @@ test("[isolamento] a lista da organizacao B nunca contem itens da organizacao A"
     await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico A-1" },
+      body: exigenciasDoServico({ name: "Servico A-1" }),
     });
     await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico A-2" },
+      body: exigenciasDoServico({ name: "Servico A-2" }),
     });
     await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { name: "Servico B-1" },
+      body: exigenciasDoServico({ name: "Servico B-1" }),
     });
 
     const listA = await requestJson(baseUrl, "/api/v1/service-catalog", {
@@ -225,11 +228,11 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; o registro perte
     const created = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: {
+      body: exigenciasDoServico({
         name: "Servico Forjado",
         tenant_id: seed.tenantB.id,
         tenantId: seed.tenantB.id,
-      },
+      }),
     });
     const fromClaimTenant = await requestJson(baseUrl, `/api/v1/service-catalog/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -249,17 +252,17 @@ test("[isolamento] POST nome duplicado no mesmo tenant retorna 409; mesmo nome e
     const first = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico Exclusivo" },
+      body: exigenciasDoServico({ name: "Servico Exclusivo" }),
     });
     const duplicateSameTenant = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Servico Exclusivo" },
+      body: exigenciasDoServico({ name: "Servico Exclusivo" }),
     });
     const sameNameOtherTenant = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { name: "Servico Exclusivo" },
+      body: exigenciasDoServico({ name: "Servico Exclusivo" }),
     });
 
     assert.equal(first.status, 201);
@@ -274,11 +277,11 @@ test("[isolamento] POST sem permissao de escrita (operator) retorna 403; sem hea
     const asOperator = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { name: "Servico Sem Permissao" },
+      body: exigenciasDoServico({ name: "Servico Sem Permissao" }),
     });
     const unauthenticated = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
-      body: { name: "Servico Anonimo" },
+      body: exigenciasDoServico({ name: "Servico Anonimo" }),
     });
 
     assert.equal(asOperator.status, 403);

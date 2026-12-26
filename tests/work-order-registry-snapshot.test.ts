@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
 
@@ -204,7 +205,7 @@ test("[referencia] service_catalog_id valido e armazenado e ecoado; invalido ret
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Remocao de veiculo" },
+      body: exigenciasDoServico({ name: "Remocao de veiculo" }),
     });
     const serviceId = service.body.data.id as string;
 
@@ -271,7 +272,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Servico Integrado" },
+      body: exigenciasDoServico({ name: "Servico Integrado" }),
     });
     // Ω3F-3b (#4) — OS com cliente + serviço exige tarifa vigente na tabela do cliente.
     await seedTariff(seed.tenantA.id, service.body.data.id);
@@ -314,7 +315,7 @@ test("[#4] OS com cliente + servico SEM tarifa vigente → 422 tariff_not_found_
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Servico Sem Tarifa" },
+      body: exigenciasDoServico({ name: "Servico Sem Tarifa" }),
     });
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
@@ -336,7 +337,7 @@ test("[#4] OS com cliente + servico COM tarifa publicada → 201", async () => {
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Servico Com Tarifa" },
+      body: exigenciasDoServico({ name: "Servico Com Tarifa" }),
     });
     await seedTariff(seed.tenantA.id, service.body.data.id);
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
@@ -354,7 +355,7 @@ test("[#4] OS so com servico (sem cliente) NAO exige tarifa → 201 (guarda so d
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Servico Avulso" },
+      body: exigenciasDoServico({ name: "Servico Avulso" }),
     });
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
@@ -377,7 +378,7 @@ test("[#4/isolamento] tarifa publicada SO em outra org e invisivel → 422 (nunc
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Servico Org A" },
+      body: exigenciasDoServico({ name: "Servico Org A" }),
     });
     // Tarifa existe, mas SÓ na org B — invisível para a org A (resolver tenant-scoped).
     await seedTariff(seed.tenantB.id, service.body.data.id);

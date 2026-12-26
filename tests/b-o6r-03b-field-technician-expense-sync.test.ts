@@ -19,7 +19,7 @@ test("RB1 · Técnico de Campo sincroniza despesa", async () => {
         local_id: "rdv-local-rb1",
         periodStart: "2026-11-01",
         periodEnd: "2026-11-09",
-        origin: "mobile",
+        origin: "mobile", cost_center: "Operacao",
         advanceAmount: 0,
       },
     };
@@ -37,7 +37,7 @@ test("RB1 · auditor continua bloqueado no sync de despesa", async () => {
     const denied = await postSync(baseUrl, tenant, auditor, "auditor", {
       clientActionId: "bo6r03b-rb1-auditor",
       type: "expense_report.create",
-      payload: { periodStart: "2026-11-01", periodEnd: "2026-11-09", origin: "mobile" },
+      payload: { periodStart: "2026-11-01", periodEnd: "2026-11-09", origin: "mobile", cost_center: "Operacao" },
     });
     assert.deepEqual(
       { status: denied.status, body: await denied.json() },
@@ -134,7 +134,7 @@ async function createReport(
   const response = await fetch(`${baseUrl}/api/v1/expense-reports`, {
     method: "POST",
     headers: jsonHeaders(tenant, user, role),
-    body: JSON.stringify({ periodStart, periodEnd: periodStart, origin: "mobile", advanceAmount: 0 }),
+    body: JSON.stringify({ periodStart, periodEnd: periodStart, origin: "mobile", cost_center: "Operacao", advanceAmount: 0 }),
   });
   assert.equal(response.status, 201);
 }

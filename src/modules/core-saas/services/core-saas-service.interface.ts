@@ -5,6 +5,9 @@ import type {
   CreateTenantInput,
   CreateUserInput,
   CreatedUser,
+  FinancialAuditFilters,
+  FinancialAuditPage,
+  FinancialAuditQuery,
   GrantedUserAccess,
   GrantUserAccessInput,
   LegacyUserSummary,
@@ -75,5 +78,6 @@ export type ICoreSaasService = {
   resolveIdentityForUser(actor: { readonly tenantId: string; readonly userId: string }): Promise<string | null>;
 
   getAuditEventsForTenant(tenantId: string): Promise<AuditEvent[]>;
-  getFinancialAuditEvents(tenantId: string, query: import("../types/core-saas.types.js").FinancialAuditQuery): Promise<import("../types/core-saas.types.js").FinancialAuditPage>;
+  listFinancialAuditActorIds(tenantId: string, filters: FinancialAuditFilters): Promise<readonly string[]>;
+  getFinancialAuditEvents(tenantId: string, query: FinancialAuditQuery): Promise<FinancialAuditPage>;
 };

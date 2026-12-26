@@ -5,6 +5,7 @@ import test, { after, before } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-GUI-02 (Emenda 2, §1.4) — A PRIMÁRIA É A COLETA, PELA ETAPA, NO POSTGRES REAL (composição de produção, Prisma).
 //
@@ -214,7 +215,7 @@ async function montarCenario(admin: any) {
         },
       ],
     });
-    await checklists.publishTemplate(atorChecklist, template.id);
+    await checklists.publishTemplate(atorChecklist, template.id, undefined, regraSemEfeito());
     return template.id as string;
   };
   const coleta = await publicar("Vistoria de coleta");

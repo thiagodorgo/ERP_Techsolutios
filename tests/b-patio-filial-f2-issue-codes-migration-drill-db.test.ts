@@ -18,23 +18,30 @@ import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const MIGRATION = "20261226040100_add_patio_filial_issue_codes";
 const sql = readFileSync(path.join("prisma/migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
-const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
-const statements = executable.split(/;\s*\n/).map((part) => part.replace(/;\s*$/, "").trim())
+const M05_PRESENTATION_MIGRATION = "20261230120000_add_m05_presentation_issue_codes";
+const semComentarios = (text: string) => text.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+const separar = (text: string) => text.split(/;\s*\n/).map((part) => part.replace(/;\s*$/, "").trim())
   .filter((part) => part && !/^(BEGIN|COMMIT)$/i.test(part));
+const sentencas = (name: string) =>
+  separar(semComentarios(readFileSync(path.join("prisma/migrations", name, "migration.sql"), "utf8").replaceAll("\r\n", "\n")));
+const executable = semComentarios(sql);
+const statements = separar(executable);
 const codes = [...executable.matchAll(/'([A-Za-z0-9_]+)'/g)].map((match) => match[1]!);
 const previous = codes.filter((code) => code !== "PATIO_FILIAL_DIVERGENTE");
+// B-LEG-M05-08b — seis códigos da projeção das apresentações antigas entram por último (migração 20261230120000).
+const m05PresentationCodes = ["M05_E08", "M05_E09", "M05_E10", "M05_E11", "M05_E12", "M05_E13"];
 
-test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e é a última recriação do CHECK", async () => {
+test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e só a do M05-08b recria o CHECK depois dela", async () => {
   const lines = executable.trim().split("\n").map((line) => line.trim()).filter(Boolean);
   assert.deepEqual([lines[0], lines.at(-1), statements.length], ["BEGIN;", "COMMIT;", 2]);
-  assert.deepEqual(codes, [...LEGACY_IMPORT_ISSUE_CODES]);
+  assert.deepEqual([...codes, ...m05PresentationCodes], [...LEGACY_IMPORT_ISSUE_CODES]);
   assert.equal(codes.at(-1), "PATIO_FILIAL_DIVERGENTE");
   assert.deepEqual([codes.length, new Set(codes).size, previous.length], [43, 43, 42]);
   const recreations = readdirSync("prisma/migrations").sort().filter((name) => !name.endsWith(".toml") &&
     readFileSync(path.join("prisma/migrations", name, "migration.sql"), "utf8").split(/\r?\n/)
       .filter((line) => !line.trimStart().startsWith("--")).join("\n")
       .includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"'));
-  assert.equal(recreations.at(-1), MIGRATION);
+  assert.deepEqual(recreations.slice(-2), [MIGRATION, M05_PRESENTATION_MIGRATION]);
 
   const sourceUrl = process.env.DATABASE_URL;
   assert.ok(sourceUrl, "T-F2-01 exige DATABASE_URL em Postgres próprio ou no backend-postgres do CI");
@@ -98,6 +105,10 @@ test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e é
     ]));
     assert.equal(await definition(), before);
     await drill.$transaction(statements.map((statement) => drill.$executeRawUnsafe(statement)));
+    await insert("PATIO_FILIAL_DIVERGENTE");
+    await assert.rejects(insert(m05PresentationCodes[0]!), /23514|check constraint/);
+    // A recriação seguinte (B-LEG-M05-08b) por cima desta devolve a definição aplicada, byte a byte.
+    await drill.$transaction(sentencas(M05_PRESENTATION_MIGRATION).map((statement) => drill.$executeRawUnsafe(statement)));
     assert.equal(await definition(), applied);
 
     // Drill por prefixo da vinculação (20261226040000_legacy_import_tenant_branch_binding): falha injetada depois

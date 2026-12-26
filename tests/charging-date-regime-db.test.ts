@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-LEG-M03-03a — T-06/A-07 do plano v3: o retrato do processo na abertura (diária por data, R-6).
 //
@@ -62,6 +63,7 @@ if (!connectionString) {
   async function semear(rotulo: string, opcoes: Opcoes = {}): Promise<Cenario> {
     const marca = `${rotulo}-${randomUUID().slice(0, 8)}`;
     const tenant = await admin.tenant.create({ data: { name: `M0303a ${marca}`, slug: `m0303a-${marca}`, modules: [] } });
+    await seedVehicleType(admin, tenant.id);
     tenantsCriados.push(tenant.id);
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "M0303a", email: `m0303a-${marca}@example.com` } });
     const servicoDiariaId = opcoes.diaria
@@ -108,7 +110,7 @@ if (!connectionString) {
     const yard = await admin.yard.create({
       data: { tenant_id: c.tenantId, name: `Pátio ${randomUUID().slice(0, 8)}`, address: "Rua Sintética, 1" },
     });
-    const processo = await impound.create(c.actor as never, {
+    const processo = await impound.create(c.actor as never, withSeededVehicleType(c.actor, {
       profile_id: c.profileId,
       origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true,
@@ -118,7 +120,7 @@ if (!connectionString) {
       vehicle_color: "Prata",
       removal_document_number: `REM-2026-${randomUUID().slice(0, 6)}`,
       yard_id: yard.id,
-    });
+    }));
     if (t0) await admin.impoundProcess.update({ where: { id: processo.id }, data: { entered_at: t0, status: "ACTIVE_CUSTODY" } });
     return processo.id;
   }
@@ -211,6 +213,7 @@ if (!connectionString) {
           "process_notifications",
           "third_party_vehicle_identities",
           "impound_processes",
+          "vehicle_types",
           "audit_logs",
           "user_role_assignments",
           "jurisdiction_profiles",

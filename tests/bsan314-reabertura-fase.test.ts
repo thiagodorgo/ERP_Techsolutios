@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-SAN3-14 (R-A3) — A VISTORIA REABERTA HERDA A FASE DA ANTERIOR (repositório em memória).
 //
@@ -31,7 +32,7 @@ async function montar() {
       },
     ],
   });
-  await service.publishTemplate(actor, template.id);
+  await service.publishTemplate(actor, template.id, undefined, regraSemEfeito());
   return { service, actor, templateId: template.id };
 }
 

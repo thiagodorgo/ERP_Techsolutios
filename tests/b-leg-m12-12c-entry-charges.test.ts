@@ -22,6 +22,7 @@ import {
 import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { resetVehicleTypeRuntimeForTests } from "../src/modules/vehicle-types/vehicle-types.service.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M12-12C (fatia 2) — itens de cobrança da entrada: o cliente devolve a tarifa que viu na prévia; o servidor
 // recarrega a tarifa e grava SEMPRE o preço dela, com um evento CHARGE_ACCRUAL por item na cadeia do processo.
@@ -143,7 +144,7 @@ const isError = (status: number, reason: string, field?: string) => (error: unkn
 
 test("T-U10: 1 REMOVAL + 1 ADDITIONAL ⇒ 2 encargos com kind, quantidade, unitário, total e tariff_id corretos", async () => {
   const ctx = await scenario();
-  const created = await service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx)] }));
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx)] })));
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
   assert.equal(charges.length, 2);
   const removal = charges.find((charge) => charge.kind === "REMOVAL");
@@ -160,9 +161,9 @@ test("T-U10: 1 REMOVAL + 1 ADDITIONAL ⇒ 2 encargos com kind, quantidade, unit�
 
 test("T-U11: total = quantidade × preço da tarifa, mesmo quando o body manda outro total", async () => {
   const ctx = await scenario();
-  const created = await service().create(ctx.actor, entry(ctx, {
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, {
     charge_items: [removalItem(ctx), additionalItem(ctx, { quantity: "3", total_amount: "1.00", totalAmount: "1.00" })],
-  }));
+  })));
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
   const additional = charges.find((charge) => charge.kind === "ADDITIONAL");
   assert.equal(additional?.unitAmount, "35.50");
@@ -171,14 +172,14 @@ test("T-U11: total = quantidade × preço da tarifa, mesmo quando o body manda o
 
 test("T-U12: item DAILY ⇒ 422 daily_is_engine_only e nenhum encargo", async () => {
   const ctx = await scenario();
-  await assert.rejects(() => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { kind: "DAILY" })] })), isError(422, "daily_is_engine_only"));
+  await assert.rejects(() => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { kind: "DAILY" })] }))), isError(422, "daily_is_engine_only"));
   await nothingRecorded(ctx);
 });
 
 test("T-U13: item ADJUSTMENT ⇒ 422 adjustment_not_allowed_on_create", async () => {
   const ctx = await scenario();
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx, { kind: "ADJUSTMENT" })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx, { kind: "ADJUSTMENT" })] }))),
     isError(422, "adjustment_not_allowed_on_create"),
   );
   await nothingRecorded(ctx);
@@ -188,9 +189,9 @@ test("T-U14: dois itens REMOVAL ⇒ 422 removal_duplicated", async () => {
   const ctx = await scenario();
   const otherRemovalTariff = await seedTariff(ctx.actor.tenantId, ctx.additionalCatalogId, 99);
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, {
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, {
       charge_items: [removalItem(ctx), removalItem(ctx, { tariff_id: otherRemovalTariff, service_catalog_id: ctx.additionalCatalogId, unit_amount: "99.00" })],
-    })),
+    }))),
     isError(422, "removal_duplicated"),
   );
   await nothingRecorded(ctx);
@@ -199,7 +200,7 @@ test("T-U14: dois itens REMOVAL ⇒ 422 removal_duplicated", async () => {
 test("T-U15: 13 itens ⇒ 422 too_many_charge_items", async () => {
   const ctx = await scenario();
   const items = Array.from({ length: 13 }, () => additionalItem(ctx, { tariff_id: randomUUID() }));
-  await assert.rejects(() => service().create(ctx.actor, entry(ctx, { charge_items: items })), isError(422, "too_many_charge_items"));
+  await assert.rejects(() => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: items }))), isError(422, "too_many_charge_items"));
   await nothingRecorded(ctx);
 });
 
@@ -207,7 +208,7 @@ test("T-U15: 13 itens ⇒ 422 too_many_charge_items", async () => {
 test("T-U16: ator sem charging:create, com item diferente do sugerido ⇒ 403 charge_items_forbidden, processo NÃO criado", async () => {
   const ctx = await scenario(["impound:read", "impound:create", "charging:read"]);
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx)] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx)] }))),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 403 && error.reason === "charge_items_forbidden",
   );
   await nothingRecorded(ctx);
@@ -216,18 +217,18 @@ test("T-U16: ator sem charging:create, com item diferente do sugerido ⇒ 403 ch
 test("T-U17: eco de unit_amount divergente do preço da tarifa ⇒ 422 entry_charge_preview_stale, nada gravado", async () => {
   const ctx = await scenario();
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { unit_amount: "200.00" })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { unit_amount: "200.00" })] }))),
     isError(422, "entry_charge_preview_stale"),
   );
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { currency: "USD" })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { currency: "USD" })] }))),
     isError(422, "entry_charge_preview_stale"),
     "moeda divergente também é prévia velha",
   );
   // A tarifa mudou depois da prévia: o eco antigo é recusado.
   await getMemoryTariffRepositoryForTests().update({ tenantId: ctx.actor.tenantId, tariffId: ctx.removalTariffId, unitPrice: 230 });
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx)] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx)] }))),
     isError(422, "entry_charge_preview_stale"),
   );
   await nothingRecorded(ctx);
@@ -236,11 +237,11 @@ test("T-U17: eco de unit_amount divergente do preço da tarifa ⇒ 422 entry_cha
 test("T-U18: item sem tariff_id ou sem service_catalog_id ⇒ 422 required_field no campo chargeItems", async () => {
   const ctx = await scenario();
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { tariff_id: undefined })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { tariff_id: undefined })] }))),
     isError(422, "required_field", "chargeItems"),
   );
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { service_catalog_id: "" })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { service_catalog_id: "" })] }))),
     isError(422, "required_field", "chargeItems"),
   );
   await nothingRecorded(ctx);
@@ -252,7 +253,7 @@ test("T-U19: tariff_id de outra organização ⇒ 404 not_found", async () => {
   const otherCatalog = await seedCatalog(other, "Remoção alheia");
   const otherTariff = await seedTariff(other, otherCatalog, 210);
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { tariff_id: otherTariff })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { tariff_id: otherTariff })] }))),
     isError(404, "not_found"),
   );
   await nothingRecorded(ctx);
@@ -261,7 +262,7 @@ test("T-U19: tariff_id de outra organização ⇒ 404 not_found", async () => {
 test("T-U20: service_catalog_id diferente do catálogo da tarifa ⇒ 422 charge_item_source_mismatch", async () => {
   const ctx = await scenario();
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { service_catalog_id: ctx.additionalCatalogId })] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { service_catalog_id: ctx.additionalCatalogId })] }))),
     isError(422, "charge_item_source_mismatch"),
   );
   await nothingRecorded(ctx);
@@ -270,7 +271,7 @@ test("T-U20: service_catalog_id diferente do catálogo da tarifa ⇒ 422 charge_
 test("T-U21: cadeia — 1 abertura + N CHARGE_ACCRUAL, seq contíguo, verificação verde", async () => {
   const ctx = await scenario();
   const svc = service();
-  const created = await svc.create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx)] }));
+  const created = await svc.create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx)] })));
   const events = await getMemoryImpoundRepositoryForTests().listEvents(ctx.actor.tenantId, created.id);
   assert.deepEqual(events.map((event) => [event.seq, event.type]), [[1, "STATUS_CHANGE"], [2, "CHARGE_ACCRUAL"], [3, "CHARGE_ACCRUAL"]]);
   const verified = await svc.verify(ctx.actor, created.id);
@@ -280,7 +281,7 @@ test("T-U21: cadeia — 1 abertura + N CHARGE_ACCRUAL, seq contíguo, verificaç
 
 test("T-U38: eco igual ao preço da tarifa ⇒ criado com o unitário da tarifa e tariff_id preenchido", async () => {
   const ctx = await scenario();
-  const created = await service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { unit_amount: "210", currency: "BRL" })] }));
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx, { unit_amount: "210", currency: "BRL" })] })));
   const [removal] = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
   assert.equal(removal?.unitAmount, "210.00");
   assert.equal(removal?.totalAmount, "210.00");
@@ -292,9 +293,9 @@ test("T-U39: tarifa do tenant que o resolvedor do contexto NÃO escolheria (vig�
   const futureCatalog = await seedCatalog(ctx.actor.tenantId, "Serviço com tabela futura");
   const futureTariff = await seedTariff(ctx.actor.tenantId, futureCatalog, 50, { validFrom: new Date(Date.now() + 30 * 86_400_000) });
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, {
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, {
       charge_items: [removalItem(ctx), additionalItem(ctx, { tariff_id: futureTariff, service_catalog_id: futureCatalog })],
-    })),
+    }))),
     isError(422, "entry_charge_tariff_not_applicable"),
   );
   await nothingRecorded(ctx);
@@ -303,7 +304,7 @@ test("T-U39: tarifa do tenant que o resolvedor do contexto NÃO escolheria (vig�
 test("T-U40: dois itens com o mesmo tariff_id ⇒ 422 charge_item_duplicated", async () => {
   const ctx = await scenario();
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx), additionalItem(ctx)] })),
+    () => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx), additionalItem(ctx)] }))),
     isError(422, "charge_item_duplicated"),
   );
   await nothingRecorded(ctx);
@@ -311,22 +312,22 @@ test("T-U40: dois itens com o mesmo tariff_id ⇒ 422 charge_item_duplicated", a
 
 test("A25 (Q8 = A): a prévia sugere a remoção e o POST vem sem itens ⇒ 422 entry_charge_items_required", async () => {
   const ctx = await scenario();
-  await assert.rejects(() => service().create(ctx.actor, entry(ctx)), isError(422, "entry_charge_items_required", "chargeItems"));
-  await assert.rejects(() => service().create(ctx.actor, entry(ctx, { charge_items: [] })), isError(422, "entry_charge_items_required", "chargeItems"));
+  await assert.rejects(() => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx))), isError(422, "entry_charge_items_required", "chargeItems"));
+  await assert.rejects(() => service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [] }))), isError(422, "entry_charge_items_required", "chargeItems"));
   await nothingRecorded(ctx);
 });
 
 test("A25 (Q8 = A): sem sugestão na prévia, o POST sem itens segue opcional", async () => {
   const ctx = await scenario();
   const semCatalogo = randomUUID();
-  const created = await service().create(ctx.actor, entry(ctx, { profile_id: semCatalogo }));
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { profile_id: semCatalogo })));
   assert.equal(created.status, "IN_REMOVAL");
   // Catálogo ligado ao perfil, mas sem tarifa vigente: a prévia não sugere nada e o salvamento sem itens segue.
   const ctx2 = await scenario();
   const semTarifa = await seedCatalog(ctx2.actor.tenantId, "Remoção sem tabela");
   const perfil2 = randomUUID();
   getMemoryImpoundRepositoryForTests().linkRemovalCatalogForTests(ctx2.actor.tenantId, perfil2, semTarifa);
-  const outro = await service().create(ctx2.actor, entry(ctx2, { profile_id: perfil2 }));
+  const outro = await service().create(ctx2.actor, withVehicleType(ctx2.actor, entry(ctx2, { profile_id: perfil2 })));
   assert.equal(outro.status, "IN_REMOVAL");
 });
 
@@ -335,7 +336,7 @@ test("A17: com o resolvedor de tarifas falhando, o POST sem itens continua criad
   const failing: TariffResolver = async () => {
     throw new Error("resolvedor indisponível");
   };
-  const created = await service(failing).create(ctx.actor, entry(ctx));
+  const created = await service(failing).create(ctx.actor, withVehicleType(ctx.actor, entry(ctx)));
   assert.equal(created.status, "IN_REMOVAL");
   assert.equal((await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id })).length, 0);
 });
@@ -343,7 +344,7 @@ test("A17: com o resolvedor de tarifas falhando, o POST sem itens continua criad
 test("A24: paridade mínima — data e hora de entrada e ao menos 1 item gravados juntos na criação", async () => {
   const ctx = await scenario();
   const declared = new Date(Math.floor(Date.now() / ENTRY_DATE_MINUTE_MS) * ENTRY_DATE_MINUTE_MS);
-  const created = await service().create(ctx.actor, entry(ctx, { entered_at: declared.toISOString(), charge_items: [removalItem(ctx)] }));
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { entered_at: declared.toISOString(), charge_items: [removalItem(ctx)] })));
   assert.equal(created.declaredEnteredAt?.toISOString(), declared.toISOString());
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
   assert.equal(charges.length, 1);
@@ -352,12 +353,25 @@ test("A24: paridade mínima — data e hora de entrada e ao menos 1 item gravado
 test("T-B02/T-B03: preentrada simples dispensa a tarifa vigente sem alterar entrada antiga", async () => {
   const ctx = await scenario();
   const legacy = entry(ctx, { vehicle_unidentified: false });
-  await assert.rejects(() => service().create(ctx.actor, legacy), isError(422, "entry_charge_items_required"));
-  const created = await service().create(ctx.actor, { ...legacy, entry_mode: "simple_preentry", owner_name: "Pessoa Teste" });
+  await assert.rejects(() => service().create(ctx.actor, withVehicleType(ctx.actor, legacy)), isError(422, "entry_charge_items_required"));
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, { ...legacy, entry_mode: "simple_preentry", owner_name: "Pessoa Teste" }));
   assert.equal(created.status, "IN_REMOVAL");
   assert.equal(created.enteredAt, undefined);
   assert.deepEqual(await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id }), []);
   const events = await service().listEvents(ctx.actor, created.id);
   assert.deepEqual(events.map((event) => event.type), ["STATUS_CHANGE"]);
   assert.deepEqual(events[0]?.payload, { from: null, to: "IN_REMOVAL", reason: "simple_preentry_created", source: "RECEPTION_WEB" });
+});
+
+test("entrada aceita tarifa geral nova para serviço selecionado e congela o preço", async () => {
+  const ctx = await scenario();
+  const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId: ctx.actor.tenantId, name: `Geral ${randomUUID()}`, currency: "BRL", version: 1, status: "published" });
+  const general = await getMemoryTariffRepositoryForTests().create({ tenantId: ctx.actor.tenantId, priceTableId: table.id, appliesToAllServices: true, unitPrice: 35.5, currency: "BRL", origin: "test", status: "active", billingMode: "UNIT" });
+  const resolver: TariffResolver = async (input) => getMemoryTariffRepositoryForTests().findById(input.tenantId, input.serviceCatalogId === ctx.additionalCatalogId ? general.id : ctx.removalTariffId);
+  const created = await service(resolver).create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx, { tariff_id: general.id })] })));
+  const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
+  const additional = charges.find((charge) => charge.kind === "ADDITIONAL");
+  assert.equal(additional?.tariffId, general.id);
+  assert.equal(additional?.unitAmount, "35.50");
+  assert.equal(additional?.totalAmount, "71.00");
 });

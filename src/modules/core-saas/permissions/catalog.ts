@@ -150,6 +150,7 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-05 (D-Ω5P-IMP-05) — Custódia (processo + eventos hash-encadeados + FSM). read AMPLO (= yard:read);
   // create/update/transition = gestão+admins. impound:transition é EIXO PRÓPRIO (dirigir a FSM = ato jurídico/
   // probatório, ≠ corrigir metadado). impound:manage NÃO existe (sem rota/guard = permissão morta).
+  "impound:notice_edict",
   "impound:read",
   "impound:read_dashboard",
   // Ω5P PR-07 (D-Ω5P-CHG) — Encargos/motor de diárias (ledger amount-imutável). charging:read = MESMA distribuição
@@ -1041,9 +1042,10 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916|2996)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1111,6 +1113,9 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
   { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
+  // B-LEG-M05-07 — o edital mensal é do administrador da organização e do gestor, nunca da plataforma.
+  { permission: "impound:notice_edict", role: "super_admin", decisionRef: "decisoes-dono.md:2996" },
+  { permission: "impound:notice_edict", role: "platform_admin", decisionRef: "decisoes-dono.md:2996" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1160,6 +1165,7 @@ export const ROLE_PERMISSIONS = {
   tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
     "faq:read",
+    "impound:notice_edict",
     "authority_removals:read",
     "authority_removals:receive",
     "faq:manage",

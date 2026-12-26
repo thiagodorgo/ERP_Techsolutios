@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import test, { after, before } from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const storagePath = path.join(os.tmpdir(), `erp-checklist-attachments-${process.pid}`);
 const tinyPdf = Buffer.from("%PDF-1.4\n%checklist attachment test\n");
@@ -186,7 +187,7 @@ async function createPublishedRun(
   const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, {
     method: "POST",
     headers: authHeaders(tenant, user),
-    body: { expectedUpdatedAt: create.body.data.updatedAt },
+    body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publish.status, 200);
 

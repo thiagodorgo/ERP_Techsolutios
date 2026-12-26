@@ -167,3 +167,48 @@ export function toAuthorityRemovalDetail(
     })),
   };
 }
+
+// Contrato de entrega: cada campo é copiado explicitamente; eventos nunca expõem metadata ou mensagem livre.
+export type HandoffWorkOrderRow = {
+  id: string; status: string; mileage_start: { toString(): string } | null; mileage_end: { toString(): string } | null;
+  tow_km_to_delivery: { toString(): string } | null; arrived_at: Date | null; completed_at: Date | null;
+};
+export type HandoffDispatchRow = {
+  id: string; status: string; operator_user_id: string; accepted_at: Date | null; on_route_at: Date | null;
+  arrived_at: Date | null; in_service_at: Date | null; completed_at: Date | null;
+};
+export type HandoffEventRow = {
+  id: string; event_type: string; from_status: string | null; to_status: string | null;
+  actor_user_id: string | null; created_at: Date;
+};
+export type HandoffCallRow = AuthorityRemovalQueueRow & {
+  legal_basis: string | null; service_catalog_id: string | null; service_name: string | null;
+  vehicle_kind: string | null; vehicle_make: string | null; vehicle_note: string | null;
+};
+export function toAuthorityRemovalHandoff(
+  call: HandoffCallRow, actor: AuthorityRemovalQueueActor, workOrder: HandoffWorkOrderRow | null,
+  dispatch: HandoffDispatchRow | null, events: readonly HandoffEventRow[],
+) {
+  return {
+    call: {
+      ...toAuthorityRemovalQueueItem(call, actor), latitude: call.latitude, longitude: call.longitude,
+      locationNote: call.location_note, legalBasis: call.legal_basis,
+      serviceCatalogId: call.service_catalog_id, serviceName: call.service_name,
+      vehicle: { kind: call.vehicle_kind, make: call.vehicle_make, model: call.vehicle_model, note: call.vehicle_note },
+    },
+    workOrder: workOrder ? {
+      id: workOrder.id, status: workOrder.status, mileageStart: workOrder.mileage_start?.toString() ?? null,
+      mileageEnd: workOrder.mileage_end?.toString() ?? null, towKmToDelivery: workOrder.tow_km_to_delivery?.toString() ?? null,
+      arrivedAt: workOrder.arrived_at, completedAt: workOrder.completed_at,
+    } : null,
+    dispatch: dispatch ? {
+      id: dispatch.id, status: dispatch.status, operatorUserId: dispatch.operator_user_id,
+      acceptedAt: dispatch.accepted_at, onRouteAt: dispatch.on_route_at, arrivedAt: dispatch.arrived_at,
+      inServiceAt: dispatch.in_service_at, completedAt: dispatch.completed_at,
+    } : null,
+    timeline: events.map((event) => ({
+      id: event.id, eventType: event.event_type, fromStatus: event.from_status, toStatus: event.to_status,
+      actorUserId: event.actor_user_id, createdAt: event.created_at,
+    })),
+  };
+}

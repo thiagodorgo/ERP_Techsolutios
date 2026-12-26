@@ -1,0 +1,114 @@
+table;column;destination;usage
+conta_corrente;cc_id;correspondencia → LegacyRecordMap;ativo
+conta_corrente;cc_id_plataforma;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_id_pessoa;correspondencia → LegacyRecordMap;ativo
+conta_corrente;cc_docto;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_saldo;historico → HistoricalRecord;ativo
+conta_corrente;cc_bloq;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_pix_id;trabalho → ImpoundPaymentIntent;sempre_vazia
+conta_corrente;cc_pix_chave;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_status_nome;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_idtransaction;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_bloq_digitableline;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_bloq_barcode;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_bloq_url;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_bloq_codegateway;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_bloq_aceite;historico → HistoricalRecord;ativo
+conta_corrente;cc_bloq_intermediador_nome;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_bloq_intermediador_id;trabalho → ImpoundPaymentIntent;ativo
+conta_corrente;cc_empresa;correspondencia → LegacyRecordMap;ativo
+conta_corrente;cc_json;historico → HistoricalRecord;ativo
+conta_corrente;cc_cart_token;sem_destino → (sem destino);ativo
+conta_corrente;cc_cart_id_adquirente;trabalho → ImpoundPaymentRef;ativo
+conta_corrente;cc_cart_cod_autorizacao;trabalho → ImpoundPaymentRef;ativo
+conta_corrente;cc_cart_num;sem_destino → (sem destino);sempre_vazia
+contas;ct_bloq;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;ct_pix_id;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;ct_pix_chave;trabalho → ImpoundPaymentIntent;ativo
+contas;ct_idtransaction;trabalho → ImpoundPaymentIntent;ativo
+contas;ct_plataforma;trabalho → ImpoundPaymentIntent;ativo
+contas;ct_bloq_digitableline;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;ct_bloq_barcode;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;ct_bloq_url;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;ct_bloq_codegateway;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;cl_bloq_intermediador_nome;trabalho → ImpoundPaymentIntent;sempre_vazia
+contas;cl_bloq_intermediador_id;trabalho → ImpoundPaymentIntent;sempre_vazia
+itens_planilha;it_descricao;trabalho → ServiceCatalog;ativo
+itens_planilha;it_apagado;trabalho → ServiceCatalog;ativo
+itens_planilha_setor;its_id;correspondencia → LegacyRecordMap;ativo
+itens_planilha_setor;its_setor;correspondencia → LegacyRecordMap;ativo
+itens_planilha_setor;its_item;trabalho → Tariff;ativo
+itens_planilha_setor;its_descricao;trabalho → Tariff;ativo
+itens_planilha_setor;its_empresa;correspondencia → LegacyRecordMap;ativo
+itens_planilha_setor;its_tipo_cobranca;trabalho → Tariff;ativo
+itens_planilha_setor;its_valor;trabalho → Tariff;ativo
+itens_planilha_setor;its_apagado;trabalho → Tariff;ativo
+itens_planilha_setor;its_tipo_veiculo;trabalho → PriceTable;ativo
+itens_planilha_setor;its_valor_novo;trabalho → Tariff;ativo
+plataforma;pl_id;correspondencia → LegacyRecordMap;so_leitura
+plataforma;pl_nome;trabalho → ImpoundPaymentIntent;so_leitura
+plataforma;pl_token;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma;pl_secretkey;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma;pl_tokensandbox;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma;pl_secretkeysandbox;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma;pl_tx_pix;trabalho → PaymentConnection;so_leitura
+plataforma;pl_tx_cart_cred;trabalho → PaymentConnection;so_leitura
+plataforma;pl_tx_cart_deb;trabalho → PaymentConnection;sempre_vazia
+plataforma;pl_tx_boleto;trabalho → PaymentConnection;sem_uso_no_codigo
+plataforma_pessoa;pp_id;correspondencia → LegacyRecordMap;sem_uso_no_codigo
+plataforma_pessoa;pp_id_plataforma;trabalho → ImpoundPaymentIntent;sem_uso_no_codigo
+plataforma_pessoa;pp_id_pessoa;correspondencia → LegacyRecordMap;sem_uso_no_codigo
+plataforma_pessoa;pp_id_pessoanaplataforma;trabalho → PaymentConnectionParty;sem_uso_no_codigo
+plataforma_pessoa;pp_token;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma_pessoa;pp_secretkey;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma_pessoa;pp_tokensandbox;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma_pessoa;pp_secretkeysandbox;sem_destino → (sem destino);sem_uso_no_codigo
+plataforma_valores;pv_id;correspondencia → LegacyRecordMap;sem_uso_no_codigo
+plataforma_valores;pv_id_plataforma;correspondencia → LegacyRecordMap;so_leitura
+plataforma_valores;pv_cod_servico;trabalho → PaymentServicePrice;so_leitura
+plataforma_valores;pv_desc_servico;trabalho → PaymentServicePrice;so_leitura
+plataforma_valores;pv_valor;trabalho → PaymentServicePrice;so_leitura
+veiculos_custo;vc_cod_servico;trabalho → PaymentServicePrice;ativo
+veiculos_itens;vei_id;correspondencia → LegacyRecordMap;ativo
+veiculos_itens;vei_id_veic;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_id_planilha_setor;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_item;correspondencia → LegacyRecordMap;ativo
+veiculos_itens;vei_descricao;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_tipo_cobranca;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_quant;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_selecionado;correspondencia → LegacyRecordMap;ativo
+veiculos_itens;vei_empresa;correspondencia → LegacyRecordMap;ativo
+veiculos_itens;vei_apagado;historico → HistoricalRecord;ativo
+veiculos_itens;vei_valunit;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_valtotal;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_quant_cobrada;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_inicio;trabalho → ProcessCharge;ativo
+veiculos_itens;vei_final;correspondencia → LegacyRecordMap;ativo
+veiculos_itens;vei_obs;historico → HistoricalRecord;ativo
+auto_socorro_planilha;asp_id;correspondencia → LegacyRecordMap;ativo
+auto_socorro_planilha;asp_auto_socorro;correspondencia → LegacyRecordMap;ativo
+auto_socorro_planilha;asp_item;trabalho → Tariff;ativo
+auto_socorro_planilha;asp_descricao;trabalho → Tariff;ativo
+auto_socorro_planilha;asp_empresa;correspondencia → LegacyRecordMap;ativo
+auto_socorro_planilha;asp_tipo_cobranca;trabalho → Tariff;ativo
+auto_socorro_planilha;asp_valor;trabalho → Tariff;ativo
+auto_socorro_planilha;asp_apagado;correspondencia → LegacyRecordMap;ativo
+auto_socorro_planilha;asp_tipo_veiculo;correspondencia → LegacyRecordMap;ativo
+patios_planilha;pap_id;correspondencia → LegacyRecordMap;ativo
+patios_planilha;pap_patio;correspondencia → LegacyRecordMap;ativo
+patios_planilha;pap_item;trabalho → Tariff;ativo
+patios_planilha;pap_descricao;trabalho → Tariff;ativo
+patios_planilha;pap_empresa;correspondencia → LegacyRecordMap;ativo
+patios_planilha;pap_tipo_cobranca;trabalho → Tariff;ativo
+patios_planilha;pap_valor;trabalho → Tariff;ativo
+patios_planilha;pap_apagado;correspondencia → LegacyRecordMap;ativo
+patios_planilha;pap_tipo_veiculo;correspondencia → LegacyRecordMap;ativo
+tipo_veiculo;tv_id;correspondencia → LegacyRecordMap;ativo
+tipo_veiculo;tv_descricao;trabalho → PriceTable;ativo
+tipo_veiculo;tv_empresa;correspondencia → LegacyRecordMap;ativo
+tipo_veiculo;tv_apagado;correspondencia → LegacyRecordMap;ativo
+veiculos;ve_valor;trabalho → ProcessCharge;ativo
+veiculos;ve_pagador_nome;trabalho → ImpoundPaymentIntent;ativo
+veiculos;ve_pagador_cpf;trabalho → ImpoundPaymentIntent;ativo
+veiculos_adicional;vea_pendencias;trabalho → ProcessCharge;ativo
+veiculos_adicional;vea_val_pendencias;trabalho → ProcessCharge;ativo

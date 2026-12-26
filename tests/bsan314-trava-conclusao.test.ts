@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-SAN3-14 (R-A4, R-R2-01, R-R2-03; Pergunta 1 = (a) e Pergunta 4 = (a), `D-DONO-TODAS-RECOMENDACOES-1111`) — A OS COM
 // VISTORIA DE ENTREGA EM ABERTO NÃO CONCLUI NO SERVIDOR.
@@ -61,7 +62,7 @@ async function montar(options: { readonly phases?: () => Promise<readonly RunPha
       },
     ],
   });
-  await checklistService.publishTemplate(atorChecklist, template.id);
+  await checklistService.publishTemplate(atorChecklist, template.id, undefined, regraSemEfeito());
 
   // A OS chega em "Em atendimento" (o caminho até lá não é o que este arquivo mede). O "No local" leva o veredito de
   // check-in emitido por `verifyCheckin` pela porta da base (veredito `office`), como nas suítes `san3-26-*`: o

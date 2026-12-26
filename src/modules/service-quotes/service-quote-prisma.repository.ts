@@ -1,6 +1,8 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { quoteScopeLateralJoins, quoteVisibleSql } from "../financial-entries/financial-yard-scope-sql.js";
 import type {
   ServiceQuote,
   ServiceQuoteApprovalResult,
@@ -52,12 +54,40 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
   }
 
   async list(input: ListServiceQuoteInput): Promise<ListServiceQuoteResult> {
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — a lista para quem é restrito a pátio é SQL cru: o recorte precisa juntar a
+    // custódia e a unidade da OS, e o total sai do MESMO predicado (COUNT(*) OVER ()), contado antes do LIMIT. Sem recorte
+    // (organização inteira ou memória), o caminho de hoje fica intocado.
+    if (input.visibleTo !== undefined) {
+      return this.listScoped(input);
+    }
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
       this.client.serviceQuote.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.serviceQuote.count({ where }),
     ]);
     return { items: items.map(mapServiceQuoteRecord), total, limit: input.limit, offset: input.offset };
+  }
+
+  private async listScoped(input: ListServiceQuoteInput): Promise<ListServiceQuoteResult> {
+    const filters: Prisma.Sql[] = [Prisma.sql`q.tenant_id = ${input.tenantId}::uuid`];
+    if (input.workOrderId !== undefined) filters.push(Prisma.sql`q.work_order_id = ${input.workOrderId}::uuid`);
+    if (input.status !== undefined) filters.push(Prisma.sql`q.status = ${input.status}`);
+    if (input.isActive !== undefined) filters.push(Prisma.sql`q.is_active = ${input.isActive}`);
+    if (input.search) {
+      filters.push(
+        Prisma.sql`(q.notes ILIKE ${`%${input.search}%`} OR q.status ILIKE ${`%${input.search}%`} OR q.price_source ILIKE ${`%${input.search}%`})`,
+      );
+    }
+    if (input.visibleTo !== undefined) filters.push(quoteVisibleSql(input.visibleTo)); // recorte lista
+    const rows = await this.client.$queryRaw<Array<ServiceQuoteRecord & { readonly row_total: number }>>`
+      SELECT q.*, COUNT(*) OVER ()::int AS row_total
+        FROM service_quotes q
+        ${quoteScopeLateralJoins()}
+       WHERE ${Prisma.join(filters, " AND ")}
+       ORDER BY q.created_at DESC
+       LIMIT ${input.limit} OFFSET ${input.offset}
+    `;
+    return { items: rows.map(mapServiceQuoteRecord), total: rows[0]?.row_total ?? 0, limit: input.limit, offset: input.offset };
   }
 
   async findById(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined> {
@@ -183,6 +213,9 @@ function buildWhere(input: ListServiceQuoteInput): Prisma.ServiceQuoteWhereInput
       : {}),
   };
 }
+
+// O registro cru da tabela, como o $queryRaw devolve (a forma que mapServiceQuoteRecord lê).
+type ServiceQuoteRecord = Parameters<typeof mapServiceQuoteRecord>[0];
 
 function mapServiceQuoteRecord(record: {
   readonly id: string;

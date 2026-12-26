@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-import { Badge, Card, Chip, EmptyState } from "../../../../components/ui";
+import { Badge, Button, Card, Chip, EmptyState } from "../../../../components/ui";
 import { ProcessStatusChip } from "../../processes/components/ProcessStatusChip";
 import type { ImpoundStatus } from "../../processes/processes.types";
 import {
@@ -8,6 +8,8 @@ import {
   formatMoney,
   getEdictStatusTone,
   getOutcomeTone,
+  isNewAuctionRound,
+  resolveAuctionStage,
 } from "../auction.adapter";
 import type { AuctionView } from "../auction.types";
 
@@ -19,16 +21,114 @@ const headCellStyle: CSSProperties = { padding: "8px 10px", fontSize: 11, fontWe
 const chipRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 };
 const mutedStyle: CSSProperties = { color: "#94A3B8" };
 
+export type PublicationPendency = {
+  readonly key: "edict" | "classification" | "reference" | "published_at" | "business_days" | "appraisal" | "min_bid";
+  readonly label: string;
+  // Onde se completa: no edital de uma rodada (a que falta ou uma nova) ou na avaliação da rodada. null = não há como.
+  readonly action: "edict" | "appraisal" | null;
+};
+
+// "Falta para publicar": o que as guardas do preparo e do lote vão cobrar da rodada. Sem acesso à avaliação o
+// servidor não manda os valores, então eles não são dados como faltando.
+export function publicationPendencies(view: AuctionView, status: ImpoundStatus, round: number): readonly PublicationPendency[] {
+  const stage = resolveAuctionStage(status);
+  // Edital só se registra antes do preparo, ou numa revenda.
+  const edictAction = stage === "eligible" || view.resalePending ? ("edict" as const) : null;
+  const edict = view.edicts.find((candidate) => candidate.roundNumber === round);
+  if (!edict) return [{ key: "edict", label: `Edital da ${round}ª rodada`, action: edictAction }];
+
+  const found: PublicationPendency[] = [];
+  const add = (key: PublicationPendency["key"], label: string, action: PublicationPendency["action"] = edictAction) => found.push({ key, label, action });
+  if (edict.classification === null) add("classification", "Classificação do veículo no edital");
+  else if (edict.classification !== "CONSERVED") add("classification", "Edital com o veículo Conservado (sucata e inservível não vão a leilão)");
+  if (!edict.edictReference?.trim()) add("reference", "Referência do edital");
+  if (!edict.publishedAt) add("published_at", "Data de publicação do edital");
+  if (typeof edict.businessDays !== "number" || edict.businessDays < 15) add("business_days", "Prazo do edital de pelo menos 15 dias úteis");
+  if (edict.canSeeAppraisal) {
+    // Rodada com resultado não muda de avaliação: o caminho é a rodada nova.
+    const appraisalAction = isNewAuctionRound(view, round) ? ("appraisal" as const) : edictAction;
+    if (!(Number(edict.appraisalAmount) > 0)) add("appraisal", "Avaliação do veículo", appraisalAction);
+    if (!(Number(edict.minBidAmount) > 0)) add("min_bid", "Lance mínimo", appraisalAction);
+  }
+  return found;
+}
+
+const pendencyRowStyle: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 0", borderTop: "1px solid var(--border-subtle)", fontSize: 13 };
+
+function PublicationChecklist({
+  view,
+  status,
+  round,
+  canAppraise,
+  canRegisterEdict,
+  busy,
+  onRegisterEdict,
+  onAppraise,
+}: {
+  readonly view: AuctionView;
+  readonly status: ImpoundStatus;
+  readonly round: number;
+  readonly canAppraise: boolean;
+  readonly canRegisterEdict: boolean;
+  readonly busy: boolean;
+  readonly onRegisterEdict: () => void;
+  readonly onAppraise: (round: number) => void;
+}) {
+  const pendencies = publicationPendencies(view, status, round);
+  const roundExists = view.edicts.some((edict) => edict.roundNumber === round);
+
+  return (
+    <section aria-label="Falta para publicar" style={{ marginBottom: 14 }}>
+      <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>
+        Falta para publicar · {round}ª rodada
+      </h3>
+      {pendencies.length === 0 && canAppraise ? <p style={{ margin: 0, fontSize: 13 }}>Nada falta nesta rodada.</p> : null}
+      {pendencies.map((pendency) => (
+        <div key={pendency.key} style={pendencyRowStyle}>
+          <span>{pendency.label}</span>
+          {pendency.action === "edict" && canRegisterEdict ? (
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onRegisterEdict}>
+              {roundExists ? "Registrar nova rodada" : "Registrar o edital desta rodada"}
+            </Button>
+          ) : pendency.action === "appraisal" && canAppraise ? (
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => onAppraise(round)}>
+              {pendency.key === "appraisal" ? "Informar avaliação" : "Informar lance mínimo"}
+            </Button>
+          ) : (
+            <span style={{ color: "var(--text-secondary)" }}>
+              {pendency.action === null ? "Não pode mais ser registrado nesta etapa" : "Peça a quem conduz o leilão"}
+            </span>
+          )}
+        </div>
+      ))}
+      {!canAppraise ? (
+        <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
+          A avaliação e o lance mínimo são conferidos e preenchidos por quem tem o perfil de avaliação.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export function AuctionStatePanel({
   view,
   status,
   statusLabel,
   canAppraise,
+  publication,
 }: {
   readonly view: AuctionView;
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
   readonly canAppraise: boolean;
+  /** Presente enquanto o lote está em preparo: mostra o que falta e leva ao preenchimento. */
+  readonly publication?: {
+    readonly round: number;
+    readonly canRegisterEdict: boolean;
+    readonly busy: boolean;
+    readonly onRegisterEdict: () => void;
+    readonly onAppraise: (round: number) => void;
+  };
 }) {
   const rows = buildRoundRows(view);
 
@@ -47,6 +147,8 @@ export function AuctionStatePanel({
           <Badge tone="warning">Teto de rodadas atingido</Badge>
         )}
       </div>
+
+      {publication ? <PublicationChecklist view={view} status={status} canAppraise={canAppraise} {...publication} /> : null}
 
       {rows.length === 0 ? (
         <EmptyState

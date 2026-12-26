@@ -185,6 +185,6 @@ test("T-F07a-COMPOSE: app, router, default e fábrica ligam o leitor canônico a
   for (const target of ["new NotificationService", "new NotificationDispatchService"]) {
     const constructed = builder.filter((item) => item.text === target);
     assert.equal(constructed.length, 1);
-    assert.equal(constructed[0]!.args.at(-1), "scopeReader", `${target} recebe o leitor`);
+    assert.ok(constructed[0]!.args.includes("scopeReader"), `${target} recebe o leitor`);
   }
 });

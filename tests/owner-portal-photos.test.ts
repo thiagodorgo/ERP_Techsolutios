@@ -79,6 +79,7 @@ import { saveAttachmentFile } from "../src/modules/attachments/attachment.storag
 import { createUploadVerificationForTests } from "../src/modules/evidence/upload-gate.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
@@ -159,7 +160,7 @@ async function seedProcessWithSession(input: { plate: string; renavam: string })
   const yardService = createMemoryYardService();
   const yard = await criarPatioComFilial(yardService, actor(), { name: "Pátio Teste", address: "Rua Teste, 1" });
   const impound = createMemoryImpoundService();
-  const process = await impound.create(actor(), {
+  const process = await impound.create(actor(), withVehicleType(actor(), {
     profile_id: profile.id,
     origin_authority: "Órgão Teste",
     vehicle_plate: input.plate,
@@ -171,7 +172,7 @@ async function seedProcessWithSession(input: { plate: string; renavam: string })
     yard_id: yard.id,
     // B-LEG-M12-12 — documento de remoção é obrigatório na entrada manual (RN-PP-016).
     removal_document_number: "REM-2026-0001",
-  });
+  }));
   await impound.transition(actor(), process.id, { to: "RECEPTION" });
   const session = await signOwnerSession({ processId: process.id }, { secret: SESSION_SECRET });
   return { processId: process.id, session };

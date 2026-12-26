@@ -98,7 +98,10 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
 
 test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (4 e 4)", () => {
   // 3 → 4 em B-GRV-DESCONTO-PARCIAL F2: o ajuste mantido que acompanha a diária relançada nasce em accrueDailyCharge.
-  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 4, [CH_MEMORY]: 4 });
+  // O faturamento mensal (B-LEG-M13-04) só FILTRA ajustes na leitura (2 vezes): não pode ter escrita nenhuma.
+  const BILLING = "src/modules/reports/billing/billing.repository.ts";
+  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 4, [CH_MEMORY]: 4, [BILLING]: 2 });
+  assert.equal(count(FILES.get(BILLING)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
 });
 
 // ------------------------------------------------------------------------------------------------- C-3

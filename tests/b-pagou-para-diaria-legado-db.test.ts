@@ -413,4 +413,23 @@ if (!url) {
     assert.equal(await sweep(own, processId, plus(60 * DAY)), 0, "a cobrança nova não religa a diária");
     assert.equal((await review(own, processId)).currentPaidStop?.paidStopDay, THROUGH, "aba");
   });
+
+  // P-1223-A1 — quitação do reboque registrada DEPOIS da conferência com data informada ANTERIOR a ela: o
+  // settled_at é a data informada (véspera), mas a parada olha a HORA DO REGISTRO (updated_at da linha, posterior
+  // ao created_at da conferência). Sem essa régua, quitar o reboque em aberto confirma a parada sozinha: as 5
+  // diárias já lançadas viram sobre-acumuladas (devido 0.00) e a conta morre com o veículo ainda no pátio.
+  test("T-15 quitação registrada depois da conferência com data anterior não liga a parada nem zera diária lançada", async () => {
+    const processId = await seed(); // pago no antigo em 14/06
+    const removalId = await charge(processId, "150.00"); // reboque em aberto na conferência
+    await register(own, processId); // conferência em 20/06 15:00: com dívida no ERP não há parada; lança 15 a 19
+    assert.deepEqual(await dailies(processId), [["15", "16", "17", "18", "19"], "225.00"]);
+    assert.equal(await engineStop(own, processId), null);
+    // dias depois, pela API, quita só o reboque dizendo que o pagamento caiu na véspera da conferência
+    // (19/06 no fim do expediente de São Paulo = 2026-06-20T02:59:59.999Z)
+    await settle(processId, [removalId], new Date("2026-06-20T02:59:59.999Z"));
+    assert.equal(await engineStop(own, processId), null, "a parada olha a hora do registro, não a data informada");
+    assert.deepEqual(await dailies(processId), [["15", "16", "17", "18", "19"], "225.00"], "a diária já lançada não é zerada");
+    assert.equal(await sweep(own, processId, plus(5 * DAY)), 5, "a conta segue: 20 a 24");
+    assert.deepEqual(await dailies(processId), [["15", "16", "17", "18", "19", "20", "21", "22", "23", "24"], "450.00"]);
+  });
 }

@@ -1,3 +1,21 @@
+import {
+  canAccessRequiredYard,
+  resolveActorAccessScope,
+  resolveUserAccessScope,
+  type EffectiveUserAccessScope,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import { createDefaultUserAccessScopeStore } from "../core-saas/services/user-access-scope.service.js";
+import {
+  checklistApplicabilityIncompleteError,
+  checklistApplicabilityOrganizationScopeError,
+  checklistApplicabilityRuleNotFoundError,
+  checklistApplicabilityYardNotFoundError,
+  type ChecklistApplicabilityRole,
+  type ChecklistApplicabilityRule,
+  type UpdateChecklistApplicabilityRuleInput,
+} from "./applicability/checklist-applicability.types.js";
+import type { DeclaredApplicabilityRule } from "./checklist.repository.js";
 import { randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
@@ -120,6 +138,8 @@ export class ChecklistRunNotAssignedError extends ChecklistError {
   }
 }
 
+export type ApplicabilityRuleRequest = Omit<DeclaredApplicabilityRule, "role"> & { readonly role?: ChecklistApplicabilityRole };
+
 export class ChecklistService {
   constructor(
     private readonly repository: ChecklistRepository,
@@ -127,6 +147,9 @@ export class ChecklistService {
     private readonly resolveYardServiceFn?: () => Promise<
       Pick<ImpoundChecklistLinkService, "getYardExitWriteContext">
     >,
+    // Sem leitor injetado (construção direta) vale a organização inteira, como no serviço de vínculo de pátio.
+    private readonly resolveReachFn: (actor: ActorContext) => Promise<EffectiveUserAccessScope> = async () =>
+      resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]),
   ) {}
 
   listComponents() {
@@ -145,6 +168,10 @@ export class ChecklistService {
     actor: ActorContext,
     input: CreateChecklistTemplateInput,
   ): Promise<ChecklistTemplate> {
+    const existing = await this.repository.listTemplates(actor.tenantId);
+    if (existing.some((template) => template.name === input.name && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+      throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+    }
     const template = await this.repository.createTemplate({
       ...input,
       tenantId: actor.tenantId,
@@ -195,7 +222,17 @@ export class ChecklistService {
     input: UpdateChecklistTemplateInput,
   ): Promise<ChecklistTemplateDetail> {
     assertTemplateStatusUsesDedicatedEndpoint(input.status);
-
+    if (input.name !== undefined || input.status !== undefined) {
+      const current = await this.repository.getTemplate(actor.tenantId, checklistId);
+      const targetStatus = input.status ?? current?.status;
+      const targetName = input.name ?? current?.name;
+      if (current && !current.deletedAt && targetStatus !== "inactive" && targetStatus !== "archived") {
+        const existing = await this.repository.listTemplates(actor.tenantId);
+        if (existing.some((template) => template.id !== checklistId && template.name === targetName && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+          throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+        }
+      }
+    }
     // CHECKLIST P1 PR-02c (junta): remover um campo JÁ RESPONDIDO esbarra na FK `Restrict` de
     // `checklist_run_answers.component_id` e o Prisma sobe P2003 cru — que chegava ao tenant admin
     // como texto de banco no toast. O Restrict está CERTO (a resposta do técnico não pode ficar
@@ -275,10 +312,24 @@ export class ChecklistService {
     });
   }
 
-  async publishTemplate(actor: ActorContext, checklistId: string, expectedUpdatedAt?: Date): Promise<ChecklistTemplateDetail> {
+  async publishTemplate(
+    actor: ActorContext,
+    checklistId: string,
+    expectedUpdatedAt?: Date,
+    applicability: readonly ApplicabilityRuleRequest[] = [],
+  ): Promise<ChecklistTemplateDetail> {
+    const declared = applicability.map(completeApplicabilityRule);
+    await this.assertRulesWithinReach(actor, declared.map((rule) => rule.yardId));
+    const current = await this.repository.getTemplate(actor.tenantId, checklistId);
+    if (current && !current.deletedAt) {
+      const existing = await this.repository.listTemplates(actor.tenantId);
+      if (existing.some((template) => template.id !== checklistId && template.name === current.name && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+        throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+      }
+    }
     let result;
     try {
-      result = await this.repository.publishTemplate(actor.tenantId, checklistId, actor.userId, expectedUpdatedAt);
+      result = await this.repository.publishTemplate(actor.tenantId, checklistId, actor.userId, expectedUpdatedAt, declared);
     } catch (error) {
       if (error instanceof ChecklistTemplateStaleError) {
         throw new ChecklistError(409, "CHECKLIST_TEMPLATE_STALE", "template_changed_since_read", "Este modelo mudou desde a última leitura. Recarregue e tente novamente.");
@@ -299,9 +350,79 @@ export class ChecklistService {
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.templatePublished, "checklist_template", template.id, {
       version: template.version,
       type: template.type,
+      declaredApplicability: declared.length,
     });
 
     return { ...template, activeRuns };
+  }
+
+  async listApplicabilityRules(
+    actor: ActorContext,
+    filter: { readonly yardId?: string; readonly vehicleInspectionType?: string } = {},
+  ): Promise<readonly ChecklistApplicabilityRule[]> {
+    const reach = await this.resolveReachFn(actor);
+    const rules = await this.repository.listApplicabilityRules(actor.tenantId);
+    // Regra de todos os pátios vale para o pátio de quem pergunta, então ele a enxerga; a de outro pátio, não.
+    return rules
+      .filter((rule) => rule.yardId === undefined || canAccessRequiredYard(reach, rule.yardId))
+      .filter((rule) => filter.yardId === undefined || rule.yardId === undefined || rule.yardId === filter.yardId)
+      .filter((rule) => filter.vehicleInspectionType === undefined || rule.vehicleInspectionType === filter.vehicleInspectionType);
+  }
+
+  async createApplicabilityRule(
+    actor: ActorContext,
+    input: ApplicabilityRuleRequest & { readonly templateId?: string },
+  ): Promise<ChecklistApplicabilityRule> {
+    if (!input.templateId) throw checklistApplicabilityIncompleteError();
+    const rule = completeApplicabilityRule(input);
+    await this.assertRulesWithinReach(actor, [rule.yardId]);
+    return this.repository.createApplicabilityRule({
+      ...rule,
+      tenantId: actor.tenantId,
+      templateId: input.templateId,
+      createdBy: actor.userId,
+    });
+  }
+
+  async updateApplicabilityRule(
+    actor: ActorContext,
+    ruleId: string,
+    changes: Omit<UpdateChecklistApplicabilityRuleInput, "tenantId" | "ruleId" | "updatedBy">,
+  ): Promise<ChecklistApplicabilityRule> {
+    const reach = await this.resolveReachFn(actor);
+    const current = (await this.repository.listApplicabilityRules(actor.tenantId)).find((rule) => rule.id === ruleId);
+    // 404 uniforme: inexistente, de outra organização ou de pátio fora do alcance respondem igual.
+    if (!current || (current.yardId !== undefined && !canAccessRequiredYard(reach, current.yardId))) {
+      throw checklistApplicabilityRuleNotFoundError();
+    }
+    const yardId = changes.yardId === null ? undefined : changes.yardId ?? current.yardId;
+    await this.assertRulesWithinReach(actor, [current.yardId, yardId]);
+    completeApplicabilityRule({
+      role: changes.role ?? current.role,
+      vehicleInspectionType:
+        changes.vehicleInspectionType === null
+          ? undefined
+          : changes.vehicleInspectionType ?? current.vehicleInspectionType,
+    });
+    const updated = await this.repository.updateApplicabilityRule({
+      ...changes,
+      tenantId: actor.tenantId,
+      ruleId,
+      updatedBy: actor.userId,
+    });
+    if (!updated) throw checklistApplicabilityRuleNotFoundError();
+    return updated;
+  }
+
+  /** Declarar para um pátio exige o pátio; declarar para todos (sem pátio) exige a organização inteira. */
+  private async assertRulesWithinReach(actor: ActorContext, yardIds: readonly (string | undefined)[]): Promise<void> {
+    if (yardIds.length === 0) return;
+    const reach = await this.resolveReachFn(actor);
+    for (const yardId of yardIds) {
+      if (reach.organizationWide) return;
+      if (yardId === undefined) throw checklistApplicabilityOrganizationScopeError();
+      if (!canAccessRequiredYard(reach, yardId)) throw checklistApplicabilityYardNotFoundError();
+    }
   }
 
   // P-CHK-INATIVAR-COM-RUN-ATIVA (achado da junta do PR-02c) — inativar um modelo NÃO pode derrubar quem já
@@ -358,6 +479,7 @@ export class ChecklistService {
     // `checklist_runs:create` (a entrada do lote é `OS·SEM-ALCANCE`); se vier a ter, a vistoria que ele abre numa OS
     // passa pela mesma porta da OS. Criar vistoria avulsa (sem OS) não é escrita em OS e fica fora da P-07c.
     // B-SEG-OS-PATIO — os demais só abrem vistoria em OS dos pátios deles; fora deles, o 404 da OS inexistente.
+    assertRunTarget(input);
     if (
       actorMutatesAssignedOnly(toWorkOrderActor(actor)) &&
       input.relatedEntityType === "work_order" &&
@@ -372,9 +494,10 @@ export class ChecklistService {
         }
         throw error;
       }
-    } else if (input.relatedEntityType === "work_order" && typeof input.relatedEntityId === "string") {
-      const workOrderService = await this.resolveWorkOrderService();
-      if (await workOrderService.yardReadScopeFor(toWorkOrderActor(actor))) await workOrderService.getForMutation(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
+    } else if (input.relatedEntityType === "work_order" && typeof input.relatedEntityId === "string" && isRequestActor(actor)) {
+      // F21 — a OS existe e está no alcance, também para quem vê a organização inteira. O despacho (chamador interno,
+      // sem papel nem permissão) já leu a OS.
+      await (await this.resolveWorkOrderService()).getForMutation(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
     }
 
     const template = await this.getTemplate(actor, input.checklistId);
@@ -792,8 +915,7 @@ export class ChecklistService {
   }
 
   async createMarker(actor: ActorContext, runId: string, input: CreateChecklistMarkerInput): Promise<ChecklistMarker> {
-    const existing = await this.assertRunMutationScope(actor, runId);
-    assertChecklistRunFieldWritable(existing.run);
+    await this.assertRunComponent(actor, runId, input.componentId);
 
     const marker = await this.repository.createMarker(actor.tenantId, runId, actor.userId, input);
 
@@ -1186,6 +1308,28 @@ function assertTemplateStatusUsesDedicatedEndpoint(status: UpdateChecklistTempla
   }
 }
 
+/** Uma sessão de pessoa sempre chega com papel ou permissão; o chamador interno, não. */
+function isRequestActor(actor: ActorContext): boolean {
+  return (actor.roles?.length ?? 0) > 0 || (actor.permissions?.length ?? 0) > 0;
+}
+
+/**
+ * F21 — o alvo da vistoria nasce inteiro (tipo e identificador) e é um que o servidor confere: a OS, em `createRun`;
+ * a custódia, só pela porta de pátio, que valida o processo e declara a fase. Vistoria avulsa segue sem alvo.
+ */
+function assertRunTarget(input: Pick<CreateChecklistRunInput, "relatedEntityType" | "relatedEntityId"> & { readonly role?: ChecklistRunRole }): void {
+  const { relatedEntityType: type, relatedEntityId: id, role } = input;
+  if (type === undefined && id === undefined) return;
+  const custody = type === "impound_process" && (role === "custody_yard" || role === "custody_exit");
+  if (type && id && (type === "work_order" || custody)) return;
+  throw new ChecklistError(
+    422,
+    "CHECKLIST_RUN_TARGET_INVALID",
+    "checklist_run_target_invalid",
+    "Informe a ordem de serviço da vistoria. A vistoria de pátio é aberta pela tela da custódia.",
+  );
+}
+
 // B-WO-LEITURA — o 404 da vistoria, num lugar só: o `getRun` (id inexistente) e a porta de leitura (`assertRunReadScope`,
 // vistoria cuja OS não é do papel de campo) lançam ESTE erro, e o alheio não tem como divergir do inexistente.
 function checklistRunNotFoundError(): ChecklistError {
@@ -1204,8 +1348,33 @@ function toWorkOrderActor(actor: ActorContext): WorkOrderActorContext {
 const memoryRepository = new InMemoryChecklistRepository();
 let defaultServicePromise: Promise<ChecklistService> | undefined;
 
+/** Etapa é obrigatória; a de pátio sem tipo de veículo nunca seria encontrada pela custódia. */
+function completeApplicabilityRule(rule: ApplicabilityRuleRequest): DeclaredApplicabilityRule {
+  const role = rule.role;
+  if (!role || ((role === "custody_yard" || role === "custody_exit") && !rule.vehicleInspectionType)) {
+    throw checklistApplicabilityIncompleteError();
+  }
+  return {
+    role,
+    vehicleInspectionType: rule.vehicleInspectionType,
+    yardId: rule.yardId,
+    serviceType: rule.serviceType,
+    serviceCatalogId: rule.serviceCatalogId,
+    customerId: rule.customerId,
+  };
+}
+
+// Em memória não há a regra do administrador sem alcance gravado: sem linha nenhuma vale a organização inteira.
+async function memoryReach(actor: ActorContext): Promise<EffectiveUserAccessScope> {
+  const store = await createDefaultUserAccessScopeStore();
+  const rows = await store.listByUserForTenant(actor.userId, actor.tenantId);
+  return rows.length === 0
+    ? resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }])
+    : resolveActorAccessScope(store, actor);
+}
+
 export function createMemoryChecklistService(): ChecklistService {
-  return new ChecklistService(memoryRepository);
+  return new ChecklistService(memoryRepository, undefined, undefined, memoryReach);
 }
 
 export async function createDefaultChecklistService(): Promise<ChecklistService> {
@@ -1226,10 +1395,15 @@ export function resetChecklistRuntimeForTests(): void {
 async function createPrismaChecklistService(): Promise<ChecklistService> {
   const { createPrismaChecklistRepository } = await import("./checklist-prisma.repository.js");
 
-  return new ChecklistService(await createPrismaChecklistRepository(), undefined, async () => {
-    const { createDefaultImpoundChecklistLinkService } = await import("../impound/impound.checklist-link.service.js");
-    return createDefaultImpoundChecklistLinkService();
-  });
+  return new ChecklistService(
+    await createPrismaChecklistRepository(),
+    undefined,
+    async () => {
+      const { createDefaultImpoundChecklistLinkService } = await import("../impound/impound.checklist-link.service.js");
+      return createDefaultImpoundChecklistLinkService();
+    },
+    (actor) => resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId }),
+  );
 }
 
 export type ChecklistRunDetailsDto = {

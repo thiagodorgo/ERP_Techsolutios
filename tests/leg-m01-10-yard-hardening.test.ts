@@ -12,7 +12,7 @@ import { YardPriceSheetError, type YardPriceSheetActorContext } from "../src/mod
 import { YardController } from "../src/modules/yard/yard.controller.js";
 import { PrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { createMemoryYardService, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
-import { criarPatioComFilial, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { criarPatioComFilial, exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
 
 // B-LEG-M01-10 — conserto do VOLTA da 2ª revisão do PR #666 (achados 1, 2, 3 e 5). Dados sintéticos.
@@ -219,7 +219,7 @@ test("achado 2 · HTTP real: PATCH /yards/:id com número responde 400 e o GET m
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
     const headers = { "content-type": "application/json", "x-tenant-id": `ten-${randomUUID().slice(0, 8)}`, "x-user-id": "usr-sintetico", "x-role": "tenant_admin" };
-    const created = await fetch(`${base}/yards`, { method: "POST", headers, body: JSON.stringify({ ...FULL, branch_id: seedMemoryFilial(headers["x-tenant-id"]) }) });
+    const created = await fetch(`${base}/yards`, { method: "POST", headers, body: JSON.stringify({ ...exigenciasDoPatio(), ...FULL, branch_id: seedMemoryFilial(headers["x-tenant-id"]) }) });
     assert.equal(created.status, 201);
     const { data } = (await created.json()) as { data: { id: string } };
 

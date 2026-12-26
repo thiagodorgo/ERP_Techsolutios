@@ -161,7 +161,10 @@ if (!connectionString) {
       assert.deepEqual((lista.corpo.data as Json[]).map((g) => g.id), [grupoComPatio]);
     }
 
-    const corpo = { name: "Pátio D", address: "Rua Um, 1", branch_id: filial };
+    // F16 — o pátio só nasce completo. A conta já serve ao pátio que a pessoa alcança; dividi-la pede a confirmação.
+    const conta = (await h!.admin.financialAccount.create({ data: { tenant_id: org, name: "Caixa do pátio" } })).id;
+    await h!.admin.yard.updateMany({ where: { tenant_id: org, branch_id: filial, yard_group_id: grupoComPatio }, data: { financial_account_id: conta } });
+    const corpo = { name: "Pátio D", address: "Rua Um, 1", branch_id: filial, financial_account_id: conta, confirm_shared_account: true, city_ibge_code: "3550308", zip_code: "01001000", timezone: "America/Sao_Paulo" };
     for (const grupo of [grupoAlheio, grupoB]) {
       const fora = await chamar(daFilial, "POST", "/yards", { ...corpo, yard_group_id: grupo });
       assert.equal(fora.status, 422, JSON.stringify(fora.corpo));

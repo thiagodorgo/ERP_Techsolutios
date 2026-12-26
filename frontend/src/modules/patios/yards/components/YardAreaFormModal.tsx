@@ -79,7 +79,12 @@ export function YardAreaFormModal({
       }
       onSaved();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && err.reason === "duplicate_area") {
+        const top = isEdit ? !area?.parentId : !parentId;
+        const message = top ? "Já existe uma área de topo com este nome neste pátio. Escolha outro nome." : "Já existe uma área com este nome sob a mesma área superior. Escolha outro nome.";
+        setNameError(message);
+        setServerError(message);
+      } else if (err instanceof ApiError && err.status === 409) {
         setServerError("Já existe uma área com este nome sob a mesma área superior.");
       } else {
         setServerError(err instanceof Error ? err.message : "Não foi possível salvar a área.");

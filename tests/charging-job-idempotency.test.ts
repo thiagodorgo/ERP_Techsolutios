@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -61,6 +62,7 @@ if (!connectionString) {
 
     try {
       const tenant = await client.tenant.create({ data: { name: `CHG Tenant ${suffix}`, slug: `chg-${suffix}` } });
+      await seedVehicleType(client, tenant.id);
       tenantId = tenant.id;
       const user = await client.user.create({ data: { tenant_id: tenant.id, name: "CHG User", email: `chg-${suffix}@example.com` } });
       // B-LEG-M03-03r — recorte-patio-03r "falha fechado": sem concessão, service.list/createManual caem no
@@ -84,7 +86,7 @@ if (!connectionString) {
       };
 
       // Processo com cadeia VÁLIDA via o serviço de impound (opening STATUS_CHANGE seq=1); depois backdate do t0.
-      const process = await impound.create(actor, {
+      const process = await impound.create(actor, withSeededVehicleType(actor, {
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -94,7 +96,7 @@ if (!connectionString) {
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0001",
         yard_id: yard.id,
-      });
+      }));
       await client.impoundProcess.update({ where: { id: process.id }, data: { entered_at: T0, status: "ACTIVE_CUSTODY" } });
 
       // (C1) constraint viva: um DAILY com period_seq NULL é REJEITADO pelo daily_shape_chk (fecha o furo da
@@ -183,6 +185,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM daily_accrual_runs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);

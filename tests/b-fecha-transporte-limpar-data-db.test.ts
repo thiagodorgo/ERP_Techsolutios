@@ -7,6 +7,8 @@ import test, { after } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { toProviderVehicleDto } from "../src/modules/provider-vehicles/provider-vehicle.dto.js";
 import { RlsPrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
 import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
@@ -91,7 +93,7 @@ if (!process.env.DATABASE_URL) {
     const ctx: ProviderVehicleActorContext = { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions };
     const foreign: ProviderVehicleActorContext = { tenantId: foreignTenant.id, userId: foreignUser.id, roles: ["manager"], permissions };
     let clock = NOW;
-    const service = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role.client), () => clock);
+    const service = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role.client), () => clock, new RlsUserAccessScopeRepository(role.client), new RlsYardBranchReader(role.client));
     let seq = 0;
     const plate = () => {
       seq += 1;

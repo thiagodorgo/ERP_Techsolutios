@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -68,6 +69,7 @@ export class YardService {
         : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
       active: readOptionalBoolean(query.active),
       missingFiscal: readOptionalBoolean(query.missing_fiscal ?? query.missingFiscal),
+      missingComplete: readOptionalBoolean(query.missing_complete ?? query.missingComplete),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -80,6 +82,24 @@ export class YardService {
     const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
     // B-CADASTROS-COMPLETOS (F3) — grupo ATIVO da organização DEPOIS da filial. Em memória (sem resolver) não trava.
     const yardGroupId = await this.requireYardGroup(actor, scope, body.yard_group_id ?? body.yardGroupId);
+    for (const [field, value] of [
+      ["financial_account_id", rawFinancialAccount(body)],
+      ["city_ibge_code", body.city_ibge_code ?? body.cityIbgeCode],
+      ["zip_code", body.zip_code ?? body.zipCode],
+      ["timezone", body.timezone],
+    ] as const) {
+      if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
+        throw new YardError(422, "YARD_INCOMPLETE", "yard_incomplete", `${field} is required.`);
+      }
+    }
+    assertCreationRequirements("yard", {
+      branch_id: branchId,
+      yard_group_id: yardGroupId ?? body.yard_group_id ?? body.yardGroupId,
+      financial_account_id: rawFinancialAccount(body),
+      city_ibge_code: body.city_ibge_code ?? body.cityIbgeCode,
+      zip_code: body.zip_code ?? body.zipCode,
+      timezone: body.timezone,
+    });
     const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
@@ -150,6 +170,15 @@ export class YardService {
     const yardGroupId = hasOwnYardGroup(body)
       ? await this.requireYardGroupChange(actor, scope, body.yard_group_id ?? body.yardGroupId, current.yardGroupId)
       : undefined;
+    for (const [field, value] of [
+      ["city_ibge_code", body.city_ibge_code !== undefined ? body.city_ibge_code : body.cityIbgeCode],
+      ["zip_code", body.zip_code !== undefined ? body.zip_code : body.zipCode],
+      ["timezone", body.timezone],
+    ] as const) {
+      if (value === null || (typeof value === "string" && !value.trim())) {
+        throw new YardError(422, "YARD_INCOMPLETE", "yard_incomplete", `${field} is required.`);
+      }
+    }
     const financialAccountId = parseNullableUuid(rawFinancialAccount(body), "financialAccountId");
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,

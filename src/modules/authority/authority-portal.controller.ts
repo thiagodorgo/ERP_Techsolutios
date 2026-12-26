@@ -1,3 +1,4 @@
+import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import type { Request } from "express";
 
 import type { AuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
@@ -335,6 +336,20 @@ function isControllerResult(value: PortalReportRequestContext | ControllerResult
 
 export class AuthorityReportController {
   constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
+
+  async monthlyEdicts(request: Request): Promise<ControllerResult> {
+    try {
+      if (Object.keys(request.query).some((key) => key !== "month")) throw new AuthorityPortalBadRequestError();
+      parseNotificationEdictMonth(request.query.month);
+    } catch {
+      return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+    }
+    const ctx = this.context(request);
+    if (isControllerResult(ctx)) return ctx;
+    const result = await (await this.resolveReportService()).monthlyEdicts(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: result.value } };
+  }
 
   async listEdicts(request: Request): Promise<ControllerResult> {
     const ctx = this.context(request);

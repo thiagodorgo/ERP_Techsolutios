@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // CHECKLIST P1 PR-04c (BLOQ 2 do ataque ao plano v1, §8 do plano v2) — A ORDEM EM VOO NO DIA DO DEPLOY.
 //
@@ -268,7 +269,7 @@ async function publishTemplate(baseUrl: string, h: Record<string, string>, name:
     },
   });
   assert.equal(create.status, 201);
-  const publish = await req(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: create.body.data.updatedAt } });
+  const publish = await req(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() } });
   assert.equal(publish.status, 200);
   return { id: create.body.data.id as string };
 }

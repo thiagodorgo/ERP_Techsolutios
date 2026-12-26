@@ -1,3 +1,4 @@
+import { parseOptionalMileage } from "../work-orders/work-order.validators.js";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
@@ -754,7 +755,7 @@ export class FieldDispatchService {
 
   async changeStageFromMobile(
     actor: FieldDispatchActorContext,
-    input: { readonly clientActionId: string; readonly dispatchId: string; readonly status: "arrived" | "in_service" | "completed"; readonly fingerprint: string },
+    input: { readonly clientActionId: string; readonly dispatchId: string; readonly status: "arrived" | "in_service" | "completed"; readonly fingerprint: string; readonly mileageStart?: unknown; readonly mileageEnd?: unknown },
   ): Promise<{ readonly kind: "accepted" | "already_applied"; readonly dispatchId: string; readonly workOrderId: string }> {
     if (!actor.permissions.includes("field_dispatch:update")) {
       throw new FieldDispatchError(403, "FORBIDDEN", "permission_required", "The dispatch update permission is required.");
@@ -785,6 +786,16 @@ export class FieldDispatchService {
       }
       throw error;
     }
+    // Km inválido não pode impedir a conclusão; só valores utilizáveis chegam à unidade transacional.
+    const optionalMileage = (value: unknown, field: string) => {
+      try { return parseOptionalMileage(value, field); } catch (error) {
+        if (error instanceof WorkOrderError && error.reason === "invalid_mileage") return undefined;
+        throw error;
+      }
+    };
+    const mileage = input.status === "completed" ? {
+      start: optionalMileage(input.mileageStart, "mileageStart"), end: optionalMileage(input.mileageEnd, "mileageEnd"),
+    } : undefined;
     const result = await this.repository.transitionMobileStage({
       tenantId: actor.tenantId,
       dispatchId: current.id,
@@ -792,6 +803,7 @@ export class FieldDispatchService {
       patch: { kind: "status", status: input.status, actorUserId: actor.userId },
       event: { eventType: statusEventType(input.status), fromStatus: current.status, toStatus: input.status, actorUserId: actor.userId, message: defaultStatusMessage(input.status) },
       validateOnly: current.status === input.status,
+      mileage,
     }, receipt, current.workOrderId);
     if (result.kind === "accepted" && current.status !== input.status) {
       await publishDomainEvent("field_dispatch.status_changed", {

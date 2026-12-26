@@ -130,6 +130,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "authority_removals:receive",
   "payouts:read", // B-LEG-M05-01: repasse do pátio é da organização; a plataforma não recebe
   "payouts:manage_rules",
+  "impound:notice_edict", // B-LEG-M05-07 (decisoes-dono.md:2996): o edital mensal é da organização
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -175,6 +176,7 @@ test("mantem catalogo de permissoes integro", () => {
     "charging:cash_out_approve",
     "authority_removals:read",
     "authority_removals:receive",
+    "impound:notice_edict", // B-LEG-M05-07
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

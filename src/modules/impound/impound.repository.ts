@@ -6,6 +6,7 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import { tariffMatchesService } from "../tariffs/tariff.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import {
   acceptedExitDocumentTypes,
@@ -2495,6 +2496,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.profileRequiredSets.set(`${tenantId}:${profileId}`, sets);
   }
 
+  async undoReleasedInYard(input: { tenantId: string; processId: string; spotId: string; actorId: string; occurredAt: Date }): Promise<() => void> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process || process.status !== "RELEASED") throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed.");
+    const eventCount = this.events.length;
+    const anchorCount = this.anchors.length;
+    const reopened = this.appendInternal({ ...process, status: "ACTIVE_CUSTODY", frozenAt: undefined, billingEntryLockedAt: undefined, billingEnteredAt: undefined }, {
+      type: "STATUS_CHANGE", payload: { from: "RELEASED", to: "ACTIVE_CUSTODY", reason: "settlement_reversal" }, occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    this.appendInternal(reopened.process, { type: "SPOT_ASSIGNED", payload: { spotId: input.spotId }, occurredAt: input.occurredAt, actorId: input.actorId });
+    return () => { this.events.length = eventCount; this.anchors.length = anchorCount; this.processes.set(process.id, process); };
+  }
+
   // B-LEG-M01-02 — test-only: insere um processo ARBITRÁRIO (status/enteredAt/createdAt) para exercitar a
   // listagem de servidor (total, paginação, filtros, busca) sem dirigir a FSM inteira. Não é superfície de produto.
   seedProcessForTests(process: ImpoundProcess): void {
@@ -2884,7 +2897,7 @@ async function assertEntryChargeTariffUnchanged(tenantId: string, draft: EntryCh
   const tariff = await getMemoryTariffRepositoryForTests().findById(tenantId, draft.tariffId);
   if (
     !tariff ||
-    tariff.serviceCatalogId !== draft.serviceCatalogId ||
+    !tariffMatchesService(tariff, draft.serviceCatalogId) ||
     toMoneyString(tariff.unitPrice) !== draft.unitAmount ||
     (tariff.currency || "BRL") !== draft.currency
   ) {

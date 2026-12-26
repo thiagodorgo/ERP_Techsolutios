@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-O6R-12 — o regime normativo do pátio congela na abertura do processo (item 24 do portão, Ω6R-DAT-004).
 //
@@ -67,6 +68,7 @@ if (!connectionString) {
   async function semear(rotulo: string, perfil: Record<string, unknown> = {}, modules: readonly string[] = []): Promise<Cenario> {
     const marca = `${rotulo}-${randomUUID().slice(0, 8)}`;
     const tenant = await admin.tenant.create({ data: { name: `B12 ${marca}`, slug: `b12-${marca}`, modules: [...modules] } });
+    await seedVehicleType(admin, tenant.id);
     tenantsCriados.push(tenant.id);
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "B12", email: `b12-${marca}@example.com` } });
     // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
@@ -103,7 +105,7 @@ if (!connectionString) {
   async function abrir(c: Cenario, t0?: Date): Promise<string> {
     // B-LEG-M12-12 — o pátio é obrigatório na entrada manual (RN-PP-016); pátio sintético da organização.
     const yard = await admin.yard.create({ data: { tenant_id: c.tenantId, name: `Pátio ${c.profileId.slice(0, 8)}`, address: "Rua Sintética, 1" } });
-    const processo = await impound.create(c.actor as never, {
+    const processo = await impound.create(c.actor as never, withSeededVehicleType(c.actor, {
       profile_id: c.profileId,
       origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true,
@@ -113,7 +115,7 @@ if (!connectionString) {
       vehicle_color: "Prata",
       removal_document_number: "REM-2026-0001",
       yard_id: yard.id,
-    });
+    }));
     if (t0) await admin.impoundProcess.update({ where: { id: processo.id }, data: { entered_at: t0, status: "ACTIVE_CUSTODY" } });
     return processo.id;
   }
@@ -168,6 +170,7 @@ if (!connectionString) {
           "custody_events",
           "third_party_vehicle_identities",
           "impound_processes",
+          "vehicle_types",
           "audit_logs",
           "user_role_assignments",
           "user_access_scopes",

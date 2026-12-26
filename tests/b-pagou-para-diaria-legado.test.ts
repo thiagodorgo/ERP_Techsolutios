@@ -35,7 +35,7 @@ type Conference = {
 
 afterEach(() => mock.timers.reset());
 
-async function open(options: { readonly model?: Model; readonly timezone?: string } = {}) {
+async function open(options: { readonly model?: Model; readonly timezone?: string; readonly removal?: string } = {}) {
   mock.timers.reset();
   mock.timers.enable({ apis: ["Date"], now: at(ENTRY) });
   resetImpoundRuntimeForTests();
@@ -63,8 +63,14 @@ async function open(options: { readonly model?: Model; readonly timezone?: strin
   if (options.timezone) repo.setTimezoneForTests(tenantId, processId, options.timezone);
   const account = await getMemoryFinancialAccountRepositoryForTests().create({ tenantId, name: "Conta do pátio", kind: "bank", currency: "BRL", openingBalance: 0, status: "active" });
   await setProcessYardAccount(tenantId, processId, account.id);
+  const removal = options.removal
+    ? await repo.createManualCharge({
+        tenantId, processId, kind: "REMOVAL", quantity: "1.00", unitAmount: options.removal, totalAmount: options.removal, currency: "BRL", occurredAt: at(ENTRY),
+      })
+    : undefined;
 
   return {
+    removalId: removal?.id,
     context: async () => (await repo.loadAccrualContext(tenantId, processId))!,
     conference: (check: Conference = {}): void => {
       const { through = "2026-06-14", paidOn = "2026-06-14", status = "confirmed", otherCharges = "none", checkedAt = at(NOW) } = check;
@@ -81,8 +87,8 @@ async function open(options: { readonly model?: Model; readonly timezone?: strin
     },
     clock: (local: string): void => mock.timers.setTime(at(local).getTime()),
     fee: (value: string) => service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: value }),
-    pay: async (amount: string): Promise<string> => {
-      const result = await service.settle(who, processId, { client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "pix" });
+    pay: async (amount: string, extra: Record<string, unknown> = {}): Promise<string> => {
+      const result = await service.settle(who, processId, { client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "pix", ...extra });
       assert.equal(result.kind, "settlement");
       return result.kind === "settlement" ? result.receipt.settlementId : "";
     },
@@ -203,4 +209,29 @@ test("T-06 quitação registrada depois da conferência com data anterior não c
   // o mesmo pagamento registrado antes da conferência conta como pago
   assert.equal(openNonDailyCents([removal(at("2026-06-19T10:00"), at("2026-06-19T10:00"))], { checkedAt, recordedAt }), 0);
   assert.equal(openNonDailyCents([removal(at(ENTRY))], { checkedAt, recordedAt }), 15_000);
+});
+
+// P-1223-A1 — o T-06 acima prova a função pura; aqui o FLUXO inteiro pela API (charging:settle): a parada do antigo
+// olha a HORA DO REGISTRO (updatedAt), nunca a data informada (settledAt). Sem isso, quitar o reboque em 25/06
+// dizendo que pagou em 19/06 (véspera da conferência de 20/06) confirma a parada em 14/06 sozinha: o coberto no
+// antigo avança, as 7 diárias já lançadas viram sobre-acumuladas (devido 0.00) e a conta morre com o veículo no pátio.
+test("T-07 quitação registrada depois da conferência com data anterior não liga a parada nem zera diária lançada", async () => {
+  const w = await open({ removal: "150.00" });
+  w.conference({ through: "2026-06-12", paidOn: "2026-06-14" });
+  assert.deepEqual(await w.goTo(NOW), [7, 0], "diárias de 13 a 19/06 lançadas");
+  assert.equal(await w.due(), "500.00", "reboque 150 + 7 diárias de 50");
+  // cinco dias depois, pela API, quita SÓ o reboque dizendo que o pagamento caiu na véspera da conferência
+  w.clock("2026-06-25T10:00");
+  await w.pay("150.00", { charge_ids: [w.removalId], occurred_at: "2026-06-19" });
+  const ctx = await w.context();
+  assert.deepEqual(
+    [ctx.legacyPaidStopAt, ctx.legacyBilledThrough],
+    [undefined, "2026-06-12"],
+    "a parada não liga: o reboque só foi registrado DEPOIS da conferência",
+  );
+  assert.deepEqual(await w.chargedDays(), june(13, 19), "as diárias já lançadas não são zeradas");
+  assert.equal(await w.due(), "350.00", "as 7 diárias seguem devidas");
+  // e a conta segue correndo: a varredura lança 20 a 23/06 no mesmo dia do registro
+  assert.deepEqual(await w.goTo("2026-06-25T11:00"), [4, 0]);
+  assert.equal(await w.due(), "550.00");
 });

@@ -7,6 +7,7 @@ import {
   type LegacyArchiveSourceTable,
   payloadSchemaVersion,
 } from "./legacy-archive.types.js";
+import type { LegacyM02MediaCounterRow } from "./legacy-archive-prisma.repository.js";
 
 export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
 
@@ -38,12 +39,15 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
   const recordClass = requireNonBlankString(source.record_class, "record_class_invalid");
   const periodState = requireNonBlankString(source.period_state, "period_state_invalid");
   const expectedVersion = payloadSchemaVersion(sourceTable);
-  if (source.payload_schema_version !== expectedVersion) {
+  const version = requireNonBlankString(source.payload_schema_version, "payload_schema_version_mismatch");
+  const prior = sourceTable === "conta_corrente" && version === "conta_corrente@1"
+    || sourceTable === "itens_planilha" && version === "itens_planilha@1";
+  if (version !== expectedVersion && !prior) {
     throw new LegacyArchiveDtoError("payload_schema_version_mismatch");
   }
 
   try {
-    assertLegacyArchiveProjection(sourceTable, source.payload);
+    assertLegacyArchiveProjection(sourceTable, source.payload, version);
   } catch (error) {
     if (error instanceof LegacyArchiveProjectionError) {
       throw new LegacyArchiveDtoError(`unsafe_payload:${error.reason}`);
@@ -54,7 +58,8 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
   const payload: Record<string, LegacyArchiveJsonValue | typeof LEGACY_CREDENTIAL_REMOVED> = {
     ...source.payload,
   };
-  for (const field of LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].redactedFields) {
+  for (const field of LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].structureFields) delete payload[field];
+  for (const field of prior ? [] : LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].redactedFields) {
     payload[field] = LEGACY_CREDENTIAL_REMOVED;
   }
 
@@ -64,9 +69,33 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
     recordClass,
     periodState,
     businessDate: requireNullableDate(source.business_date, "business_date_invalid"),
-    payloadSchemaVersion: expectedVersion,
+    payloadSchemaVersion: version,
     payload,
     importedAt: requireDate(source.imported_at, "imported_at_invalid").toISOString(),
+  };
+}
+
+// B-LEG-M02-15b-fix (PR-2) — allowlist da 13ª rota: o par declarado × achado e a diferença. Sem tenant,
+// vínculo de armazenamento, chave interna ou binário.
+export type LegacyM02MediaCounterDto = {
+  readonly source_system: string;
+  readonly source_table: string;
+  readonly source_key: string;
+  readonly counter_column: string;
+  readonly declared: number;
+  readonly found: number;
+  readonly difference: number;
+};
+
+export function toLegacyM02MediaCounterDto(source: LegacyM02MediaCounterRow): LegacyM02MediaCounterDto {
+  return {
+    source_system: source.source_system,
+    source_table: source.source_table,
+    source_key: source.source_key,
+    counter_column: source.counter_column,
+    declared: source.declared_count,
+    found: source.found_count,
+    difference: source.declared_count - source.found_count,
   };
 }
 

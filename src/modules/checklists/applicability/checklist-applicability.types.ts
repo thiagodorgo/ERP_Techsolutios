@@ -54,6 +54,8 @@ export type ChecklistApplicabilityRule = {
   readonly customerId?: string;
   /** Família do formulário de pátio derivada automaticamente do tipo do veículo. */
   readonly vehicleInspectionType?: string;
+  /** `undefined` = vale para todos os pátios da organização. */
+  readonly yardId?: string;
   readonly role: ChecklistApplicabilityRole;
   readonly isActive: boolean;
   readonly notes?: string;
@@ -71,6 +73,7 @@ export type CreateChecklistApplicabilityRuleInput = {
   readonly serviceType?: string;
   readonly customerId?: string;
   readonly vehicleInspectionType?: string;
+  readonly yardId?: string;
   readonly role: ChecklistApplicabilityRole;
   readonly isActive?: boolean;
   readonly notes?: string;
@@ -90,6 +93,7 @@ export type UpdateChecklistApplicabilityRuleInput = {
   readonly serviceType?: string | null;
   readonly customerId?: string | null;
   readonly vehicleInspectionType?: string | null;
+  readonly yardId?: string | null;
   readonly role?: ChecklistApplicabilityRole;
   readonly isActive?: boolean;
   readonly notes?: string | null;
@@ -144,5 +148,36 @@ export function checklistApplicabilityTemplateImmutableError(): ChecklistApplica
     "O modelo de uma regra não pode ser trocado: o histórico das ordens de serviço registra por qual regra cada " +
       "vistoria foi escolhida, e trocar o modelo faria esse registro apontar para outra coisa. Desative esta " +
       "regra e crie uma nova.",
+  );
+}
+
+export function checklistApplicabilityIncompleteError(): ChecklistApplicabilityError {
+  return new ChecklistApplicabilityError(
+    422,
+    "CHECKLIST_APPLICABILITY_INCOMPLETE",
+    "applicability_incomplete",
+    "Informe onde este modelo vale: a etapa da vistoria e, para a vistoria de pátio, o tipo de veículo.",
+  );
+}
+
+export function checklistApplicabilityTemplateNotPublishedError(): ChecklistApplicabilityError {
+  return new ChecklistApplicabilityError(
+    422,
+    "CHECKLIST_APPLICABILITY_TEMPLATE_NOT_PUBLISHED",
+    "template_not_published",
+    "A regra só pode apontar para um modelo publicado.",
+  );
+}
+
+export function checklistApplicabilityYardNotFoundError(): ChecklistApplicabilityError {
+  return new ChecklistApplicabilityError(404, "CHECKLIST_APPLICABILITY_YARD_NOT_FOUND", "yard_not_found", "Pátio não encontrado.");
+}
+
+export function checklistApplicabilityOrganizationScopeError(): ChecklistApplicabilityError {
+  return new ChecklistApplicabilityError(
+    403,
+    "CHECKLIST_APPLICABILITY_SCOPE_FORBIDDEN",
+    "applicability_organization_scope_required",
+    "Só quem alcança todos os pátios pode declarar ou alterar uma regra que vale para todos eles. Escolha um pátio seu.",
   );
 }

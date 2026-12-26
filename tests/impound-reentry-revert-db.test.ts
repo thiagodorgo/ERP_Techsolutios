@@ -17,6 +17,7 @@ import type { ReenterProcessInput } from "../src/modules/impound/impound.types.j
 import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
 import { ReleaseService } from "../src/modules/release/release.service.js";
 import type { RevertReleaseInput } from "../src/modules/release/release.types.js";
+import { seedVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "B-LEG-M01-05b exige DATABASE_URL no PostgreSQL próprio da tarefa.");
@@ -870,6 +871,7 @@ test("T-B-DB01/06: sessão persistida aplica impound:create e recorte de pátio 
     entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: seed.profileId, yard_id: seed.yardId,
     origin_authority: "Autoridade sintética", vehicle_unidentified: false, vehicle_plate: "ABC1D23",
     vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123",
+    vehicle_type_id: await seedVehicleType(admin, seed.tenantId),
   };
   const before = await admin.impoundProcess.count({ where: { tenant_id: seed.tenantId } });
   const unauthorized = await postJson("/impound-processes", denied, body);

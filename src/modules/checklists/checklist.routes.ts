@@ -61,6 +61,31 @@ export function createChecklistRouter(
     }),
   );
 
+  // F21 — qual vistoria vale para qual tipo de veículo e pátio. Antes de `:checklistId`, que casaria o caminho.
+  router.get(
+    "/tenant/checklists/applicability",
+    requireChecklistPermission(CHECKLIST_PERMISSIONS.readTemplates),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listApplicabilityRules(request));
+    }),
+  );
+
+  router.post(
+    "/tenant/checklists/applicability",
+    requireChecklistPermission(CHECKLIST_PERMISSIONS.createTemplates),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createApplicabilityRule(request));
+    }),
+  );
+
+  router.patch(
+    "/tenant/checklists/applicability/:ruleId",
+    requireChecklistPermission(CHECKLIST_PERMISSIONS.updateTemplates),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.updateApplicabilityRule(request));
+    }),
+  );
+
   router.get(
     "/tenant/checklists/:checklistId",
     requireChecklistPermission(CHECKLIST_PERMISSIONS.readTemplates),

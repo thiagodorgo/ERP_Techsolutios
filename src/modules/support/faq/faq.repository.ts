@@ -7,7 +7,12 @@ export interface FaqRepository {
   list(input: ListFaqInput): Promise<ListFaqResult>;
   findVisible(tenantId: string, faqId: string): Promise<FaqItem | undefined>;
   update(input: UpdateFaqInput): Promise<FaqItem | undefined>;
+  withTopicWrite<T>(tenantId: string, owner: string | null, write: (repository: FaqTopicRepository) => Promise<T>): Promise<T>;
   reset?(): void;
+}
+
+export interface FaqTopicRepository extends Pick<FaqRepository, "create" | "findVisible" | "update"> {
+  hasActiveTopic(owner: string | null, topic: string, exceptId?: string): Promise<boolean>;
 }
 
 type StoredFaq = {
@@ -25,6 +30,13 @@ type StoredFaq = {
 
 export class InMemoryFaqRepository implements FaqRepository {
   private readonly items = new Map<string, StoredFaq>();
+  private writes: Promise<unknown> = Promise.resolve();
+
+  withTopicWrite<T>(_tenantId: string, _owner: string | null, write: (repository: FaqTopicRepository) => Promise<T>): Promise<T> {
+    const operation = this.writes.then(() => write(this));
+    this.writes = operation.catch(() => undefined);
+    return operation;
+  }
 
   async create(input: CreateFaqInput): Promise<FaqItem> {
     const now = new Date();
@@ -42,6 +54,12 @@ export class InMemoryFaqRepository implements FaqRepository {
     };
     this.items.set(stored.id, stored);
     return this.toFaq(stored);
+  }
+
+  async hasActiveTopic(owner: string | null, topic: string, exceptId?: string): Promise<boolean> {
+    return [...this.items.values()].some((item) =>
+      item.tenantId === owner && item.isActive && item.topic === topic && item.id !== exceptId,
+    );
   }
 
   async list(input: ListFaqInput): Promise<ListFaqResult> {

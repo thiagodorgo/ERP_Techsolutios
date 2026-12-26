@@ -38,6 +38,7 @@ const STABLE_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE
 // B-LEG-M01-10 (A3/N2) — filtro "Sem dado fiscal" do SERVIDOR (GET /yards?missing_fiscal=true): pedido UMA vez na
 // abertura (a contagem do bloco nunca afirma 0 sem dado), de novo depois de salvar e a cada auto-atualização.
 const MISSING_FISCAL_FILTERS: YardsFilters = { ...STABLE_FILTERS, missingFiscal: true };
+const MISSING_COMPLETE_FILTERS: YardsFilters = { ...STABLE_FILTERS, missingComplete: true };
 
 export function PatiosPage() {
   const { session } = useAuth();
@@ -56,6 +57,8 @@ export function PatiosPage() {
   const [semGrupoOpen, setSemGrupoOpen] = useState(false);
   const [wholeCompany, setWholeCompany] = useState<{ tenantId: string; token: string; value: boolean } | null>(null);
   const [missingOnly, setMissingOnly] = useState(false);
+  // B-CADSEM (F16) — "Falta completar": pedido só no clique (GET /yards?missing_complete=true); só filtra com resposta.
+  const [complete, setComplete] = useState<{ items: YardItem[] | null; busy: boolean; error: boolean }>({ items: null, busy: false, error: false });
   // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
   const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number; error: boolean }>({ items: [], total: 0, error: false });
 
@@ -103,12 +106,23 @@ export function PatiosPage() {
     void reloadMissingFiscal();
   }, [reloadMissingFiscal]);
 
+  const loadMissingComplete = useCallback(async () => {
+    setComplete((current) => ({ ...current, busy: true, error: false }));
+    const data = await listYardsFromApi(context, MISSING_COMPLETE_FILTERS).catch(() => null);
+    if (!data || data.source === "fallback") setComplete({ items: null, busy: false, error: true });
+    else setComplete({ items: data.items, busy: false, error: false });
+  }, [context]);
+  const completingOn = complete.items !== null;
+  const clearComplete = useCallback(() => setComplete({ items: null, busy: false, error: false }), []);
+  // Outra organização ou sessão: o filtro antigo não vale mais.
+  useEffect(() => clearComplete(), [clearComplete, context]);
+
   // A contagem fiscal entra na auto-atualização junto com o cadastro.
   const refreshAll = useCallback(
     async (background?: boolean) => {
-      await Promise.all([refresh(background), reloadMissingFiscal()]);
+      await Promise.all([refresh(background), reloadMissingFiscal(), completingOn ? loadMissingComplete() : undefined]);
     },
-    [refresh, reloadMissingFiscal],
+    [completingOn, loadMissingComplete, refresh, reloadMissingFiscal],
   );
   useAutoRefresh(refreshAll, { enabled: Boolean(activeContext) });
 
@@ -149,7 +163,11 @@ export function PatiosPage() {
     missingFiscalError: missingFiscal.error,
     onRetryMissingFiscal: () => void reloadMissingFiscal(),
     missingOnly,
-    onToggleMissingOnly: () => setMissingOnly((value) => !value),
+    onToggleMissingOnly: () => {
+      clearComplete();
+      setMissingOnly((value) => !value);
+    },
+    completing: complete.items === null ? null : { items: complete.items, onClear: clearComplete },
     serverTotal,
     partialWindow,
     loading,
@@ -166,26 +184,46 @@ export function PatiosPage() {
 
   return (
     <>
-      {reachesAll && (canCreate || canUpdate) ? (
-        <div style={{ display: "flex", gap: "var(--space-8)", marginBottom: "var(--space-12)", alignItems: "center" }}>
-          {canCreate || canUpdate ? (
-            <button type="button" className="pat-btn" onClick={() => setGroupsOpen(true)}>
-              Grupos
-            </button>
-          ) : null}
-          {canUpdate ? (
-            <button
-              type="button"
-              className="pat-btn"
-              aria-pressed={semGrupoOpen}
-              onClick={() => setSemGrupoOpen(true)}
-              disabled={semGrupoItems.length === 0}
-            >
-              Sem grupo{` (${semGrupoItems.length})`}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <div style={{ display: "flex", gap: "var(--space-8)", marginBottom: "var(--space-12)", alignItems: "center", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="pat-btn"
+          aria-pressed={completingOn}
+          disabled={complete.busy}
+          onClick={() => {
+            if (completingOn) return clearComplete();
+            setMissingOnly(false);
+            void loadMissingComplete();
+          }}
+        >
+          {complete.busy && !completingOn ? "Buscando…" : `Falta completar${complete.items ? ` (${complete.items.length})` : ""}`}
+        </button>
+        {complete.error ? (
+          <span role="alert" className="form-error">
+            Não foi possível buscar os cadastros incompletos. Clique de novo para tentar.
+          </span>
+        ) : null}
+        {reachesAll && (canCreate || canUpdate) ? (
+          <>
+            {canCreate || canUpdate ? (
+              <button type="button" className="pat-btn" onClick={() => setGroupsOpen(true)}>
+                Grupos
+              </button>
+            ) : null}
+            {canUpdate ? (
+              <button
+                type="button"
+                className="pat-btn"
+                aria-pressed={semGrupoOpen}
+                onClick={() => setSemGrupoOpen(true)}
+                disabled={semGrupoItems.length === 0}
+              >
+                Sem grupo{` (${semGrupoItems.length})`}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+      </div>
 
       {appearance === "A" ? <PatiosViewA {...viewProps} /> : appearance === "C" ? <PatiosViewC {...viewProps} /> : <PatiosViewB {...viewProps} />}
 
@@ -202,6 +240,7 @@ export function PatiosPage() {
             closeModal();
             void refresh();
             void reloadMissingFiscal();
+            if (completingOn) void loadMissingComplete();
           }}
         />
       ) : null}

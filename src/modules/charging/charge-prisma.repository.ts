@@ -231,7 +231,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       const tariff = draft.tariffId ? await this.client.tariff.findFirst({ where: {
         tenant_id: input.tenantId,
         id: draft.tariffId,
-        service_catalog_id: draft.serviceCatalogId,
+        OR: [{ service_catalog_id: draft.serviceCatalogId }, { service_catalog_id: null, applies_to_all_services: true, legacy_all_services: false }],
         status: "active",
         is_active: true,
         AND: [
@@ -1089,6 +1089,19 @@ export class PrismaChargeRepository implements ChargeRepository {
     };
   }
 
+  async undoReleasedInYard(input: { tenantId: string; processId: string; spotId: string; yardId: string | null; actorId: string; occurredAt: Date }): Promise<void> {
+    const spot = await this.client.yardSpot.findFirst({ where: { tenant_id: input.tenantId, id: input.spotId }, include: { area: true } });
+    if (!spot || spot.status !== "FREE" || !input.yardId || spot.area.yard_id !== input.yardId) throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
+    const head = await this.lockProcess(input.tenantId, input.processId);
+    if (!head || head.status !== "RELEASED") throw settlementStateChangedError();
+    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null, billing_entry_locked_at: null, billing_entered_at: null, updated_by: input.actorId } });
+    await this.appendChargeEventTx(input.tenantId, input.processId, head, { type: "STATUS_CHANGE", payload: { from: "RELEASED", to: "ACTIVE_CUSTODY", reason: "settlement_reversal" }, occurredAt: input.occurredAt, actorId: input.actorId });
+    const { PrismaYardRepository } = await import("../yard/yard-prisma.repository.js");
+    await new PrismaYardRepository(this.client).allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
+    const current = await this.lockProcess(input.tenantId, input.processId);
+    await this.appendChargeEventTx(input.tenantId, input.processId, current!, { type: "SPOT_ASSIGNED", payload: { spotId: input.spotId }, occurredAt: input.occurredAt, actorId: input.actorId });
+  }
+
   // B-LEG-M03-03r — recorte de pátio do ator decidido NESTA transação sobre o processo já travado pelo chamador.
   async assertActorScopeOnLockedProcess(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope> {
     return assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, actor, {
@@ -1624,6 +1637,8 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
         reversals: new PrismaSettlementReversalStore(tx),
+        lockReturnSpot: async (tenant, spotId) => { await tx.$queryRaw`SELECT id FROM yard_spots WHERE tenant_id = ${tenant}::uuid AND id = ${spotId}::uuid FOR UPDATE`; },
+        undoReleasedInYard: (input) => charges.undoReleasedInYard(input),
         postDueDailies: async (tenant, processId, now, actorId) => {
           const { closeDailiesInReleaseTransaction } = await import("./charge.accrual.service.js");
           return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx);

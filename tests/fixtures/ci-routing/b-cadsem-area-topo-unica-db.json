@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-area-topo-unica-db.test.ts",
+  "destination": "postgres",
+  "reason": "F16 verifica inserções concorrentes de áreas de topo no índice de PostgreSQL."
+}

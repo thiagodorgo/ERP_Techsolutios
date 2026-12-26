@@ -104,6 +104,34 @@ if (!connectionString) {
     } finally { await world.close(); }
   });
 
+  test("M01-12b: runner segura o leiloado sem ato de venda e o pátio não mapeado", async () => {
+    const world = await createWorld("m0112b");
+    try {
+      const rows = [
+        vehicle("1"),
+        vehicle("8", { ve_status: "8" }),
+        vehicle("3", { ve_patio: "P-B" }),
+      ];
+      await world.archive(rows);
+      const run = () => world.run({ existingBatchId: world.batchId, excludedSignals: signalsOf(rows) });
+      const first = await run();
+      const checkpoint = (first.checkpoint as { m01: Row }).m01;
+      assert.deepEqual({ total: checkpoint.total, projected: checkpoint.projected, held: checkpoint.held }, { total: 3, projected: 1, held: 2 });
+      assert.deepEqual(checkpoint.pendingByReason, { leiloado_no_antigo_aguarda_ato_de_venda: 1, patio_nao_mapeado: 1 });
+      const where = { tenant_id: world.tenantId };
+      const maps = await world.db.legacyRecordMap.findMany({ where: { ...where, target_model: "ImpoundProcess" } });
+      assert.deepEqual(maps.map((map) => map.source_key), ["1"]);
+      assert.equal(await world.db.impoundProcess.count({ where }), 1);
+      const issuesBefore = await world.db.legacyImportIssue.count({ where });
+      const again = await run();
+      assert.deepEqual([again.rows_read, again.rows_written, again.rows_held], [first.rows_read, first.rows_written, first.rows_held]);
+      assert.equal(await world.db.impoundProcess.count({ where }), 1);
+      assert.equal(await world.db.legacyImportIssue.count({ where }), issuesBefore);
+    } finally {
+      await world.close();
+    }
+  });
+
   test("carga: excluido fica no arquivo e a conta fecha", async () => {
     const world = await createWorld("t02");
     try {

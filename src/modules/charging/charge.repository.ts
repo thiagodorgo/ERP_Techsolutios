@@ -1390,12 +1390,12 @@ export function withReceiptEntryNotice(
 // single-thread; corrida real só no Postgres).
 export function createMemorySettlementUnitRunner(
   charges: InMemoryChargeRepository,
-  impound: Pick<ImpoundRepository, "findProcessById">,
+  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard">,
   // B-LEG-M03-08a — o motor de diárias do serviço que abriu a unidade.
   postDailies: DailyPoster,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
   // B-GRV-PATIO-INTEGRACOES — dublê equivalente da leitura do pátio travado: a conta cadastrada do pátio do processo.
-  yards?: Pick<YardRepository, "findYardById">,
+  yards?: Pick<YardRepository, "findYardById" | "findSpotById" | "findAreaById" | "allocate" | "snapshotSpots">,
   reversals: SettlementReversalStore = memorySettlementReversalStore,
   // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória (opcional; sem ele, a porta devolve "nada a retirar").
   auction?: { withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
@@ -1407,12 +1407,23 @@ export function createMemorySettlementUnitRunner(
       // de memória não volta atrás; no banco volta.
       const posted = new Set<string>();
       let restorePaidStops: (() => void) | undefined;
+      let restoreReturn: (() => void) | undefined;
       return uow.run(tenantId, async (fin) => {
         restorePaidStops = charges.snapshotPaidStops(tenantId);
         return work({
           fin,
           charges,
           reversals,
+          lockReturnSpot: async () => undefined,
+          async undoReleasedInYard(input) {
+            const spot = await yards?.findSpotById(input.tenantId, input.spotId);
+            const area = spot && await yards?.findAreaById(input.tenantId, spot.areaId);
+            if (!spot || !area || area.yardId !== input.yardId || spot.status !== "FREE") throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
+            const restoreSpot = yards?.snapshotSpots?.(input.tenantId, [input.spotId]);
+            const restoreProcess = await impound.undoReleasedInYard(input);
+            restoreReturn = () => { restoreSpot?.(); restoreProcess(); };
+            await yards!.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
+          },
           async postDueDailies(tenant, processId, now, actorId) {
             const before = new Set((await charges.listCharges({ tenantId: tenant, processId })).map((line) => line.id));
             const result = await postDailies(tenant, processId, now, actorId);
@@ -1456,6 +1467,7 @@ export function createMemorySettlementUnitRunner(
       }).catch((error: unknown) => {
         charges.discardUnitCharges(posted);
         restorePaidStops?.();
+        restoreReturn?.();
         throw error;
       });
     },

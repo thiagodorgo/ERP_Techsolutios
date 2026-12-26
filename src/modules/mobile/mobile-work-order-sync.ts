@@ -291,13 +291,14 @@ async function processAction(
         throw routeError(400, "BAD_REQUEST", "invalid_stage", "The dispatch stage is invalid.");
       }
       const dispatchId = parseRequiredString(action.payload.dispatch_id, "dispatch_id");
-      if (action.payload.mileage_start !== undefined || action.payload.mileage_end !== undefined) {
-        throw routeError(400, "BAD_REQUEST", "stage_mileage_not_supported", "Mileage must be synchronized separately.");
+      if (action.payload.status !== "completed" && (action.payload.mileage_start !== undefined || action.payload.mileage_end !== undefined)) {
+        throw routeError(400, "BAD_REQUEST", "stage_mileage_not_supported", "Mileage is accepted only with completion.");
       }
       const dispatches = await deps.dispatches();
       const outcome = await dispatches.changeStageFromMobile(actor, {
         clientActionId: action.client_action_id, dispatchId,
         status: action.payload.status as "arrived" | "in_service" | "completed",
+        mileageStart: action.payload.mileage_start, mileageEnd: action.payload.mileage_end,
         fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
       });
       return { client_action_id: action.client_action_id, type: action.type, status: outcome.kind, work_order_id: outcome.workOrderId };

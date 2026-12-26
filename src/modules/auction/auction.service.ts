@@ -53,15 +53,14 @@ import {
 import {
   isBelowMinBid,
   isPositiveMoney,
-  parseBusinessDays,
   parseClassification,
   parseCustodySeq,
   parseLegacyClassificationLabel,
   mapLegacyAuctionClassification,
   parseNotes,
+  parseNewEdictRequirements,
   parseOptionalLabel,
   parseOptionalMoney,
-  parsePublishedAt,
   parseRequiredEdictReference,
   parseRequiredUuid,
   parseRoundNumber,
@@ -297,19 +296,21 @@ export class AuctionService {
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    const edictReference = parseRequiredEdictReference(body.edict_reference ?? body.edictReference);
+    const requirements = parseNewEdictRequirements(body);
     return this.repository.registerEdictAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
       eventId: body.event_id === undefined || body.event_id === null ? undefined : parseRequiredUuid(body.event_id, "event_id"),
       roundNumber: parseRoundNumber(body.round_number ?? body.roundNumber),
-      classification: parseClassification(body.classification),
+      classification: requirements.classification,
       // MÉDIO-A: edict_reference OBRIGATÓRIA (piso mínimo de designação REAL — barra o edital vazio/round nu).
-      edictReference: parseRequiredEdictReference(body.edict_reference ?? body.edictReference),
+      edictReference,
       edictPlatform: parseOptionalLabel(body.edict_platform ?? body.edictPlatform, "edict_platform"),
-      publishedAt: parsePublishedAt(body.published_at ?? body.publishedAt),
+      publishedAt: requirements.publishedAt,
       auctioneerRef: parseOptionalLabel(body.auctioneer_ref ?? body.auctioneerRef, "auctioneer_ref"),
       pncpUrl: parseOptionalLabel(body.pncp_url ?? body.pncpUrl, "pncp_url", 500),
-      businessDays: parseBusinessDays(body.business_days ?? body.businessDays),
+      businessDays: requirements.businessDays,
       notes: parseNotes(body.notes),
       actorId: actor.userId,
       occurredAt: new Date(),

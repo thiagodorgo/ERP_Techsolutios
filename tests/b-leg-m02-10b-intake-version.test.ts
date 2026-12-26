@@ -19,6 +19,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M02-10b (T-05a..T-05d) — vistoria de recepção VERSIONADA, servidor sem UI. Paridade de CAMINHO no
 // repositório em memória, pelas rotas reais do app (`createApp`) e pelo serviço:
@@ -223,7 +224,7 @@ test("T-05c (vistoria aberta): sem conclusão não há versão — a correção 
   await withApi(async ({ baseUrl, seed }) => {
     const gestor = headers(seed.tenantA, seed.managerA, "manager");
     const service = createMemoryImpoundService();
-    const aberto = await service.create(seed.actorA, processoNovo("REM-10B-ABERTA"));
+    const aberto = await service.create(seed.actorA, withVehicleType(seed.actorA, processoNovo("REM-10B-ABERTA")));
     await service.saveInspection(seed.actorA, aberto.id, ORIGINAL);
 
     const recusa = await call(baseUrl, "POST", VERSIONS(aberto.id), gestor, {
@@ -239,7 +240,7 @@ test("T-05c (vistoria aberta): sem conclusão não há versão — a correção 
     assert.equal(editada.body.data.observations, "Edição da vistoria aberta");
 
     // Sem vistoria nenhuma: 404 no histórico.
-    const semVistoria = await service.create(seed.actorA, processoNovo("REM-10B-SEM"));
+    const semVistoria = await service.create(seed.actorA, withVehicleType(seed.actorA, processoNovo("REM-10B-SEM")));
     const nada = await call(baseUrl, "GET", VERSIONS(semVistoria.id), gestor);
     assert.equal(nada.status, 404, JSON.stringify(nada.body));
     assert.equal(nada.body.error.reason, "inspection_not_found");
@@ -334,7 +335,7 @@ async function withApi(callback: (context: { baseUrl: string; seed: Seed }) => P
     permissions: ["impound:read", "impound:create", "impound:inspect"],
   };
   const service = createMemoryImpoundService();
-  const process = await service.create(actorA, processoNovo("REM-10B-0001"));
+  const process = await service.create(actorA, withVehicleType(actorA, processoNovo("REM-10B-0001")));
   getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(tenantA.id, process.profileId, ["FRONT"]);
   await service.saveInspection(actorA, process.id, ORIGINAL);
   await seedInspectionPhoto(actorA, process.id, "FRONT");

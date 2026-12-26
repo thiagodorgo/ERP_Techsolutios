@@ -341,7 +341,11 @@ export async function completarSegundoFator(
       throw new Error(`fixture: cadastro do 2º fator ${inicio.status} ${JSON.stringify(inicio.body).slice(0, 300)}`);
     }
 
-    const secret = String(inicio.body.data.secret);
+    const data = inicio.body.data;
+    if (!data || typeof data !== "object" || !("secret" in data) || typeof data.secret !== "string") {
+      throw new Error("fixture: cadastro do segundo fator sem segredo");
+    }
+    const secret = data.secret;
 
     resposta = await requestJson(baseUrl, "/api/v1/auth/mfa/challenge/confirm", {
       method: "POST",

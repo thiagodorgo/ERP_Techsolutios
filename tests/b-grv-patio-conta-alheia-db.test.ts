@@ -191,7 +191,7 @@ if (!connectionString) {
     const group = await admin.yardGroup.create({ data: { tenant_id: actor.tenantId, name: `Grupo ${randomUUID()}` } });
     // O restrito só cria pátio em grupo que ele já alcança: o grupo recebe os pátios que a filial já tem.
     await admin.yard.updateMany({ where: { tenant_id: actor.tenantId, branch_id: branchId }, data: { yard_group_id: group.id } });
-    return call(actor, "POST", "/api/v1/yards", { branch_id: branchId, yard_group_id: group.id, name: `Novo ${randomUUID().slice(0, 6)}`, address: "Rua 2", timezone: "America/Sao_Paulo", ...body });
+    return call(actor, "POST", "/api/v1/yards", { branch_id: branchId, yard_group_id: group.id, name: `Novo ${randomUUID().slice(0, 6)}`, address: "Rua 2", city_ibge_code: "3550308", zip_code: "01001000", timezone: "America/Sao_Paulo", ...body });
   };
 
   async function accountOf(yardId: string): Promise<string | null> {
@@ -417,7 +417,9 @@ if (!connectionString) {
     assert.equal(noAccount.status, 200, JSON.stringify(noAccount.body));
     assert.equal(await accountOf(w.p1), w.c1, "sem o campo, a conta fica");
     const plain = await create(w.rf2, w.f2, {});
-    assert.equal(plain.status, 201, `restrito cria pátio sem conta: ${JSON.stringify(plain.body)}`);
+    // F16 — o pátio novo só nasce com a conta; sem ela, a recusa não grava pátio nem registro.
+    assert.equal(plain.status, 422, `pátio sem conta: ${JSON.stringify(plain.body)}`);
+    assert.equal(plain.body.error?.reason, "yard_incomplete");
     assert.deepEqual(await changes(w.tenantId), [], "sem troca, sem registro");
 
     const inactive = await patch(w.org, w.p1, { financial_account_id: w.inativa });

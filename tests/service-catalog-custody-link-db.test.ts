@@ -28,6 +28,7 @@ import {
   withApplicationName,
   type SettledOutcome,
 } from "./helpers/pg-barrier.js";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 
 // D-DONO-2312-CHAMADO-SERVICO-RECIBO — T-06 (-db): o campo "Abre custódia com o perfil" contra o
 // PostgreSQL REAL, sob papel NOSUPERUSER NOBYPASSRLS. O memory (T-01..T-05) já cobre as regras; aqui
@@ -294,7 +295,7 @@ if (!connectionString) {
     } as never;
 
     // LIGA: a criação com o perfil grava a coluna e o portal resolve UM catálogo de custódia.
-    const linked = await service.create(actor, { name: "Guincho claro", custodyProfileId: profileId });
+    const linked = await service.create(actor, exigenciasDoServico({ name: "Guincho claro", custodyProfileId: profileId }));
     assert.equal(linked.custodyProfileId, profileId);
     assert.equal(await custodyProfileIdInDb(linked.id), profileId);
     assert.equal(await countActiveCustodyLinks(tenantId), 1);

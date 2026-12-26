@@ -13,13 +13,16 @@ import type {
   LinkUserToTowDriverInput,
 } from "./tow-driver.types.js";
 import { TowDriverError } from "./tow-driver.types.js";
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 export interface TowDriverRepository {
   create(input: CreateTowDriverInput): Promise<TowDriver>;
   list(input: ListTowDriverInput): Promise<ListTowDriverResult>;
   findById(tenantId: string, driverId: string): Promise<TowDriver | undefined>;
-  // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3).
-  findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined>;
+  // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3) e o recorte de filial
+  // (B-SEG-RECORTE-PATIO F10b) já resolvido no serviço (reach/readable).
+  findVisibleById(actor: ChildActor, driverId: string, reach: EffectiveUserAccessScope, readable: ReadableBranchResourceScope): Promise<TowDriver | undefined>;
   findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined>;
   // B-LEG-M10-01p: TODOS os vínculos ativos do usuário (bootstrap `access.tow` precisa da contagem
   // para decidir entre linked/ambiguous). Diferente de findByUserId, que devolve um só (uniquish).
@@ -45,8 +48,9 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
 
   async create(input: CreateTowDriverInput): Promise<TowDriver> {
     const now = new Date();
+    const { actorReach: _reach, readable: _readable, ...rest } = input;
     const driver: TowDriver = {
-      ...input,
+      ...rest,
       id: randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
@@ -74,7 +78,7 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
     };
   }
 
-  async findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
+  async findVisibleById(actor: ChildActor, driverId: string, _reach: EffectiveUserAccessScope, _readable: ReadableBranchResourceScope): Promise<TowDriver | undefined> {
     const row = await this.findById(actor.tenantId, driverId);
     if (!row) return undefined;
     const parentVisible = await this.parentFilter(actor);
@@ -137,9 +141,10 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
     if (!current) return undefined;
     await check?.(current);
 
+    const { actorReach: _reach, readable: _readable, ...rest } = input;
     const updated: TowDriver = {
       ...current,
-      ...definedFields(input),
+      ...definedFields(rest),
       updatedAt: new Date(),
     };
     this.drivers.set(updated.id, updated);

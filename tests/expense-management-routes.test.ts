@@ -26,6 +26,55 @@ test("expense routes list policies and categories with RBAC", async () => {
   });
 });
 
+test("T-75 política exige critérios, escreve nova versão e protege a política padrão", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const path = `${baseUrl}/api/v1/expense-policies`;
+    const send = (url: string, role: "tenant_admin" | "viewer", method: string, body: unknown) =>
+      fetch(url, { method, headers: jsonHeaders(seed.tenantA, role === "tenant_admin" ? seed.adminA : seed.viewerA, role), body: JSON.stringify(body) });
+    const denied = await send(path, "viewer", "POST", { name: "Gestão", no_limits: true });
+    assert.equal(denied.status, 403);
+    for (const body of [{ name: "Gestão" }, { name: "Gestão", limits: { fuel: -1 } }]) {
+      const invalid = await send(path, "tenant_admin", "POST", body);
+      assert.equal(invalid.status, 422);
+      assert.equal((await invalid.json()).error.reason, "expense_policy_incomplete");
+    }
+    const firstReply = await send(path, "tenant_admin", "POST", { name: "Gestão", limits: { fuel: 300 } });
+    assert.equal(firstReply.status, 201, await firstReply.clone().text());
+    const first = (await firstReply.json()).data;
+    const nextReply = await send(`${path}/${first.id}`, "tenant_admin", "PATCH", { name: "Gestão revista", no_limits: true });
+    assert.equal(nextReply.status, 201, await nextReply.clone().text());
+    const next = (await nextReply.json()).data;
+    assert.notEqual(next.version, first.version);
+    assert.deepEqual(next.limits, { noLimits: true });
+    const list = await fetch(path, { headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin") });
+    const { items } = await list.json();
+    assert.equal(items.length, 3);
+    assert.deepEqual(items.find((item: { id: string }) => item.id === first.id).limits, { fuel: 300 });
+    assert.deepEqual(items.find((item: { version: string }) => item.version === "default").limits, {});
+  });
+});
+
+test("T-86 POST de relatório exige a decisão de centro de custo", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const path = `${baseUrl}/api/v1/expense-reports`;
+    const headers = jsonHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const post = (body: unknown) => fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
+    const payload = { period_start: "2026-06-01", period_end: "2026-06-30", origin: "manual" };
+    const refused = await post(payload);
+    assert.equal(refused.status, 422);
+    const error = (await refused.json()).error;
+    assert.equal(error.reason, "expense_report_incomplete");
+    assert.equal(error.field, "cost_center");
+    const empty = await fetch(path, { headers });
+    assert.equal((await empty.json()).pagination.total, 0);
+    const accepted = await post({ ...payload, cost_center_not_applicable: true });
+    assert.equal(accepted.status, 201);
+    assert.equal((await accepted.json()).data.costCenter, "Não se aplica");
+    const missing = await fetch(`${path}?missing_cost_center=true`, { headers });
+    assert.equal((await missing.json()).pagination.total, 0);
+  });
+});
+
 test("expense routes deny missing permission", async () => {
   await withExpenseApi(async ({ baseUrl, seed }) => {
     const response = await fetch(`${baseUrl}/api/v1/expense-policies`, {
@@ -113,7 +162,7 @@ test("expense mobile sync is idempotent and ignores cross-scope tenant payload",
             employeeUserId: seed.adminB.id,
             periodStart: "2026-06-01",
             periodEnd: "2026-06-30",
-            origin: "field",
+            origin: "field", cost_center: "Operacao",
             advanceAmount: 10,
           },
         },
@@ -179,7 +228,7 @@ test("B1′ · (v3) sequência real do app: create + item(report_local_id) dá 4
         {
           clientActionId: actionId,
           type: "expense_report.create",
-          payload: { local_id: "PC-local-1", employeeUserId: seed.technicianA.id, periodStart: "2026-10-11T10:00:00.000Z", periodEnd: "2026-10-11T10:00:00.000Z", origin: "mobile", advanceAmount: 100 },
+          payload: { local_id: "PC-local-1", employeeUserId: seed.technicianA.id, periodStart: "2026-10-11T10:00:00.000Z", periodEnd: "2026-10-11T10:00:00.000Z", origin: "mobile", cost_center: "Operacao", advanceAmount: 100 },
         },
         { clientActionId: "c0ffee00-1111-4222-8333-444455556666", type: "expense_item.create", payload: { report_local_id: "PC-local-1", category_id: "fuel", amount: 10 } },
       ],
@@ -215,7 +264,7 @@ test("B2 · divergência de valor, período ou tipo na mesma ação → conflict
     const create = (overrides: Record<string, unknown> = {}) => ({
       clientActionId: "b2-create",
       type: "expense_report.create",
-      payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", advanceAmount: 100, ...overrides },
+      payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao", advanceAmount: 100, ...overrides },
     });
     const original = await postSync(baseUrl, seed.tenantA, seed.technicianA, "technician", { actions: [create()] });
     const reportId = original.body.data?.results?.[0]?.resultRef;
@@ -243,7 +292,7 @@ test("B2 · divergência de valor, período ou tipo na mesma ação → conflict
 
 test("B3 · os três tipos funcionam pelo sync (UUID canônico aceito) e o replay de submit já submetido não refaz a transição", async () => {
   await withExpenseApi(async ({ baseUrl, seed }) => {
-    const createAction = { clientActionId: "b3-create", type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", advanceAmount: 50 } };
+    const createAction = { clientActionId: "b3-create", type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao", advanceAmount: 50 } };
     const created = await postSync(baseUrl, seed.tenantA, seed.technicianA, "technician", { actions: [createAction] });
     const reportId = String(created.body.data?.results?.[0]?.resultRef);
     assert.match(reportId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "o id do relatório é UUID v4 canônico");
@@ -294,13 +343,13 @@ test("B3b · o 404 work_order_not_found do repositório chega ao HTTP no create 
       const restCreate = await fetch(`${baseUrl}/api/v1/expense-reports`, {
         method: "POST",
         headers: jsonHeaders(seed.tenantA, seed.technicianA, "technician"),
-        body: JSON.stringify({ periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", workOrderId }),
+        body: JSON.stringify({ periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao", workOrderId }),
       });
       assert.equal(restCreate.status, 404);
       assert.deepEqual(pickError(await restCreate.json()), { code: "EXPENSE_NOT_FOUND", reason: "work_order_not_found" });
 
       const sync = await postSync(baseUrl, seed.tenantA, seed.technicianA, "technician", {
-        actions: [{ clientActionId: "b3b", type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", workOrderId } }],
+        actions: [{ clientActionId: "b3b", type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao", workOrderId } }],
       });
       assert.equal(sync.status, 404);
       assert.deepEqual(pickError(sync.body), { code: "EXPENSE_NOT_FOUND", reason: "work_order_not_found" });
@@ -337,7 +386,7 @@ test("B4 · tipo não suportado (expense_receipt.attach) e payload inválido →
     try {
       const cases: Array<[unknown, string, string]> = [
         [{ clientActionId: "b4-1", type: "expense_receipt.attach", payload: { itemId: "x" } }, "EXPENSE_SYNC_INVALID", "unsupported_action"],
-        [{ clientActionId: "b4-2", type: "expense_report.create", payload: { periodEnd: "2026-06-30", origin: "field" } }, "EXPENSE_INVALID", "required_field"],
+        [{ clientActionId: "b4-2", type: "expense_report.create", payload: { periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao" } }, "EXPENSE_INVALID", "required_field"],
         [{ clientActionId: "b4-3", type: "expense_item.create", payload: { report_local_id: "PC-1", amount: 10 } }, "EXPENSE_INVALID", "required_field"],
         [{ clientActionId: "b4-4", type: "expense_item.create", payload: { reportId: "nao-e-uuid", categoryKey: "fuel", spentAt: "2026-06-11", amount: 1 } }, "EXPENSE_INVALID", "invalid_uuid"],
         [{ type: "expense_report.create", payload: {} }, "EXPENSE_INVALID", "required_field"],
@@ -432,7 +481,7 @@ test("B6 · recibo legado (chave crua, sem prova de payload) nas 4 formas de id 
       ["160 sem ':'", "z".repeat(160)],
       ["<uuid>:x", `${seed.otherTechnicianA.id}:x`],
     ];
-    const payload = { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", advanceAmount: 10 };
+    const payload = { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao", advanceAmount: 10 };
     for (const [label, legacyId] of forms) {
       resetExpenseManagementRuntimeForTests();
       const repository = getMemoryExpenseManagementRepositoryForTests();
@@ -485,7 +534,7 @@ test("B7′ · (v3) o mesmo item da fila, reenviado sob u2 com o comando deep-eq
     process.env.EXPENSE_SYNC_FIXTURES_ONLY = "1";
     const { A12_ITEM_ACTION_FIXTURE } = await import("./expense-sync-fingerprint.test.js");
     const created = await postSync(baseUrl, seed.tenantA, seed.technicianA, "technician", {
-      actions: [{ clientActionId: "b7-create", type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field" } }],
+      actions: [{ clientActionId: "b7-create", type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao" } }],
     });
     const reportId = String(created.body.data?.results?.[0]?.resultRef);
 
@@ -657,7 +706,7 @@ async function createReport(baseUrl: string, tenant: Tenant, user: User, role: s
     body: JSON.stringify({
       periodStart: "2026-06-01",
       periodEnd: "2026-06-30",
-      origin: "field",
+      origin: "field", cost_center: "Operacao",
       city: "Sao Paulo",
       advanceAmount: 50,
       policyVersion: "default",

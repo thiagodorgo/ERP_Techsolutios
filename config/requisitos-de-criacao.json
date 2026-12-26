@@ -16,16 +16,20 @@
     "agent_email": "E-mail do agente",
     "agent_phone": "Telefone do agente",
     "area_id": "Área",
+    "answer": "Resposta",
     "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
     "authority_unit_name": "Unidade",
     "authorization_document_id": "Documento da autorização",
+    "authorized_from": "Início da autorização",
     "authorized_until": "Validade da autorização",
     "bank": "Banco",
+    "business_days": "Prazo em dias úteis",
     "base_yard_id": "Pátio de base",
     "branch_id": "Filial",
     "category": "Categoria",
     "classification": "Classificação",
+    "city_ibge_code": "Código IBGE do município",
     "company_document": "CNPJ da empresa",
     "contact": "Contato",
     "cost_center": "Centro de custo",
@@ -33,6 +37,7 @@
     "cpf": "CPF",
     "default_yard_id": "Pátio padrão",
     "display_name": "Nome do recebedor",
+    "day": "Dia",
     "document": "Documento",
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
@@ -46,6 +51,7 @@
     "kind": "Tipo",
     "leader_user_id": "Líder",
     "model": "Modelo",
+    "month": "Mês",
     "name": "Nome",
     "number": "Número",
     "operator": "Operador",
@@ -53,7 +59,13 @@
     "percentage": "Percentual",
     "phone": "Telefone",
     "plate": "Placa",
+    "billing_mode": "Modalidade de cobrança",
+    "valid_from": "Início da vigência",
+    "service_scope": "Escopo de serviços",
     "price": "Preço",
+    "published_at": "Data de publicação",
+    "pricing_mode": "Modalidade de preço",
+    "is_vehicle_service": "É serviço de veículo?",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
     "reason": "Motivo",
@@ -61,23 +73,39 @@
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
+    "period_start": "Início do período",
+    "period_end": "Fim do período",
+    "origin": "Origem",
+    "policy_terms": "Regras, limites ou Sem limites",
+    "title": "Título",
+    "message": "Mensagem",
+    "notify_at": "Data e hora do aviso",
+    "visibility": "Visibilidade",
+    "role_title": "Papel/função do selo",
     "roles": "Perfis de acesso",
     "scope": "Abrangência",
     "service_catalog_id": "Serviço",
     "sheet_id": "Planilha",
+    "subject": "Assunto",
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
     "template_id": "Modelo",
+    "applicability_role": "Etapa da vistoria",
+    "vehicle_inspection_type": "Tipo de vistoria na custódia",
     "to_spot_id": "Vaga de destino",
     "to_yard_id": "Pátio de destino",
+    "topic": "Tópico",
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
     "vehicle_class": "Classe de veículo",
     "vehicle_id": "Veículo",
+    "vehicle_type_id": "Tipo de veículo",
     "work_order_id": "Ordem de serviço",
     "yard_group_id": "Grupo de pátios",
-    "yard_id": "Pátio"
+    "yard_id": "Pátio",
+    "zip_code": "CEP",
+    "timezone": "Fuso horário"
   },
   "cadastros": {
     "impoundRelease": {
@@ -141,6 +169,7 @@
       ],
       "falta": null
     },
+    "impoundProcess": { "classe": "CADASTRO", "exige": ["vehicle_type_id"], "conferidoEm": { "arquivo": "src/modules/impound/impound.service.ts", "funcao": "createOnce" }, "tela": null, "teste": "tests/b-cadsem-processo-tipo-veiculo.test.ts", "rotas": ["POST /api/v1/impound-processes"], "falta": null },
     "tenant": {
       "classe": "CADASTRO",
       "exige": [
@@ -203,25 +232,25 @@
       "exige": [
         "branch_id",
         "yard_group_id",
-        "financial_account_id"
+        "financial_account_id",
+        "city_ibge_code",
+        "zip_code",
+        "timezone"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/yard/yard.service.ts",
         "funcao": "create"
       },
       "tela": "frontend/src/modules/patios/yards/components/YardFormModal.tsx",
-      "teste": "tests/b-cad-yard-grupo-422-db.test.ts",
+      "teste": "tests/b-cadsem-patio-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yards"
       ],
       "falta": {
         "bloco": "F3",
-        "nota": "grupo (F3) e conta financeira (F13); ainda não cobrados pelo servidor: yard_group_id, financial_account_id"
+        "nota": "Grupo, conta e dados de localização são cobrados no cadastro."
       },
-      "naoCobrados": [
-        "yard_group_id",
-        "financial_account_id"
-      ]
+      "naoCobrados": []
     },
     "yardArea": {
       "classe": "FILHO",
@@ -583,50 +612,104 @@
         "authority_unit_id"
       ]
     },
+    "expensePolicy": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name",
+        "policy_terms"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.validators.ts",
+        "funcao": "parseExpensePolicy"
+      },
+      "tela": "frontend/src/modules/finance/expenses/ExpenseManagementModal.tsx",
+      "teste": "tests/b-cadsem-politica-despesa-db.test.ts",
+      "rotas": [
+        "POST /api/v1/expense-policies"
+      ],
+      "falta": null
+    },
+    "expenseReport": {
+      "classe": "CADASTRO",
+      "exige": [
+        "period_start",
+        "period_end",
+        "origin",
+        "cost_center"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-sync.ts",
+        "funcao": "parseCreateReportCommand"
+      },
+      "tela": "frontend/src/modules/finance/expenses/ExpenseManagementModal.tsx",
+      "teste": "tests/b-cadsem-relatorio-despesa-db.test.ts",
+      "rotas": [
+        "POST /api/v1/expense-reports"
+      ],
+      "falta": null
+    },
+    "scheduledNotification": {
+      "classe": "CADASTRO",
+      "exige": [
+        "title",
+        "message",
+        "notify_at",
+        "visibility"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/notifications/scheduled-notification.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/notifications/components/CreateNotificationDialog.tsx",
+      "teste": "tests/b-cadsem-aviso-agendado-db.test.ts",
+      "rotas": [
+        "POST /api/v1/notifications/scheduled"
+      ],
+      "falta": null
+    },
     "officialAuthoritySeal": {
       "classe": "FILHO",
       "exige": [
         "branch_id",
-        "authority_unit_id"
+        "authority_unit_id",
+        "role_title",
+        "authorized_from"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/letter-cadastros/letter-cadastros.service.ts",
         "funcao": "createSeal"
       },
-      "tela": null,
-      "teste": null,
+      "tela": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx",
+      "teste": "tests/b-cadsem-selo-papel-db.test.ts",
       "rotas": [
         "POST /api/v1/letter-cadastros/authority-seals"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "selo (linha 23)"
-      }
+      "falta": null
     },
     "vehicleType": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "name",
+        "category"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/vehicle-types/vehicle-types.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-tipo-veiculo-unico-db.test.ts",
       "rotas": [
         "POST /api/v1/vehicle-types"
       ],
-      "falta": {
-        "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável"
-      }
+      "falta": null
     },
     "serviceCatalog": {
       "classe": "CADASTRO",
       "exige": [
         "category",
-        "type"
+        "type",
+        "pricing_mode",
+        "is_vehicle_service"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/service-catalog/service-catalog.service.ts",
@@ -637,14 +720,7 @@
       "rotas": [
         "POST /api/v1/service-catalog"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "categoria/tipo/preço ou tarifa (linha 24); ainda não cobrados pelo servidor: category, type"
-      },
-      "naoCobrados": [
-        "category",
-        "type"
-      ]
+      "falta": null
     },
     "priceTable": {
       "classe": "CADASTRO",
@@ -714,8 +790,10 @@
     "tariff": {
       "classe": "CADASTRO",
       "exige": [
-        "service_catalog_id",
-        "validity"
+        "price_table_id",
+        "billing_mode",
+        "valid_from",
+        "service_scope"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/tariffs/tariff.service.ts",
@@ -726,14 +804,7 @@
       "rotas": [
         "POST /api/v1/tariffs"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "serviço ligado + vigência (linha 26); ainda não cobrados pelo servidor: service_catalog_id, validity"
-      },
-      "naoCobrados": [
-        "service_catalog_id",
-        "validity"
-      ]
+      "falta": null
     },
     "tag": {
       "classe": "CADASTRO",
@@ -757,24 +828,20 @@
     "faqItem": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "topic",
+        "subject",
+        "answer"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/support/faq/faq.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-menores-unicos-db.test.ts",
       "rotas": [
         "POST /api/v1/faq"
       ],
-      "falta": {
-        "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
-      },
-      "naoCobrados": [
-        "name"
-      ]
+      "falta": null
     },
     "poi": {
       "classe": "CADASTRO",
@@ -798,21 +865,20 @@
     "holidayDate": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "name",
+        "month",
+        "day"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/holidays/holidays.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-menores-unicos-db.test.ts",
       "rotas": [
         "POST /api/v1/holidays"
       ],
-      "falta": {
-        "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável"
-      }
+      "falta": null
     },
     "documentType": {
       "classe": "CADASTRO",
@@ -1184,6 +1250,15 @@
         "price"
       ]
     },
+    "auctionRoundEdict": {
+      "classe": "CADASTRO",
+      "exige": ["classification", "published_at", "business_days"],
+      "conferidoEm": { "arquivo": "src/modules/auction/auction.service.ts", "funcao": "registerEdict" },
+      "tela": "frontend/src/modules/patios/auction/components/EditalModal.tsx",
+      "teste": "tests/b-cadsem-edital-completo.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/auction/edicts"],
+      "falta": null
+    },
     "auctionEdict": {
       "classe": "CADASTRO",
       "exige": [
@@ -1232,6 +1307,24 @@
         "number",
         "classification"
       ]
+    },
+    "checklistApplicabilityRule": {
+      "classe": "CADASTRO",
+      "exige": [
+        "template_id",
+        "applicability_role",
+        "vehicle_inspection_type"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/checklists/checklist.service.ts",
+        "funcao": "createApplicabilityRule"
+      },
+      "tela": null,
+      "teste": "tests/b-cadsem-aplicabilidade-rotas-db.test.ts",
+      "rotas": [
+        "POST /api/v1/tenant/checklists/applicability"
+      ],
+      "falta": null
     },
     "checklistTemplate": {
       "classe": "CADASTRO",
@@ -1309,6 +1402,36 @@
     }
   },
   "internos": {
+    "role": {
+      "classe": "INTERNO", "door": "internal", "exige": ["key", "name", "scope"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Perfil criado por provisionamento interno; não existe porta de criação de perfil pelo usuário."
+    },
+    "referenceDocument": {
+      "classe": "INTERNO", "door": "internal", "exige": ["title", "version", "archive_ref"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Documento de referência é fornecido internamente e suas rotas existentes são somente de leitura."
+    },
+    "paymentConnection": {
+      "classe": "INTERNO", "door": "internal", "exige": ["provider", "scope", "methods"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Conexão de pagamento é configurada pela plataforma e não tem porta de criação da organização."
+    },
+    "financialCategoryGlobal": {
+      "classe": "INTERNO", "door": "internal", "exige": ["name"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Categoria global nasce por semente da plataforma; a porta de organização cria categoria própria."
+    },
+    "trackerDevice": {
+      "classe": "INTERNO", "door": "internal", "exige": ["instance_key", "external_device_key"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Dispositivo de rastreamento é configurado externamente; o vínculo veicular tem registro próprio."
+    },
+    "organizationInternal": {
+      "classe": "INTERNO", "door": "internal", "exige": ["name"],
+      "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
+      "motivo": "Fluxo interno de organização permanece controlado pela plataforma e não abre nova porta pública."
+    },
     "legacy_import_tenant_branch_bindings": {
       "classe": "INTERNO",
       "exige": [
@@ -1471,6 +1594,19 @@
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
       },
       "motivo": "pendência da importação do legado; entidade interna da virada, sem cadastro"
+    },
+    "legacyM02MediaCounter": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      },
+      "motivo": "contagem de fotos declarada × achada na carga do legado; registro interno da virada, sem cadastro"
     },
     "legacyRecordMap": {
       "classe": "INTERNO",
@@ -2022,7 +2158,6 @@
     "MODELO authSession",
     "MODELO chargeEntryReceipt",
     "MODELO checklistAcknowledgement",
-    "MODELO checklistApplicabilityRule",
     "MODELO checklistAttachment",
     "MODELO checklistMarker",
     "MODELO checklistRun",
@@ -2036,7 +2171,6 @@
     "MODELO expenseEvent",
     "MODELO expenseItem",
     "MODELO expenseReceipt",
-    "MODELO expenseReport",
     "MODELO externalLookupCall",
     "MODELO fieldDispatch",
     "MODELO fieldDispatchEvent",
@@ -2059,7 +2193,6 @@
     "MODELO impoundPaymentRef",
     "MODELO impoundPresentation",
     "MODELO impoundPresentationVersion",
-    "MODELO impoundProcess",
     "MODELO impoundProcessChecklistLink",
     "MODELO impoundProcessDocument",
     "MODELO impoundReceivedDocument",
@@ -2098,8 +2231,6 @@
     "MODELO purchaseQuoteItem",
     "MODELO releaseInternalApprovalUndo",
     "MODELO releaseRequirementCheck",
-    "MODELO role",
-    "MODELO scheduledNotification",
     "MODELO serviceQuote",
     "MODELO serviceQuoteItem",
     "MODELO settlement",
@@ -2171,7 +2302,6 @@
     "ROTA POST /api/v1/cycle-counts/:cycleCountId/close",
     "ROTA POST /api/v1/damages/:damageId/attachments",
     "ROTA POST /api/v1/damages/:damageId/discount-decision",
-    "ROTA POST /api/v1/expense-reports",
     "ROTA POST /api/v1/expense-reports/:reportId/items",
     "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt",
     "ROTA POST /api/v1/expense-reports/:reportId/submit",
@@ -2303,7 +2433,6 @@
     "ROTA POST /api/v1/notifications/:notificationId/read",
     "ROTA POST /api/v1/notifications/fleet-alerts/run",
     "ROTA POST /api/v1/notifications/read-all",
-    "ROTA POST /api/v1/notifications/scheduled",
     "ROTA POST /api/v1/operations/dispatches",
     "ROTA POST /api/v1/operations/map/routes",
     "ROTA POST /api/v1/parties/:partyId/unmerge",

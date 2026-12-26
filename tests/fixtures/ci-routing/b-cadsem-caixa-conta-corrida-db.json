@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-caixa-conta-corrida-db.test.ts",
+  "destination": "postgres",
+  "reason": "F16 verifica a corrida entre abertura de caixa e retirada da conta usando travas de PostgreSQL."
+}

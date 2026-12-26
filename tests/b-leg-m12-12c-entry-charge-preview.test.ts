@@ -25,6 +25,7 @@ import {
 } from "../src/modules/service-catalog/service-catalog.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { resetVehicleTypeRuntimeForTests } from "../src/modules/vehicle-types/vehicle-types.service.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M12-12C (fatia 2) — prévia dos itens de cobrança da entrada: remoção sugerida pelo perfil (Q7 = A) e diária
 // sugerida pelo tipo de veículo, com as MESMAS entradas do motor de diárias. Dados sintéticos; preços fictícios.
@@ -252,7 +253,7 @@ async function previewVersusEngine(yardHasBranch: boolean): Promise<{ readonly p
     validOn: deriveBusinessDate(now),
   });
   const preview = await service().previewEntryCharges(ctx.actor, query(ctx, { branch_id: sector, entered_at: declared.toISOString() }));
-  const created = await service().create(ctx.actor, {
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, {
       ...query(ctx),
       origin_authority: "Autoridade Municipal",
       vehicle_plate: "ABC1D23",
@@ -262,7 +263,7 @@ async function previewVersusEngine(yardHasBranch: boolean): Promise<{ readonly p
       removal_document_number: "REM-0001",
       entered_at: declared.toISOString(),
       entry_date_reason: "Remoção registrada com atraso",
-  });
+  }));
   await service().transition(ctx.actor, created.id, { to: "RECEPTION" });
   const result = await createMemoryChargeService().accrueProcess(tenantId, created.id, now);
   assert.equal(result.errors, 0);
@@ -308,9 +309,9 @@ test("T-V3: pátio SEM filial — a remoção da prévia e a aceita na criação
     removal_document_number: "REM-0001",
     charge_items: [{ kind: "REMOVAL", tariff_id: tariffId, service_catalog_id: removal, quantity: "1" }],
   });
-  await assert.rejects(() => service().create(ctx.actor, body(sectorTariff)), isError(422, "entry_charge_tariff_not_applicable"));
+  await assert.rejects(() => service().create(ctx.actor, withVehicleType(ctx.actor, body(sectorTariff))), isError(422, "entry_charge_tariff_not_applicable"));
   assert.equal((await service().list(ctx.actor, {})).total, 0, "nada gravado na recusa");
-  const created = await service().create(ctx.actor, body(generalTariff));
+  const created = await service().create(ctx.actor, withVehicleType(ctx.actor, body(generalTariff)));
   const [charge] = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: created.id });
   assert.deepEqual({ kind: charge?.kind, unitAmount: charge?.unitAmount, tariffId: charge?.tariffId }, { kind: "REMOVAL", unitAmount: "210.00", tariffId: generalTariff });
 });
