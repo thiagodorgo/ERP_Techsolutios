@@ -44,7 +44,8 @@ export class ReceivedDocumentService {
     const document = await this.repository.findById(actor.tenantId, validId);
     if (!document) throw notFound();
     try {
-      await this.requireProcess(actor, document.processId); // o ofício de pátio fora do alcance é igual ao ausente
+      // O ofício de processo fora do pátio/autoridade do ator é igual ao ausente (404 sem oráculo).
+      await this.requireProcess(actor, document.processId); // segrecorte:F11 predicate
     } catch (error) {
       if (error instanceof ReceivedDocumentError && error.statusCode === 404) throw notFound();
       throw error;

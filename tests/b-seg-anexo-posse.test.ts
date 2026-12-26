@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { AttachmentService } from "../src/modules/attachments/attachment.service.js";
 import { InMemoryAttachmentRepository } from "../src/modules/attachments/attachment.repository.js";
+import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { ReceivedDocumentService } from "../src/modules/impound/impound.received-document.service.js";
+import { ImpoundService } from "../src/modules/impound/impound.service.js";
 
 test("T-ANX-01 sem chave e fora do alcance download e DELETE dão o 404 do anexo ausente", async () => {
   const tenantId = randomUUID(), entityId = randomUUID();
@@ -79,6 +82,81 @@ test("anexo de outra organização retorna o mesmo 404 do id ausente", async () 
     await assert.rejects(call, (e: { statusCode: number; reason: string }) => e.statusCode === 404 && e.reason === "attachment_not_found");
   }
   assert.ok(await repository.findById(otherTenant, item.id));
+});
+
+// ── A2 corte 1 · CA-09 — o ofício recebido segue o pátio do processo (segrecorte:F11) ──────────────────
+// `ReceivedDocumentService.get` recorta pelo portão do processo (requireProcess, o portão da F06): o ofício
+// de processo fora do alcance dá exatamente o 404 do ofício ausente, e sem leitor de escopo falha fechada
+// com 503 antes do portão. O vermelho-controle é a mutação M-ANX-09 (remover a chamada do recorte).
+
+const yardA = randomUUID();
+const yardB = randomUUID();
+
+const errorShape = async (run: () => Promise<unknown>) => {
+  try {
+    await run();
+  } catch (error) {
+    const e = error as { statusCode?: number; code?: string; reason?: string; message?: string };
+    return { statusCode: e.statusCode, code: e.code, reason: e.reason, message: e.message };
+  }
+  return assert.fail("esperava um erro");
+};
+
+function receivedDocumentFixture() {
+  const tenantId = randomUUID();
+  const processInScope = randomUUID();
+  const processOutside = randomUUID();
+  const docInScope = randomUUID();
+  const docOutside = randomUUID();
+  const calls: string[] = [];
+  const receivedDocument = (id: string, processId: string) => ({ id, tenantId, processId, receivedOn: "2026-11-02", description: "Ofício", createdAt: new Date() });
+  const documents = new Map([
+    [docInScope, receivedDocument(docInScope, processInScope)],
+    [docOutside, receivedDocument(docOutside, processOutside)],
+  ]);
+  const processes = new Map([
+    [processInScope, { id: processInScope, tenantId, yardId: yardA, profileId: randomUUID(), status: "ACTIVE_CUSTODY" }],
+    [processOutside, { id: processOutside, tenantId, yardId: yardB, profileId: randomUUID(), status: "ACTIVE_CUSTODY" }],
+  ]);
+  const repository = {
+    processExists: async (_tenantId: string, processId: string) => processes.has(processId),
+    listForProcess: async () => [],
+    findById: async (_tenantId: string, id: string) => { calls.push("findById"); return documents.get(id); },
+    create: async () => assert.fail("create não esperado"),
+    voidDocument: async () => assert.fail("voidDocument não esperado"),
+  };
+  const impound = {
+    findProcessById: async (_tenantId: string, id: string) => { calls.push("findProcessById"); return processes.get(id); },
+  };
+  const yardReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yardA }] };
+  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["impound:read", "impound:notify"] } as never;
+  const gate = new ImpoundService(impound as never, undefined, yardReader);
+  const service = new ReceivedDocumentService(repository as never, undefined, yardReader, gate);
+  return { actor, calls, docInScope, docOutside, repository, yardReader, gate, service };
+}
+
+test("T-ANX-04 · CA-09: ofício de processo de outro pátio dá o mesmo 404 do ofício ausente", async () => {
+  const fixture = receivedDocumentFixture();
+  const absent = await errorShape(() => fixture.service.get(fixture.actor, randomUUID()));
+  assert.deepEqual(absent, { statusCode: 404, code: "RECEIVED_DOCUMENT_NOT_FOUND", reason: "received_document_not_found", message: "Received document was not found." });
+  // Fora do alcance ≡ ausente: exatamente o mesmo corpo, sem oráculo de existência.
+  assert.deepEqual(await errorShape(() => fixture.service.get(fixture.actor, fixture.docOutside)), absent);
+  assert.deepEqual(fixture.calls, ["findById", "findById", "findProcessById"]);
+});
+
+test("T-ANX-05 · CA-09: ofício do próprio pátio segue resolvendo, e sem leitor de escopo é 503", async () => {
+  const fixture = receivedDocumentFixture();
+  const found = await fixture.service.get(fixture.actor, fixture.docInScope);
+  assert.equal(found.id, fixture.docInScope);
+  const unavailable = { statusCode: 503, code: "SCOPE_READER_UNAVAILABLE", reason: "scope_reader_unavailable", message: "Access scope reader is unavailable." };
+  const services = [
+    new ReceivedDocumentService(fixture.repository as never),
+    new ReceivedDocumentService(fixture.repository as never, undefined, fixture.yardReader),
+    new ReceivedDocumentService(fixture.repository as never, undefined, undefined, fixture.gate),
+  ];
+  for (const service of services) {
+    assert.deepEqual(await errorShape(() => service.get(fixture.actor, fixture.docInScope)), unavailable);
+  }
 });
 
 test("T-ANX-02 com as chaves baixa o arquivo e depois exclui", async () => {
