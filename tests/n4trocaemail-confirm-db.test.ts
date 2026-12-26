@@ -45,3 +45,37 @@ test("confirmação muda usuário e credencial, revoga sessão e aceita o link u
     await db.$disconnect();
   }
 });
+
+test("pedidos concorrentes e confirmação concorrente preservam um único pedido ativo", async () => {
+  const connectionString = process.env.DATABASE_URL;
+  assert.ok(connectionString, "DATABASE_URL é obrigatório");
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const suffix = randomUUID();
+  let tenantId: string | undefined;
+  try {
+    const org = await createOrgWithUser(db, { name: "Teste concorrência", slug: `troca-corrida-${suffix}`, email: `${suffix}@example.test`, password: "TesteSenha123!", roleKey: "tenant_admin" });
+    tenantId = org.tenantId;
+    const target = await db.user.create({ data: { tenant_id: org.tenantId, name: "Pessoa teste", email: `alvo-${suffix}@example.test` } });
+    const repo = new PrismaEmailChangeRepository(db);
+    const now = new Date();
+    const hashes = ["a", "b", "c"].map((part) => createHash("sha256").update(`${part}-${suffix}`).digest("hex"));
+    const input = { tenantId: org.tenantId, userId: target.id, actorUserId: org.userId, expiresAt: new Date(now.getTime() + 3600000) };
+    await Promise.all(hashes.slice(0, 2).map((tokenHash, index) => repo.replace({ ...input, tokenHash, newEmail: `novo${index}-${suffix}@example.test` })));
+    const results = await Promise.all(hashes.slice(0, 2).map((tokenHash) => repo.confirm({ tenantId: org.tenantId, tokenHash, now })));
+    assert.equal(results.filter(Boolean).length, 1);
+
+    const oldHash = hashes[2]!;
+    await repo.replace({ ...input, tokenHash: oldHash, newEmail: `antigo-${suffix}@example.test` });
+    const nextHash = createHash("sha256").update(`d-${suffix}`).digest("hex");
+    await Promise.all([
+      repo.replace({ ...input, tokenHash: nextHash, newEmail: `final-${suffix}@example.test` }),
+      repo.confirm({ tenantId: org.tenantId, tokenHash: oldHash, now }),
+    ]);
+    assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: oldHash, now }), false);
+    assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: nextHash, now }), true);
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: target.id } })).email, `final-${suffix}@example.test`);
+  } finally {
+    if (tenantId) await cleanupIdentityFixture(db, [tenantId]);
+    await db.$disconnect();
+  }
+});
