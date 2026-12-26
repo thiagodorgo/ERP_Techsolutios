@@ -129,7 +129,7 @@ test("recusa em memória: guincho somente quando explicitamente solicitado", asy
 });
 
 // T-TP-01/03/04 M: exercita a rota, a autorização e a ocupação.
-test("T-TP-01/02/03/04/14 M: início exige documento e preserva a passagem", async () => {
+test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", async () => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetYardRuntimeForTests();
@@ -217,6 +217,23 @@ test("T-TP-01/02/03/04/14 M: início exige documento e preserva a passagem", asy
     const events = await repo.listEvents(tenant.id, processId);
     assert.equal(events.filter((event) => event.type === "YARD_TRANSFER" &&
       (event.payload as { phase?: string }).phase === "started").length, 1);
+    // T-TP-07 M (parcial): as portas de vaga e outro início recusam em trajeto.
+    assert.deepEqual(await post(to.yard.id, other.spot.id, { same_person_reason: "Somente uma pessoa no plantão" }), [409, "yard_transfer_in_transit"]);
+    for (const [method, suffix, body] of [
+      ["POST", "spot", { spot_id: other.spot.id }],
+      ["DELETE", "spot", { spot_id: to.spot.id }],
+      ["POST", "spot/move", { from_spot_id: to.spot.id, to_spot_id: other.spot.id }],
+    ] as const) {
+      const blocked = await fetch(`${base}/api/v1/impound-processes/${processId}/${suffix}`, {
+        method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
+          "x-role": "tenant_admin", "x-permissions": "impound:read,impound:allocate,impound:transition,release:approve" },
+        body: JSON.stringify(body),
+      });
+      const blockedBody = await blocked.json() as { error?: { reason?: string } };
+      assert.deepEqual([blocked.status, blockedBody.error?.reason], [409, "yard_transfer_in_transit"], `${method} ${suffix}`);
+      assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
+      assert.equal((await yards.findSpotById(tenant.id, other.spot.id))?.status, "FREE");
+    }
     // T-TP-14 M complementar: o documento usado continua retido pela troca.
     const erase = await fetch(`${base}/api/v1/attachments/${authorization.document_id}`, {
       method: "DELETE", headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin",
