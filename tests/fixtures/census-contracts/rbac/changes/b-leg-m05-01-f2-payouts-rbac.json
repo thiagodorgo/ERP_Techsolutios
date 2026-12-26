@@ -5,6 +5,16 @@
   "decisionRef": "B-LEG-M05-01-F2 / D-DONO-0512-Q1-Q29-NA-RECOMENDACAO (Q14-A)",
   "operations": [
     {
+      "kind": "catalog-only",
+      "key": "payouts:read",
+      "after": "yard:read"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "payouts:manage_rules",
+      "after": "payouts:read"
+    },
+    {
       "kind": "grant",
       "role": "tenant_admin",
       "permission": "payouts:read",

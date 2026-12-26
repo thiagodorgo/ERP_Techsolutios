@@ -52,6 +52,11 @@ export const YARD_AREAS: readonly YardArea[] = [
   { method: "PATCH", pattern: "/users/me/personal-data", area: "dados-pessoais-proprios", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
 
+  // Sugestão de endereço para o cadastro: o texto digitado vai ao provedor de mapas e volta endereço público; a resposta
+  // não traz dado da organização nem de pátio (mesma classe do CEP).
+  { method: "GET", pattern: "/geo/address-suggestions", area: "sugestao-de-endereco", class: "DA_ORGANIZACAO",
+    owner: null, reach: ["geographic:read"], evidence: null },
+
   // B-CADASTROS-COMPLETOS F1 (R0) — o registro de critérios de criação é configuração da organização, sem pátio
   // e sem segredo; a mesma lista para qualquer sessão da organização. A linha de yard-areas era da F10e no plano;
   // antecipada aqui porque F1 monta a rota e `b-deploy-trava-area.test.ts` exige a classe de toda rota montada.

@@ -32,6 +32,7 @@
     "coverage": "Cobertura",
     "cpf": "CPF",
     "default_yard_id": "Pátio padrão",
+    "display_name": "Nome do recebedor",
     "document": "Documento",
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
@@ -49,11 +50,14 @@
     "number": "Número",
     "operator": "Operador",
     "party_id": "Pessoa",
+    "percentage": "Percentual",
     "phone": "Telefone",
     "plate": "Placa",
     "price": "Preço",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
+    "reason": "Motivo",
+    "recipient_id": "Recebedor",
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
@@ -94,6 +98,46 @@
       "teste": "tests/b-cadsem-liberacao-retirador-start.test.ts",
       "rotas": [
         "POST /api/v1/impound-processes/:processId/release/start"
+      ],
+      "falta": null
+    },
+    "payoutRecipient": {
+      "classe": "FILHO",
+      "exige": [
+        "yard_id",
+        "display_name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "createRecipient"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-req-campos-cobrados.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/recipients"
+      ],
+      "falta": {
+        "bloco": "B-LEG-M05-01",
+        "nota": "a conta de pagamento é opcional ao criar: o recebedor nasce pendente e não recebe repasse até a confirmação, que a exige; falta o dono dizer se a conta passa a ser exigida já na criação"
+      }
+    },
+    "payoutRule": {
+      "classe": "FILHO",
+      "exige": [
+        "yard_id",
+        "recipient_id",
+        "scope",
+        "percentage",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "createDraftRule"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-req-campos-cobrados.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/rules"
       ],
       "falta": null
     },
@@ -1891,6 +1935,36 @@
       "falta": null,
       "motivo": "linha do lote de marcação de pátio: aponta um título, cheque ou lançamento que já existe, com o pátio proposto e a prova; não é cadastro de negócio"
     },
+    "payoutRecipientAccountConfirmation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "confirmRecipientAccount"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-rules.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account"
+      ],
+      "falta": null,
+      "motivo": "confirma a conta de um recebedor que já existe; sem conta informada o servidor recusa, e nenhum cadastro novo nasce aqui"
+    },
+    "payoutRuleActivation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "activateDraftRule"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-rules.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate"
+      ],
+      "falta": null,
+      "motivo": "ativa uma regra de repasse já gravada como rascunho; exige o motivo e recebedor com conta confirmada, e não cria cadastro"
+    },
     "reenvioConviteAdministrador": {
       "classe": "INTERNO",
       "exige": [],
@@ -1991,8 +2065,6 @@
     "MODELO partyKind",
     "MODELO partyMergeEvent",
     "MODELO passwordRecoveryChallenge",
-    "MODELO payoutRecipient",
-    "MODELO payoutRule",
     "MODELO portalAccessLog",
     "MODELO processCharge",
     "MODELO processChargeComment",

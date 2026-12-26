@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaFieldDispatchRepository } from "../src/modules/field-dispatch/field-dispatch-prisma.repository.js";
 
 test("recibo e etapa são atômicos no Postgres, inclusive replay concorrente e após nova conexão", async () => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "DATABASE_URL de banco descartável migrado é obrigatório");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
-  const second = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const client = createPrismaClient(connectionString);
+  const second = createPrismaClient(connectionString);
   const suffix = randomUUID();
   let tenantId: string | undefined;
   try {

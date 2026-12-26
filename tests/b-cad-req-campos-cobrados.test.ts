@@ -154,6 +154,18 @@ const CASOS: Record<string, Caso> = {
     },
     campos: Object.fromEntries(Object.keys(recipientForStart).map((field) => [field, [field]])),
   },
+  payoutRecipient: {
+    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}` } }),
+    campos: { yard_id: "no-endereco", display_name: ["displayName"] },
+  },
+  payoutRule: {
+    monta: async () => {
+      const raiz = `/payouts/yards/${await patio()}`;
+      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}` });
+      return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração" } };
+    },
+    campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"] },
+  },
   tenant: {
     monta: async () => ({ rota: "/platform/tenants", token: tokenPlataforma, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin: { name: "Administração", email: `adm-${n()}@example.com` } } }),
     // `admin` é opcional por inteiro: a organização nasce sem nome e sem e-mail de administrador quando ele não vem.

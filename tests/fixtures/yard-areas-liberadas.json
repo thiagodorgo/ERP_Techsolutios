@@ -108,6 +108,7 @@
   "GET /fines/:fineId",
   "GET /fuel-logs",
   "GET /fuel-logs/:fuelLogId",
+  "GET /geo/address-suggestions",
   "GET /geo/cep/:cep",
   "GET /geographic-codes",
   "GET /geographic-codes/:codeId",
