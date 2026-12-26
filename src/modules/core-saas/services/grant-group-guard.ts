@@ -11,6 +11,7 @@ import {
   type MemberRow,
 } from "../../subscription-billing/economic-groups/membership.rules.js";
 import { groupProbeClock } from "./group-peer-probe.js";
+import { isLastActiveTenantAdmin } from "./tenant-admin-guard.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S-c (SC, D3-2) — a saída do grupo derruba os acessos na hora. O par `concessao` de Y só
@@ -118,11 +119,22 @@ export async function isGrantOutsideGroup(
 
 // O desfecho da queda, na mesma transação: o usuário de Y fica inativo, as sessões dele caem e a
 // auditoria de Y grava `user.access_ended_group_exit`. Idempotente por construção (updateMany).
+//
+// B-DEVADMUNICO-2412 (P-VOTOS-2512-39) — a queda NÃO pode deixar a organização sem administrador ATIVO.
+// A mesma trava da organização do updateUser (FOR NO KEY UPDATE em `tenants`) põe duas quedas ao mesmo
+// tempo em fila; a conta é a MESMA regra (`last_tenant_admin`, qualquer alcance): se o alvo é o último
+// administrador ativo, a queda é adiada, o usuário segue ativo e devolve `false` para o chamador não
+// encerrar a sessão. Nos demais casos, devolve `true` (caiu agora ou já estava inativo).
 async function endGrant(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
-): Promise<void> {
+): Promise<boolean> {
+  await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR NO KEY UPDATE`;
+  if (await isLastActiveTenantAdmin(tx, tenantId, userId)) {
+    return false;
+  }
+
   const ended = await tx.user.updateMany({
     where: { id: userId, tenant_id: tenantId, status: "active" },
     data: { status: "inactive" },
@@ -134,7 +146,7 @@ async function endGrant(
   });
 
   // A queda se audita uma vez: só quem tirou o usuário de ativo grava a linha (C1-04, J-625).
-  if (ended.count === 0) return;
+  if (ended.count === 0) return true;
 
   const [{ EnterpriseAuditLogService }, { AuditLogRepository }] = await Promise.all([
     import("../audit/audit-log.service.js"),
@@ -151,6 +163,8 @@ async function endGrant(
     outcome: "success",
     severity: "warning",
   });
+
+  return true;
 }
 
 // A conferência COM desfecho: usada pelos pontos que já têm sessão (sessão viva, active-tenant e
@@ -165,9 +179,7 @@ export async function grantEndedByGroupExit(
     return false;
   }
 
-  await endGrant(tx, input.tenantId, input.userId);
-
-  return true;
+  return endGrant(tx, input.tenantId, input.userId);
 }
 
 // A conferência SEM desfecho para o candidato do Entrar (ainda não há sessão): só filtra.
