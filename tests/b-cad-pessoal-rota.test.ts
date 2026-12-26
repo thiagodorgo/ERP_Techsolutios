@@ -56,3 +56,10 @@ test("PATCH pessoal grava dados válidos da identidade autenticada", async () =>
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('portões classificam a atualização própria como núcleo e dado da organização', async () => {
+  const { classifyYardArea } = await import('../src/modules/navigation/yard-areas.js');
+  const { classifyRoute } = await import('../src/modules/navigation/route-modules.js');
+  assert.equal(classifyYardArea('PATCH', '/api/v1/users/me/personal-data').class, 'DA_ORGANIZACAO');
+  assert.equal(classifyRoute('PATCH', '/users/me/personal-data').kind, 'NUCLEO');
+});
