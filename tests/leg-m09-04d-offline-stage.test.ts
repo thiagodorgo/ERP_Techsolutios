@@ -55,3 +55,48 @@ test("sync de etapa rejeita status que não é texto", async () => {
   const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "status-array", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: ["arrived"] } }] }, async () => ({} as never));
   assert.equal(result.rejected[0]?.error?.reason, "invalid_stage");
 });
+
+test("quilometragem na etapa não é descartada silenciosamente", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "km", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: "completed", mileage_end: 20 } }] }, async () => ({} as never));
+  assert.equal(result.rejected[0]?.error?.reason, "stage_mileage_not_supported");
+});
+
+test("serviço de despacho aplica etapa offline uma vez e reenvia após reiniciar", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const id = "00000000-0000-4000-8000-000000000001";
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  let status = "accepted";
+  let applied = 0;
+  let stored: any;
+  const repository = {
+    findById: async () => ({ id, tenantId: "org", workOrderId: "os", operatorUserId: "ator", status }),
+    findMobileStageReceipt: async () => stored ? { ...stored, kind: "already_applied" } : undefined,
+    transitionMobileStage: async (input: any) => {
+      assert.equal(input.expected.status, status);
+      assert.equal(input.patch.status, "arrived");
+      status = input.patch.status; applied++;
+      stored = { kind: "accepted", dispatchId: id, workOrderId: "os" };
+      return stored;
+    },
+  };
+  const build = () => new FieldDispatchService(repository as never, {} as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const body = { actions: [{ client_action_id: "persistente", type: "field_dispatch.status_change", payload: { dispatch_id: id, status: "arrived" } }] };
+  const first = await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), { dispatches: async () => build() });
+  assert.equal(first.summary.accepted, 1);
+  const second = await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), { dispatches: async () => build() });
+  assert.equal(second.summary.already_applied, 1);
+  assert.equal(applied, 1);
+});
+
+test("serviço de despacho recusa ação de outro técnico como conflito", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const id = "00000000-0000-4000-8000-000000000002";
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  let effects = 0;
+  const repo = { findById: async () => ({ id, operatorUserId: "outro", status: "accepted", workOrderId: "os" }), findMobileStageReceipt: async () => undefined, transitionMobileStage: async () => { effects++; return {}; } };
+  const svc = new FieldDispatchService(repo as never, {} as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "alheio", type: "field_dispatch.status_change", payload: { dispatch_id: id, status: "arrived" } }] }, async () => ({} as never), { dispatches: async () => svc });
+  assert.equal(result.conflicts[0]?.error?.reason, "not_assigned_to_actor");
+  assert.equal(effects, 0);
+});

@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceiptInput, type MobileStageResult } from "./mobile-stage-receipt.js";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
@@ -409,6 +410,22 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
       },
       { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS },
     );
+  }
+
+  findMobileStageReceipt(input: MobileStageReceiptInput): Promise<MobileStageResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => findMobileStageReceipt(tx, input));
+  }
+
+  transitionMobileStage(input: TransitionFieldDispatchInput, receipt: MobileStageReceiptInput, workOrderId: string): Promise<MobileStageResult> {
+    return this.prismaClient.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, input.tenantId);
+      return withMobileStageReceipt(tx, receipt, async () => {
+        const result = await new PrismaFieldDispatchRepository(tx).transitionWithEvent(input);
+        if (result.kind === "not_found") throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
+        if (result.kind === "conflict") throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
+        return { dispatchId: input.dispatchId, workOrderId: result.kind === "ok" ? result.dispatch.workOrderId : workOrderId };
+      });
+    }, { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS });
   }
 
   list(input: ListFieldDispatchesInput): Promise<ListFieldDispatchesResult> {

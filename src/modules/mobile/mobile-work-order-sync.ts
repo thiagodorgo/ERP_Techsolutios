@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
+import { createDefaultFieldDispatchService, type FieldDispatchService } from "../field-dispatch/field-dispatch.service.js";
 import { createDefaultNotificationService, type NotificationService } from "../notifications/notification.service.js";
 import type { ApprovalRepository } from "../work-orders/approval.repository.js";
 import { toWorkOrderDto } from "../work-orders/work-order.dto.js";
@@ -62,11 +63,13 @@ type MobileWorkOrderActionResult = {
 export type MobileWorkOrderSyncDeps = {
   readonly approvals?: (unit: Pick<ApprovalRepository, "request">) => Promise<Pick<ApprovalRepository, "request">>;
   readonly notifications?: () => Promise<Pick<NotificationService, "createNotification">>;
+  readonly dispatches?: () => Promise<Pick<FieldDispatchService, "changeStageFromMobile">>;
 };
 
 type ResolvedMobileWorkOrderSyncDeps = {
   readonly approvals: (unit: Pick<ApprovalRepository, "request">) => Promise<Pick<ApprovalRepository, "request">>;
   readonly notifications: () => Promise<Pick<NotificationService, "createNotification">>;
+  readonly dispatches: () => Promise<Pick<FieldDispatchService, "changeStageFromMobile">>;
 };
 
 type MobileWorkOrderSyncReceipt = {
@@ -118,6 +121,7 @@ export async function syncMobileWorkOrderActions(
   const resolvedDeps: ResolvedMobileWorkOrderSyncDeps = {
     approvals: deps.approvals ?? (async (unit) => unit),
     notifications: deps.notifications ?? createDefaultNotificationService,
+    dispatches: deps.dispatches ?? createDefaultFieldDispatchService,
   };
   const accepted: MobileWorkOrderActionResult[] = [];
   const rejected: MobileWorkOrderActionResult[] = [];
@@ -273,8 +277,17 @@ async function processAction(
       if (typeof action.payload.status !== "string" || !["arrived", "in_service", "completed"].includes(action.payload.status)) {
         throw routeError(400, "BAD_REQUEST", "invalid_stage", "The dispatch stage is invalid.");
       }
-      parseRequiredString(action.payload.dispatch_id, "dispatch_id");
-      throw routeError(503, "SERVICE_UNAVAILABLE", "stage_sync_unavailable", "Dispatch stage sync is not available yet.");
+      const dispatchId = parseRequiredString(action.payload.dispatch_id, "dispatch_id");
+      if (action.payload.mileage_start !== undefined || action.payload.mileage_end !== undefined) {
+        throw routeError(400, "BAD_REQUEST", "stage_mileage_not_supported", "Mileage must be synchronized separately.");
+      }
+      const dispatches = await deps.dispatches();
+      const outcome = await dispatches.changeStageFromMobile(actor, {
+        clientActionId: action.client_action_id, dispatchId,
+        status: action.payload.status as "arrived" | "in_service" | "completed",
+        fingerprint: fingerprintAction(action),
+      });
+      return { client_action_id: action.client_action_id, type: action.type, status: outcome.kind, work_order_id: outcome.workOrderId };
     }
 
     if (action.type === WORK_ORDER_CREATE_ACTION_TYPE) {

@@ -38,7 +38,7 @@ export async function withMobileStageReceipt(
   effect: () => Promise<{ readonly dispatchId: string; readonly workOrderId: string }>,
 ): Promise<MobileStageResult> {
   const claimed = await tx.mobileActionReceipt.createMany({
-    data: { tenant_id: input.tenantId, client_action_id: input.clientActionId, actor_user_id: input.actorUserId, action_type: ACTION, status: "processing" },
+    data: { tenant_id: input.tenantId, client_action_id: input.clientActionId, actor_user_id: input.actorUserId, action_type: ACTION, status: "processed" },
     skipDuplicates: true,
   });
   if (claimed.count === 0) {
