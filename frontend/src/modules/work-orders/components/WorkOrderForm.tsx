@@ -174,7 +174,7 @@ type ServiceDetailsFields = Pick<
 
 // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado (o `buildServiceDetails` tira os vazios).
 export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields): Record<string, string> {
-  if (serviceType === "socorro") {
+  if (serviceType === "socorro" || serviceType === "reboque") {
     return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
   }
   if (serviceType === "residencial") {
