@@ -144,10 +144,10 @@ function getPan(value) {
 }
 
 /** Projects the gateway body onto the sole allowed derivative. Unknown fields are counted by row. */
-function projectGatewayBody(value) {
+function projectGatewayBody(value, otherPan) {
   if (value == null || value === "") return value;
   const body = typeof value === "string" ? parseCarrier(value) : value;
-  const numbers = new Set();
+  const numbers = new Set(otherPan ? [otherPan] : []);
   let hold = false;
   let invalidNumber = false;
   const takeNumber = (entry) => {
@@ -171,12 +171,17 @@ function projectGatewayBody(value) {
       else if (!CARD_FIELD.test(name)) {
         hold = true;
         if (entry && typeof entry === "object") visit(entry, false, depth + 1);
+        else {
+          const possible = getPan(entry);
+          if (possible) numbers.add(possible);
+        }
       }
     }
   };
   if (body && !Array.isArray(body) && typeof body === "object"
     && Object.keys(body).every((key) => key === "card_last4" || key === "hold")
     && typeof body.hold === "boolean" && (body.card_last4 === undefined || MASKED.test(body.card_last4))) {
+    if (otherPan && body.card_last4 && body.card_last4 !== "************" + otherPan.slice(-4)) return { hold: true };
     return { hold: body.hold, ...(body.card_last4 === undefined ? {} : { card_last4: body.card_last4 }) };
   }
   visit(body);
@@ -255,6 +260,8 @@ export function sanitizeLegacyCardRow(row, table = "", occurrences = []) {
     return value;
   }
 
+  const outerPan = table === "conta_corrente" ? getPan(row.cc_cart_num) : null;
+  const gateway = table === "conta_corrente" ? projectGatewayBody(row.cc_json, outerPan) : undefined;
   let changed = false;
   const entries = [];
   for (const [column, value] of Object.entries(row)) {
@@ -265,11 +272,11 @@ export function sanitizeLegacyCardRow(row, table = "", occurrences = []) {
     }
     let safe;
     if (table === "conta_corrente" && column === "cc_json") {
-      safe = projectGatewayBody(value);
+      safe = gateway;
       if (safe?.hold) occurrences.push({ table, column });
     } else if (table === "conta_corrente" && column === "cc_cart_num") {
-      const number = getPan(value);
-      safe = number ? "************" + number.slice(-4) : value == null || value === "" ? value : REDACTED;
+      const unambiguous = outerPan && !(gateway?.hold && !gateway.card_last4);
+      safe = unambiguous ? "************" + outerPan.slice(-4) : value == null || value === "" ? value : REDACTED;
     } else if (isLegacyPaymentCredential(table, column)) {
       safe = value == null || value === "" ? value : REDACTED;
     } else {

@@ -62,6 +62,10 @@ test("Legacy card screening covers every text and JSON carrier by property", asy
       const safe = sanitizeLegacyCardRow({ [column]: value }, table);
       assert.equal(JSON.stringify(safe).includes(pan), false, table + "." + column);
       assert.equal(JSON.stringify(safe).includes("839"), false, table + "." + column);
+      const ndjson = [JSON.stringify({ $columns: [column] }), JSON.stringify({ [column]: value })].join("\n");
+      const extracted = extractNdjsonTable(ndjson, [column], table);
+      assert.equal(JSON.stringify(extracted.rows).includes(pan), false, table + "." + column);
+      assert.equal(JSON.stringify(extracted.rows).includes("839"), false, table + "." + column);
     }
   }
 });
@@ -74,4 +78,56 @@ test("gateway JSON derives a mask and holds unknown content without copying it",
   assert.deepEqual(safe.cc_json, { hold: true, card_last4: "************1111" });
   assert.deepEqual(occurrences, [{ table: "conta_corrente", column: "cc_json" }]);
   assert.equal(JSON.stringify(safe).includes("held-value"), false);
+});
+
+test("CNPJ ambiguous with a card is held and an ordinary CNPJ is kept", () => {
+  const company = (base: string) => {
+    const check = (text: string, weights: readonly number[]) => {
+      const remainder = [...text].reduce((sum, digit, i) => sum + Number(digit) * weights[i]!, 0) % 11;
+      return remainder < 2 ? "0" : String(11 - remainder);
+    };
+    const first = base + check(base, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    return first + check(first, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  };
+  const passesLuhn = (value: string) => [...value].reverse().reduce((sum, digit, i) => {
+    const doubled = Number(digit) * (i % 2 === 0 ? 1 : 2);
+    return sum + (doubled > 9 ? doubled - 9 : doubled);
+  }, 0) % 10 === 0;
+  const findDocument = (prefix: string) => Array.from({ length: 1000 }, (_, i) => company(prefix + String(i).padStart(10, "0"))).find(passesLuhn);
+  const ambiguous = findDocument("36");
+  const ordinary = findDocument("92");
+  assert.ok(ambiguous !== undefined);
+  assert.ok(ordinary !== undefined);
+  const occurrences: { table: string; column: string }[] = [];
+  const safe = sanitizeLegacyCardRow({ ct_cpfcnpj: ambiguous }, "contas", occurrences);
+  assert.equal(safe.ct_cpfcnpj, "[REDACTED]");
+  assert.deepEqual(occurrences, [{ table: "contas", column: "ct_cpfcnpj" }]);
+  assert.equal(sanitizeLegacyCardRow({ ct_cpfcnpj: ordinary }, "contas").ct_cpfcnpj === ordinary, true);
+});
+
+test("M03 rejects missing or unexpected columns and holds newly populated structure fields", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { composeM03Archive } = await import("../src/modules/legacy-import/importers/m03.import.js");
+  const { M03_ARCHIVE_FINANCIAL_SOURCES } = await import("../src/modules/legacy-import/importers/m03.js");
+  const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m03.csv", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).slice(1).map((line) => {
+      const [table, column, description, usage] = line.split(";");
+      return { itemId: table + "." + column, description, usage };
+    });
+  const account = Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith("conta_corrente."))
+    .map(({ itemId }) => [itemId.split(".")[1], null]));
+  const manifest = Object.fromEntries(M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [table, table === "conta_corrente" ? 1 : 0])) as
+    Record<(typeof M03_ARCHIVE_FINANCIAL_SOURCES)[number], number>;
+  const compose = (row: Record<string, unknown>) => composeM03Archive("patio_legacy", {
+    inventory, manifest, rows: { conta_corrente: [row] },
+  }, new Map(), new Map(), {});
+  const source = { ...account, cc_id: "9", cc_saldo: "10.10", cc_pix_id: "referencia-review" };
+  const [held] = compose(source);
+  assert.equal(held?.destination, "hold");
+  assert.equal(held?.record.payload.cc_pix_id, "referencia-review");
+  assert.ok(held?.issues.some(({ issueCode, severity }) => issueCode === "UNKNOWN_CODE" && severity === "blocking"));
+  const { cc_saldo, ...missing } = source;
+  assert.equal(cc_saldo, "10.10");
+  assert.throws(() => compose(missing), /legacy_m03_row_columns_mismatch/);
+  assert.throws(() => compose({ ...source, unexpected: "safe" }), /legacy_m03_row_columns_mismatch/);
 });
