@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaProfessionalStatementRepository } from "../professional-statements/professional-statement-prisma.repository.js";
 import { createProfessionalStatementForSourceInRepository } from "../professional-statements/professional-statement.service.js";
@@ -71,12 +72,21 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 export class PrismaCommissionRepository implements CommissionRepository, CommissionUnit {
   constructor(private readonly client: PrismaExecutor) {}
 
+  async policyYardExists(tenantId: string, yardId: string): Promise<boolean> {
+    return !!(await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { id: true } }));
+  }
+
+  async activePolicyNameExists(tenantId: string, name: string): Promise<boolean> {
+    return !!(await this.client.commissionPolicy.findFirst({ where: { tenant_id: tenantId, name, status: { not: "archived" } }, select: { id: true } }));
+  }
+
   async createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy> {
     const policy = await this.client.commissionPolicy.create({
       data: {
         tenant_id: input.tenantId,
         name: input.name,
         scope: input.scope,
+        ...{ yard_id: input.yardId ?? null },
         vertical: input.vertical,
         status: input.status,
         effective_from: input.effectiveFrom,
@@ -114,7 +124,8 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
   }
 
   async listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {
-    const where = buildPolicyWhere(input);
+    const duplicateNames = input.duplicatesOnly ? (await this.client.commissionPolicy.groupBy({ by: ["name"], where: { AND: [buildPolicyWhere({ ...input, status: undefined, vertical: undefined, incompleteOnly: false }), { status: { not: "archived" } }] }, _count: { name: true }, having: { name: { _count: { gt: 1 } } } })).map((row) => row.name) : undefined;
+    const where: Prisma.CommissionPolicyWhereInput = { AND: [buildPolicyWhere(input), ...(duplicateNames ? [{ name: { in: duplicateNames }, status: { not: "archived" } }] : [])] };
     const [items, total] = await Promise.all([
       this.client.commissionPolicy.findMany({
         where,
@@ -1241,8 +1252,26 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
 export class RlsPrismaCommissionRepository implements CommissionRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaCommissionRepository(tx).createPolicy(input));
+  policyYardExists(tenantId: string, yardId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).policyYardExists(tenantId, yardId));
+  }
+
+  activePolicyNameExists(tenantId: string, name: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).activePolicyNameExists(tenantId, name));
+  }
+
+  createPolicy(input: CreateCommissionPolicyInput, options?: { readonly requireUniqueActiveName?: boolean }): Promise<CommissionPolicy> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const repository = new PrismaCommissionRepository(tx);
+      // O índice parcial só será decidido após o censo C-55/C-65.
+      if (options?.requireUniqueActiveName && input.status !== "archived") {
+        await acquireNamedLockExclusive(tx, JSON.stringify(["commission-policy-name", input.tenantId.toLowerCase(), input.name]));
+        if (await repository.activePolicyNameExists(input.tenantId, input.name)) {
+          throw new CommissionError(409, "COMMISSION_CONFLICT", "policy_name_exists", "Já existe uma política com este nome.");
+        }
+      }
+      return repository.createPolicy(input);
+    }, { isolationLevel: "ReadCommitted" });
   }
 
   listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {
@@ -1356,8 +1385,10 @@ const policyInclude = {
 function buildPolicyWhere(input: ListCommissionPoliciesInput): Prisma.CommissionPolicyWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.allowedYardIds ? { OR: [{ scope: { not: "yard" } }, { scope: "yard", ...{ yard_id: { in: [...input.allowedYardIds] } } }] } : {}),
     ...(input.status ? { status: input.status } : {}),
     ...(input.vertical ? { vertical: input.vertical } : {}),
+    ...(input.incompleteOnly ? { AND: [{ OR: [{ name: "" }, { vertical: "" }, { scope: { notIn: ["tenant", "yard", "engine"] } }, { scope: "yard", ...{ yard_id: null } }] }] } : {}),
   };
 }
 
@@ -1460,6 +1491,7 @@ function mapPolicyRecord(record: PolicyRecord): CommissionPolicy {
     tenantId: record.tenant_id,
     name: record.name,
     scope: record.scope,
+    yardId: record.yard_id ?? undefined,
     vertical: record.vertical,
     status: record.status as CommissionPolicyStatus,
     effectiveFrom: record.effective_from,
@@ -1560,6 +1592,7 @@ type PolicyRecord = {
   readonly tenant_id: string;
   readonly name: string;
   readonly scope: string;
+  readonly yard_id?: string | null;
   readonly vertical: string;
   readonly status: string;
   readonly effective_from: Date;

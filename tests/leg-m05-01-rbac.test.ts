@@ -12,13 +12,13 @@ test("T-19: escopo de pátio impede cadastro em outro pátio", async () => {
   const repository = new InMemoryPayoutRepository();
 
   const service = new PayoutService(repository, () => new Date(), reader);
-  const allowed = await service.createRecipient(actor, { yardId, displayName: "Recebedor" });
+  const allowed = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor" });
   assert.equal(allowed.yardId, yardId);
   assert.equal(allowed.tenantId, tenantId);
   assert.equal(allowed.displayName, "Recebedor");
   assert.equal(allowed.status, "PENDING_ACCOUNT");
   await assert.rejects(
-    service.createRecipient(actor, { yardId: otherYardId, displayName: "Outro" }),
+    service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId: otherYardId, displayName: "Outro" }),
     (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404,
   );
 });
@@ -127,7 +127,7 @@ test("T-19 HTTP: erro de escopo do serviço conserva 404 opaco no serializador c
   const service = new PayoutService(new InMemoryPayoutRepository(), () => new Date(), {
     async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: randomUUID() }]; },
   });
-  const error = await service.createRecipient(actor, { yardId: randomUUID(), displayName: "Outro" }).then(() => null, (e: unknown) => e);
+  const error = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId: randomUUID(), displayName: "Outro" }).then(() => null, (e: unknown) => e);
   assert.ok(error, "o serviço deve recusar o pátio fora do escopo");
   let status = 0;
   let body: unknown;
@@ -144,8 +144,8 @@ test("T-12 HTTP: erro de percentual conserva 422 e não expõe o percentual de e
   const service = new PayoutService(new InMemoryPayoutRepository(), () => new Date(), {
     async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
   });
-  const recipient = await service.createRecipient(actor, { yardId, displayName: "Recebedor" });
-  const error = await service.createDraftRule(actor, { yardId, scope: "YARD", recipientId: recipient.id, percentage: "segredo", reason: "teste" }).then(() => null, (e: unknown) => e);
+  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor" });
+  const error = await service.createDraftRule(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, scope: "YARD", recipientId: recipient.id, percentage: "segredo", reason: "teste" }).then(() => null, (e: unknown) => e);
   assert.ok(error);
   let status = 0;
   let body: unknown;
@@ -178,7 +178,7 @@ test("T-19: confirmação não usa recebedor de outro pátio do mesmo tenant", a
   const otherYard = randomUUID();
   const repo = new InMemoryPayoutRepository();
   const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } });
-  const recipient = await service.createRecipient(actor, { yardId: otherYard, displayName: "Outro", paymentAccountRef: "conta-sintetica" });
+  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId: otherYard, displayName: "Outro", paymentAccountRef: "conta-sintetica" });
   await assert.rejects(service.confirmRecipientAccountInYard(actor, yardId, recipient.id), (error: unknown) =>
     typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
   assert.equal((await repo.findRecipient(actor.tenantId, recipient.id))?.status, "PENDING_ACCOUNT");
@@ -191,9 +191,9 @@ test("T-19: ativação não usa rascunho de outro pátio do mesmo tenant", async
   const otherYard = randomUUID();
   const repo = new InMemoryPayoutRepository();
   const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } });
-  const recipient = await service.createRecipient(actor, { yardId: otherYard, displayName: "Outro", paymentAccountRef: "conta-sintetica" });
+  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId: otherYard, displayName: "Outro", paymentAccountRef: "conta-sintetica" });
   await service.confirmRecipientAccount(actor, recipient.id);
-  const draft = await service.createDraftRule(actor, { yardId: otherYard, scope: "YARD", recipientId: recipient.id, percentage: "10", reason: "teste" });
+  const draft = await service.createDraftRule(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId: otherYard, scope: "YARD", recipientId: recipient.id, percentage: "10", reason: "teste" });
   await assert.rejects(service.activateDraftRuleInYard(actor, yardId, draft.id, { reason: "teste" }), (error: unknown) =>
     typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
   assert.equal((await repo.findRule(actor.tenantId, draft.id))?.status, "DRAFT");
@@ -219,7 +219,7 @@ test("T-19: fábrica de memória usa concessão gravada e compartilha o reposit�
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId,
     actorUserId: actor.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
   const first = await createMemoryPayoutService();
-  const recipient = await first.createRecipient(actor, { yardId, displayName: "Recebedor" });
+  const recipient = await first.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor" });
   const second = await createMemoryPayoutService();
   assert.deepEqual((await second.listRecipients(actor, yardId)).map((row) => row.id), [recipient.id]);
   await assert.rejects(second.listRecipients(actor, otherYard), (error: unknown) =>

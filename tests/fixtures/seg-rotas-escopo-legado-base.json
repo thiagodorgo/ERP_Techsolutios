@@ -388,7 +388,6 @@
   "POST /api/v1/authority-credentials/:credentialId/suspend",
   "POST /api/v1/authority-units",
   "POST /api/v1/commissions/basis-events",
-  "POST /api/v1/commissions/policies",
   "POST /api/v1/commissions/reconcile",
   "POST /api/v1/commissions/settlements",
   "POST /api/v1/cost-centers",

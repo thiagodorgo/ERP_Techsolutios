@@ -144,3 +144,17 @@ function interpretSettleError(error: unknown): SettleCommissionsResult {
   }
   return { kind: "error", message: "Não foi possível liquidar as remunerações. Tente novamente." };
 }
+
+export type CommissionPolicyPayload = {
+  readonly name: string;
+  readonly scope: "tenant" | "yard";
+  readonly yardId?: string;
+  readonly vertical: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo?: string;
+};
+
+// A recusa do servidor sobe como ApiError: a janela mostra cada uma no campo certo.
+export async function createCommissionPolicy(context: CommissionsApiContext, payload: CommissionPolicyPayload): Promise<void> {
+  await apiRequest<unknown>("/commissions/policies", { ...context, method: "POST", body: payload });
+}

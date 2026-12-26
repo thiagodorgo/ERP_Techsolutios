@@ -42,11 +42,11 @@ test("repasse do pátio: quem não vê valores não recebe percentual, conta nem
   const { patio, entrar } = await organizacao();
   const raiz = `/api/v1/payouts/yards/${patio.id}`;
   const financeiro = await entrar("finance");
-  const recebedor = await gate.chamar("POST", `${raiz}/recipients`, { token: financeiro, body: { displayName: "Recebedor sentinela", paymentAccountRef: CONTA } });
+  const recebedor = await gate.chamar("POST", `${raiz}/recipients`, { token: financeiro, body: { displayName: "Recebedor sentinela", paymentAccountRef: CONTA, effectiveFrom: "2026-01-01T00:00:00.000Z" } });
   assert.equal(recebedor.status, 201, JSON.stringify(recebedor.body));
   const id = recebedor.body.id as string;
   assert.equal((await gate.chamar("POST", `${raiz}/recipients/${id}/confirm-account`, { token: financeiro })).status, 200);
-  const regra = await gate.chamar("POST", `${raiz}/rules`, { token: financeiro, body: { scope: "YARD", recipientId: id, percentage: PERCENTUAL, reason: "configuração" } });
+  const regra = await gate.chamar("POST", `${raiz}/rules`, { token: financeiro, body: { scope: "YARD", recipientId: id, percentage: PERCENTUAL, reason: "configuração", effectiveFrom: "2026-01-01T00:00:00.000Z" } });
   assert.equal(regra.status, 201, JSON.stringify(regra.body));
   assert.equal((await gate.chamar("POST", `${raiz}/rules/${regra.body.id}/activate`, { token: financeiro, body: { reason: "ativação" } })).status, 200);
   const controle = await gate.chamar("GET", `${raiz}/rules?scope=YARD`, { token: financeiro });

@@ -5,7 +5,7 @@ import { createDefaultYardService, type YardService } from "../yard/yard.service
 import { toPayoutRecipientDto, toPayoutRuleDto } from "./payout.dto.js";
 import { createDefaultPayoutService } from "./index.js";
 import type { PayoutService } from "./payout.service.js";
-import { parseActivationBody, parseConfirmationBody, parseRecipientBody, parseRuleBody, parseRuleQuery } from "./payout.validators.js";
+import { parseActivationBody, parseConfirmationBody, parseRecipientBody, parseRecipientQuery, parseRuleBody, parseRuleQuery } from "./payout.validators.js";
 
 export type PayoutServiceResolver = () => Promise<PayoutService>;
 export type PayoutYardResolver = () => Promise<YardService>;
@@ -25,7 +25,8 @@ export class PayoutController {
 
   async listRecipients(request: Request) {
     const { actor, yardId, service } = await this.scope(request);
-    return { items: (await service.listRecipients(actor, yardId)).map(toPayoutRecipientDto) };
+    const filter = parseRecipientQuery(request.query);
+    return { items: (await service.listRecipients(actor, yardId, filter)).map(toPayoutRecipientDto) };
   }
 
   async createRecipient(request: Request) {
@@ -36,12 +37,16 @@ export class PayoutController {
   async confirmRecipient(request: Request) {
     const { actor, yardId, service } = await this.scope(request);
     const body = parseConfirmationBody(request.body);
-    return toPayoutRecipientDto(await service.confirmRecipientAccountInYard(actor, yardId, readRouteParam(request.params.recipientId), body.paymentAccountRef));
+    return toPayoutRecipientDto(await service.confirmRecipientAccountInYard(actor, yardId, readRouteParam(request.params.recipientId), body.paymentAccountRef, body.effectiveFrom));
   }
 
   async getRule(request: Request) {
     const { actor, yardId, service } = await this.scope(request);
-    const rule = await service.getActiveRule(actor, { yardId, ...parseRuleQuery(request.query) });
+    const query = parseRuleQuery(request.query);
+    if (query.missingVigency) {
+      return { items: (await service.listDraftRulesMissingVigency(actor, yardId)).map(toPayoutRuleDto) };
+    }
+    const rule = await service.getActiveRule(actor, { yardId, ...query });
     return rule ? toPayoutRuleDto(rule) : null;
   }
 

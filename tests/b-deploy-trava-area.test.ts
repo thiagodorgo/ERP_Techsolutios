@@ -153,6 +153,7 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "GET /users/x/access-scope": "SEPARA",
       "GET /commissions/calculations/mine": "DA_ORGANIZACAO",
       "GET /commissions/calculations": "FECHADA",
+      "POST /commissions/policies": "SEPARA",
     };
     for (const [chave, classe] of Object.entries(esperado)) {
       const [method, path] = chave.split(" ") as [string, string];

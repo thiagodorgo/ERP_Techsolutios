@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -59,6 +60,8 @@ async function organization(label: string, options: { readonly profile: "platfor
   await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3),($4::uuid,$5,$6)",
     source, `Fonte m0505 ${label}`, `m0505f-${label}-${suffix}`, tenant, `Organização m0505 ${label}`, `m0505-${label}-${suffix}`);
   await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,$3,$4)", user, tenant, `Usuária ${label}`, `m0505-${label}-${suffix}@example.test`);
+  await admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenant, user);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenant, userId: user, actorUserId: user, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')", source, tenant, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
   await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`);
@@ -81,10 +84,15 @@ async function organization(label: string, options: { readonly profile: "platfor
     } });
   }
   const actor = { tenantId: tenant, userId: user };
-  const recipient = await payouts().createRecipient(actor, { yardId: yard, displayName: `Recebedor ${label}`, paymentAccountRef: `conta-opaca-${label}` });
+  const recipient = await payouts().createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: `Recebedor ${label}`, paymentAccountRef: `conta-opaca-${label}` });
   if (options.confirmed) await payouts().confirmRecipientAccount(actor, recipient.id);
   const profile = options.profile === "none"
     ? null
+    : options.profile === "platform" && !options.confirmed
+    ? await new RlsPrismaPayoutRepository(role.client as PrismaClient).publishYardPayoutProfile({
+        tenantId: tenant, yardId: yard, actorId: user, occurredAt: new Date(), receiptMode: "PLATFORM_ACCOUNT",
+        shares: [{ recipientId: recipient.id, percentage: "100" }],
+      }) // Perfil histórico anterior à validação de publicação.
     : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
       ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
       : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
@@ -128,7 +136,7 @@ test("T-03 -db: pátio ativo com perfil PLATFORM gera UMA DRAFT por perfil; apag
   assert.equal(after.e07, 0);
   assert.equal(await admin.historicalRecord.count({ where: { tenant_id: org.tenant, source_system: org.sourceSystem } }), 2, "o apagado continua no acervo");
   assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant, status: "ACTIVE" } }), 0, "nunca ACTIVE");
-  await assert.rejects(payouts().activateDraftRule(org.actor, draft!.id, { reason: "confirmação" }),
+  await assert.rejects(payouts().activateDraftRule(org.actor, draft!.id, { reason: "confirmação", effectiveFrom: NOW }),
     (error: unknown) => error instanceof PayoutError && error.reason === "recipient_not_eligible");
   assert.deepEqual((await counts(org.tenant)).rules, after.rules, "falha sem escrita");
   // A guarda do banco também recusa, sem passar pelo serviço: ACTIVE por perfil com parte sem conta confirmada.
@@ -144,10 +152,19 @@ test("T-20 -db: ativação depois da conta confirmada referencia o mesmo perfil,
   const before = await counts(org.tenant);
   await importer().projectM05Archive(org.tenant, input(org, [{ pa_id: "1", pa_perc: "75,25" }]));
   const draft = (await counts(org.tenant)).rules[0]!;
-  const active = await payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação" });
+  assert.equal(draft.effective_from, null, "M05 não inventa vigência");
+  assert.deepEqual((await payouts().listDraftRulesMissingVigency(org.actor, org.yard)).map((rule) => rule.id), [draft.id]);
+  await assert.rejects(payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação" }),
+    { statusCode: 422, reason: "payout_rule_vigency_required" });
+  assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant, status: "ACTIVE" } }), 0);
+  const active = await payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação", effectiveFrom: NOW });
   assert.deepEqual([active.status, active.profileId, active.recipientId, active.percentage], ["ACTIVE", org.profile!.id, undefined, undefined]);
   const row = await admin.payoutRule.findUniqueOrThrow({ where: { id: active.id } });
-  assert.deepEqual([row.status, row.profile_id, row.recipient_id, row.percentage], ["ACTIVE", org.profile!.id, null, null]);
+  assert.deepEqual([row.status, row.profile_id, row.recipient_id, row.percentage, row.effective_from], ["ACTIVE", org.profile!.id, null, null, NOW]);
+  const archived = await admin.payoutRule.findUniqueOrThrow({ where: { id: draft.id } });
+  assert.equal(archived.status, "ARCHIVED");
+  assert.equal(archived.effective_from, null, "arquivar a versão legada preserva seu conteúdo");
+  assert.deepEqual(await payouts().listDraftRulesMissingVigency(org.actor, org.yard), []);
   assert.equal((await counts(org.tenant)).recipients, before.recipients);
   // Recarga depois da ativação não cria outra DRAFT para a mesma versão do perfil.
   await importer().projectM05Archive(org.tenant, input(org, [{ pa_id: "1", pa_perc: "75,25" }]));
@@ -173,7 +190,8 @@ test("T-21 (e) -db: republicação persiste data de entrada e ordem herdadas; ve
   const org = await organization("t21", { profile: "none", confirmed: true });
   const firstAt = new Date("2026-03-01T10:00:00.000Z");
   const secondAt = new Date("2026-04-01T10:00:00.000Z");
-  const second = await payouts().createRecipient(org.actor, { yardId: org.yard, displayName: "Sócia sintética" });
+  const second = await payouts().createRecipient(org.actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: org.yard, displayName: "Sócia sintética" });
+  await payouts().confirmRecipientAccount(org.actor, second.id, "conta-opaca");
   const v1 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => firstAt, organizationScope)
     .publishYardPayoutProfile(org.actor, { yardId: org.yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: org.recipient.id, percentage: "100" }] });
   const v2 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => secondAt, organizationScope)

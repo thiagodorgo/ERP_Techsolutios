@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -59,6 +60,7 @@ if (!connectionString) {
             fixture.yardA,
           );
           const firstDraft = await baseService.createDraftRule(actor, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardA,
             scope: "YARD",
             recipientId: recipient.id,
@@ -75,6 +77,7 @@ if (!connectionString) {
               where: { id: firstActive.id },
             });
           const replacement = await baseService.createDraftRule(actor, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardA,
             scope: "YARD",
             recipientId: recipient.id,
@@ -141,6 +144,7 @@ if (!connectionString) {
             fixture.yardConcurrency,
           );
           const initialDraft = await normalService.createDraftRule(actor, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardConcurrency,
             scope: "YARD",
             recipientId: recipient.id,
@@ -151,6 +155,7 @@ if (!connectionString) {
             reason: "base ativa",
           });
           const draftA = await normalService.createDraftRule(actor, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardConcurrency,
             scope: "YARD",
             recipientId: recipient.id,
@@ -158,6 +163,7 @@ if (!connectionString) {
             reason: "concorrente A",
           });
           const draftB = await normalService.createDraftRule(actor, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardConcurrency,
             scope: "YARD",
             recipientId: recipient.id,
@@ -255,7 +261,7 @@ if (!connectionString) {
           );
           const recipientOtherYard = await service.createRecipient(
             fixture.actorA,
-            {
+            { effectiveFrom: "2026-01-01T00:00:00Z",
               yardId: fixture.yardOther,
               displayName: "Recebedor do outro pátio",
             },
@@ -276,7 +282,7 @@ if (!connectionString) {
           );
           const recipientB = await tenantBService.createRecipient(
             fixture.actorB,
-            {
+            { effectiveFrom: "2026-01-01T00:00:00Z",
               yardId: fixture.yardB,
               displayName: "Recebedor B",
             },
@@ -319,7 +325,7 @@ if (!connectionString) {
             () => new Date(),
             organizationScope,
           );
-          const pending = await service.createRecipient(fixture.actorA, {
+          const pending = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardEligibility,
             displayName: "Recebedor pendente",
           });
@@ -340,6 +346,7 @@ if (!connectionString) {
           );
 
           const draft = await service.createDraftRule(fixture.actorA, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardEligibility,
             scope: "YARD",
             recipientId: pending.id,
@@ -423,7 +430,7 @@ if (!connectionString) {
             () => new Date(),
             organizationScope,
           );
-          const recipient = await service.createRecipient(fixture.actorA, {
+          const recipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardOrder,
             displayName: "Recebedor da ordem de vigência",
           });
@@ -497,6 +504,7 @@ if (!connectionString) {
             fixture.yardDelete,
           );
           const firstDraft = await service.createDraftRule(fixture.actorA, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardDelete,
             scope: "YARD",
             recipientId: recipient.id,
@@ -509,13 +517,14 @@ if (!connectionString) {
             { reason: "vigente" },
           );
           const pendingDraft = await service.createDraftRule(fixture.actorA, {
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
             yardId: fixture.yardDelete,
             scope: "YARD",
             recipientId: recipient.id,
             percentage: "5",
             reason: "rascunho que não pode sumir",
           });
-          const loneRecipient = await service.createRecipient(fixture.actorA, {
+          const loneRecipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardDelete,
             displayName: "Recebedor sem regra",
           });
@@ -633,6 +642,10 @@ async function seedFixture(db: PrismaClient) {
     "Usuário sintético B",
     `m05-b-${suffix}@example.test`,
   );
+  await db.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now()),($3::uuid,$4::uuid,'ORGANIZATION',$4::uuid,$4::uuid,now())", tenantA, userA, tenantB, userB);
+  for (const [tenantId, userId] of [[tenantA, userA], [tenantB, userB]]) {
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  }
   await db.$executeRawUnsafe(
     `INSERT INTO yards (id,tenant_id,name,address) VALUES
       ($1::uuid,$2::uuid,'Pátio A','Endereço A'),
@@ -681,7 +694,7 @@ async function createConfirmedRecipient(
   actor: PayoutActor,
   yardId: string,
 ) {
-  const recipient = await service.createRecipient(actor, {
+  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: `Recebedor ${yardId.slice(0, 8)}`,
   });
@@ -818,6 +831,7 @@ async function runActivationRace(
   const recipient = await createConfirmedRecipient(service, actor, yardId);
   if (options.withPriorActive) {
     const prior = await service.createDraftRule(actor, {
+      effectiveFrom: "2026-01-01T00:00:00.000Z",
       yardId,
       scope: "YARD",
       recipientId: recipient.id,
@@ -827,6 +841,7 @@ async function runActivationRace(
     await service.activateDraftRule(actor, prior.id, { reason: "base" });
   }
   const draftLate = await service.createDraftRule(actor, {
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
     yardId,
     scope: "YARD",
     recipientId: recipient.id,
@@ -834,6 +849,7 @@ async function runActivationRace(
     reason: "ativador atrasado",
   });
   const draftEarly = await service.createDraftRule(actor, {
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
     yardId,
     scope: "YARD",
     recipientId: recipient.id,

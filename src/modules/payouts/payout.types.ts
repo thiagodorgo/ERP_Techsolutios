@@ -17,6 +17,7 @@ export type PayoutRecipient = {
   readonly tenantId: string;
   readonly yardId: string;
   readonly displayName: string;
+  readonly effectiveFrom?: Date;
   readonly status: PayoutRecipientStatus;
   readonly paymentAccountRef?: string;
   readonly accountConfirmedAt?: Date;

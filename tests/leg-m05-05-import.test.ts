@@ -274,8 +274,8 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"), {
     async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
   });
-  const first = await payouts.createRecipient(actor, { yardId, displayName: "Recebedor solto 1" });
-  await payouts.createRecipient(actor, { yardId, displayName: "Recebedor solto 2" });
+  const first = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 1" });
+  await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 2" });
   const run = async () => {
     const issues: LegacyImportIssueDraft[] = [];
     const result = await archiveLegacyM05({
@@ -308,6 +308,7 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   }
   assert.equal(repository.listRules(tenantId).length, 0);
   assert.equal(repository.listRecipients(tenantId).length, 2, "nenhum recebedor inventado");
+  await payouts.confirmRecipientAccount(actor, first.id, "conta-opaca");
   const profile = await payouts.publishYardPayoutProfile(actor, {
     yardId, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: first.id, percentage: "100" }],
   });

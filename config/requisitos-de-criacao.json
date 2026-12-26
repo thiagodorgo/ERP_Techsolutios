@@ -42,6 +42,7 @@
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
     "email": "E-mail",
+    "effective_from": "Início da vigência",
     "event_id": "Evento",
     "external_device_key": "Identificador do rastreador",
     "financial_account_id": "Conta financeira",
@@ -98,6 +99,7 @@
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
+    "vertical": "Vertical",
     "vehicle_class": "Classe de veículo",
     "vehicle_id": "Veículo",
     "vehicle_type_id": "Tipo de veículo",
@@ -108,6 +110,15 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "commissionPolicy": {
+      "classe": "CADASTRO",
+      "exige": ["name", "scope", "vertical", "effective_from"],
+      "conferidoEm": { "arquivo": "src/modules/commissions/commission.service.ts", "funcao": "createPolicy" },
+      "tela": null,
+      "teste": "tests/b-cadsem-comissao-escopo.test.ts",
+      "rotas": ["POST /api/v1/commissions/policies"],
+      "falta": null
+    },
     "impoundRelease": {
       "classe": "CADASTRO",
       "exige": [
@@ -133,7 +144,8 @@
       "classe": "FILHO",
       "exige": [
         "yard_id",
-        "display_name"
+        "display_name",
+        "effective_from"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/payouts/payout.service.ts",
@@ -156,7 +168,8 @@
         "recipient_id",
         "scope",
         "percentage",
-        "reason"
+        "reason",
+        "effective_from"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/payouts/payout.service.ts",
@@ -2079,12 +2092,12 @@
         "funcao": "confirmRecipientAccount"
       },
       "tela": null,
-      "teste": "tests/leg-m05-01-rules.test.ts",
+      "teste": "tests/b-cadsem-recebedor-completar.test.ts",
       "rotas": [
         "POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account"
       ],
       "falta": null,
-      "motivo": "confirma a conta de um recebedor que já existe; sem conta informada o servidor recusa, e nenhum cadastro novo nasce aqui"
+      "motivo": "confirma a conta de um recebedor existente e exige a data se a vigência ainda está vazia. Nenhum cadastro novo nasce aqui."
     },
     "payoutRuleActivation": {
       "classe": "INTERNO",
@@ -2099,7 +2112,7 @@
         "POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate"
       ],
       "falta": null,
-      "motivo": "ativa uma regra de repasse já gravada como rascunho; exige o motivo e recebedor com conta confirmada, e não cria cadastro"
+      "motivo": "ativa um rascunho de repasse com vigência já iniciada, motivo e conta confirmada. Rascunho legado sem vigência requer data na confirmação."
     },
     "reenvioConviteAdministrador": {
       "classe": "INTERNO",
@@ -2163,7 +2176,6 @@
     "MODELO checklistRun",
     "MODELO checklistRunAnswer",
     "MODELO commissionBasisEvent",
-    "MODELO commissionPolicy",
     "MODELO commissionPolicyRule",
     "MODELO cycleCount",
     "MODELO cycleCountEntry",
@@ -2294,7 +2306,6 @@
     "ROTA POST /api/v1/cheques/:chequeId/deposit",
     "ROTA POST /api/v1/cheques/:chequeId/unlink-title",
     "ROTA POST /api/v1/commissions/basis-events",
-    "ROTA POST /api/v1/commissions/policies",
     "ROTA POST /api/v1/commissions/reconcile",
     "ROTA POST /api/v1/commissions/settlements",
     "ROTA POST /api/v1/cycle-counts",

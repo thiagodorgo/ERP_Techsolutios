@@ -26,29 +26,45 @@ function ruleScope(value: unknown): PayoutRuleScope {
 }
 
 export function parseRecipientBody(body: unknown) {
-  const value = validatedObject(body, ["displayName", "paymentAccountRef"]);
-  return { displayName: text(value.displayName), paymentAccountRef: optionalText(value.paymentAccountRef) };
+  const value = validatedObject(body, ["displayName", "paymentAccountRef", "effectiveFrom"]);
+  return {
+    displayName: text(value.displayName),
+    paymentAccountRef: optionalText(value.paymentAccountRef),
+    effectiveFrom: optionalText(value.effectiveFrom),
+  };
 }
 
 export function parseConfirmationBody(body: unknown) {
-  const value = validatedObject(body, ["paymentAccountRef"]);
-  return { paymentAccountRef: optionalText(value.paymentAccountRef) };
+  const value = validatedObject(body, ["paymentAccountRef", "effectiveFrom"]);
+  return { paymentAccountRef: optionalText(value.paymentAccountRef), effectiveFrom: optionalText(value.effectiveFrom) };
+}
+
+export function parseRecipientQuery(query: Readonly<Record<string, unknown>>) {
+  const { duplicates, missingVigency } = query;
+  if (duplicates === undefined && missingVigency === undefined) return undefined;
+  if (duplicates === "true" && missingVigency === undefined) return "duplicates" as const;
+  if (missingVigency === "true" && duplicates === undefined) return "missingVigency" as const;
+  return invalid();
 }
 
 export function parseRuleBody(body: unknown) {
-  const value = validatedObject(body, ["scope", "yardPriceSheetId", "priceSheetItemId", "recipientId", "percentage", "reason"]);
+  const value = validatedObject(body, ["scope", "yardPriceSheetId", "priceSheetItemId", "recipientId", "percentage", "reason", "effectiveFrom"]);
   return { scope: ruleScope(value.scope), yardPriceSheetId: optionalText(value.yardPriceSheetId),
     priceSheetItemId: optionalText(value.priceSheetItemId), recipientId: text(value.recipientId),
-    percentage: text(value.percentage), reason: text(value.reason) };
+    percentage: text(value.percentage), reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom) };
 }
 
 export function parseRuleQuery(query: unknown) {
-  const value = validatedObject(query, ["scope", "yardPriceSheetId", "priceSheetItemId"]);
-  return { scope: ruleScope(value.scope), yardPriceSheetId: optionalText(value.yardPriceSheetId),
-    priceSheetItemId: optionalText(value.priceSheetItemId) };
+  const value = validatedObject(query, ["scope", "yardPriceSheetId", "priceSheetItemId", "missingVigency"]);
+  if (value.missingVigency !== undefined) {
+    if (value.missingVigency !== "true" || Object.keys(value).length !== 1) return invalid();
+    return { missingVigency: true as const };
+  }
+  return { missingVigency: false as const, scope: ruleScope(value.scope),
+    yardPriceSheetId: optionalText(value.yardPriceSheetId), priceSheetItemId: optionalText(value.priceSheetItemId) };
 }
 
 export function parseActivationBody(body: unknown) {
-  const value = validatedObject(body, ["reason"]);
-  return { reason: text(value.reason) };
+  const value = validatedObject(body, ["reason", "effectiveFrom"]);
+  return { reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom) };
 }
