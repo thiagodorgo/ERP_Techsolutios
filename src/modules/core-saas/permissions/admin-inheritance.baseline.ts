@@ -354,6 +354,7 @@ export const ADMIN_INHERITANCE_BASELINE = [
   "screen:patios.yards",
   "screen:patios.processes",
   "screen:patios.inspectionReview",
+  "screen:patios.authorityRemovals",
   "screen:patios.releases",
   "screen:patios.auctions",
   "screen:patios.notifications",

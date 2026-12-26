@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { PedidosAutoridadePage } = await import("../src/modules/patios/requests/pages/PedidosAutoridadePage");
+const { mergeCandidates } = await import("../src/modules/patios/requests/components/MergeRequestModal");
+const { actionMessage, adaptDetail, formOf, missingIn, triagePatch } = await import("../src/modules/patios/requests/requests.adapter");
+const { indicatorCounts, matchesFilters, queryFor, NO_YARD } = await import("../src/modules/patios/requests/requests.logic");
+const { ApiError } = await import("../src/services/api/client");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const act: ActFn = (callback) => (React as unknown as { act: ActFn }).act(callback);
+const settle = async () => {
+  for (let round = 0; round < 10; round += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+const YARD = "00000000-0000-4000-8000-0000000000a1";
+const SERVICE = "00000000-0000-4000-8000-0000000000b1";
+const CALL = "00000000-0000-4000-8000-000000000001";
+const OTHER = "00000000-0000-4000-8000-000000000002";
+
+function item(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    plate: "ABC1D23",
+    ownerName: null,
+    vehicleModel: "Sedan",
+    vehicleColor: null,
+    status: "OPEN",
+    pendingFields: ["owner_name", "vehicle_color", "yard", "service"],
+    hasNewInfo: false,
+    joinedCount: 1,
+    requestedAt: "2026-12-20T12:00:00.000Z",
+    receivedAt: null,
+    updatedAt: "2026-12-20T12:00:00.000Z",
+    authorityName: "Polícia Rodoviária",
+    authorityUnitName: "Posto 3",
+    workOrderId: null,
+    yardId: null,
+    yardName: null,
+    ...extra,
+  };
+}
+
+const FIRST = item(CALL);
+const SECOND = item(OTHER, { plate: "XYZ9K88", hasNewInfo: true, yardId: YARD, yardName: "Pátio Norte", pendingFields: [] });
+const DETAIL = {
+  ...FIRST,
+  requester: { authorityName: "Polícia Rodoviária", agentName: "Agente Sintético", registrationNumber: "123" },
+  original: { fields: { plate: "abc-1d23", freeText: "Na marginal" }, truncatedFields: [] },
+  joined: [],
+  joinedHiddenCount: 1,
+  serviceCatalogId: null,
+  latitude: null,
+  longitude: null,
+};
+
+const calls: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
+let listStatus = 200;
+let triageConflict = false;
+let detailVersion = DETAIL.updatedAt;
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input);
+  const method = init?.method ?? "GET";
+  const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+  calls.push({ method, url, body });
+  if (url.includes(`/authority-removals/${CALL}/options`)) return json(200, { data: { yards: [{ id: YARD, name: "Pátio Norte" }], services: [{ id: SERVICE, name: "Remoção leve" }] } });
+  if (url.includes(`/authority-removals/${CALL}/triage`)) {
+    if (triageConflict) {
+      triageConflict = false;
+      detailVersion = "2026-12-20T13:00:00.000Z";
+      return json(409, { error: { code: "AUTHORITY_REMOVAL_CONFLICT", reason: "request_changed", message: "changed" } });
+    }
+    return json(200, { data: { ...DETAIL, ...body, updatedAt: detailVersion } });
+  }
+  if (url.includes(`/authority-removals/${CALL}/receive`)) return json(200, { data: { ...DETAIL, status: "RECEIVED", workOrderId: "os-1" } });
+  if (url.includes(`/authority-removals/${CALL}`)) return json(200, { data: { ...DETAIL, updatedAt: detailVersion } });
+  if (url.includes("/authority-removals?")) {
+    if (listStatus !== 200) return json(listStatus, { error: { code: "FORBIDDEN", reason: "permission_required", message: "x" } });
+    const items = url.includes("pending=true") ? [FIRST] : [FIRST, SECOND];
+    return json(200, { data: items, pagination: { total: items.length, limit: 200, offset: 0 } });
+  }
+  return json(599, { error: { code: "SEM_ROTA", reason: "sem_rota", message: url } });
+}) as typeof fetch;
+
+async function mountPage(permissions: string[]) {
+  dom.storage.clear();
+  dom.intervals.length = 0;
+  calls.length = 0;
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  dom.win.localStorage.setItem(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: "org-pedidos", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-01", branchName: "Matriz", role: "Gestor", permissions, enabledModules: ["patios"], scope: "tenant" }),
+  );
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(h(MemoryRouter, { initialEntries: ["/patios/pedidos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(PedidosAutoridadePage)))) as never) as never);
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+const button = (root: MiniDomElement, name: RegExp) => elements(root, (el) => el.localName === "button" && name.test(el.getAttribute("aria-label") ?? text(el).trim()))[0];
+const rows = (root: MiniDomElement) => elements(root, (el) => el.localName === "tr" && el.getAttribute("data-row-key") !== null);
+const control = (root: MiniDomElement, label: RegExp) => {
+  const field = elements(root, (el) => el.localName === "label" && label.test(text(el)) && elements(el, (child) => child.localName === "input" || child.localName === "select").length > 0)[0];
+  assert.ok(field, `campo ${label}`);
+  return elements(field, (el) => el.localName === "input" || el.localName === "select")[0]!;
+};
+const fire = async (el: MiniDomElement, handler: "onClick" | "onChange", value?: string) => {
+  assert.ok(el, `elemento ausente (${handler} ${value ?? ""})`);
+  await act(async () => {
+    (propsOf(el)[handler] as (event: unknown) => void)({ target: { value }, stopPropagation: () => undefined, preventDefault: () => undefined });
+  });
+  await settle();
+};
+
+const READ_AND_RECEIVE = ["authority_removals:read", "authority_removals:receive"];
+
+test("lista: indicadores com o número do servidor filtram a fila, e o filtro sai com um clique", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  assert.equal(rows(container).length, 2);
+  assert.match(text(button(container, /^Novos$/)), /^2Novos/);
+  assert.match(text(button(container, /^Com informação nova$/)), /^1/);
+  assert.match(text(button(container, /^Sem pátio definido$/)), /^1/);
+  await fire(button(container, /^Sem pátio definido$/), "onClick");
+  assert.equal(rows(container).length, 1);
+  assert.match(text(container), /Filtro: Sem pátio definido/);
+  await fire(button(container, /^Limpar o filtro$/), "onClick");
+  assert.equal(rows(container).length, 2);
+  assert.doesNotMatch(text(container), /tenant|removal|Recusar/i);
+  await unmount();
+});
+
+test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparece, e o 409 mantém o que foi digitado", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  await fire(rows(container)[0]!, "onClick");
+  assert.match(text(container), /Há informação de outro pátio \(1\)/);
+  assert.match(text(container), /Falta para aceitar: Pátio, Serviço, Proprietário, Cor\./);
+  assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, true);
+  assert.equal(button(container, /Recusar|Cancelar pedido/), undefined);
+
+  await fire(control(container, /^Proprietário/), "onChange", "Maria Sintética");
+  triageConflict = true;
+  await fire(button(container, /^Salvar$/), "onClick");
+  assert.match(text(container), /o que você digitou foi mantido/);
+  assert.equal(propsOf(control(container, /^Proprietário/)).value, "Maria Sintética");
+
+  await fire(control(container, /^Cor/), "onChange", "Prata");
+  await fire(control(container, /^Pátio/), "onChange", YARD);
+  await fire(control(container, /^Serviço/), "onChange", SERVICE);
+  assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, false);
+  await fire(button(container, /Aceitar pedido/), "onClick");
+  const patch = calls.filter((call) => call.method === "PATCH").at(-1)!;
+  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata" });
+  assert.ok(calls.some((call) => call.method === "POST" && call.url.endsWith("/receive")));
+  assert.match(text(container), /Pedido aceito/);
+  await unmount();
+});
+
+test("permissão: quem só lê vê o detalhe sem formulário nem ações; 403 vira acesso não permitido; vazio de filtro", async () => {
+  const reader = await mountPage(["authority_removals:read"]);
+  await fire(rows(reader.container)[0]!, "onClick");
+  assert.match(text(reader.container), /O que o órgão informou/);
+  assert.equal(button(reader.container, /Salvar|Aceitar|Juntar/), undefined);
+  assert.ok(!calls.some((call) => call.url.endsWith("/options")), "sem a chave de receber não pede as opções");
+  await reader.unmount();
+
+  listStatus = 403;
+  const denied = await mountPage(["authority_removals:read"]);
+  assert.match(text(denied.container), /Acesso não permitido/);
+  await denied.unmount();
+  listStatus = 200;
+});
+
+test("regras: consulta por indicador, números só com a fila inteira, filtros, patch e juntar", () => {
+  assert.deepEqual(queryFor("novos", ""), { status: "OPEN" });
+  assert.deepEqual(queryFor("incompletos", ""), { pending: true });
+  assert.deepEqual(queryFor(null, "CANCELLED"), { status: "CANCELLED" });
+
+  const one = (extra: Record<string, unknown>) => ({ ...item(CALL), ...extra }) as never;
+  const cut = indicatorCounts({ items: [one({})], total: 500 }, { items: [one({ hasNewInfo: true })], total: 500 }, { items: [], total: 7 });
+  assert.deepEqual(cut, { novos: 500, informacao: null, semPatio: null, incompletos: 7 });
+
+  assert.equal(matchesFilters(one({}), { yardId: NO_YARD, from: "", to: "" }), true);
+  assert.equal(matchesFilters(one({ yardId: YARD }), { yardId: NO_YARD, from: "", to: "" }), false);
+  assert.equal(matchesFilters(one({}), { yardId: "", from: "2026-12-21", to: "" }), false);
+
+  const detail = adaptDetail({ data: DETAIL });
+  const base = formOf(detail, { yards: [], services: [] });
+  assert.equal(triagePatch(base, base, detail.updatedAt), null);
+  assert.deepEqual(triagePatch(base, { ...base, plate: "" }, "v"), { expectedUpdatedAt: "v", plate: null });
+  assert.deepEqual(missingIn(base), ["yard", "service", "owner_name", "vehicle_color"]);
+  assert.equal(formOf({ ...detail, yardId: YARD }, { yards: [], services: [] }).yardId, "", "pátio que deixou de valer fica para escolher de novo");
+
+  const candidates = [one({ id: CALL }), one({ id: OTHER, plate: "XYZ9K88" }), one({ id: "3", plate: "ABC1D23" })];
+  assert.deepEqual(mergeCandidates(detail, candidates).map((entry) => entry.id), ["3"]);
+
+  for (const reason of ["request_changed", "call_already_received", "call_has_work_order", "open_request_same_plate", "triage_incomplete", "merge_plate_mismatch", "yard_not_found", "service_not_found", "plate_invalid"]) {
+    const message = actionMessage(new ApiError(409, "x", "CODE", reason));
+    assert.doesNotMatch(message, /_|recusou/, reason);
+  }
+});

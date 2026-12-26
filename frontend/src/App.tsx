@@ -109,6 +109,9 @@ const OtherDestinationsPage = lazy(() => import("./modules/patios/processes/page
 const JudicialRemovalsPage = lazy(() => import("./modules/patios/processes/pages/JudicialRemovalsPage").then((m) => ({ default: m.JudicialRemovalsPage })));
 const LeiloesPage = lazy(() => import("./modules/patios/auction/pages/LeiloesPage").then((m) => ({ default: m.LeiloesPage })));
 // Ω5P PR-20 — Painel gerencial dos Pátios (dashboard consolidado; governado por impound:read, REUSADA).
+const PedidosAutoridadePage = lazy(() =>
+  import("./modules/patios/requests/pages/PedidosAutoridadePage").then((m) => ({ default: m.PedidosAutoridadePage })),
+);
 const PainelPatiosPage = lazy(() => import("./modules/patios/dashboard/pages/PainelPatiosPage").then((m) => ({ default: m.PainelPatiosPage })));
 const AbastecimentoPage = lazy(() => import("./modules/fleet/fuel/pages/AbastecimentoPage").then((m) => ({ default: m.AbastecimentoPage })));
 const ManutencaoPage = lazy(() => import("./modules/fleet/maintenance/pages/ManutencaoPage").then((m) => ({ default: m.ManutencaoPage })));
@@ -673,6 +676,14 @@ export function App() {
                 >
                   <JudicialRemovalsPage />
                 </ExitQueueRouteGuard>
+              }
+            />
+            <Route
+              path="/patios/pedidos"
+              element={
+                <PermissionGuard permissions={["authority_removals:read"]}>
+                  <PedidosAutoridadePage />
+                </PermissionGuard>
               }
             />
             <Route

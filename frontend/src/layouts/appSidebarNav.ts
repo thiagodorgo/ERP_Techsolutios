@@ -44,6 +44,7 @@ import {
   Settings,
   ShoppingCart,
   ShieldCheck,
+  Siren,
   Smartphone,
   Tablet,
   Tag,
@@ -163,6 +164,8 @@ const PATIOS: NavItem = { label: "Pátios", path: "/patios/patios", icon: Wareho
 const PROCESSOS_CUSTODIA: NavItem = { label: "Processos", path: "/patios/processos", icon: FileStack };
 // B-LEG-M02-09 — Conferência de vistorias e fotos (modo F da Análise de Veículos em Pátio do sistema anterior).
 const CONFERENCIA_VISTORIAS: NavItem = { label: "Conferência de vistorias", path: "/patios/conferencia-vistorias", icon: ImageUp };
+// Pedidos das autoridades — a fila do que os órgãos enviam (governado por authority_removals:read).
+const PEDIDOS_AUTORIDADES: NavItem = { label: "Pedidos das autoridades", path: "/patios/pedidos", icon: Siren };
 // Ω5P PR-11 — Liberações (fila de restituições/saídas para reparo em andamento; governado por impound:read).
 const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes", icon: Unlock };
 // B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
@@ -215,7 +218,7 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
 const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
@@ -232,7 +235,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
+  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -336,6 +339,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/cidades",
   "/patios/painel",
   "/patios/patios",
+  "/patios/pedidos",
   "/patios/processos",
   "/patios/conferencia-vistorias",
   "/patios/liberacoes",

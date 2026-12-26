@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "triagem-tela-pedidos-rbac",
+  "reason": "Registra a permissão de tela dos Pedidos das autoridades para administradores e perfis principais, como toda tela do catálogo.",
+  "decisionRef": "B-TELA-TRIAGEM-PEDIDOS",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:patios.authorityRemovals", "after": "screen:patios.inspectionReview" }
+  ]
+}
