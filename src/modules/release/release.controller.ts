@@ -9,7 +9,8 @@ import {
   toReleaseViewDto,
   toReleaseTermDto,
 } from "./release.dto.js";
-import { LegacyDaysSettledError } from "./legacy-billed-period-check-prisma.repository.js";
+import { CheckedItemPriceChangedError } from "./legacy-billed-period-check-item.js";
+import { LegacyCatalogChargeAlreadyPostedError, LegacyDaysSettledError } from "./legacy-billed-period-check-prisma.repository.js";
 import type { LegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
 import type { ReleaseService } from "./release.service.js";
 import { parseExpectedReleaseVersion, parseOptionalExpectedReleaseVersion, ReleaseVersionConflictError } from "./release-version.js";
@@ -47,6 +48,12 @@ export class LegacyBilledPeriodCheckController {
       const data = await service.register(requireTenantContext(request), readRouteParam(request.params.processId), request.body);
       return { status: 201, body: { data } };
     } catch (error) {
+      if (error instanceof LegacyCatalogChargeAlreadyPostedError) {
+        return { status: error.statusCode, body: { error: { code: error.code, reason: error.reason, message: error.message, existing_charge: error.existingCharge } } };
+      }
+      if (error instanceof CheckedItemPriceChangedError) {
+        return { status: error.statusCode, body: { error: { code: error.code, reason: error.reason, message: error.message, current_unit_price_cents: error.currentUnitPriceCents } } };
+      }
       if (!(error instanceof LegacyDaysSettledError)) throw error;
       const { code, reason, message, days, nextStep } = error;
       return { status: error.statusCode, body: { error: { code, reason, message, days, next_step: nextStep } } };

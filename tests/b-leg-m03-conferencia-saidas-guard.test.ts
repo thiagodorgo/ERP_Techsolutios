@@ -127,15 +127,15 @@ function txWith(input: { mapped: number; promoted?: number; check?: { status: st
 const reasonIs = (reason: string) => (error: unknown): boolean =>
   (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === reason;
 
-test("saidas: pendente nao sai; promovido e comum saem", async () => {
+test("saidas: pendente e promovido nao saem; comum sai", async () => {
   const run = (input: Parameters<typeof txWith>[0]) => assertLegacyConferenceBeforeExitTx(txWith(input), randomUUID(), randomUUID());
   await assert.rejects(run({ mapped: 1 }), reasonIs("legacy_billed_period_unconfirmed"));
   await assert.rejects(run({ mapped: 1, check: { status: "divergent", other: null } }), reasonIs("legacy_billed_period_unconfirmed"));
   await assert.rejects(run({ mapped: 1, check: { status: "confirmed", through: "2026-06-14", other: null } }), reasonIs("legacy_billed_period_unconfirmed"), "sem resposta");
   await run({ mapped: 1, check: { status: "confirmed", through: "2026-06-14", other: "none" } });
   await run({ mapped: 0 });
-  // P2 aberta: o SÓ promovido do arquivo não pode ser conferido; prendê-lo o deixaria sem saída, nem por ordem judicial.
-  await run({ mapped: 0, promoted: 1 });
+  await assert.rejects(run({ mapped: 0, promoted: 1 }), reasonIs("legacy_billed_period_unconfirmed"));
+  await run({ mapped: 0, promoted: 1, check: { status: "confirmed", through: "2026-06-14", other: "none" } });
 });
 
 test("saidas: outro destino fecha as diarias do veiculo do antigo antes de gravar", async () => {

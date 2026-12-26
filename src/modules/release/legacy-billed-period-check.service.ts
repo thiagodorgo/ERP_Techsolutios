@@ -36,7 +36,7 @@ export class LegacyBilledPeriodCheckService {
     const input = parseLegacyCheckBody(body);
     const scope = await this.resolveScope(actor);
     const canPostNewItems = this.canPostNewItems(actor, scope);
-    if ((input.otherCharges?.newItems.length ?? 0) > 0 && !canPostNewItems) {
+    if (input.otherCharges?.newItems.some((item) => !("serviceCatalogId" in item)) && !canPostNewItems) {
       throw new ReleaseError(403, "FORBIDDEN", "charge_permission_required", "Acesso não permitido. Lançar cobrança com valor digitado exige a permissão própria e a organização inteira; marque uma já lançada ou peça a quem a tem."); // LEGACY_CHECK_CREATE
     }
     const now = this.now();
