@@ -179,3 +179,12 @@ test("F1: paginação informa limite e deslocamento aplicados", async () => {
   assert.equal(report.limit, 10);
   assert.equal(report.offset, 5);
 });
+
+test("F1: janelas de entrada e saída usam suas datas de negócio", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: false, branchIds: new Set<string>(), yardIds: new Set(["yard-a"]), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const entry = billingChargeWhere("org", scope, { view: "vehicles", from: "2018-01-15", to: "2018-01-15", orderBy: "entry" });
+  assert.deepEqual(entry.process, { yard_id: { in: ["yard-a"] }, entered_at: { gte: new Date("2018-01-15T02:00:00Z"), lt: new Date("2018-01-16T02:00:00Z") } });
+  const exit = billingChargeWhere("org", scope, { view: "vehicles", from: "2018-01-15", to: "2018-01-15", orderBy: "exit" });
+  assert.deepEqual(exit.process, { yard_id: { in: ["yard-a"] }, releases: { some: { status: "COMPLETED", released_at: { gte: new Date("2018-01-15T02:00:00Z"), lt: new Date("2018-01-16T02:00:00Z") } } } });
+});

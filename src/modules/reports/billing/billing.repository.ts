@@ -3,15 +3,20 @@ import { resolveLegacyWallClock } from "../../legacy-import/legacy-wall-clock.js
 import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user-access-scope.js";
 import type { BillingVehiclesQuery } from "./billing.validators.js";
 
-// A consulta de pagamento usa o dia civil de São Paulo; outras datas ainda não foram implementadas.
+// Os limites do período são dias civis de São Paulo, inclusive em horários de verão históricos.
 export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery) {
-  if (query.orderBy && query.orderBy !== "payment") throw new Error("BILLING_ORDER_NOT_IMPLEMENTED");
   const midnight = (civil: Date) => new Date(resolveLegacyWallClock(civil.getUTCFullYear(), civil.getUTCMonth() + 1, civil.getUTCDate(), 0, 0, 0, BUSINESS_TIMEZONE).instantMs);
   const from = midnight(new Date(`${query.from}T00:00:00.000Z`));
   const nextDay = new Date(`${query.to}T00:00:00.000Z`);
   nextDay.setUTCDate(nextDay.getUTCDate() + 1);
   const to = midnight(nextDay);
-  return { tenant_id: tenantId, ...(scope.organizationWide ? {} : { process: { yard_id: { in: [...scope.yardIds] } } }), settled_at: { gte: from, lt: to } };
+  const window = { gte: from, lt: to };
+  const process = {
+    ...(scope.organizationWide ? {} : { yard_id: { in: [...scope.yardIds] } }),
+    ...(query.orderBy === "entry" ? { entered_at: window } : {}),
+    ...(query.orderBy === "exit" ? { releases: { some: { status: "COMPLETED", released_at: window } } } : {}),
+  };
+  return { tenant_id: tenantId, ...(Object.keys(process).length ? { process } : {}), ...(query.orderBy === "entry" || query.orderBy === "exit" ? {} : { settled_at: window }) };
 }
 
 export class PrismaBillingSource {
@@ -21,11 +26,16 @@ export class PrismaBillingSource {
     if (query.groupBy || query.situation || query.withAdjustment !== undefined) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
     const { withTenantRls } = await import("../../../database/rls.js");
     return withTenantRls(this.client, tenantId, async (tx) => {
+      const where = billingChargeWhere(tenantId, scope, query);
       const rows = await tx.processCharge.findMany({
-        where: billingChargeWhere(tenantId, scope, query),
-        select: { process_id: true, total_amount: true, currency: true, process: { select: { yard_id: true } } },
+        where,
+        select: { id: true, settled_at: true, process_id: true, total_amount: true, currency: true, process: { select: { yard_id: true, entered_at: true, releases: { where: { status: "COMPLETED", ...(query.orderBy === "exit" ? { released_at: where.process?.releases?.some.released_at } : {}) }, select: { released_at: true }, orderBy: { released_at: "asc" }, take: 1 } } } },
         orderBy: [{ settled_at: "asc" }, { id: "asc" }],
       });
+      if (query.orderBy === "entry" || query.orderBy === "exit") {
+        const dateOf = (row: typeof rows[number]) => query.orderBy === "entry" ? row.process.entered_at : row.process.releases[0]?.released_at;
+        rows.sort((a, b) => (dateOf(a)?.getTime() ?? 0) - (dateOf(b)?.getTime() ?? 0) || a.id.localeCompare(b.id));
+      }
       return rows.map((row) => ({ processId: row.process_id, amount: row.total_amount.toFixed(2), currency: row.currency, yardId: row.process.yard_id }));
     });
   }
