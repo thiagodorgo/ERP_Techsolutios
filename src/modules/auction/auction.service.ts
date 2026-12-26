@@ -1872,7 +1872,9 @@ export class AuctionEventService {
     if (event.status === "CANCELLED") {
       throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     }
-    if (event.status !== "DRAFT") {
+    // A massa (process_ids) só aceita evento DRAFT. O avulso (single, single!==undefined) preserva o contrato
+    // legado do repositório: aceita DRAFT e PUBLISHED (só CANCELLED é barrado acima).
+    if (!single && event.status !== "DRAFT") {
       throw new AuctionError(422, "AUCTION_EVENT_NOT_DRAFT", "event_not_draft", "Lots can only be added to a draft event.");
     }
     const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
@@ -1907,11 +1909,18 @@ export class AuctionEventService {
       if (activeLot?.eventId === event.id) continue;
       const activeLotReason = activeLotEligibilityReason(activeLot?.eventId, event.id);
       if (activeLotReason) {
-        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${activeLotReason}.`);
+        // Contrato legado do lote avulso: veículo JÁ em lote (outro evento) responde 409 process_already_lotted,
+        // ANTES de qualquer elegibilidade (T-08-db).
+        throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
       }
       const candidate = candidatesById.get(pid);
       const reasons: string[] = [];
       if (!candidate) {
+        // Isolamento entre organizações: processo que não pertence ao tenant do ator é 404 process_not_found
+        // (não "não elegível"), preservando o contrato legado do addLot (repo fazia SELECT do processo sob RLS).
+        if (!(await this.repository.processExists(actor.tenantId, pid))) {
+          throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
+        }
         reasons.push("active_custody_required");
       } else {
         const referenceInstant = auctionReferenceInstant(auctionOnStr, now, candidate.timezone);

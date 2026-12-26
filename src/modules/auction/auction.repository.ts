@@ -163,6 +163,8 @@ export interface AuctionEventRepository {
   listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<AuctionLotListResult>;
   // B-LEG-M06-02: processos com lote PLANNED em qualquer evento (para check de already_lotted)
   hasActiveLot(tenantId: string, processId: string): Promise<boolean>;
+  // P-ISOLAMENTO-LOTE: o processo pertence ao tenant do ator? (addLot avulso: cross-tenant responde 404, não 422)
+  processExists(tenantId: string, processId: string): Promise<boolean>;
   summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary>;
   publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord>;
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
@@ -183,7 +185,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   private readonly events: AuctionEventRecord[] = [];
   private readonly changesRows: AuctionEventChangeRecord[] = [];
   private readonly lots: AuctionLotRecord[] = [];
-  constructor(private readonly processExists: (tenantId: string, processId: string) => Promise<boolean>,
+  constructor(private readonly processExistsFn: (tenantId: string, processId: string) => Promise<boolean>,
     private readonly hasSale: (tenantId: string, processId: string) => Promise<boolean>,
     private readonly branchExists: (tenantId: string, branchId: string) => Promise<boolean> = async () => false,
     private readonly processSnapshots?: (tenantId: string, processIds: readonly string[]) => Promise<Map<string, AuctionLotProcessSnapshot>>,
@@ -263,7 +265,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const event = await this.get(tenantId, eventId);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
-    if (!await this.processExists(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    if (!await this.processExistsFn(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     await this.assertTransferClear(tenantId, processId);
     const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (existing) return { lot: existing, created: false };
@@ -281,6 +283,10 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   async hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
     return this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
+  }
+
+  async processExists(tenantId: string, processId: string): Promise<boolean> {
+    return this.processExistsFn(tenantId, processId);
   }
 
   async findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {
@@ -312,7 +318,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     // Pre-flight: check all exist
     for (const pid of processIds) {
-      if (!await this.processExists(tenantId, pid)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
+      if (!await this.processExistsFn(tenantId, pid)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
       await this.assertTransferClear(tenantId, pid);
     }
     // Determine created vs skipped (all-or-nothing: reject if any has lot in another event)
@@ -322,7 +328,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (same) { items.push({ lot: same, created: false }); continue; }
       const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
-      if (other) throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} already has an active lot.`);
+      if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
       toCreate.push(pid);
     }
     // Atomic: create all in one go

@@ -22,35 +22,89 @@ const tenants: string[] = [];
 
 async function fixture() {
   role ??= await createEphemeralRole(admin, connectionString!);
-  const [{ RlsPrismaAuctionEventRepository }, { AuctionEventService }] = await Promise.all([
+  const [{ RlsPrismaAuctionEventRepository }, { AuctionEventService }, { RlsUserAccessScopeRepository }, { createPrismaAuctionEligibilityPorts }] = await Promise.all([
     import("../src/modules/auction/auction-prisma.repository.js"),
     import("../src/modules/auction/auction.service.js"),
+    import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+    import("../src/modules/auction/auction-eligibility-prisma.ports.js"),
   ]);
   const repo = new RlsPrismaAuctionEventRepository(role.client);
-  const service = new AuctionEventService(repo);
+  // Mesmas portas da rota de produção (createDefaultAuctionEventService): candidates + balance + scope.
+  const eligibilityPorts = await createPrismaAuctionEligibilityPorts();
+  const service = new AuctionEventService(repo, new RlsUserAccessScopeRepository(role.client), eligibilityPorts.candidates, eligibilityPorts.balance);
+  const profiles = new Map<string, string>(); // tenantId -> profileId
   const createTenant = async () => {
     const slug = `m0601a-${randomUUID()}`;
     const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id", slug,
     );
-    tenants.push(rows[0].id);
-    return rows[0].id;
+    const tenantId = rows[0].id;
+    tenants.push(tenantId);
+    const [profile] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, required_photo_sets)
+       VALUES ($1::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', '["FRONT"]'::jsonb) RETURNING id`, tenantId,
+    );
+    profiles.set(tenantId, profile.id);
+    const serviceCatalog = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Diária ${randomUUID().slice(0, 6)}` } });
+    await admin.$executeRawUnsafe("UPDATE jurisdiction_profiles SET daily_service_catalog_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid", serviceCatalog.id, tenantId, profile.id);
+    const table = await admin.priceTable.create({ data: { tenant_id: tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", status: "published", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: serviceCatalog.id, name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    return tenantId;
   };
   const seedProcess = async (tenantId: string) => {
-    const profile = await admin.$queryRawUnsafe<Array<{ id: string }>>(
-      "INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT') RETURNING id", tenantId, `Perfil ${randomUUID()}`,
-    );
+    const profileId = profiles.get(tenantId)!;
+    const enteredAt = new Date(Date.now() - 90 * 86_400_000);
     const process = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status,
         entered_at, custody_seq_head, custody_hash_head)
-       VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Sem identificação', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id`,
-      tenantId, profile[0].id,
+       VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Sem identificação', 'ACTIVE_CUSTODY', $3, 0, NULL) RETURNING id`,
+      tenantId, profileId, enteredAt,
     );
-    return process[0].id;
+    const processId = process[0].id;
+    const [yard] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO yards (tenant_id, name, address, timezone) VALUES ($1::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id", tenantId,
+    );
+    await admin.$executeRawUnsafe("UPDATE impound_processes SET yard_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid", yard.id, tenantId, processId);
+    const payload = { from: null, to: "IN_REMOVAL" };
+    const { genesisHash, computeEventHash } = await import("../src/modules/impound/impound.hashchain.js");
+    const prevHash = genesisHash(tenantId, processId);
+    const hash = computeEventHash({ prevHash, seq: 1, type: "STATUS_CHANGE", payload, occurredAt: enteredAt, actorId: null });
+    const [custodyEvent] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash) VALUES ($1::uuid, $2::uuid, 1, 'STATUS_CHANGE', $3::jsonb, $4, $5, $6) RETURNING id",
+      tenantId, processId, JSON.stringify(payload), enteredAt, prevHash, hash,
+    );
+    await admin.$executeRawUnsafe("UPDATE impound_processes SET custody_seq_head = 1, custody_hash_head = $1 WHERE tenant_id = $2::uuid AND id = $3::uuid", hash, tenantId, processId);
+    await admin.$queryRawUnsafe(
+      "INSERT INTO audit_logs (tenant_id, action, entity, entity_id, metadata) VALUES ($1::uuid, 'impound.custody_event.appended', 'custody_event', $2::uuid, $3::jsonb)",
+      tenantId, custodyEvent.id, JSON.stringify({ processId, seq: 1, hash }),
+    );
+    const [inspection] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO impound_intake_inspections (tenant_id, process_id, inspected_at, bodywork_state, paint_state, tires_state, internal_objects, missing_equipment, signature_status, completed_at, completed_by)
+       VALUES ($1::uuid, $2::uuid, $3, 'Sem avarias', 'Original', 'Bom', 'nenhum', 'nenhum', 'ABSENT', now(), $2::uuid) RETURNING id`,
+      tenantId, processId, new Date(enteredAt.getTime() + 3_600_000),
+    );
+    await admin.$queryRawUnsafe(
+      "INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, status, metadata) VALUES ($1::uuid, 'impound_intake_inspection', $2::uuid, 'https://arquivos.invalid/frente.jpg', 'stored', $3::jsonb)",
+      tenantId, inspection.id, JSON.stringify({ set: "FRONT" }),
+    );
+    await admin.$queryRawUnsafe(
+      "INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at) VALUES ($1::uuid, $2::uuid, 'REMOVAL', 1, 150.00, 150.00, null)",
+      tenantId, processId,
+    );
+    for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"]) {
+      await admin.$queryRawUnsafe(
+        "INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel) VALUES ($1::uuid, $2::uuid, $3, 'ISSUED', now(), now(), 'POSTAL')",
+        tenantId, processId, kind,
+      );
+    }
+    return processId;
   };
   const seedUser = async (tenantId: string) => {
     const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
-      "INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, 'Operador', $2) RETURNING id", tenantId, `m0601a-${randomUUID()}@teste.invalid`,
+      "INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, 'Operador', $2, 'active') RETURNING id", tenantId, `m0601a-${randomUUID()}@teste.invalid`,
+    );
+    await admin.$queryRawUnsafe(
+      "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, rows[0].id,
     );
     return rows[0].id;
   };
@@ -96,31 +150,33 @@ async function eventRow(tenantId: string, eventId: string) {
   return rows[0];
 }
 
+async function teardownTenant(tenantId: string) {
+  const tables = await admin.$queryRaw<Array<{ table_name: string }>>`
+    SELECT DISTINCT c.table_name FROM information_schema.columns c
+    JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+    WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND c.table_name <> 'tenants'`;
+  await admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+    for (const { table_name: table } of tables) {
+      await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
+    }
+  }, { timeout: 60000 });
+  await admin.tenant.deleteMany({ where: { id: tenantId } });
+}
+
 after(async () => {
-  if (tenants.length) await admin.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe("SET LOCAL session_replication_role = replica");
-    await tx.$executeRawUnsafe("DELETE FROM auction_event_changes WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM auction_edicts WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM auction_lots WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM auction_events WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM auction_attempts WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM impound_outbox_events WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
-  });
+  for (const tenantId of tenants) {
+    await teardownTenant(tenantId);
+  }
   await role?.drop();
   await admin.$disconnect();
 });
 
 test("T-08 -db: two concurrent lot links make one active row", async () => {
-  const { service, createTenant, seedProcess } = await fixture();
+  const { service, createTenant, seedProcess, seedUser } = await fixture();
   const tenantId = await createTenant();
-  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
+  const userId = await seedUser(tenantId);
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
   const event = await service.create(actor, { name: "Evento lote", auction_on: "2099-12-20", client_action_id: randomUUID() });
   const body = { process_id: processId, classification: "CONSERVED" };
@@ -188,9 +244,10 @@ test("T-11 -db: auditoria da rota grava só ids e versão, nunca corpo, organiza
 });
 
 test("T-04 -db: route 409 on effective sale leaves event, change, lot and outbox unchanged", async () => {
-  const { service, createTenant, seedProcess } = await fixture();
+  const { service, createTenant, seedProcess, seedUser } = await fixture();
   const tenantId = await createTenant();
-  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
+  const userId = await seedUser(tenantId);
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
   const created = await service.create(actor, { name: "Evento vendido", auction_on: "2099-12-20", client_action_id: randomUUID() });
   await service.addLot(actor, created.event.id, { process_id: processId });
@@ -277,9 +334,9 @@ test("T-03 -db: UPDATE com versão concorrente grava só uma emenda (barreira ca
 });
 
 test("T-03/T-04 -db: falha entre evento e trilha desfaz tudo pela rota (PATCH e cancelamento)", async () => {
-  const { service, createTenant, seedProcess } = await fixture();
+  const { service, createTenant, seedProcess, seedUser } = await fixture();
   const tenantId = await createTenant();
-  const actorId = randomUUID();
+  const actorId = await seedUser(tenantId);
   const actor = { tenantId, userId: actorId, roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
   const created = await service.create(actor, { name: "Atômico", auction_on: "2099-12-20", client_action_id: randomUUID() });
@@ -332,10 +389,10 @@ test("T-03 -db: linked published edict publishes event in the same transaction",
 });
 
 test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => {
-  const { service, createTenant, seedProcess } = await fixture();
+  const { service, createTenant, seedProcess, seedUser } = await fixture();
   const ids = await Promise.all([createTenant(), createTenant(), createTenant()]);
-  const actorId = randomUUID();
-  const actors = ids.map((tenantId) => ({ tenantId, userId: actorId, roles: ["tenant_admin"], permissions: [] } as const));
+  const actorId = await seedUser(ids[0]);
+  const actors = ids.map((tenantId, index) => ({ tenantId, userId: index === 0 ? actorId : randomUUID(), roles: ["tenant_admin"], permissions: [] } as const));
   const created = await service.create(actors[0], { name: "Privado", auction_on: "2099-12-20", client_action_id: randomUUID(), tenant_id: ids[1] });
   const processA = await seedProcess(ids[0]);
   await service.addLot(actors[0], created.event.id, { process_id: processA });
@@ -366,9 +423,10 @@ test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => 
 });
 
 test("T-02 -db: busca, ordem, paginação e contagem de lotes no Postgres", async () => {
-  const { service, createTenant, seedProcess } = await fixture();
+  const { service, createTenant, seedProcess, seedUser } = await fixture();
   const tenantId = await createTenant();
-  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
+  const userId = await seedUser(tenantId);
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: [] } as const;
   const created = [];
   for (const [index, auctionOn] of ["2099-12-03", "2099-12-01", "2099-12-02", "2099-11-30", "2099-12-05", "2099-12-04"].entries())
     created.push(await service.create(actor, { name: `Certame ${index}`, auction_on: auctionOn,
