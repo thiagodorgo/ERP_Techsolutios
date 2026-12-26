@@ -9,7 +9,7 @@ export function buildNoticeEdictPreview(month: string, rows: readonly NoticeEdic
     const values = { occurrenceNumber: row.occurrenceNumber, occurrenceDate: row.occurrenceDate, owner: row.owner,
       creditor: row.hasLien ? row.creditor : 'não se aplica', plate: row.plate, chassis: row.chassis,
       brand: row.brand, model: row.model, color: row.color };
-    const missingFields = fields.filter((field) => !values[field]?.trim());
+    const missingFields = fields.filter((field) => !values[field]?.trim()).map((field) => field === 'chassis' ? 'chassi' : field);
     return { ...values, missingFields };
   });
   const incompleteRows = items.filter((item) => item.missingFields.length > 0).length;

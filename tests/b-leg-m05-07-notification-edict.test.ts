@@ -16,7 +16,7 @@ test('previa preserva linha incompleta e credor sem alienacao nao falta', () => 
   const result = buildNoticeEdictPreview('2026-12', [{ occurrenceNumber: '12', occurrenceDate: '2026-12-01', owner: 'Pessoa', creditor: null, hasLien: false, plate: 'ABC1234', chassis: ' ', brand: 'Marca', model: 'Modelo', color: 'Azul' }]);
   assert.equal(result.totalRecords, 1);
   assert.equal(result.incompleteRows, 1);
-  assert.deepEqual(result.items[0]?.missingFields, ['chassis']);
+  assert.deepEqual(result.items[0]?.missingFields, ['chassi']);
   assert.equal(result.items[0]?.creditor, 'não se aplica');
   assert.equal(result.hasIncompleteRequiredFields, true);
 });
