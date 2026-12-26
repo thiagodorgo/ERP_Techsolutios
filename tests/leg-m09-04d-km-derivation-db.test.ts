@@ -6,6 +6,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { RlsPrismaWorkOrderRepository } from "../src/modules/work-orders/work-order-prisma.repository.js";
 import { RlsPrismaFieldDispatchRepository } from "../src/modules/field-dispatch/field-dispatch-prisma.repository.js";
 
+// A convergência HTTP/status offline da OS é coberta em b-leg-m10-03-preentry-db.test.ts; despacho offline é independente.
 test("T-29 e T-30: conclusão deriva km apenas para remoção válida e preserva valor anterior", async () => {
   assert.ok(process.env.DATABASE_URL);
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
