@@ -3,7 +3,7 @@ import { resolveLegacyWallClock } from "../../legacy-import/legacy-wall-clock.js
 import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user-access-scope.js";
 import type { BillingVehiclesQuery } from "./billing.validators.js";
 
-// Os limites do período são dias civis de São Paulo, inclusive em horários de verão históricos.
+// Os limites do perÃƒÂ­odo sÃƒÂ£o dias civis de SÃƒÂ£o Paulo, inclusive em horÃƒÂ¡rios de verÃƒÂ£o histÃƒÂ³ricos.
 export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery) {
   const midnight = (civil: Date) => new Date(resolveLegacyWallClock(civil.getUTCFullYear(), civil.getUTCMonth() + 1, civil.getUTCDate(), 0, 0, 0, BUSINESS_TIMEZONE).instantMs);
   const from = midnight(new Date(`${query.from}T00:00:00.000Z`));
@@ -12,7 +12,8 @@ export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessS
   const to = midnight(nextDay);
   const window = { gte: from, lt: to };
   const process = {
-    ...(scope.organizationWide ? {} : { yard_id: { in: [...scope.yardIds] } }),
+    ...(scope.organizationWide ? (query.yardId ? { yard_id: query.yardId } : {}) : { yard_id: { in: query.yardId ? [...scope.yardIds].filter((id) => id === query.yardId) : [...scope.yardIds] } }),
+    ...(query.branchId ? { branch_id: query.branchId } : {}),
     ...(query.orderBy === "entry" ? { entered_at: window } : {}),
     ...(query.orderBy === "exit" ? { releases: { some: { status: "COMPLETED", released_at: window } } } : {}),
   };

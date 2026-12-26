@@ -35,3 +35,13 @@ test("F1: rejeita filtro de organização no pedido", () => {
 test("F1: rejeita filtro camelCase de organização no pedido", () => {
   assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", tenantId: "other" }), /INVALID_BILLING_QUERY/);
 });
+
+test("F1: aceita filtros nominais de pátio e filial e rejeita identificadores inválidos", () => {
+  const base = { view: "vehicles", from: "2026-01-01", to: "2026-01-31" };
+  const yard = "11111111-1111-4111-8111-111111111111";
+  const branch = "22222222-2222-4222-8222-222222222222";
+  const result = parseBillingReportQuery({ ...base, yard_id: yard, branch_id: branch });
+  assert.equal(result.yardId, yard);
+  assert.equal(result.branchId, branch);
+  assert.throws(() => parseBillingReportQuery({ ...base, yard_id: "inválido" }), /INVALID_BILLING_QUERY/);
+});

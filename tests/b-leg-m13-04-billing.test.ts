@@ -188,3 +188,20 @@ test("F1: janelas de entrada e saída usam suas datas de negócio", async () => 
   const exit = billingChargeWhere("org", scope, { view: "vehicles", from: "2018-01-15", to: "2018-01-15", orderBy: "exit" });
   assert.deepEqual(exit.process, { yard_id: { in: ["yard-a"] }, releases: { some: { status: "COMPLETED", released_at: { gte: new Date("2018-01-15T02:00:00Z"), lt: new Date("2018-01-16T02:00:00Z") } } } });
 });
+
+test("F1: janela por entrada não restringe a data de quitação", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const where = billingChargeWhere("org", scope, { view: "vehicles", from: "2018-01-15", to: "2018-01-15", orderBy: "entry" });
+  assert.equal(where.settled_at, undefined);
+  assert.ok(where.process?.entered_at);
+});
+
+test("F1: pátio solicitado fora do alcance não chega à fonte", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  let called = false;
+  const source = { list: async () => { called = true; return []; } };
+  const scopes = { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: "allowed" }] };
+  await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", yardId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  assert.equal(called, false);
+});
