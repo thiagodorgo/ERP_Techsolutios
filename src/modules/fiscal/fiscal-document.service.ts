@@ -229,6 +229,18 @@ export class FiscalDocumentService {
     return this.documents.listPaginated(actor.tenantId, { ...query, scopeYardIds, now: new Date() });
   }
 
+  async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
+    const query = parseFiscalDocumentListQuery(rawQuery);
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const result = await this.documents.listPaginated(actor.tenantId, {
+      ...query, page: 1, pageSize: 100, scopeYardIds: scope.organizationWide ? null : [...scope.yardIds], now: new Date(),
+    });
+    if (result.pagination.totalItems > 100) {
+      throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
+    }
+    return result;
+  }
+
   async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
     const document = await this.loadDocumentInScope(actor, documentId, "action");
     const parsed = parseFiscalCancelBody(body);

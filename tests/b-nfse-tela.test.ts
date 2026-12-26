@@ -274,3 +274,17 @@ test("T-04f M07-07: rascunho e estado desconhecido contam como processamento", a
   assert.ok(processing.items.every((item) => item.status === "PROCESSING"));
 });
 
+test("T-03 M07-07: relatório compartilha filtros e não trunca", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (let i = 0; i < 13; i++) repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", totalAmount: "1.00" }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "REJECTED", totalAmount: "99.00" }) as never);
+  const service = serviceScoped([yardId]);
+  const report = await service.reportFiscalDocuments(actor(tenantId), { status: "CONFIRMED" });
+  assert.equal(report.items.length, 13);
+  assert.equal(report.totalAmountCents, 1300);
+});
+
