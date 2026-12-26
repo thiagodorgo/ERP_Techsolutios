@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import express from "express";
+import { createCashOutRouter } from "../src/modules/financial-cash-sessions/cash-out.routes.js";
+
+const session = "9a1a2a3a-1111-4111-8111-111111111111";
+
+test("rota isolada recusa quem não tem a chave antes de chamar o serviço", async () => {
+  let calls = 0;
+  const app = express();
+  app.use(express.json());
+  app.use(createCashOutRouter(async () => {
+    calls += 1;
+    throw new Error("o serviço não deve ser resolvido");
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/${session}/cash-outs`, {
+      method: "POST", headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" }, body: "{}",
+    });
+    assert.equal(response.status, 403);
+    const body = await response.json() as { error?: { message?: string } };
+    assert.match(body.error?.message ?? "", /charging:cash_out/);
+    assert.equal(calls, 0);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
