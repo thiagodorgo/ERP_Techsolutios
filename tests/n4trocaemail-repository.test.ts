@@ -43,3 +43,16 @@ test("pedido rejeita endereço usado antes de invalidar pedido anterior", async 
   await assert.rejects(repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "person", actorUserId: "admin", newEmail: "used@example.test", tokenHash: "x".repeat(64), expiresAt: new Date() }), /email_already_used/);
   assert.deepEqual(calls, ["write", "write"]);
 });
+
+test("confirmação só consome pedido de conta e organização ativas", async () => {
+  let sql = "";
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (parts: TemplateStringsArray) => { sql = parts.join("?"); return []; },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never);
+  assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
+  assert.match(sql, /account\.status\s*=\s*'active'/);
+  assert.match(sql, /organization\.status\s*=\s*'active'/);
+});
