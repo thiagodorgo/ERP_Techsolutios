@@ -468,8 +468,9 @@ if (!connectionString) {
         db.query(`UPDATE impound_processes SET profile_id = $2 WHERE id = $1`, [a.processId, a.outroProfileId]),
         (error: unknown) => codigoDe(error) === "23514",
       );
+      const filial = (await db.query<{ id: string }>(`INSERT INTO branches (tenant_id, name, code) VALUES ($1, 'Filial drill', $2) RETURNING id`, [a.tenantId, `F-${randomUUID()}`])).rows[0]!;
       const patio = (
-        await db.query<{ id: string }>(`INSERT INTO yards (tenant_id, name, address) VALUES ($1, 'Pátio drill', 'Rua do drill, 1') RETURNING id`, [a.tenantId])
+        await db.query<{ id: string }>(`INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1, $2, 'Pátio drill', 'Rua do drill, 1') RETURNING id`, [a.tenantId, filial.id])
       ).rows[0]!;
       const mudou = await db.query(
         `UPDATE impound_processes SET status = 'ACTIVE_CUSTODY', entered_at = now(), yard_id = $2 WHERE id = $1 RETURNING regime_daily_cap`,
