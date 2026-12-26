@@ -2027,8 +2027,8 @@ por organização resolvidos no controller/serviço; DTO respeita **§2.8** (sem
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
 | GET/POST | `/attachments` | Autenticado (controller) | Lista/cria anexos (metadados). |
-| GET | `/attachments/:attachmentId/download` | Autenticado (controller) | Baixa o anexo. |
-| DELETE | `/attachments/:attachmentId` | Autenticado (controller) | Remove o anexo. |
+| GET | `/attachments/:attachmentId/download` | Autenticado (controller) | Baixa o anexo; anexo inexistente ou fora do alcance: 404 `attachment_not_found`. Sem a permissão do tipo para anexo ao alcance: 403 `forbidden`. |
+| DELETE | `/attachments/:attachmentId` | Autenticado (controller) | Remove o anexo; anexo inexistente ou fora do alcance: 404 `attachment_not_found`. Sem a permissão do tipo para anexo ao alcance: 403 `forbidden`. |
 
 ### 3.17 Fiscal — NFS-e por encargo do pátio (B-LEG-M07-02a)
 

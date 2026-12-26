@@ -306,7 +306,7 @@ export class AttachmentService {
   }
 
   // Download/delete só têm o id do anexo: carrega (404 se fora do tenant), resolve o descriptor pelo
-  // entity_type gravado, e então checa RBAC herdada (403) + posse (404) da entidade-alvo.
+  // entity_type gravado, confere a posse e só então a RBAC herdada.
   private async loadOwnedAttachment(
     actor: AttachmentActorContext,
     attachmentIdRaw: string,
@@ -322,9 +322,13 @@ export class AttachmentService {
       // Integridade: row gravada com um entity_type fora da allow-list vigente.
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
     }
+    if (!(await descriptor.get(actor, attachment.entityId))) throw this.attachmentNotFound(); // posse antes da chave: fora do alcance = ausente
     authorize(actor, descriptor);
-    await this.assertOwnership(actor, descriptor, attachment.entityId);
     return attachment;
+  }
+
+  private attachmentNotFound(): AttachmentError {
+    return new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
   }
 
   // B-LEG-M02-07 — metadados do documento de custódia: nome (description) + tipo (documentType, enum aditivo).
