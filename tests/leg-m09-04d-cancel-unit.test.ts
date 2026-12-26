@@ -24,3 +24,16 @@ test("cancelamento atualiza apenas chamados vinculados da organização na unida
 
 // A atualização do chamado deve pertencer à mesma unidade de cancelamento da OS.
 // A falha durante a atualização deve interromper a unidade antes do evento.
+
+test("OS inexistente não atualiza chamado", async () => {
+  let chamadas = 0;
+  const tx = {
+    $queryRaw: async () => [],
+    workOrder: { findFirst: async () => null },
+    authorityRemovalRequest: { updateMany: async () => { chamadas += 1; } },
+  };
+  const repo = new PrismaWorkOrderRepository(tx as never);
+  const resultado = await repo.cancelWithFinancialDecision({ tenantId: "org", workOrderId: "ausente" } as never);
+  assert.equal(resultado, undefined);
+  assert.equal(chamadas, 0);
+});
