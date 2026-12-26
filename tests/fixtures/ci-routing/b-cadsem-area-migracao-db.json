@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-area-migracao-db.test.ts",
+  "destination": "postgres",
+  "reason": "F16 executa a migração sobre áreas antigas duplicadas e verifica o índice em PostgreSQL."
+}

@@ -433,6 +433,11 @@ async function checkAccountLink(
     if (accountId === null) throw accountLinkForbidden(); // retirar a conta
   }
   if (accountId === null && current.id && current.financial_account_id) {
+    await tx.$queryRaw`
+      SELECT id FROM financial_accounts
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${current.financial_account_id}::uuid
+      FOR NO KEY UPDATE /* patio-conta account-lock */
+    `;
     const openCash = await tx.financialCashSession.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, account_id: current.financial_account_id, status: "open" }, select: { id: true } });
     if (openCash) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por um caixa aberto.");
     const openCharge = await tx.processCharge.findFirst({ where: { tenant_id: tenantId, settled_at: null, process: { yard_id: current.id } }, select: { id: true } });

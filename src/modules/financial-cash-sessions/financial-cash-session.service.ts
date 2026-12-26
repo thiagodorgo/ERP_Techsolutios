@@ -28,13 +28,19 @@ export class FinancialCashSessionService {
     });
   }
 
-  async open(actor: FinancialCashSessionActor, raw: Record<string, unknown>): Promise<FinancialCashSession> {
+  async open(actor: FinancialCashSessionActor, raw: Record<string, unknown>, requireCurrentYardAccount = false): Promise<FinancialCashSession> {
     const yardId = uuid(raw.yard_id ?? raw.yardId, "yard_id");
     const accountId = uuid(raw.account_id ?? raw.accountId, "account_id");
     const openingAmountCents = BigInt(parseMoneyCents(raw.opening_amount ?? raw.openingAmount, "opening_amount"));
     return this.uow.run(actor.tenantId, async (ctx) => {
       await assertYardAccess(ctx, actor, yardId);
       const account = await ctx.findLinkedAccount(actor.tenantId, accountId, yardId);
+      if (requireCurrentYardAccount) {
+        const yard = await ctx.findYardForCounter(actor.tenantId, yardId);
+        if (!yard || yard.financialAccountId !== accountId) {
+          throw cashError(409, "yard_account_changed", "A conta financeira do pátio foi alterada.");
+        }
+      }
       if (!account) throw cashError(422, "account_not_linked_to_yard", "The financial account is not linked to the yard.");
       if (!account.isActive) throw cashError(422, "account_inactive", "The referenced financial account is inactive.");
       const opened = (await ctx.findCurrent(actor.tenantId, yardId, accountId))
