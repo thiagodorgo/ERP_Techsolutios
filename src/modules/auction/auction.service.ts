@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
-import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
 import type { AccrueProcessResult, ChargeStatement, ReleaseChargeState } from "../charging/charge.types.js";
@@ -218,9 +218,16 @@ export class AuctionService {
   // passam, aciona markEligibleAtomic (re-verifica sob FOR UPDATE, expectedFrom=ACTIVE_CUSTODY). Os DOIS PISOS
   // (deadline >= max(perfil,60) e OWNER_INITIAL emitido INDEPENDENTE do perfil) fecham os furos do PR-09.
   async markEligible(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Marcar para leilão é ato do pátio: só o pátio do processo conta; alcance de autoridade não substitui.
+    if (!canAccessRequiredYard(await this.pickupScope(actor), process.yardId)) { // segrecorte:F04a-eligibility predicate
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     const [profile, notifications, chain, releaseInProgress, ownerAr] = await Promise.all([
