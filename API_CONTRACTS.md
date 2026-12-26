@@ -1555,7 +1555,9 @@ o acervo e para portas internas fora das duas telas.
     quando o título nasceu de um lançamento; lançamento em N parcelas grava N linhas, uma por parcela.
   - `updated` (`PATCH` que mudou algo): um par `{ from, to }` por campo QUE MUDOU entre `amount`, `dueDate`,
     `document`, `accountId`, `costCenterId`, `financialCategoryId`, `originCategoryId`, `documentTypeId`,
-    `partyId`, `category` e `status` (quando o `PATCH` de valor recalcula a situação). `partyName` e
+    `partyId`, `category` e `status` (quando o `PATCH` de valor recalcula a situação). Quando a Frota corrige
+    a data do abastecimento vinculado, inclui também `issueDate` e `competencia` alterados; o PATCH financeiro
+    não aceita esses campos. `partyName` e
     `description` entram SÓ como `{ changed: true }` — nome de pessoa e texto livre nunca vão para o
     histórico. `PATCH` que não muda nada não grava linha.
   - `status_changed` (`PATCH …/status` que mudou a situação): `{ status: { from, to } }`. Pedir a situação

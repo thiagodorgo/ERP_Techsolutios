@@ -197,7 +197,7 @@ test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota"
 });
 
 test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência", async () => {
-  const { service, titles, periods } = fixture();
+  const { service, titles, changes, periods } = fixture();
   const first = await service.create(actor, {
     vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
@@ -206,6 +206,12 @@ test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência"
   const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
   assert.equal(title?.issueDate.toISOString(), "2026-08-12T12:00:00.000Z");
   assert.equal(title?.competencia, "2026-08");
+  assert.ok(title);
+  const updatedHistory = (await changes.listByTitle(actor.tenantId, title.id, 20)).find((entry) => entry.kind === "updated");
+  assert.deepEqual(updatedHistory?.changes, {
+    issueDate: { from: "2026-07-10T12:00:00.000Z", to: "2026-08-12T12:00:00.000Z" },
+    competencia: { from: "2026-07", to: "2026-08" },
+  });
   assert.deepEqual(periods.slice(1, 3), ["2026-07", "2026-08"]);
 });
 
