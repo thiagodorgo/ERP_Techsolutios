@@ -52,6 +52,33 @@ export interface CashOutPaymentUow {
   run<T>(tenantId: string, work: (ctx: CashOutPaymentTransaction) => Promise<T>): Promise<T>;
 }
 
+// Se o relógio atravessar o dia durante a espera ou a soma, desfazemos a tentativa sem escrita.
+// A nova tentativa toma o advisory da competência ANTES de qualquer trava de linha.
+class CashOutClockRollover extends Error {}
+
+export async function runCashOutWithPeriod<T>(uow: CashOutPaymentUow, tenantId: string, work: (ctx: CashOutPaymentTransaction, period: string) => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const period = deriveCompetencia(new Date());
+    try {
+      return await uow.run(tenantId, (ctx) => work(ctx, period));
+    } catch (error) {
+      if (!(error instanceof CashOutClockRollover)) throw error;
+      if (attempt === 1) throw new FinancialCashSessionError(409, "cash_out_day_changed", "O dia mudou; tente novamente.");
+    }
+  }
+  throw new FinancialCashSessionError(409, "cash_out_day_changed", "O dia mudou; tente novamente.");
+}
+
+export function cashOutBusinessInstant(lockedPeriod: string): Date {
+  const instant = new Date();
+  if (deriveCompetencia(instant) !== lockedPeriod) throw new CashOutClockRollover();
+  return instant;
+}
+
+export function assertCashOutDayUnchanged(instant: Date): void {
+  if (deriveBusinessDate(new Date()) !== deriveBusinessDate(instant)) throw new CashOutClockRollover();
+}
+
 const fields = new Set(["kind", "amount", "destination", "description", "responsible_name", "client_action_id", "receipt"]);
 function notFound(): FinancialCashSessionError {
   return new FinancialCashSessionError(404, "cash_session_not_found", "Caixa não encontrado para este pátio.");
@@ -65,11 +92,10 @@ export class CashOutPaymentService {
       throw new FinancialCashSessionError(400, "invalid_body_field", "Campo não reconhecido no corpo.");
     }
     const input = parseCashOut(raw);
-    const now = new Date();
-    return this.uow.run(actor.tenantId, async (ctx) => {
+    return runCashOutWithPeriod(this.uow, actor.tenantId, async (ctx, period) => {
       await ctx.lockCashOutLimit(actor.tenantId);
       await ctx.lockActorScope(actor.tenantId, actor.userId);
-      await ctx.lockFinancialPeriod(actor.tenantId, deriveCompetencia(now));
+      await ctx.lockFinancialPeriod(actor.tenantId, period);
       const session = await ctx.findOpenForUpdate(actor.tenantId, cashSessionId); // CASH_OUT_SESSION_LOCK
       if (!session) {
         const existingSession = await ctx.findSessionWithYard(actor.tenantId, cashSessionId);
@@ -88,6 +114,7 @@ export class CashOutPaymentService {
       if (input.receipt && !(await ctx.receiptAvailable(actor.tenantId, session.id, actor.userId, input.receipt))) {
         throw new FinancialCashSessionError(404, "cash_out_receipt_not_found", "Comprovante não encontrado.");
       }
+      const now = cashOutBusinessInstant(period);
       const totals = await ctx.sumCashMovements(actor.tenantId, session.id);
       const drawerCents = session.openingAmountCents + totals.inflowCents - totals.outflowCents;
       if (BigInt(input.amountCents) > drawerCents) throw cashOutInsufficientDrawerError(Number(drawerCents));
@@ -96,6 +123,7 @@ export class CashOutPaymentService {
       const limitCents = await ctx.getCashOutLimit(actor.tenantId);
       const sameDestDayCents = await ctx.sumCashOutsByDestinationDay(actor.tenantId, session.yardId, input.destination, dayStart, dayEnd);
       const needsApproval = BigInt(input.amountCents) + sameDestDayCents > BigInt(limitCents);
+      assertCashOutDayUnchanged(now);
       const request = await ctx.createCashOut(actor.tenantId, session, actor.userId, input, needsApproval ? "pending" : "registered", now);
       if (needsApproval) return request;
       const entryId = await ctx.createCashOutEntry(actor.tenantId, session, actor.userId, input, request.id, now);

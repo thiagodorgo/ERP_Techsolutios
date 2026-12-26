@@ -90,3 +90,60 @@ test("autorização consulta destino com mesma grafia gravada, sem converter no 
   await service.approve(actor, "request");
   assert.equal(summed, "SİMİT CENTRAL");
 });
+
+test("aprovação usa o dia e a data de pagamento depois das travas", async () => {
+  const RealDate = Date;
+  let instant = "2026-08-02T02:59:59Z";
+  let start: Date | undefined;
+  let approvedAt: Date | undefined;
+  const { service } = harness({
+    lockYardForCashOut: async () => { instant = "2026-08-02T03:00:01Z"; },
+    sumCashOutsByDestinationDay: async (_tenant: string, _yard: string, _destination: string, from: Date) => { start = from; return 0n; },
+    markCashOutApproved: async (_tenant: string, _id: string, _entry: string, _user: string, at: Date) => { approvedAt = at; return { id: "request", status: "paid", entryId: "entry" }; },
+  });
+  globalThis.Date = class extends RealDate {
+    constructor(value?: string | number) { super(value === undefined ? instant : value); }
+    static now(): number { return RealDate.parse(instant); }
+  } as DateConstructor;
+  try { await service.approve(actor, "request"); } finally { globalThis.Date = RealDate; }
+  assert.equal(start?.toISOString(), "2026-08-02T03:00:00.000Z");
+  assert.equal(approvedAt?.toISOString(), "2026-08-02T03:00:01.000Z");
+});
+
+test("virada de competência da aprovação recomeça sem pagar no mês antigo", async () => {
+  const RealDate = Date;
+  let instant = "2026-08-01T02:59:59Z";
+  const periods: string[] = [];
+  let entries = 0;
+  const { service } = harness({
+    lockFinancialPeriod: async (_tenant: string, period: string) => { periods.push(period); },
+    lockYardForCashOut: async () => { instant = "2026-08-01T03:00:01Z"; },
+    sumCashOutsByDestinationDay: async () => 0n,
+    createCashOutEntry: async () => { entries++; return "entry"; },
+  });
+  globalThis.Date = class extends RealDate {
+    constructor(value?: string | number) { super(value === undefined ? instant : value); }
+    static now(): number { return RealDate.parse(instant); }
+  } as DateConstructor;
+  try { await service.approve(actor, "request"); } finally { globalThis.Date = RealDate; }
+  assert.deepEqual(periods, ["2026-07", "2026-08"]);
+  assert.equal(entries, 1);
+});
+
+test("virada durante soma acima do limite não recusa pelo dia antigo", async () => {
+  const RealDate = Date;
+  let instant = "2026-08-02T02:59:59Z";
+  let sums = 0;
+  let entries = 0;
+  const { service } = harness({
+    sumCashOutsByDestinationDay: async () => { sums++; instant = "2026-08-02T03:00:01Z"; return sums === 1 ? 9000n : 0n; },
+    createCashOutEntry: async () => { entries++; return "entry"; },
+  });
+  globalThis.Date = class extends RealDate {
+    constructor(value?: string | number) { super(value === undefined ? instant : value); }
+    static now(): number { return RealDate.parse(instant); }
+  } as DateConstructor;
+  try { assert.equal((await service.approve(actor, "request")).status, "paid"); } finally { globalThis.Date = RealDate; }
+  assert.equal(sums, 2);
+  assert.equal(entries, 1);
+});

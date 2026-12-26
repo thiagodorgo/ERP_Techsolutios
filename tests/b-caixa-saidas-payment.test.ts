@@ -92,3 +92,75 @@ test("normaliza espaços Unicode antes de gravar e consulta com a grafia origina
   assert.equal(stored, "SİMİT CENTRAL");
   assert.equal(summed, stored);
 });
+
+async function withClock<T>(initial: string, work: (advance: (instant: string) => void) => Promise<T>): Promise<T> {
+  const RealDate = Date;
+  let instant = initial;
+  globalThis.Date = class extends RealDate {
+    constructor(value?: string | number) { super(value === undefined ? instant : value); }
+    static now(): number { return RealDate.parse(instant); }
+  } as DateConstructor;
+  try { return await work((next) => { instant = next; }); } finally { globalThis.Date = RealDate; }
+}
+
+test("registro usa dia de negócio depois das travas ao cruzar meia-noite", async () => {
+  let start: Date | undefined;
+  let requested: Date | undefined;
+  await withClock("2026-08-02T02:59:59Z", async (advance) => {
+    const { service } = harness({
+      lockYardForCashOut: async () => { advance("2026-08-02T03:00:01Z"); },
+      sumCashOutsByDestinationDay: async (_tenant: string, _yard: string, _destination: string, from: Date) => { start = from; return 0n; },
+      createCashOut: async (_tenant: string, _session: unknown, _user: string, _input: unknown, _status: string, at: Date) => { requested = at; return { id: "request", status: "registered" }; },
+    });
+    await service.register(actor, "session", withdrawal);
+  });
+  assert.equal(start?.toISOString(), "2026-08-02T03:00:00.000Z");
+  assert.equal(requested?.toISOString(), "2026-08-02T03:00:01.000Z");
+});
+
+test("virada de competência reinicia registro antes de escrever e trava o novo mês", async () => {
+  const periods: string[] = [];
+  let creates = 0;
+  await withClock("2026-08-01T02:59:59Z", async (advance) => {
+    const { service } = harness({
+      lockFinancialPeriod: async (_tenant: string, period: string) => { periods.push(period); },
+      lockYardForCashOut: async () => { advance("2026-08-01T03:00:01Z"); },
+      createCashOut: async () => { creates++; return { id: "request", status: "registered" }; },
+    });
+    await service.register(actor, "session", withdrawal);
+  });
+  assert.deepEqual(periods, ["2026-07", "2026-08"]);
+  assert.equal(creates, 1);
+});
+
+test("virada durante a soma refaz a transação antes de gravar", async () => {
+  const days: string[] = [];
+  let creates = 0;
+  await withClock("2026-08-02T02:59:59Z", async (advance) => {
+    const { service } = harness({
+      sumCashOutsByDestinationDay: async (_tenant: string, _yard: string, _destination: string, from: Date) => {
+        days.push(from.toISOString());
+        advance("2026-08-02T03:00:01Z");
+        return 0n;
+      },
+      createCashOut: async () => { creates++; return { id: "request", status: "registered" }; },
+    });
+    await service.register(actor, "session", withdrawal);
+  });
+  assert.deepEqual(days, ["2026-08-01T03:00:00.000Z", "2026-08-02T03:00:00.000Z"]);
+  assert.equal(creates, 1);
+});
+
+test("duas viradas sucessivas recusam sem gravar saída", async () => {
+  let sums = 0;
+  let creates = 0;
+  await withClock("2026-08-02T02:59:59Z", async (advance) => {
+    const { service } = harness({
+      sumCashOutsByDestinationDay: async () => { sums++; advance(sums === 1 ? "2026-08-02T03:00:01Z" : "2026-08-03T03:00:01Z"); return 0n; },
+      createCashOut: async () => { creates++; return { id: "request", status: "registered" }; },
+    });
+    await assert.rejects(service.register(actor, "session", withdrawal), (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 && (error as { reason?: string }).reason === "cash_out_day_changed");
+  });
+  assert.equal(sums, 2);
+  assert.equal(creates, 0);
+});

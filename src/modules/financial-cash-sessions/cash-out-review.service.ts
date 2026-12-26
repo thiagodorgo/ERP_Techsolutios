@@ -1,6 +1,7 @@
-import { deriveBusinessDate, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
+import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { cashOutInsufficientDrawerError } from "./cash-out.js";
 import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
+import { assertCashOutDayUnchanged, cashOutBusinessInstant, runCashOutWithPeriod } from "./cash-out-payment.service.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { FinancialCashSessionActor } from "./financial-cash-session.types.js";
 
@@ -52,11 +53,10 @@ export class CashOutReviewService {
   }
 
   async approve(actor: FinancialCashSessionActor, requestId: string): Promise<CashOutResult> {
-    const now = new Date();
-    return this.uow.run(actor.tenantId, async (ctx) => {
+    return runCashOutWithPeriod(this.uow, actor.tenantId, async (ctx, period) => {
       await ctx.lockCashOutLimit(actor.tenantId);
       await ctx.lockActorScope(actor.tenantId, actor.userId);
-      await ctx.lockFinancialPeriod(actor.tenantId, deriveCompetencia(now));
+      await ctx.lockFinancialPeriod(actor.tenantId, period);
       const found = await this.visibleRequest(ctx, actor, requestId);
       const session = await ctx.findOpenForUpdate(actor.tenantId, found.cashSessionId);
       if (!session) throw new FinancialCashSessionError(409, "cash_session_closed", "O caixa está fechado.");
@@ -71,6 +71,7 @@ export class CashOutReviewService {
       if (locked.input.receipt && !(await ctx.receiptForReview(actor.tenantId, session.id, locked.requestedBy, locked.input.receipt, locked.id))) {
         throw new FinancialCashSessionError(404, "cash_out_receipt_not_found", "Comprovante não encontrado.");
       }
+      const now = cashOutBusinessInstant(period);
       const totals = await ctx.sumCashMovements(actor.tenantId, session.id);
       const drawer = session.openingAmountCents + totals.inflowCents - totals.outflowCents;
       if (BigInt(locked.input.amountCents) > drawer) throw cashOutInsufficientDrawerError(Number(drawer));
@@ -79,7 +80,9 @@ export class CashOutReviewService {
       const same = await ctx.sumCashOutsByDestinationDay(actor.tenantId, locked.yardId, locked.input.destination, start, end);
       const currentIsInSum = locked.requestedAt >= start && locked.requestedAt < end;
       const total = same + (currentIsInSum ? 0n : BigInt(locked.input.amountCents));
-      if (total > BigInt(await ctx.getCashOutLimit(actor.tenantId))) {
+      const limit = await ctx.getCashOutLimit(actor.tenantId);
+      assertCashOutDayUnchanged(now);
+      if (total > BigInt(limit)) {
         throw new FinancialCashSessionError(422, "cash_out_limit_exceeded_on_approval", "O limite atual foi excedido.");
       }
       const entryId = await ctx.createCashOutEntry(actor.tenantId, session, locked.requestedBy, locked.input, locked.id, now);
