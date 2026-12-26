@@ -1,6 +1,6 @@
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -818,6 +818,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
       const actor = input.actorUserId ?? null;
       const target: M06ArchiveTarget = {
+        projectEvent: async (draft) => {
+          if (!actor) throw new Error("legacy_m06_actor_required");
+          const hex = createHash("sha256").update(JSON.stringify([tenantId, input.sourceSystem, "leilao_nome", draft.sourceKey])).digest("hex");
+          const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+          const existing = await tx.legacyRecordMap.findFirst({ where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "leilao_nome", source_key: draft.sourceKey, target_model: "AuctionEvent" } });
+          if (existing && existing.target_id !== id) throw new Error("legacy_m06_event_map_conflict");
+          await tx.auctionEvent.upsert({ where: { id }, create: { id, tenant_id: tenantId, branch_id: draft.branchId, name: draft.name, auction_on: draft.auctionOn, status: draft.status, created_by: actor, updated_by: actor, client_action_id: id }, update: {} });
+          await tx.legacyRecordMap.upsert({ where: { tenant_id_source_system_source_table_source_key_target_model_target_id: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "leilao_nome", source_key: draft.sourceKey, target_model: "AuctionEvent", target_id: id } }, create: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "leilao_nome", source_key: draft.sourceKey, source_key_normalized: normalizeLegacySourceKey(draft.sourceKey), target_model: "AuctionEvent", target_id: id, relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor }, update: {} });
+        },
         hasMap: async (sourceTable, sourceKey) => Boolean(await tx.legacyRecordMap.findFirst({
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
             target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
