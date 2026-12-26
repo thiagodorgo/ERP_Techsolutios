@@ -17,3 +17,21 @@ test("T-10A-05: a janela rejeita durações ausentes, inválidas ou inexatas", (
   }
   assert.throws(() => computeCutoverWindow([1], Number.MAX_SAFE_INTEGER));
 });
+
+test("T-10A-04: compara snapshot, contagens, totais e rejeições dos ensaios", async () => {
+  const { compareIntegralRehearsals } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const sample = { snapshot_sha256: "a".repeat(64), counts: { source: "10" }, totals: { cents: "12" }, rejections: { invalid: "2" } };
+  assert.deepEqual(compareIntegralRehearsals(sample, sample), { consistent: true, differences: [] });
+  const result = compareIntegralRehearsals(sample, { ...sample, snapshot_sha256: "b".repeat(64), counts: { source: "11" }, totals: { cents: "13" }, rejections: { invalid: "3" } });
+  assert.equal(result.consistent, false);
+  assert.deepEqual(result.differences, ["snapshot_sha256", "counts", "totals", "rejections"]);
+});
+
+test("T-10A-04: comparação ignora ordem das chaves e rejeita ausência de dados", async () => {
+  const { compareIntegralRehearsals } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const first = { snapshot_sha256: "a".repeat(64), counts: { a: "1", b: "2" }, totals: { cents: "0" }, rejections: {} };
+  const second = { ...first, counts: { b: "2", a: "1" } };
+  assert.equal(compareIntegralRehearsals(first, second).consistent, true);
+  assert.equal(compareIntegralRehearsals(first, {}).consistent, false);
+});
+

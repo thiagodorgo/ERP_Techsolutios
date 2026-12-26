@@ -17,3 +17,34 @@ export function computeCutoverWindow(phaseDurationsMs: readonly number[], testsA
 function isDuration(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
 }
+
+export type RehearsalComparison = {
+  readonly consistent: boolean;
+  readonly differences: readonly string[];
+};
+
+/** Compare sanitized aggregate measurements without treating missing data as equal. */
+export function compareIntegralRehearsals(first: unknown, second: unknown): RehearsalComparison {
+  const fields = ["snapshot_sha256", "counts", "totals", "rejections"] as const;
+  const a = isRecord(first) ? first : {};
+  const b = isRecord(second) ? second : {};
+  const differences = fields.filter((field) => {
+    if (field === "snapshot_sha256") {
+      return typeof a[field] !== "string" || !/^[a-f0-9]{64}$/.test(a[field]) || a[field] !== b[field];
+    }
+    return !isAggregate(a[field]) || !isAggregate(b[field]) || aggregateKey(a[field]) !== aggregateKey(b[field]);
+  });
+  return { consistent: differences.length === 0, differences };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isAggregate(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === "string" && /^-?(0|[1-9][0-9]*)$/.test(item));
+}
+
+function aggregateKey(value: Record<string, string>): string {
+  return JSON.stringify(Object.keys(value).sort().map((key) => [key, value[key]]));
+}
