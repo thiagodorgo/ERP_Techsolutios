@@ -48,3 +48,18 @@ test("gateway identifier exemption does not extend through arrays", () => {
   assert.deepEqual(result.payload, [{ ct_idtransaction: "************1111" }]);
   assert.equal(occurrences.length, 1);
 });
+
+test("serialized neutral JSON preserves safe fields while masking PAN", () => {
+  const occurrences: Array<{ table: string; column: string }> = [];
+  const result = sanitizeLegacyCardRow({ payload: '{"note":"4111111111111111","status":"ok"}' }, "contas", occurrences);
+  assert.equal(result.payload, '{"note":"************1111","status":"ok"}');
+  assert.deepEqual(occurrences, [{ table: "contas", column: "payload" }]);
+});
+
+test("sensitive card security code columns are always redacted", () => {
+  const result = sanitizeLegacyCardRow({ security_code: "123", codigo_seguranca: "456", card_number: "4111111111111111" }, "contas");
+  assert.equal(result.security_code, "[REDACTED]");
+  assert.equal(result.codigo_seguranca, "[REDACTED]");
+  assert.equal(result.card_number, "[REDACTED]");
+});
+
