@@ -72,3 +72,22 @@ test("cancelamento do chamado impede também conclusão do despacho", async () =
   } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
   assert.equal(escreveu, false);
 });
+
+test("início de atendimento é recusado para chamado cancelado", async () => {
+  let escreveu = false;
+  const tx = {
+    $queryRaw: async () => [],
+    authorityRemovalRequest: { findFirst: async () => ({ id: "chamado" }) },
+    fieldDispatch: {
+      findFirst: async () => ({ id: "despacho", work_order_id: "os" }),
+      updateManyAndReturn: async () => { escreveu = true; return []; },
+    },
+  };
+  const repo = new PrismaFieldDispatchRepository(tx as never);
+  await assert.rejects(repo.transitionWithEvent({
+    tenantId: "org", dispatchId: "despacho", expected: { status: "arrived", operatorUserId: "ator" },
+    patch: { kind: "status", status: "in_service", actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "atendimento" },
+  } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
+  assert.equal(escreveu, false);
+});
