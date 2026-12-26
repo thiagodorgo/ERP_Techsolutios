@@ -92,7 +92,7 @@ export function attachAuthenticatedActor(options: AttachAuthenticatedActorOption
         return;
       }
 
-      if (payload.scope === "personal_data_restricted") {
+      if (payload.scope === "personal_data_restricted" && !permitsPersonalDataCompletion(request.method, request.originalUrl.split("?")[0]?.replace(/^\/api\/v1/, "") ?? "")) {
         response.status(403).json({ error: { code: "personal_data_restricted" } });
         return;
       }

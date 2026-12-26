@@ -32,3 +32,29 @@ test("token de dados pessoais restritos preserva seu escopo na verificação", a
   assert.equal(permitsPersonalDataCompletion('GET', '/users/me/personal-data'), false);
   assert.equal(permitsPersonalDataCompletion('PATCH', '/users/me/personal-data/extra'), false);
 });
+
+test('middleware permite apenas a complementação para sessão restrita', async () => {
+  const express = (await import('express')).default;
+  const { attachAuthenticatedActor } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { signAccessToken } = await import('../src/modules/auth/services/jwt.service.js');
+  const { sessionLiveness } = await import('../src/modules/auth/services/session-liveness.service.js');
+  const original = sessionLiveness.check;
+  sessionLiveness.check = async () => 'alive';
+  const app = express();
+  app.use('/api/v1', attachAuthenticatedActor(), (_req, res) => res.sendStatus(204));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('endereço ausente');
+    const token = await signAccessToken({ user_id: 'user', tenant_id: 'tenant', email: 'person@example.invalid', roles: [], scope: 'personal_data_restricted' });
+    const base = `http://127.0.0.1:${address.port}/api/v1`;
+    const headers = { authorization: `Bearer ${token}` };
+    assert.equal((await fetch(`${base}/users/me/personal-data`, { method: 'PATCH', headers })).status, 204);
+    assert.equal((await fetch(`${base}/users/me/personal-data`, { method: 'GET', headers })).status, 403);
+    assert.equal((await fetch(`${base}/users/me/personal-data/extra`, { method: 'PATCH', headers })).status, 403);
+  } finally {
+    sessionLiveness.check = original;
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
