@@ -202,3 +202,18 @@ test("T-10A-02/03/04/14: gate de aceite confronta a série, os recibos e o prazo
     { second_rehearsal: { ...aggregates, counts: { source: "2" } } },
   ]) assert.equal((await verify(change)).gates.gate_13.passed, false);
 });
+
+test("T-10A-05/13: usa tempos medidos e sanitiza os artefatos da mesma origem", async () => {
+  const publicArtifact = { snapshot_sha256: sourceIdentity.snapshot_sha256, source_count: "2" };
+  const measure = (window: number, artifact: unknown) => createCutoverReadinessVerifier(async () => ({
+    identity: sourceIdentity,
+    rehearsalTimings: fromOrigin({ phase_durations_ms: [100, 201], tests_and_acceptance_ms: 40, agreed_window_ms: window }),
+    publicEvidence: fromOrigin([artifact]),
+  }))({ stage: "T-7", proposed_window_ms: 999, public_evidence_safe: true });
+  const complete = await measure(342, publicArtifact);
+  assert.equal(complete.gates.gate_14.passed, true);
+  assert.equal(complete.gates.gate_17.passed, true);
+  assert.equal((await measure(341, publicArtifact)).gates.gate_14.passed, false);
+  assert.equal((await measure(342, { ...publicArtifact, snapshot_sha256: "d".repeat(64) })).gates.gate_17.passed, false);
+  assert.equal((await measure(342, { ...publicArtifact, tenant_id: "private" })).gates.gate_17.passed, false);
+});
