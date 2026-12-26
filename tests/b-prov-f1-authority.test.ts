@@ -10,21 +10,23 @@ const actor = {
 const input = { label: "A", kind: "payment", provider: "stripe", environment: "sandbox" };
 function fixture(options: { grant?: boolean; scope?: boolean; mark?: boolean; group?: string; active?: boolean }) {
   const writes: unknown[] = [];
+  const grants: any[] = [];
+  const queries: { sql: string; values: unknown[] }[] = [];
   const tx = {
     $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
       if (sql.join("").includes("INSERT INTO")) writes.push(values);
     },
-    $queryRaw: async (sql: TemplateStringsArray) => sql.join("").includes("auth_identity_links") ? [{ identity_id: "identity" }] : [],
+    $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => { queries.push({ sql: sql.join("?"), values }); return sql.join("").includes("auth_identity_links") ? [{ identity_id: "identity" }] : []; },
     user: { findFirst: async () => options.active === false ? null : { id: actor.userId } },
     economicGroupMember: { findMany: async () => options.group ? [{ group_id: options.group }] : [] },
     economicGroupManager: { findFirst: async ({ where }: { where: Record<string, unknown> }) =>
       options.mark && where.group_id === "current" && where.identity_id === "identity" && where.revoked_at === null ? { id: "mark" } : null },
-    userPermissionGrant: { findFirst: async () => options.grant ? { id: "grant" } : null },
+    userPermissionGrant: { findFirst: async (query: unknown) => { grants.push(query); return options.grant ? { id: "grant" } : null; } },
     userAccessScope: { findFirst: async () => options.scope ? { id: "scope" } : null },
     auditLog: { create: async (event: unknown) => writes.push(event) },
   };
   const client = { $transaction: (work: (db: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
-  return { client, writes };
+  return { client, writes, grants, queries };
 }
 
 test("F1 origem da permissão, delegação vigente e recorte organizacional", async () => {
@@ -59,4 +61,21 @@ test("F1 marca de gestor exige grupo vigente e identidade vinculada", async () =
   const manager = new ProviderStore(client, { ...actor, permissions: [] });
   assert.equal((await manager.create(input)).status, "draft");
   assert.deepEqual(await manager.list(), []);
+});
+
+test("F1 gestão organizacional autoriza listar sem permissão de leitura", async () => {
+  const { client, grants, queries } = fixture({ grant: true, scope: true });
+  const manager = { ...actor, permissions: ["provider_connections:manage"] };
+  assert.deepEqual(await new ProviderStore(client, manager).list(), []);
+  assert.deepEqual(grants[0].where.permission.key.in, ["provider_connections:manage"]);
+  assert.equal(grants[0].where.tenant_id, actor.tenantId);
+  const lists = queries.filter(q => q.sql.includes("FROM provider_connection"));
+  assert.equal(lists.length, 2);
+  for (const query of lists) {
+    assert.match(query.sql, /WHERE tenant_id = \?/);
+    assert.equal(query.values[0], actor.tenantId);
+  }
+  for (const options of [{ grant: true }, { scope: true }, { grant: true, scope: true, active: false }]) {
+    await assert.rejects(new ProviderStore(fixture(options).client, manager).list(), { status: 403 });
+  }
 });

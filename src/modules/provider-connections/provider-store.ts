@@ -45,11 +45,13 @@ export class ProviderStore {
       if (!await manager(tx, actor)) {
         const admin = actor.roles.includes("tenant_admin");
         const auditor = permission === "provider_connections:read" && actor.roles.includes("auditor");
-        if (!actor.permissions.includes(permission)) rejectWrite("forbidden", 403);
+        const eligiblePermissions = (permission === "provider_connections:read"
+          ? [permission, "provider_connections:manage"] : [permission]).filter(key => actor.permissions.includes(key));
+        if (!eligiblePermissions.length) rejectWrite("forbidden", 403);
         if (!admin && !auditor) {
           const now = new Date();
           const grant = await tx.userPermissionGrant.findFirst({ where: {
-            tenant_id: actor.tenantId, user_id: actor.userId, permission: { key: permission },
+            tenant_id: actor.tenantId, user_id: actor.userId, permission: { key: { in: eligiblePermissions } },
             effect: "allow", revoked_at: null, starts_at: { lte: now },
             OR: [{ expires_at: null }, { expires_at: { gt: now } }],
           } });
