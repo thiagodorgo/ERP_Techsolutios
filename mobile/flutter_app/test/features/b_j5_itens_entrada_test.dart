@@ -132,8 +132,9 @@ EntryChargeRepository _repository(
 );
 
 Future<SyncAction> _stored(SyncQueueRepository queue, String id) async =>
-    (await queue.actionsForTenant(_tenant))
-        .singleWhere((action) => action.clientActionId == id);
+    (await queue.actionsForTenant(
+      _tenant,
+    )).singleWhere((action) => action.clientActionId == id);
 
 BootstrapSession _session({
   Set<String> permissions = const {
@@ -276,49 +277,52 @@ void main() {
     expect(api.calls[0].items, api.calls[1].items);
   });
 
-  test('T-J5F2-05 409 preserva a cobrança local em conflito e 2xx idempotente sincroniza', () async {
-    final base = InMemorySyncQueueRepository();
-    final scoped = UserScopedSyncQueueRepository(
-      queue: base,
-      currentUserId: () => _userA,
-    );
-    final api = _FakeApi()..replies.add(_Reply.alreadyRegistered);
-    final repo = _repository(api, scoped);
-    final conflictAction = await repo.enqueueComposition(
-      tenantId: _tenant,
-      sessionUserId: _userA,
-      processId: _process,
-      items: const [_item],
-    );
-    final replay = EntryChargeSyncReplayService(queue: scoped, api: api);
-    final conflict = (await replay.replayTenant(_tenant)).single;
-    expect(conflict.action.status, SyncStatus.conflict);
-    expect(conflict.action.payload, conflictAction.payload);
-    expect(conflict.receipt?.registered, isTrue);
+  test(
+    'T-J5F2-05 409 preserva a cobrança local em conflito e 2xx idempotente sincroniza',
+    () async {
+      final base = InMemorySyncQueueRepository();
+      final scoped = UserScopedSyncQueueRepository(
+        queue: base,
+        currentUserId: () => _userA,
+      );
+      final api = _FakeApi()..replies.add(_Reply.alreadyRegistered);
+      final repo = _repository(api, scoped);
+      final conflictAction = await repo.enqueueComposition(
+        tenantId: _tenant,
+        sessionUserId: _userA,
+        processId: _process,
+        items: const [_item],
+      );
+      final replay = EntryChargeSyncReplayService(queue: scoped, api: api);
+      final conflict = (await replay.replayTenant(_tenant)).single;
+      expect(conflict.action.status, SyncStatus.conflict);
+      expect(conflict.action.payload, conflictAction.payload);
+      expect(conflict.receipt?.registered, isTrue);
 
-    final second = await repo.enqueueComposition(
-      tenantId: _tenant,
-      sessionUserId: _userA,
-      processId: _process,
-      items: const [_item],
-    );
-    api.replies.add(_Reply.success);
-    final success = (await replay.replayTenant(_tenant)).single;
-    expect(success.action.clientActionId, second.clientActionId);
-    expect(success.action.status, SyncStatus.synced);
+      final second = await repo.enqueueComposition(
+        tenantId: _tenant,
+        sessionUserId: _userA,
+        processId: _process,
+        items: const [_item],
+      );
+      api.replies.add(_Reply.success);
+      final success = (await replay.replayTenant(_tenant)).single;
+      expect(success.action.clientActionId, second.clientActionId);
+      expect(success.action.status, SyncStatus.synced);
 
-    final invalid = await repo.enqueueComposition(
-      tenantId: _tenant,
-      sessionUserId: _userA,
-      processId: _process,
-      items: const [_item],
-    );
-    api.replies.add(_Reply.invalid);
-    final failed = (await replay.replayTenant(_tenant)).single;
-    expect(failed.action.clientActionId, invalid.clientActionId);
-    expect(failed.action.status, SyncStatus.failed);
-    expect(failed.action.payload, invalid.payload);
-  });
+      final invalid = await repo.enqueueComposition(
+        tenantId: _tenant,
+        sessionUserId: _userA,
+        processId: _process,
+        items: const [_item],
+      );
+      api.replies.add(_Reply.invalid);
+      final failed = (await replay.replayTenant(_tenant)).single;
+      expect(failed.action.clientActionId, invalid.clientActionId);
+      expect(failed.action.status, SyncStatus.failed);
+      expect(failed.action.payload, invalid.payload);
+    },
+  );
 
   test('T-J5F2-06 zero itens/isenção segue a resposta do dono', () {
     expect(canConfirmEntryComposition(const []), isFalse);
@@ -420,29 +424,32 @@ void main() {
     },
   );
 
-  test('T-J5F2-10 composição financeira nasce com o usuário autenticado e falha fechada sem usuário', () async {
-    final queue = InMemorySyncQueueRepository();
-    final repo = _repository(_FakeApi(), queue);
-    await expectLater(
-      repo.enqueueComposition(
+  test(
+    'T-J5F2-10 composição financeira nasce com o usuário autenticado e falha fechada sem usuário',
+    () async {
+      final queue = InMemorySyncQueueRepository();
+      final repo = _repository(_FakeApi(), queue);
+      await expectLater(
+        repo.enqueueComposition(
+          tenantId: _tenant,
+          sessionUserId: ' ',
+          processId: _process,
+          items: const [_item],
+        ),
+        throwsArgumentError,
+      );
+      expect(await queue.actionsForTenant(_tenant), isEmpty);
+      final action = await repo.enqueueComposition(
         tenantId: _tenant,
-        sessionUserId: ' ',
+        sessionUserId: _userA,
         processId: _process,
         items: const [_item],
-      ),
-      throwsArgumentError,
-    );
-    expect(await queue.actionsForTenant(_tenant), isEmpty);
-    final action = await repo.enqueueComposition(
-      tenantId: _tenant,
-      sessionUserId: _userA,
-      processId: _process,
-      items: const [_item],
-    );
-    expect(action.tenantId, _tenant);
-    expect(action.userId, _userA);
-    expect(action.clientActionId, isNotEmpty);
-  });
+      );
+      expect(action.tenantId, _tenant);
+      expect(action.userId, _userA);
+      expect(action.clientActionId, isNotEmpty);
+    },
+  );
 
   test(
     'REG-J5F2 sessão expirada ou trocada volta a pending sem gastar tentativa',
