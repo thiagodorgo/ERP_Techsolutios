@@ -138,6 +138,11 @@ async function seed(client: Client, tenantId: string) {
         (${tenantId}::uuid, ${processA.id}::uuid, 'IN_PROGRESS'),
         (${tenantId}::uuid, ${processB.id}::uuid, 'IN_PROGRESS')
     `;
+    await tx.$executeRaw`
+      INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount)
+      VALUES (${tenantId}::uuid, ${processA.id}::uuid, 1, 'SOLD', 100.00),
+        (${tenantId}::uuid, ${processB.id}::uuid, 1, 'SOLD', 900.00)
+    `;
     const settlements = await tx.$queryRaw<Array<{ id: string; process_id: string }>>`
       INSERT INTO settlements (tenant_id, process_id, sold_round, hammer_amount, status)
       VALUES
@@ -169,6 +174,7 @@ async function teardown(client: Client, tenantId: string): Promise<void> {
       for (const table of [
         "settlement_allocations",
         "settlements",
+        "auction_attempts",
         "impound_releases",
         "process_notifications",
         "yard_spots",

@@ -141,7 +141,7 @@ export async function prepareLoad(h: SessaoRealHarness, org: Organization, forei
   }, { ...projection, actorTenantId: tenantId, ceiling: cutover }));
   const runner = new LegacyImportBatchRunner(repository, () => cutover);
   const run = () => runner.run({
-    tenantId, sourceSystem, sourceSnapshot: tenantId, existingBatchId: batchId,
+    tenantId, actorUserId: userId, sourceSystem, sourceSnapshot: tenantId, existingBatchId: batchId,
     extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
     columns, tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
     sourceOrganizationMapVersion: "mapa-v1", sourceOrganizationMap,

@@ -143,6 +143,7 @@ export function toAuctionAttemptDto(attempt: AuctionAttempt) {
     // I7); saleNoteReference é a ref da nota (art. 34). defaultedSaleRound (só na NO_PAYMENT) amarra a SOLD superada (I7).
     winnerRef: maskEdictReference(attempt.winnerRef),
     soldAmount: attempt.soldAmount ?? null,
+    saleOrigin: attempt.outcome === "SOLD" ? attempt.origin ?? null : null,
     saleNoteReference: attempt.saleNoteReference ?? null,
     defaultedSaleRound: attempt.defaultedSaleRound ?? null,
     recordedBy: attempt.recordedBy ?? null,

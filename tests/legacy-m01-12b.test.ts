@@ -18,13 +18,13 @@ const context = {
   cutoverDate: "2026-11-18",
 };
 
-test("M01-12b: situação 8 fica em espera até o ato de venda", () => {
+test("M01-12b: situação 8 nasce como leilão encerrado, com a venda importada", () => {
   const decision = decideM01VehicleRow({ sourceKey: "8", deletionMark: "N", status: "8", confirmed: "S", entryDate: "2026-03-10", yardKey: "P1", companyKey: "E1" }, context);
-  assert.equal(decision.kind, "hold");
-  assert.equal(decision.kind === "hold" && decision.reason, "leiloado_no_antigo_aguarda_ato_de_venda");
+  assert.equal(decision.kind, "work");
+  assert.equal(decision.kind === "work" && decision.impoundStatus, "AUCTION_CLOSED");
   const steps = planM01Projection([{ sourceKey: "8", ve_apagado: "N", ve_status: "8", ve_confirmado: "S", ve_data_entrada: "2026-03-10", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1" }], context);
-  assert.equal(steps[0]?.kind, "hold");
-  assert.equal(steps[0]?.kind === "hold" && steps[0].reason, "leiloado_no_antigo_aguarda_ato_de_venda");
+  assert.equal(steps[0]?.kind, "process");
+  assert.equal(steps[0]?.kind === "process" && steps[0].status, "AUCTION_CLOSED");
 });
 
 test("M01-12b: pátio ausente do mapa gera espera", () => {
@@ -33,7 +33,7 @@ test("M01-12b: pátio ausente do mapa gera espera", () => {
   assert.equal(decision.kind === "hold" && decision.reason, "patio_nao_mapeado");
 });
 
-test("M01-12b: fixture distingue processo, histórico e as duas esperas", async () => {
+test("M01-12b: fixture distingue processo, histórico, leiloado e a espera", async () => {
   const { vehicles, inspections, additional, patios, sentinels } = await import("./fixtures/legacy-m01/rows.js");
   const steps = planM01Projection(vehicles.map((row) => ({ ...row, sourceKey: row.ve_id })), {
     ...context,
@@ -41,7 +41,7 @@ test("M01-12b: fixture distingue processo, histórico e as duas esperas", async 
     profileByYardMap: new Map([["P1", "profile-a"], ["P2", "profile-y"]]),
   });
   assert.deepEqual(steps.map((step) => step.kind === "process" ? step.status : step.kind === "hold" ? step.reason : step.kind),
-    ["ACTIVE_CUSTODY", "CLOSED", "leiloado_no_antigo_aguarda_ato_de_venda", "patio_nao_mapeado"]);
+    ["ACTIVE_CUSTODY", "CLOSED", "AUCTION_CLOSED", "patio_nao_mapeado"]);
   assert.equal(additional[0].vea_id_veic, vehicles[2].ve_id);
   assert.equal(additional[0].vea_bloqueio, "S");
   assert.deepEqual([patios[0].pa_s2p_token, patios[0].pa_s2p_secretkey], sentinels);

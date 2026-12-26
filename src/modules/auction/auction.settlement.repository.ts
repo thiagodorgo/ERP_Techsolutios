@@ -5,6 +5,7 @@ import type { CanonicalValue } from "../impound/impound.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import {
   AuctionSettlementError,
+  legacySaleSettlementError,
   type CascadeAllocation,
   type CascadeClaim,
   type CascadeResult,
@@ -193,6 +194,7 @@ export class InMemoryAuctionSettlementRepository implements AuctionSettlementRep
     if (!process) {
       throw new AuctionSettlementError(404, "SETTLEMENT_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.saleOrigin === "LEGACY_IMPORT") throw legacySaleSettlementError();
     // IDEMPOTÊNCIA (espelha o partial-unique settlements_process_idem_key): 2ª distribuição do MESMO processo devolve a
     // existente (created:false), NUNCA redistribui/sobrescreve — a distribuição de dinheiro jamais dobra.
     const existing = this.settlements.find((s) => s.tenantId === input.tenantId && s.processId === input.processId);

@@ -10,6 +10,15 @@ const denied = (status: number, reason: string) => (error: unknown) => {
   return actual.statusCode === status && actual.reason === reason;
 };
 
+test("leiloado: autor da carga nao pode autorizar nem entregar mesmo como gestor", async () => {
+  const imported = sale.map((attempt) => ({ ...attempt, origin: "LEGACY_IMPORT" }));
+  await assert.rejects(
+    resolveSecondPerson(imported, "sale-author", "self_pickup_forbidden", { reason: "motivo válido" }, async () => true),
+    denied(403, "self_pickup_forbidden"),
+  );
+  assert.equal(await resolveSecondPerson(imported, "outro", "self_pickup_forbidden", undefined, async () => false), null);
+});
+
 test("decisao F4: marca ativa é obrigatória mesmo com motivo", async () => {
   await assert.rejects(resolveSecondPerson(sale, "sale-author", refusal, { reason: "motivo válido" }, async () => false), denied(403, refusal));
 });

@@ -35,7 +35,7 @@ export function reconcile(org: Organization, input: Input, saved: Load) {
   const keySnapshot = buildM01KeySnapshot(org.batchId, tables);
   const sourceVehicles: M01DimensionRecord[] = input.rows.map((row) => ({
     sourceKey: row.ve_id, statusCode: row.ve_status, yardKey: row.ve_patio,
-    destination: row.ve_id === "9" || row.ve_status === "8" ? "hold" : row.ve_status === "6" ? "history" : "work",
+    destination: row.ve_id === "9" ? "hold" : row.ve_status === "6" ? "history" : "work",
   }));
   const targetVehicles: M01DimensionRecord[] = [];
   for (const record of saved.records.filter((row) => row.source_table === "veiculos")) {

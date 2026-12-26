@@ -9,7 +9,7 @@ import { useAuction } from "../../auction/useAuction";
 import type { ProcessDetail } from "../../processes/processes.types";
 import { formatMoney, hasSettlementAmounts, resolveSettlementStage } from "../settlement.adapter";
 import { SettlementActionError, claimBalance, distributeSettlement, revertToFunset } from "../settlement.service";
-import type { CertameResult, DistributeInput, SettlementApiContext } from "../settlement.types";
+import type { DistributeInput, SettlementApiContext } from "../settlement.types";
 import { useSettlement } from "../useSettlement";
 import { CascataTable } from "./CascataTable";
 import { ComprovanteLeilao } from "./ComprovanteLeilao";
@@ -39,17 +39,19 @@ export function LiquidacaoPanel({
   const { settlement, allocations, loading, error, denied, loaded, reload } = useSettlement(process.id, applicable);
   // Resultado do certame (arremate/arrematante/nota) — só carregado quando aplicável (evita GET a mais). O hammer é
   // apurado da venda EFETIVA pelo backend; aqui é read-only/informativo. Sem coupling de regra (só leitura).
-  const { auction } = useAuction(applicable ? process.id : undefined);
+  const { auction, loaded: auctionLoaded, error: auctionError } = useAuction(applicable ? process.id : undefined);
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
 
-  const certame: CertameResult | null = useMemo(() => {
+  const certame = useMemo(() => {
     if (!auction) return null;
-    const sold = [...auction.attempts].reverse().find((attempt) => attempt.outcome === "SOLD");
-    return sold ? { roundNumber: sold.roundNumber, winnerRef: sold.winnerRef, soldAmount: sold.soldAmount, saleNoteReference: sold.saleNoteReference } : null;
-  }, [auction]);
+    const defaulted = new Set(auction.attempts.filter((attempt) => attempt.outcome === "NO_PAYMENT").map((attempt) => attempt.defaultedSaleRound));
+    return [...auction.attempts].reverse().find((attempt) =>
+      attempt.processId === process.id && attempt.outcome === "SOLD" && !defaulted.has(attempt.roundNumber)
+    ) ?? null;
+  }, [auction, process.id]);
 
   const stage = resolveSettlementStage(process.status, settlement ? { settlement, allocations } : null);
 
@@ -104,8 +106,14 @@ export function LiquidacaoPanel({
     );
   }
 
+  if (certame?.saleOrigin === "LEGACY_IMPORT") {
+    return <LegacySaleNotice hasAmount={certame.soldAmount !== null} />;
+  }
+
   // AUCTION_CLOSED sem liquidação distribuída → o formulário da cascata §6º.
   if (stage === "distribute" || !settlement) {
+    if (!auctionLoaded) return <Card title="Liquidação"><Skeleton lines={4} /></Card>;
+    if (auctionError || !certame) return <Card title="Liquidação"><Alert tone="warning" title="Venda indisponível">Não foi possível identificar a venda vigente.</Alert></Card>;
     return (
       <Card title="Liquidação">
         <p style={introStyle}>
@@ -286,6 +294,18 @@ function DistribuicaoForm({
         </div>
       ) : null}
     </>
+  );
+}
+
+function LegacySaleNotice({ hasAmount }: { readonly hasAmount: boolean }) {
+  return (
+    <Card title="Liquidação">
+      <p style={introStyle}>
+        {hasAmount
+          ? "Venda feita no sistema antigo. O valor foi recebido lá e não é repartido aqui."
+          : "Venda feita no sistema antigo, sem valor informado. Nada é repartido aqui."}
+      </p>
+    </Card>
   );
 }
 
