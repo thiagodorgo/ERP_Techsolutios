@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
 import { FuelLogService, type FuelLogUnitOfWork } from "../src/modules/fuel-logs/fuel-log.service.js";
-import { InMemoryFinancialTitleRepository } from "../src/modules/financial-titles/financial-title.repository.js";
+import { InMemoryFinancialTitleRepository, periodClosedError } from "../src/modules/financial-titles/financial-title.repository.js";
 import { InMemoryFinancialTitleChangeRepository } from "../src/modules/financial-titles/financial-title-change.repository.js";
 import type { FinancialUowContext } from "../src/modules/financial-uow/financial-uow.js";
 import type { FuelLogActorContext } from "../src/modules/fuel-logs/fuel-log.types.js";
@@ -18,13 +18,13 @@ function fixture() {
   const titles = new InMemoryFinancialTitleRepository();
   const changes = new InMemoryFinancialTitleChangeRepository();
   const periods: string[] = [];
-  const flags = { abatement: false, cheque: false };
+  const flags = { abatement: false, cheque: false, closed: "" };
   const finance = {
     titles, titleChanges: changes,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
     cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
     suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
-    assertPeriodOpenShared: async (period: string) => { periods.push(period); },
+    assertPeriodOpenShared: async (period: string) => { periods.push(period); if (flags.closed === period) throw periodClosedError(); },
   } as unknown as FinancialUowContext;
   const unit: FuelLogUnitOfWork = {
     run: async (_actor, work) => work({
@@ -199,7 +199,7 @@ test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência"
   const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
   assert.equal(title?.issueDate.toISOString(), "2026-08-12T12:00:00.000Z");
   assert.equal(title?.competencia, "2026-08");
-  assert.ok(periods.includes("2026-07") && periods.includes("2026-08"));
+  assert.deepEqual(periods.slice(1, 3), ["2026-07", "2026-08"]);
 });
 
 test("[FI-06] observação não cria retroativamente conta ausente", async () => {
@@ -210,4 +210,22 @@ test("[FI-06] observação não cria retroativamente conta ausente", async () =>
   });
   await service.update(actor, first.fuelLog.id, { notes: "observação corrigida" });
   assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"), undefined);
+});
+
+test("[FI-07] data só muda se as duas competências estão abertas; observação passa", async () => {
+  for (const closed of ["2026-07", "2026-08"]) {
+    const { service, titles, flags } = fixture();
+    const first = await service.create(actor, {
+      vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    });
+    flags.closed = closed;
+    await assert.rejects(() => service.update(actor, first.fuelLog.id, { fueled_at: "2026-08-12T12:00:00Z" }),
+      (error: any) => error.statusCode === 422 && error.reason === "period_closed", closed);
+    assert.equal((await service.get(actor, first.fuelLog.id)).fuelLog.fueledAt.toISOString(), "2026-07-10T12:00:00.000Z");
+    assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"))?.competencia, "2026-07");
+    if (closed === "2026-07") {
+      const changed = await service.update(actor, first.fuelLog.id, { notes: "texto ajustado" });
+      assert.equal(changed.fuelLog.notes, "texto ajustado");
+    }
+  }
 });
