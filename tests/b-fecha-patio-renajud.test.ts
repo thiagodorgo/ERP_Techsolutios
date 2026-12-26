@@ -276,7 +276,7 @@ test("RENAJUD-09: com Renajud ativo a saída judicial passa (201) e a liberaçã
   });
 });
 
-test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_blocked_by_renajud em Órgão público e Outro; Reparo e Pátio da mesma organização estão fechados; tudo sem efeito", async () => {
+test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_blocked_by_renajud em Órgão público, Outro e na troca de pátio; Reparo está fechado; tudo sem efeito", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tenantId = seed.tenantA.id;
     const origin = await yardWithSpots(tenantId, "Pátio de origem");
@@ -296,8 +296,8 @@ test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_block
       const id = await seedReady(tenantId, { status, yardId: origin.yardId });
       await restrict(tenantId, id);
       const before = await fingerprint(tenantId, id);
-      // B-SAIDA-SEM-AUTORIZACAO: estes dois destinos fecharam para todos, com ou sem Renajud; a recusa é a do caminho certo.
-      const closed = { REPAIR: "repair_uses_release_flow", SAME_TENANT_YARD: "yard_transfer_unavailable" }[String(body.destination_type)];
+      // B-SAIDA-SEM-AUTORIZACAO: reparo tem caminho próprio, com ou sem Renajud. A troca de pátio obedece ao Renajud.
+      const closed = body.destination_type === "REPAIR" ? "repair_uses_release_flow" : undefined;
       assert.deepEqual(outcome(await exit(id, body)), closed ? { status: 409, reason: closed } : EXIT_BLOCKED, label);
       assert.deepEqual(await fingerprint(tenantId, id), before, label);
     }

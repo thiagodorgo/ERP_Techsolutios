@@ -5,7 +5,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
-import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
+import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -1630,8 +1630,8 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
-        ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), (tenant, processId, catalogIds) =>
-          loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds)),
+        ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), async (tenant, processId, catalogIds) =>
+          loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds, await new YardTransferReader(tx).entryTimezone(tenant, processId))),
         retainReceiptLogo: (tenant, attachmentId) =>
           new PrismaAttachmentRepository(tx).markRetainedForManualSettlementReceipt(tenant, attachmentId),
       });
@@ -1680,6 +1680,8 @@ export async function loadSettlementReceiptSourcesInTx(
   tenantId: string,
   processId: string,
   catalogIds: readonly string[],
+  // Fuso do pátio de ENTRADA (`YardTransferReader.entryTimezone`). O timbre continua sendo o do pátio atual.
+  entryTimezone: string | null,
 ): Promise<SettlementReceiptSources> {
   const process = await tx.impoundProcess.findFirst({
     where: { tenant_id: tenantId, id: processId },
@@ -1704,15 +1706,8 @@ export async function loadSettlementReceiptSourcesInTx(
     throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
   }
   const yard = process.yard_id
-    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { timezone: true, branch_id: true } })
+    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { branch_id: true } })
     : null;
-  const [entry] = await tx.$queryRaw<Array<{ entry_yard_id: string | null }>>`
-    SELECT ${ENTRY_YARD_ID_SQL} AS entry_yard_id FROM impound_processes ip
-    WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid`;
-  const entryYard = entry?.entry_yard_id === process.yard_id ? yard : entry?.entry_yard_id
-    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: entry.entry_yard_id }, select: { timezone: true } })
-    : null;
-  // A filial do timbre continua sendo a do pátio atual; apenas o fuso das diárias vem da entrada.
   const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
   const parties = new PrismaProcessPartyRoleRepository(tx);
   const payerRole = (await parties.findActiveByRole(tenantId, processId, "PAYER"))[0];
@@ -1743,7 +1738,7 @@ export async function loadSettlementReceiptSourcesInTx(
       vehicleChassis: process.vehicle_chassis,
       vehicleRenavam: process.vehicle_renavam,
     },
-    yardTimezone: entryYard?.timezone ?? null,
+    yardTimezone: entryTimezone,
     branch: branch
       ? {
           branchId: branch.id,

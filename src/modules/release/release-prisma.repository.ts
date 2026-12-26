@@ -4,7 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
-import { assertNoOpenYardTransferTx } from "../impound/impound-yard-transfer.js";
+import { YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType, ImpoundStatus } from "../impound/impound.types.js";
@@ -168,7 +168,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!locked) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    await assertNoOpenYardTransferTx(this.client, input.tenantId, input.processId);
+    await new YardTransferReader(this.client).assertNoOpen(input.tenantId, input.processId);
     await assertLegacyBilledPeriodConfirmedTx(this.client, input.tenantId, input.processId, "start");
     await assertNoActiveRenajudTx(this.client, input.tenantId, input.processId, "start");
     if (locked.status !== input.expectedFrom) {
@@ -726,7 +726,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release.recipient_phone || !release.recipient_street) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "RELEASE_IN_PROGRESS" }, to: { status: "RELEASED" } }); // renajud consume prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "RELEASE_IN_PROGRESS" }, to: { status: "RELEASED" } }, new YardTransferReader(this.client)); // renajud consume prisma
     if (input.closeDailiesInsideTransaction) {
       const closing = await closeDailiesInReleaseTransaction(input, this.client);
       if (closing.errors > 0) {
@@ -985,7 +985,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
       assertCarrierAuthorized(carrier);
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }); // renajud repair prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }, new YardTransferReader(this.client)); // renajud repair prisma
     // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
     await this.appendEventTx(input.tenantId, input.processId, locked, {

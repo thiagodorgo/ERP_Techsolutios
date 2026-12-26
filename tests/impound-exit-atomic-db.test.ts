@@ -33,7 +33,7 @@ test("T-08/M6: o wrapper RLS delega toda a saida a uma unica transacao", () => {
   );
   const transactionBody = source.slice(
     source.indexOf("async performOtherDestinationExit(input: OtherDestinationExitInput)"),
-    source.indexOf("private async createLinkedProcess(input: OtherDestinationExitInput)"),
+    source.indexOf("private async occupiedSpotIds("),
   );
   assert.match(transactionBody, /await yard\.vacate\(/, "a liberacao da vaga precisa permanecer dentro do corpo transacional");
 
@@ -45,7 +45,7 @@ test("T-08/M6: o wrapper RLS delega toda a saida a uma unica transacao", () => {
   );
   const judicialBody = source.slice(
     source.indexOf("async performJudicialExit(input: JudicialExitInput)"),
-    source.indexOf("private async createLinkedProcess(input: OtherDestinationExitInput)"),
+    source.indexOf("async readChainSnapshot("),
   );
   assert.match(judicialBody, /await yard\.vacate\(/, "a liberacao da vaga judicial precisa permanecer dentro do corpo transacional");
 });

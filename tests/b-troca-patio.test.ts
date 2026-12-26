@@ -263,6 +263,63 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     assert.deepEqual([erase.status, eraseBody.error?.reason], [409, "attachment_supports_release"]);
     const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
     assert.ok(await getMemoryAttachmentRepositoryForTests().findById(tenant.id, authorization.document_id));
+
+    // T-TP-08/09/11/12 M: chegada, cancelamento e lista pela rota.
+    const { getMemoryAuthorityRemovalRepositoryForTests } = await import("../src/modules/authority/authority-removal.runtime.js");
+    const removals = getMemoryAuthorityRemovalRepositoryForTests();
+    const movedCalls: unknown[] = [];
+    const moveCalls = removals.moveOpenCallsToYard.bind(removals);
+    removals.moveOpenCallsToYard = (...args) => { movedCalls.push(args); return moveCalls(...args); };
+    const serviceOrderId = randomUUID();
+    repo.seedProcessForTests({ ...(await repo.findProcessById(tenant.id, processId))!, serviceOrderId });
+    const api = async (method: string, path: string, payload?: unknown, permissions = "impound:read,impound:transition,release:approve") => {
+      const response = await fetch(`${base}/api/v1/impound-processes${path}`, {
+        method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin", "x-permissions": permissions },
+        ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+      });
+      const body = await response.json() as { data?: any; error?: { reason?: string } };
+      return { status: response.status, body, why: [response.status, body.error?.reason] };
+    };
+    const [listed, ...others] = (await api("GET", "/yard-transfers?status=in_transit")).body.data;
+    assert.equal(others.length, 0);
+    assert.deepEqual([listed.processId, listed.fromYardName, listed.toYardName, listed.toSpotId], [processId, "Origem", "Destino", to.spot.id]);
+    assert.equal("debtOpenAmount" in listed, false);
+    assert.equal((await api("GET", `/${processId}`)).body.data.yardTransfer.id, listed.id);
+    const path = `/${processId}/yard-transfers/${listed.id}`;
+    assert.equal((await api("POST", `${path}/receive`, { plate_confirmed: true }, "impound:read,release:approve")).status, 403);
+    assert.equal((await api("POST", `${path}/cancel`, { reason: "Viagem cancelada" }, "impound:read,impound:transition")).status, 403);
+    assert.deepEqual((await api("POST", `${path}/receive`, {})).why, [422, "plate_confirmation_required"]);
+    assert.deepEqual((await api("POST", `${path}/cancel`, { reason: "abc" })).why, [422, "cancel_reason_required"]);
+    assert.deepEqual((await api("POST", `/${processId}/yard-transfers/${randomUUID()}/receive`, { plate_confirmed: true })).why, [404, "not_found"]);
+    assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
+    const restriction = await repo.createLegalRestriction({ tenantId: tenant.id, processId, type: "RENAJUD", reason: "Restrição de trânsito",
+      origin: "MANUAL", validFrom: new Date(Date.now() - 60_000), createdBy: user.id } as never);
+    assert.deepEqual((await api("POST", `${path}/receive`, { plate_confirmed: true })).why, [409, "exit_blocked_by_renajud"]);
+    assert.equal((await api("GET", "/yard-transfers")).body.data.length, 1, "a chegada recusada não fecha a troca");
+    assert.deepEqual(movedCalls, []);
+    // O cancelamento passa com a restrição; o veículo fica na saída, sem vaga.
+    const cancelled = await api("POST", `${path}/cancel`, { reason: "Viagem cancelada" });
+    assert.deepEqual([cancelled.status, cancelled.body.data.status, cancelled.body.data.cancelReason], [200, "CANCELLED", "Viagem cancelada"]);
+    assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
+    assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.status, "FREE");
+    assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
+    for (const [step, payload] of [["receive", { plate_confirmed: true }], ["cancel", { reason: "Viagem cancelada" }]] as const) {
+      assert.deepEqual((await api("POST", `${path}/${step}`, payload)).why, [409, "yard_transfer_closed"]);
+    }
+    assert.deepEqual((await api("GET", "/yard-transfers")).body.data, []);
+    assert.equal("yardTransfer" in (await api("GET", `/${processId}`)).body.data, false);
+
+    // Sem a restrição, uma nova troca chega: só então o processo muda de pátio, e o chamado vai junto.
+    await repo.updateLegalRestriction({ tenantId: tenant.id, processId, restrictionId: restriction.id, validTo: new Date(), closureReason: "Baixada", updatedBy: user.id });
+    const document = (await authorizedExit({ tenantId: tenant.id }, processId)).document_id;
+    assert.deepEqual(await post(to.yard.id, to.spot.id, { document_id: document, same_person_reason: "Somente uma pessoa no plantão" }), [201, undefined]);
+    const again = (await api("GET", "/yard-transfers")).body.data[0];
+    const arrived = await api("POST", `/${processId}/yard-transfers/${again.id}/receive`, { plate_confirmed: true, divergence_note: "Retrovisor quebrado" });
+    assert.deepEqual([arrived.status, arrived.body.data.status, arrived.body.data.divergenceNote], [200, "RECEIVED", "Retrovisor quebrado"]);
+    const settled = await repo.findProcessById(tenant.id, processId);
+    assert.deepEqual([settled?.yardId, settled?.status, settled?.enteredAt?.getTime()], [to.yard.id, "ACTIVE_CUSTODY", enteredAt.getTime()]);
+    assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
+    assert.deepEqual(movedCalls, [[tenant.id, serviceOrderId, to.yard.id]]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     resetImpoundRuntimeForTests();
@@ -276,6 +333,7 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
 // Controle complementar da posição da guarda: não substitui T-TP-07 HTTP/DB.
 test("guarda física: trajeto impede saída, mas não bloqueio e desbloqueio judicial", async () => {
   const { assertPhysicalExitAllowedTx } = await import("../src/modules/impound/impound-renajud.js");
+  const { YardTransferReader } = await import("../src/modules/impound/impound-yard-transfer.js");
   const tenantId = randomUUID();
   const processId = randomUUID();
   const yardId = randomUUID();
@@ -291,14 +349,14 @@ test("guarda física: trajeto impede saída, mas não bloqueio e desbloqueio jud
   };
   for (const to of [{ status: "RELEASED" as const }, { status: "TRANSFERRED_OUT" as const }, { yardId: randomUUID() }]) {
     await assert.rejects(
-      () => assertPhysicalExitAllowedTx(tx as never, { tenantId, processId, from: { status: "ACTIVE_CUSTODY", yardId }, to }),
+      () => assertPhysicalExitAllowedTx(tx as never, { tenantId, processId, from: { status: "ACTIVE_CUSTODY", yardId }, to }, new YardTransferReader(tx as never)),
       (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit",
     );
   }
   assert.equal(transferReads, 3);
   assert.equal(renajudReads, 0);
   for (const [from, to] of [["ACTIVE_CUSTODY", "JUDICIAL_HOLD"], ["JUDICIAL_HOLD", "ACTIVE_CUSTODY"]] as const) {
-    await assert.doesNotReject(() => assertPhysicalExitAllowedTx(tx as never, { tenantId, processId, from: { status: from, yardId }, to: { status: to } }));
+    await assert.doesNotReject(() => assertPhysicalExitAllowedTx(tx as never, { tenantId, processId, from: { status: from, yardId }, to: { status: to } }, new YardTransferReader(tx as never)));
   }
   assert.equal(transferReads, 3, "bloqueio e desbloqueio não consultam a guarda de saída física");
 });

@@ -501,6 +501,9 @@
   "GET /api/v1/impound-processes/legacy-billed-periods/queue": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/yard-transfers": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-qr/:code": {
     "classe": "SEM-DADO-DE-OS"
   },

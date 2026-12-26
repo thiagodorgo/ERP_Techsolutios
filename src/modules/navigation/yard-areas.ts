@@ -218,7 +218,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "processos", class: "SEPARA", owner: null,
     reach: [
       "impound:allocate", "impound:create", "impound:hold", "impound:read", "impound:transition",
-      "impound:update", "impound:void", "release:process",
+      "impound:update", "impound:void", "release:approve", "release:process",
     ],
     evidence: "tests/b-fecha-recepcao-ponta-a-ponta.test.ts",
   }, [
@@ -245,6 +245,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/spot",
     "DELETE /impound-processes/:processId/spot",
     "POST /impound-processes/:processId/spot/move",
+    "GET /impound-processes/yard-transfers",
+    "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
+    "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
   ...area({
     area: "entrada", class: "SEPARA", owner: null,

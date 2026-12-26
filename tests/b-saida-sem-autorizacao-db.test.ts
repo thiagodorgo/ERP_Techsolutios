@@ -318,10 +318,13 @@ if (!connectionString) {
   }
 
   /** Segura o processo, deixa os pedidos chegarem à trava na ordem dada e solta. */
-  async function whileLocked(processId: string, steps: ReadonlyArray<() => Promise<any>>, middle?: (tx: any) => Promise<void>): Promise<any[]> {
+  const whileLocked = (processId: string, steps: ReadonlyArray<() => Promise<any>>, middle?: (tx: any) => Promise<void>) =>
+    whileRowLocked("impound_processes", processId, steps, middle);
+  const whileSpotLocked = (spotId: string, steps: ReadonlyArray<() => Promise<any>>) => whileRowLocked("yard_spots", spotId, steps);
+  async function whileRowLocked(table: "impound_processes" | "yard_spots", rowId: string, steps: ReadonlyArray<() => Promise<any>>, middle?: (tx: any) => Promise<void>): Promise<any[]> {
     const pending: Promise<any>[] = [];
     await locker.$transaction(async (tx: any) => {
-      await tx.$queryRawUnsafe(`SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE`, processId);
+      await tx.$queryRawUnsafe(`SELECT id FROM ${table} WHERE id = $1::uuid FOR UPDATE`, rowId);
       for (const [index, step] of steps.entries()) {
         const task = step();
         let done = false;
@@ -715,6 +718,7 @@ if (!connectionString) {
     assert.equal(rows[2]!.ref_date, localDate(third, entryZone));
     assert.notEqual(rows[2]!.ref_date, localDate(third, destinationZone));
     // Controles complementares das mesmas fontes usadas pelo relatório e pelo recibo.
+    const { YardTransferReader } = await import("../src/modules/impound/impound-yard-transfer.js");
     const [{ PrismaReportRepository }, { loadSettlementReceiptSourcesInTx }, { withTenantRls }] = await Promise.all([
       import("../src/modules/reports/report.repository.js"), import("../src/modules/charging/charge-prisma.repository.js"),
       import("../src/database/rls.js"),
@@ -725,7 +729,8 @@ if (!connectionString) {
     assert.equal(row.timezone, entryZone);
     assert.equal(row.yardId, toYard, "o relatório ainda descreve o pátio atual");
     const receiptSources = await withTenantRls(role!.client as never, a.tenantId,
-      (tx) => loadSettlementReceiptSourcesInTx(tx, a.tenantId, processId, []));
+      async (tx) => loadSettlementReceiptSourcesInTx(tx, a.tenantId, processId, [],
+        await new YardTransferReader(tx).entryTimezone(a.tenantId, processId)));
     assert.equal(receiptSources.yardTimezone, entryZone);
     assert.equal(receiptSources.branch?.branchId, branchId);
   });
@@ -1145,8 +1150,8 @@ if (!connectionString) {
     const body = await order(processId);
     for (const who of [people.supervisor, people.gestorUnidade, people.gestor, people.admin]) {
       await refused(`${who.name}: reparo`, processId, () => exit(who, processId, { ...body, destination_type: "REPAIR" }), [409, "repair_uses_release_flow"]);
-      await refused(`${who.name}: outro pátio`, processId,
-        () => exit(who, processId, { ...body, destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardY, destination_spot_id: free }), [409, "yard_transfer_unavailable"]);
+      await refused(`${who.name}: o próprio pátio não é troca`, processId,
+        () => exit(who, processId, { ...body, destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardX, destination_spot_id: free }), [422, "destination_yard_invalid"]);
     }
     assert.equal((await spotOf(free)).status, "FREE");
 
@@ -1216,6 +1221,206 @@ if (!connectionString) {
   // ── T-06 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   const both = <T,>(round: number, steps: readonly T[]): T[] => (round % 2 === 0 ? [...steps] : [...steps].reverse());
   const left = async (id: string) => (await statusOf(id)) === "TRANSFERRED_OUT";
+
+  // ── Troca de pátio: trajeto, chamado do órgão, alcance sob a trava e corridas ─────────────────────────────────────
+  const start = (who: Person, processId: string, auth: Record<string, unknown>, toSpot: string, yard = a.yardY) =>
+    exit(who, processId, { ...auth, destination_type: "SAME_TENANT_YARD", destination_yard_id: yard, destination_spot_id: toSpot });
+  const receiveTransfer = (who: Person, processId: string, transferId: string) =>
+    call(who, "POST", `/impound-processes/${processId}/yard-transfers/${transferId}/receive`, { plate_confirmed: true });
+  const cancelTransfer = (who: Person, processId: string, transferId: string) =>
+    call(who, "POST", `/impound-processes/${processId}/yard-transfers/${transferId}/cancel`, { reason: "Viagem cancelada" });
+  const transfersOf = (processId: string) => query<{ id: string; status: string; to_spot_id: string }>(
+    `SELECT id, status, to_spot_id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid ORDER BY created_at, id`, a.tenantId, processId);
+  const yardOf = async (processId: string) => (await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id;
+  const heldSpots = async (processId: string) => (await query<{ id: string }>(`SELECT id FROM yard_spots WHERE current_process_id = $1::uuid ORDER BY id`, processId)).map((row) => row.id);
+  /** Veículo já em trajeto de X para Y. */
+  async function inTransit(options: Vehicle = {}) {
+    const processId = await vehicle(options);
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const started = await ok("arranjo: iniciar a troca", start(people.supervisor, processId, await order(processId), toSpot), 201);
+    return { processId, fromSpot, toSpot, transferId: started.data.id as string };
+  }
+
+  // T-TP-07 DB: cada porta, uma linha.
+  test("em trajeto, cada porta que move o veículo responde a mesma recusa e nada muda", async () => {
+    const { processId, fromSpot, toSpot, transferId } = await inTransit();
+    const other = await spot(a.yardX);
+    const otherInY = await spot(a.yardY);
+    const auth = await order(processId);
+    const mandate = await document(processId, "mandado");
+    const path = `/impound-processes/${processId}`;
+    const event = await one(`INSERT INTO auction_events (tenant_id, name, auction_on, status, client_action_id, created_by, updated_by)
+      VALUES ($1::uuid, 'Evento do trajeto', (now() + interval '10 days')::date, 'DRAFT', $2::uuid, $3::uuid, $3::uuid) RETURNING id`,
+      a.tenantId, randomUUID(), people.admin.userId);
+    const doors: ReadonlyArray<readonly [string, () => Promise<Reply>]> = [
+      ["saída para outro destino", () => exit(people.supervisor, processId, auth)],
+      ["nova troca", () => start(people.supervisor, processId, auth, otherInY)],
+      ["saída judicial", () => call(people.gestor, "POST", `${path}/judicial-exit`, {
+        court_case_number: "0001234-55.2026", court_name: "1ª Vara", officer_name: "Oficial", officer_functional_id: "123",
+        order_reference: "Mandado 9", exit_at: new Date().toISOString(), document_id: mandate })],
+      ["dar vaga", () => call(people.admin, "POST", `${path}/spot`, { spot_id: other })],
+      ["mudar a vaga", () => call(people.admin, "POST", `${path}/spot/move`, { from_spot_id: toSpot, to_spot_id: otherInY })],
+      ["tirar a vaga", () => call(people.admin, "DELETE", `${path}/spot`, { spot_id: toSpot })],
+      ["anular", () => call(people.gestor, "POST", `${path}/void`, { reason: "Lançado por engano", client_action_id: randomUUID() })],
+      ["abrir a liberação", () => call(people.admin, "POST", `${path}/release/start`, {})],
+      ["marcar apto a leilão", () => call(people.admin, "POST", `${path}/auction/eligibility`, {})],
+      ["incluir em lote", () => call(people.admin, "POST", `/auction-events/${event}/lots`, { process_id: processId })],
+      ["incluir em lote, em massa", () => call(people.admin, "POST", `/auction-events/${event}/lots`, { process_ids: [processId] })],
+    ];
+    for (const [label, door] of doors) await refused(label, processId, door, [409, "yard_transfer_in_transit"]);
+    assert.deepEqual([(await spotOf(fromSpot)).status, (await spotOf(other)).status, (await spotOf(otherInY)).status], ["FREE", "FREE", "FREE"]);
+
+    // Bloqueio e desbloqueio judicial não movem o veículo: passam, e a chegada também.
+    await ok("bloquear", call(people.admin, "POST", `${path}/hold`, { foundation: "Ordem do juízo" }), 201);
+    const freed = await call(people.admin, "POST", `${path}/hold/release`, { reason: "Ordem revogada", document_reference: "Ofício 12" });
+    assert.ok(freed.status < 300, JSON.stringify(freed.body));
+    await ok("receber", receiveTransfer(people.supervisorY, processId, transferId), 200);
+    await ok("depois da chegada a vaga muda", call(people.operadorDois, "POST", `${path}/spot/move`, { from_spot_id: toSpot, to_spot_id: otherInY }), 200);
+  });
+
+  // Decisão do dono: o chamado do órgão que ainda está aberto acompanha o veículo.
+  test("a chegada leva o chamado aberto do órgão e deixa o encerrado e o de outra organização", async () => {
+    const seed = async (org: Org, status: string, workOrderId?: string) => {
+      const tag = randomUUID().slice(0, 8);
+      const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
+        VALUES ($1::uuid, 'Órgão de teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`, org.tenantId, `orgao-${tag}`);
+      const order = workOrderId ?? await one(`INSERT INTO work_orders (tenant_id, code, title, status) VALUES ($1::uuid, $2, 'Remoção', 'open') RETURNING id`, org.tenantId, `WO-${tag}`);
+      const id = await one(`INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, status, yard_id, received_at, received_by)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7, $8::uuid) RETURNING id`, org.tenantId, credential, order, `T${tag.slice(0, 6).toUpperCase()}`, status, org.yardX,
+        status === "RECEIVED" ? new Date() : null, status === "RECEIVED" ? people.admin.userId : null);
+      return { id, order };
+    };
+    const yardOfCall = async (id: string) => (await query<{ yard_id: string }>(`SELECT yard_id FROM authority_removal_requests WHERE id = $1::uuid`, id))[0]!.yard_id;
+    const open = await seed(a, "OPEN");
+    const received = await seed(a, "RECEIVED", open.order);
+    const done = await seed(a, "DISPATCHED", open.order);
+    const unrelated = await seed(a, "OPEN");
+    const foreign = await seed(b, "OPEN");
+
+    const processId = await vehicle();
+    await run(`UPDATE impound_processes SET service_order_id = $2::uuid WHERE id = $1::uuid`, processId, open.order);
+    const toSpot = await spot(a.yardY);
+    const begun = await ok("iniciar", start(people.supervisor, processId, await order(processId), toSpot), 201);
+    assert.equal(await yardOfCall(open.id), a.yardX, "durante o trajeto o chamado segue no pátio de saída");
+    await ok("receber", receiveTransfer(people.supervisorY, processId, begun.data.id), 200);
+    assert.deepEqual(await Promise.all([open, received, done, unrelated, foreign].map((row) => yardOfCall(row.id))),
+      [a.yardY, a.yardY, a.yardX, a.yardX, b.yardX]);
+  });
+
+  // T-TP-02 e T-TP-08 DB: o alcance vale na hora de gravar, não na hora do pedido.
+  test("alcance retirado enquanto a troca espera a trava: ninguém inicia, recebe nem cancela", async () => {
+    const processId = await vehicle();
+    await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const auth = await order(processId);
+    const waiting = async (who: Person, home: string, elsewhere: string, step: () => Promise<Reply>) => {
+      const before = await snapshot(processId);
+      try {
+        const [reply] = await whileLocked(processId, [step], () => setReach(a.tenantId, who.userId, [elsewhere]));
+        assert.deepEqual(reason(reply), [404, "not_found"]);
+        assert.deepEqual(await snapshot(processId), before);
+      } finally {
+        await setReach(a.tenantId, who.userId, [home]);
+      }
+    };
+    await waiting(people.supervisor, a.yardX, a.yardY, () => start(people.supervisor, processId, auth, toSpot));
+    assert.deepEqual(await transfersOf(processId), []);
+    const begun = await ok("iniciar", start(people.supervisor, processId, auth, toSpot), 201);
+    const id = begun.data.id as string;
+    await waiting(people.supervisorY, a.yardY, a.yardX, () => receiveTransfer(people.supervisorY, processId, id));
+    await waiting(people.supervisor, a.yardX, a.yardY, () => cancelTransfer(people.supervisor, processId, id));
+    assert.deepEqual((await transfersOf(processId)).map((row) => row.status), ["IN_TRANSIT"]);
+    await ok("receber", receiveTransfer(people.supervisorY, processId, id), 200);
+  });
+
+  // T-TP-10 DB: 10 voltas, sem impasse.
+  test("dois inícios ao mesmo tempo: um vence, o outro recebe 409 e a ocupação dos pátios fecha", async () => {
+    const before = await deadlocks();
+    for (let round = 0; round < 10; round += 1) {
+      // O mesmo veículo para duas vagas.
+      const processId = await vehicle();
+      const fromSpot = await spot(a.yardX, processId);
+      const [one1, two] = [await spot(a.yardY), await spot(a.yardY)];
+      const auth = await order(processId);
+      const same = await whileLocked(processId, both(round, [
+        () => start(people.supervisor, processId, auth, one1), () => start(people.supervisor2, processId, auth, two),
+      ]));
+      assert.deepEqual(same.map((reply) => reply.status).sort(), [201, 409], JSON.stringify(same.map((reply) => reply.body)));
+      const [kept, ...rest] = await transfersOf(processId);
+      assert.deepEqual([kept!.status, rest.length], ["IN_TRANSIT", 0]);
+      assert.deepEqual(await heldSpots(processId), [kept!.to_spot_id]);
+      assert.equal((await spotOf(fromSpot)).status, "FREE");
+      assert.equal((await spotOf(kept!.to_spot_id === one1 ? two : one1)).status, "FREE");
+
+      // Dois veículos para a mesma vaga: a barreira é a própria vaga de destino.
+      const [first, second] = [await vehicle(), await vehicle()];
+      await spot(a.yardX, first);
+      await spot(a.yardX, second);
+      const wanted = await spot(a.yardY);
+      const [authFirst, authSecond] = [await order(first), await order(second)];
+      const rivals = await whileSpotLocked(wanted, both(round, [
+        () => start(people.supervisor, first, authFirst, wanted), () => start(people.supervisor2, second, authSecond, wanted),
+      ]));
+      assert.deepEqual(rivals.map((reply) => reply.status).sort(), [201, 409], JSON.stringify(rivals.map((reply) => reply.body)));
+      const owner = (await spotOf(wanted)).current_process_id;
+      const loser = owner === first ? second : first;
+      assert.deepEqual([await heldSpots(owner), (await transfersOf(owner)).length], [[wanted], 1]);
+      assert.deepEqual([(await heldSpots(loser)).length, (await transfersOf(loser)).length], [1, 0], "quem perdeu continua na vaga de origem");
+    }
+    assert.equal(await deadlocks(), before, "sem impasse");
+  });
+
+  // T-TP-11 DB
+  test("receber e cancelar ao mesmo tempo: um fecho só", async () => {
+    const before = await deadlocks();
+    for (let round = 0; round < 10; round += 1) {
+      const { processId, toSpot, transferId } = await inTransit();
+      const replies = await whileLocked(processId, both(round, [
+        () => receiveTransfer(people.supervisorY, processId, transferId), () => cancelTransfer(people.supervisor, processId, transferId),
+      ]));
+      assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 409], JSON.stringify(replies.map((reply) => reply.body)));
+      assert.equal(replies.find((reply) => reply.status === 409)!.body.error.reason, "yard_transfer_closed");
+      const [closed] = await transfersOf(processId);
+      const phases = (await query<{ phase: string }>(`SELECT payload->>'phase' AS phase FROM custody_events
+        WHERE process_id = $1::uuid AND type = 'YARD_TRANSFER' ORDER BY seq`, processId)).map((row) => row.phase);
+      assert.deepEqual(closed!.status === "RECEIVED"
+        ? [await yardOf(processId), await heldSpots(processId), phases]
+        : [await yardOf(processId), await heldSpots(processId), phases],
+      closed!.status === "RECEIVED" ? [a.yardY, [toSpot], ["started", "received"]] : [a.yardX, [], ["started", "cancelled"]]);
+    }
+    assert.equal(await deadlocks(), before, "sem impasse");
+  });
+
+  // T-TP-18 DB, controle: a tarifa da filial de entrada sobe, e a diferença é a de quem não trocou, mesmo com duas trocas.
+  test("guincho depois de duas trocas é o do pátio de entrada", async () => {
+    const third = await one(`INSERT INTO branches (tenant_id, name, code, status) VALUES ($1::uuid, 'Filial cara', $2, 'active') RETURNING id`, a.tenantId, randomUUID());
+    const far = await one(`INSERT INTO yards (tenant_id, branch_id, name, address, active) VALUES ($1::uuid, $2::uuid, 'Pátio caro', 'Rua', true) RETURNING id`, a.tenantId, third);
+    const removal = async (processId: string) => (await query<{ service_catalog_id: string }>(
+      `SELECT service_catalog_id FROM process_charges WHERE process_id = $1::uuid AND kind = 'REMOVAL'`, processId))[0]!.service_catalog_id;
+    const adjustments = (processId: string) => query<{ total: string }>(
+      `SELECT total_amount::text AS total FROM process_charges WHERE process_id = $1::uuid AND kind = 'ADJUSTMENT'`, processId);
+    const expensive = async (service: string) => {
+      const table = await one(`INSERT INTO price_tables (tenant_id, branch_id, name, currency, version, status, is_active)
+        VALUES ($1::uuid, $2::uuid, $3, 'BRL', 1, 'published', true) RETURNING id`, a.tenantId, third, `Cara ${randomUUID()}`);
+      await run(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, 'Guincho', 900, 'BRL', 'test', 'active', true)`, a.tenantId, table, service);
+    };
+    const still = await vehicle({ tow: { charged: 150, now: 170 } });
+    await expensive(await removal(still));
+    await ok("sem troca", call(people.admin, "POST", `/impound-processes/${still}/release/start`, {}), 201);
+
+    const moved = await vehicle({ tow: { charged: 150, now: 170 } });
+    await expensive(await removal(moved));
+    for (const yard of [a.yardY, far]) {
+      const begun = await ok("iniciar", start(people.admin, moved, await order(moved), await spot(yard), yard), 201);
+      await ok("receber", receiveTransfer(people.admin, moved, begun.data.id), 200);
+    }
+    assert.deepEqual(await adjustments(moved), [], "trocar de pátio não lança guincho");
+    await ok("depois de duas trocas", call(people.admin, "POST", `/impound-processes/${moved}/release/start`, {}), 201);
+    const totals = async (processId: string) => (await adjustments(processId)).map((row) => Number(row.total));
+    assert.deepEqual([await totals(still), await totals(moved)], [[20], [20]]);
+  });
 
   test("saida disputando com pagamento, taxa e varredura (dinheiro)", async () => {
     const before = await deadlocks();
