@@ -172,3 +172,10 @@ test("F1: relatório limita a página sem alterar os totais", async () => {
   assert.equal(result.items[0].processId, "b");
   assert.equal(result.totals.total, "30.00");
 });
+
+test("F1: paginação informa limite e deslocamento aplicados", async () => {
+  const { buildBillingReport } = await import("../src/modules/reports/billing/billing.report.js");
+  const report = buildBillingReport([], { limit: 10, offset: 5 });
+  assert.equal(report.limit, 10);
+  assert.equal(report.offset, 5);
+});
