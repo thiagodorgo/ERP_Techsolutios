@@ -11,7 +11,7 @@ import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 
 export type CashOutServiceResolver = () => Promise<Pick<CashOutPaymentService, "register">>;
 export type CashOutLimitServiceResolver = () => Promise<Pick<CashOutLimitService, "read" | "write">>;
-export type CashOutReviewServiceResolver = () => Promise<Pick<CashOutReviewService, "approve" | "reject">>;
+export type CashOutReviewServiceResolver = () => Promise<Pick<CashOutReviewService, "approve" | "reject" | "listPending">>;
 
 /** Não montar no app até a F2 instalar a permissão definitiva e suas concessões. */
 export function createCashOutRouter(resolveService: CashOutServiceResolver = defaultService, resolveLimit: CashOutLimitServiceResolver = defaultLimitService, resolveReview: CashOutReviewServiceResolver = defaultReviewService): Router {
@@ -26,6 +26,10 @@ export function createCashOutRouter(resolveService: CashOutServiceResolver = def
   router.patch("/yard-cash-sessions/cash-out-limit", ...limitGate, handleAsyncRoute(async (request, response) => {
     const value = await (await resolveLimit()).write(requireTenantContext(request), (request.body ?? {}) as Record<string, unknown>);
     response.json({ data: { limit_cents: value } });
+  }));
+  router.get("/yard-cash-sessions/cash-outs/pending", ...limitGate, handleAsyncRoute(async (request, response) => {
+    const page = await (await resolveReview()).listPending(requireTenantContext(request), request.query as Record<string, unknown>);
+    response.json({ data: page });
   }));
   router.post("/yard-cash-sessions/cash-outs/:cashOutId/approve", ...limitGate, handleAsyncRoute(async (request, response) => {
     const body = request.body ?? {};

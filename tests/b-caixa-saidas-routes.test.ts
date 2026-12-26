@@ -75,3 +75,22 @@ test("autorização e recusa exigem chave própria de gestor", async () => {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("lista de pendências exige a chave de gestor", async () => {
+  const app = express();
+  app.use(createCashOutRouter());
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/cash-outs/pending`, {
+      headers: { "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" },
+    });
+    assert.equal(response.status, 403);
+    const body = await response.json() as { error?: { message?: string } };
+    assert.match(body.error?.message ?? "", /charging:cash_out_approve/);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
