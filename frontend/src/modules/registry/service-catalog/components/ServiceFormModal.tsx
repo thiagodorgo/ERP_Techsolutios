@@ -2,10 +2,11 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { SERVICE_STATUS_OPTIONS, validateServiceItem } from "../service-catalog.adapter";
 import { createServiceItem, listCustodyProfilesForSelect, updateServiceItem } from "../service-catalog.service";
-import type { ServiceCatalogApiContext, ServiceItem, ServiceItemCreatePayload, ServiceItemField } from "../service-catalog.types";
+import type { ServiceCatalogApiContext, ServiceItem, ServiceItemCreatePayload, ServiceItemField, ServicePricingMode } from "../service-catalog.types";
 
 const FIELD_ID: Record<string, string> = {
   name: "service-field-name",
@@ -14,11 +15,23 @@ const FIELD_ID: Record<string, string> = {
   estimatedDurationMinutes: "service-field-duration",
   basePrice: "service-field-base-price",
   description: "service-field-description",
+  serviceType: "service-field-type",
+  pricingMode: "service-field-pricing-mode",
+  isVehicleService: "service-field-vehicle",
+};
+
+// Recusas do servidor que apontam um campo, em português.
+const SERVER_FIELD_ERRORS: Record<string, { readonly field: ServiceItemField; readonly message: string }> = {
+  service_is_vehicle_required: { field: "isVehicleService", message: "Responda se é um serviço de veículo." },
+  invalid_base_price: { field: "basePrice", message: "Preço base deve ser igual ou maior que zero." },
+  invalid_category: { field: "category", message: "Confira a categoria (até 80 caracteres)." },
+  invalid_service_type: { field: "serviceType", message: "Escolha o tipo de serviço." },
 };
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+  alignItems: "start",
   gap: "var(--space-12)",
 };
 
@@ -53,6 +66,9 @@ export function ServiceFormModal({
     service?.basePrice != null ? service.basePrice.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "",
   );
   const [description, setDescription] = useState(service?.description ?? "");
+  // "" = sem resposta. Nada vem marcado: quem cadastra escolhe.
+  const [pricingMode, setPricingMode] = useState<ServicePricingMode | "">(service?.pricingMode ?? "");
+  const [vehicle, setVehicle] = useState<"yes" | "no" | "">(service?.isVehicleService == null ? "" : service.isVehicleService ? "yes" : "no");
   // D-DONO-2312-CHAMADO-SERVICO-RECIBO — "" = "Não abre custódia"; uuid = perfil escolhido.
   const [custodyProfileId, setCustodyProfileId] = useState(service?.custodyProfileId ?? "");
   const [profiles, setProfiles] = useState<readonly { id: string; name: string }[]>([]);
@@ -87,6 +103,15 @@ export function ServiceFormModal({
     return options;
   }, [profiles, service]);
 
+  const missing = service
+    ? [
+        service.category ? null : "categoria",
+        service.serviceType ? null : "tipo de serviço",
+        service.pricingMode ? null : "forma de preço",
+        service.isVehicleService == null ? "se é de veículo" : null,
+      ].filter(Boolean)
+    : [];
+
   function buildPayload(): ServiceItemCreatePayload {
     const trimmedDuration = duration.trim();
     // pt-BR money: remove separador de milhar (ponto antes de 3 dígitos) e usa vírgula como decimal.
@@ -101,7 +126,9 @@ export function ServiceFormModal({
         : {}),
       status: status.trim() || undefined,
       estimatedDurationMinutes: trimmedDuration ? Number(trimmedDuration) : undefined,
-      basePrice: trimmedPrice ? Number(trimmedPrice) : undefined,
+      basePrice: pricingMode === "on_estimate" ? null : trimmedPrice ? Number(trimmedPrice) : undefined,
+      pricingMode: pricingMode || undefined,
+      isVehicleService: vehicle ? vehicle === "yes" : undefined,
       description: description.trim() || undefined,
     };
   }
@@ -129,14 +156,23 @@ export function ServiceFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Não foi possível salvar o serviço.");
+      const reason = error instanceof ApiError ? error.reason : undefined;
+      const refused = reason ? SERVER_FIELD_ERRORS[reason] : undefined;
+      if (refused) {
+        setFieldErrors({ [refused.field]: refused.message });
+        setServerError(refused.message);
+      } else if (reason === "service_incomplete") {
+        setServerError("Cadastro incompleto: confira categoria, tipo de serviço, forma de preço e valor.");
+      } else {
+        setServerError(error instanceof Error ? error.message : "Não foi possível salvar o serviço.");
+      }
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Modal title={isEdit ? "Editar serviço" : "Novo serviço"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar serviço" : "Novo serviço"} size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -144,11 +180,57 @@ export function ServiceFormModal({
           </Alert>
         ) : null}
 
+        {missing.length ? (
+          <Alert title="Cadastro antigo incompleto" tone="warning">
+            Falta completar: {missing.join(", ")}.
+          </Alert>
+        ) : null}
+
         <div style={gridStyle}>
-          <div style={fullWidth}>
-            <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
+          <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
+          <Field id={FIELD_ID.category} label="Categoria" required value={category} onChange={setCategory} error={fieldErrors.category} maxLength={60} />
+          {/* Ω3F-2b — tipo de serviço (dirige campos dinâmicos + exigência de destino no form de OS) */}
+          <div>
+            <Select id="service-field-type" label="Tipo de serviço *" value={serviceType} aria-required aria-invalid={fieldErrors.serviceType ? true : undefined} onChange={(event) => setServiceType(event.target.value)}>
+              <option value="">Escolha o tipo…</option>
+              <option value="reboque">Reboque</option>
+              <option value="socorro">Socorro mecânico</option>
+              <option value="residencial">Reparo residencial</option>
+              <option value="outro">Outro</option>
+              {serviceType && !["reboque", "socorro", "residencial", "outro"].includes(serviceType) ? <option value={serviceType}>{serviceType}</option> : null}
+            </Select>
+            {fieldErrors.serviceType ? <small className="form-error">{fieldErrors.serviceType}</small> : null}
           </div>
-          <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={60} />
+          <ChoiceField
+            id={FIELD_ID.pricingMode}
+            legend="Forma de preço *"
+            name="pricingMode"
+            value={pricingMode}
+            options={[{ value: "fixed", label: "Preço fixo" }, { value: "on_estimate", label: "Sob orçamento" }]}
+            onChange={(value) => setPricingMode(value as ServicePricingMode)}
+            error={fieldErrors.pricingMode}
+          />
+          <Field
+            id={FIELD_ID.basePrice}
+            label="Preço base"
+            required={pricingMode === "fixed"}
+            disabled={pricingMode !== "fixed"}
+            value={pricingMode === "on_estimate" ? "" : basePrice}
+            onChange={setBasePrice}
+            error={fieldErrors.basePrice}
+            maxLength={12}
+            inputMode="decimal"
+            helper={pricingMode === "on_estimate" ? "Sob orçamento não tem preço base." : pricingMode === "fixed" ? "Em reais (R$). Ex.: 150,00" : "Escolha a forma de preço."}
+          />
+          <ChoiceField
+            id={FIELD_ID.isVehicleService}
+            legend="É de veículo? *"
+            name="isVehicleService"
+            value={vehicle}
+            options={[{ value: "yes", label: "Sim" }, { value: "no", label: "Não" }]}
+            onChange={(value) => setVehicle(value as "yes" | "no")}
+            error={fieldErrors.isVehicleService}
+          />
           <div>
             <Select id={FIELD_ID.status} label="Status" value={status} onChange={(event) => setStatus(event.target.value)}>
               {SERVICE_STATUS_OPTIONS.map((option) => (
@@ -158,21 +240,17 @@ export function ServiceFormModal({
               ))}
             </Select>
           </div>
-          {/* Ω3F-2b — tipo de serviço (dirige campos dinâmicos + exigência de destino no form de OS) */}
-          <div>
-            <Select id="service-field-type" label="Tipo de serviço" value={serviceType} onChange={(event) => setServiceType(event.target.value)}>
-              <option value="">Sem tipo definido</option>
-              <option value="reboque">Reboque</option>
-              <option value="socorro">Socorro mecânico</option>
-              <option value="residencial">Reparo residencial</option>
-              <option value="outro">Outro</option>
-            </Select>
-          </div>
-          <div style={{ alignSelf: "end" }}>
-            <Checkbox label="Exige endereço de destino" checked={requiresDestination} onChange={(event) => setRequiresDestination(event.target.checked)} />
-          </div>
+          <Field
+            id={FIELD_ID.estimatedDurationMinutes}
+            label="Duração estimada (min)"
+            value={duration}
+            onChange={setDuration}
+            error={fieldErrors.estimatedDurationMinutes}
+            maxLength={6}
+            inputMode="numeric"
+          />
           {canReadProfiles ? (
-            <div style={fullWidth}>
+            <div>
               {profileLoad === "error" ? (
                 <div role="alert">
                   <Alert title="Não foi possível carregar os perfis de custódia" tone="danger">
@@ -201,37 +279,17 @@ export function ServiceFormModal({
               )}
             </div>
           ) : null}
-          <Field
-            id={FIELD_ID.estimatedDurationMinutes}
-            label="Duração estimada (min)"
-            value={duration}
-            onChange={setDuration}
-            error={fieldErrors.estimatedDurationMinutes}
-            maxLength={6}
-            inputMode="numeric"
-          />
-          <Field
-            id={FIELD_ID.basePrice}
-            label="Preço base"
-            value={basePrice}
-            onChange={setBasePrice}
-            error={fieldErrors.basePrice}
-            maxLength={12}
-            inputMode="decimal"
-            helper="Em reais (R$). Ex.: 150,00"
-          />
-          {isEdit ? (
-            <div style={fullWidth}>
-              <Checkbox label="Serviço ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
-            </div>
-          ) : null}
+          <div style={{ ...fullWidth, display: "flex", alignItems: "center", gap: "var(--space-24)", flexWrap: "wrap" }}>
+            <Checkbox label="Exige endereço de destino" checked={requiresDestination} onChange={(event) => setRequiresDestination(event.target.checked)} />
+            {isEdit ? <Checkbox label="Serviço ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> : null}
+          </div>
           <label className="ui-field" style={fullWidth}>
             <span>Descrição</span>
             <textarea
               id={FIELD_ID.description}
               className="ui-input"
-              style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
-              rows={3}
+              style={{ minHeight: 56, padding: "var(--space-10)", resize: "vertical" }}
+              rows={2}
               value={description}
               maxLength={2000}
               onChange={(event) => setDescription(event.target.value)}
@@ -246,7 +304,7 @@ export function ServiceFormModal({
           </label>
         </div>
 
-        <footer style={footerStyle}>
+        <footer style={footerStyle} className="exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
@@ -259,6 +317,43 @@ export function ServiceFormModal({
   );
 }
 
+function ChoiceField({
+  id,
+  legend,
+  name,
+  value,
+  options,
+  onChange,
+  error,
+}: {
+  readonly id: string;
+  readonly legend: string;
+  readonly name: string;
+  readonly value: string;
+  readonly options: readonly { readonly value: string; readonly label: string }[];
+  readonly onChange: (value: string) => void;
+  readonly error?: string;
+}) {
+  return (
+    <fieldset id={id} tabIndex={-1} aria-describedby={error ? `${id}-error` : undefined} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <legend style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700, padding: 0, marginBottom: "var(--space-6)" }}>{legend}</legend>
+      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-16)", minHeight: 38 }}>
+        {options.map((option) => (
+          <label key={option.value} className="ui-checkbox">
+            <input type="radio" name={name} value={option.value} checked={value === option.value} onChange={() => onChange(option.value)} />
+            {option.label}
+          </label>
+        ))}
+      </div>
+      {error ? (
+        <small className="form-error" id={`${id}-error`}>
+          {error}
+        </small>
+      ) : null}
+    </fieldset>
+  );
+}
+
 function Field({
   id,
   label,
@@ -266,6 +361,7 @@ function Field({
   onChange,
   error,
   required,
+  disabled,
   type,
   maxLength,
   inputMode,
@@ -278,6 +374,7 @@ function Field({
   readonly onChange: (value: string) => void;
   readonly error?: string;
   readonly required?: boolean;
+  readonly disabled?: boolean;
   readonly type?: string;
   readonly maxLength?: number;
   readonly inputMode?: "numeric" | "decimal" | "tel";
@@ -296,6 +393,7 @@ function Field({
         autoComplete={autoComplete}
         helper={helper}
         required={required}
+        disabled={disabled}
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}

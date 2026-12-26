@@ -60,7 +60,10 @@ export function validateServiceItem(input: ServiceItemCreatePayload): ServiceIte
   else if (name.length > NAME_MAX) errors.push({ field: "name", message: `Nome deve ter no máximo ${NAME_MAX} caracteres.` });
 
   const category = (input.category ?? "").trim();
-  if (category && category.length > CATEGORY_MAX) errors.push({ field: "category", message: `Categoria deve ter no máximo ${CATEGORY_MAX} caracteres.` });
+  if (!category) errors.push({ field: "category", message: "Informe a categoria." });
+  else if (category.length > CATEGORY_MAX) errors.push({ field: "category", message: `Categoria deve ter no máximo ${CATEGORY_MAX} caracteres.` });
+
+  if (!(input.serviceType ?? "").trim()) errors.push({ field: "serviceType", message: "Escolha o tipo de serviço." });
 
   const status = (input.status ?? "").trim();
   if (status && status.length > STATUS_MAX) errors.push({ field: "status", message: `Status deve ter no máximo ${STATUS_MAX} caracteres.` });
@@ -78,6 +81,13 @@ export function validateServiceItem(input: ServiceItemCreatePayload): ServiceIte
       errors.push({ field: "basePrice", message: "Preço base deve ser igual ou maior que zero." });
     }
   }
+
+  if (!input.pricingMode) errors.push({ field: "pricingMode", message: "Escolha preço fixo ou sob orçamento." });
+  else if (input.pricingMode === "fixed" && !(typeof input.basePrice === "number" && input.basePrice > 0) && !errors.some((error) => error.field === "basePrice")) {
+    errors.push({ field: "basePrice", message: "Preço fixo exige um valor maior que zero." });
+  }
+
+  if (typeof input.isVehicleService !== "boolean") errors.push({ field: "isVehicleService", message: "Responda se é um serviço de veículo." });
 
   const description = input.description ?? "";
   if (description.length > DESCRIPTION_MAX) errors.push({ field: "description", message: `Descrição deve ter no máximo ${DESCRIPTION_MAX} caracteres.` });
@@ -150,6 +160,8 @@ function adaptServiceItem(input: unknown): ServiceItem | null {
     requiresDestination: readBoolean(item, ["requiresDestination", "requires_destination"]) ?? false,
     estimatedDurationMinutes: readNullableNumber(item, ["estimatedDurationMinutes", "estimated_duration_minutes"]),
     basePrice: readNullableNumber(item, ["basePrice", "base_price"]),
+    pricingMode: readPricingMode(item),
+    isVehicleService: readBoolean(item, ["isVehicleService", "is_vehicle_service"]) ?? null,
     custodyProfileId: readNullableString(item, ["custodyProfileId", "custody_profile_id"]),
     custodyProfileName: readNullableString(item, ["custodyProfileName", "custody_profile_name"]),
     status: readString(item, ["status"]) ?? "active",
@@ -157,6 +169,12 @@ function adaptServiceItem(input: unknown): ServiceItem | null {
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+// Valor desconhecido ou ausente fica sem resposta: a tela nunca escolhe pelo cadastro.
+function readPricingMode(item: Record<string, unknown>): ServiceItem["pricingMode"] {
+  const value = readString(item, ["pricingMode", "pricing_mode"]);
+  return value === "fixed" || value === "on_estimate" ? value : null;
 }
 
 function adaptPagination(
