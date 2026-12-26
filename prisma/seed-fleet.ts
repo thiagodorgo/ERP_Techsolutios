@@ -121,9 +121,14 @@ async function main(): Promise<void> {
     const customer = await tx.customer.create({ data: { tenant_id: tenantId, name: "Indústria Alfa Ltda", document: "12.345.678/0001-90", city: "São Paulo", state: "SP", is_active: true, created_by: adminId } });
     const team = await tx.team.create({ data: { tenant_id: tenantId, name: "Equipe Norte", status: "active", is_active: true, leader_user_id: operator.id, created_by: adminId } });
 
+    // Toda OS nasce com um pátio responsável: o primeiro da organização ou um de demonstração.
+    const yard =
+      (await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } })) ??
+      (await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } }));
+
     // 3 viaturas.
     const mk = (plate: string, model: string, type: string, year: number) =>
-      tx.vehicle.create({ data: { tenant_id: tenantId, plate, model, type, year, status: "active", is_active: true, created_by: adminId }, select: { id: true, plate: true } });
+      tx.vehicle.create({ data: { tenant_id: tenantId, plate, model, type, year, base_yard_id: yard.id, status: "active", is_active: true, created_by: adminId }, select: { id: true, plate: true } });
     const v1 = await mk("FLT-0001", "Fiat Strada", "Utilitário", 2022);
     const v2 = await mk("FLT-0002", "VW Saveiro", "Utilitário", 2021);
     const v3 = await mk("FLT-0003", "Iveco Daily", "Guincho", 2020);
@@ -148,11 +153,6 @@ async function main(): Promise<void> {
 
     // Seguro vigente na v1 (v3 fica SEM seguro → badge "Sem seguro" no mapa).
     await tx.insurancePolicy.create({ data: { tenant_id: tenantId, vehicle_id: v1.id, seguradora: "Porto Seguro", numero_apolice: "AP-2026-777", vigencia_inicio: daysAgo(120), vigencia_fim: new Date(Date.now() + 245 * 864e5), valor: 3200, cobertura: "Compreensiva (colisão, roubo, terceiros).", status: "vigente", is_active: true, created_by: adminId } });
-
-    // Toda OS nasce com um pátio responsável: o primeiro da organização ou um de demonstração.
-    const yard =
-      (await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } })) ??
-      (await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } }));
 
     // OS em andamento atribuída ao operador + viatura (o mapa mostra a OS ativa no pin).
     const wo = await tx.workOrder.create({ data: { tenant_id: tenantId, yard_id: yard.id, code: "OS-2026-0001", title: "Manutenção preventiva em campo", description: "Atendimento agendado — Indústria Alfa.", status: "in_progress", priority: "high", customer_id: customer.id, customer_name: customer.name ?? "Indústria Alfa Ltda", vehicle_id: v1.id, team_id: team.id, assigned_operator_id: operator.id, assigned_user_id: operator.id, service_city: "São Paulo", service_state: "SP", service_latitude: BASE_LAT, service_longitude: BASE_LNG, started_at: new Date(Date.now() - 90 * 60 * 1000), created_by: adminId }, select: { id: true } });

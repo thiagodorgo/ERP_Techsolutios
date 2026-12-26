@@ -326,13 +326,7 @@
       "rotas": [
         "POST /api/v1/vehicles"
       ],
-      "falta": {
-        "bloco": "F5",
-        "nota": "pátio de base (linha 15); ainda não cobrados pelo servidor: base_yard_id"
-      },
-      "naoCobrados": [
-        "base_yard_id"
-      ]
+      "naoCobrados": []
     },
     "customer": {
       "classe": "CADASTRO",

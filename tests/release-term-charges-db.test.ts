@@ -166,4 +166,12 @@ if (!url) {
     assert.equal(own?.observation, "OBS_B_DB_ONLY");
     assert.equal((await service.getTerm(actor(B), processB)).charges.total, "888.88");
   });
+
+  test("G3-db: comentário antigo com número de cartão sai mascarado no termo e segue como foi gravado", async () => {
+    const a = rows.get(A)!;
+    const old = await admin.processChargeComment.create({ data: { tenant_id: A, process_id: a.processId, charge_id: seededA[0]!.id, author_user_id: a.userId, body: "antigo 4111 1111 1111 1111", created_at: at(6, 0) } });
+    const observation = "Remoção com guincho leve / antigo **** **** **** 1111 / Desconto combinado";
+    assert.equal((await service.getTerm(actor(A), a.processId)).charges.observation, observation);
+    assert.equal((await admin.processChargeComment.findFirstOrThrow({ where: { id: old.id } })).body, "antigo 4111 1111 1111 1111");
+  });
 }

@@ -76,6 +76,7 @@ export function toWorkOrderDto(
     // B-REQUISITOS-DE-CRIACAO — o nome só sai no detalhe: ausente nas respostas de escrita não quer dizer "sem pátio".
     ...(workOrder.yardId === undefined && links === undefined ? {} : { yardId: workOrder.yardId ?? null }),
     ...(links === undefined ? {} : { yardName: workOrder.yardName ?? null }),
+    ...yardPendingFields(workOrder),
     priority: workOrder.priority,
     status: workOrder.status,
     assignedOperatorId: workOrder.assignedOperatorId,
@@ -149,6 +150,7 @@ export function toWorkOrderListDto(
         customerName: workOrder.customerName,
         yardId: workOrder.yardId ?? null,
         yardName: workOrder.yardName ?? null,
+        ...yardPendingFields(workOrder),
         serviceAddress: workOrder.serviceAddress,
         // Ω1b (Mapa · pins de chamado): coordenadas da OS para o Mapa Operacional posicionar o pin.
         // `null` quando ainda não geocodificada — o mapa lista a OS no painel "Sem localização".
@@ -232,4 +234,11 @@ export function toWorkOrderEventDto(event: WorkOrderEvent) {
     metadata: event.metadata,
     createdAt: event.createdAt.toISOString(),
   };
+}
+
+// F3 — só nas OS de antes, sem pátio gravado: a tela oferece "Completar pátio" e mostra o padrão da unidade como sugestão.
+function yardPendingFields(workOrder: WorkOrder) {
+  return workOrder.yardPending
+    ? { yardPending: true, ...(workOrder.suggestedYard ? { suggestedYard: workOrder.suggestedYard } : {}) }
+    : {};
 }

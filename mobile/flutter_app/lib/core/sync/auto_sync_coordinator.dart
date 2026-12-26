@@ -17,6 +17,7 @@ import '../telemetry/telemetry_providers.dart';
 import 'expense_sync_pass.dart';
 import 'sync_action_routing.dart';
 import 'sync_providers.dart';
+import 'sync_user_scope.dart';
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -134,6 +135,119 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   /// D8: a sessão morreu (`expired`) desde o último login.
   bool _sessionDiedThisRun = false;
 
+  /// A passada leve (só posições) está em curso.
+  bool _sendingPositions = false;
+
+  /// Uma passada completa foi pedida enquanto a leve rodava.
+  bool _fullRequested = false;
+
+  int _positionFailures = 0;
+  DateTime? _positionRetryAt;
+
+  /// Época da sessão que falhou: entrar de novo ou trocar de organização não
+  /// herda a espera.
+  int? _positionRetryEpoch;
+
+  /// Relógio da espera entre tentativas (trocado nos testes).
+  DateTime Function() clock = DateTime.now;
+
+  /// Depois de falhar o envio das posições, as tentativas automáticas (a
+  /// captura, a passada de um minuto, a volta ao app e a rede voltando)
+  /// esperam cada vez mais (2, 4 e no máximo 5 minutos): sem laço.
+  /// Nada é apagado por falhar.
+  bool get _waitingToRetry =>
+      _positionRetryAt != null &&
+      _positionRetryEpoch == _currentEpoch() &&
+      clock().isBefore(_positionRetryAt!);
+
+  void _resetRetryWait() {
+    _positionFailures = 0;
+    _positionRetryAt = null;
+  }
+
+  Future<void> _flushPositions(String tenantId) async {
+    if (_waitingToRetry) return;
+    final epoch = _currentEpoch();
+    if (_positionRetryEpoch != epoch) _resetRetryWait();
+    final summary = await ref
+        .read(telemetrySyncServiceProvider)
+        .flushTenant(tenantId);
+    if (summary.failed == 0) {
+      _resetRetryWait();
+      return;
+    }
+    _positionFailures++;
+    _positionRetryEpoch = epoch;
+    final minutes = 1 << _positionFailures.clamp(1, 3);
+    _positionRetryAt = clock().add(
+      Duration(minutes: minutes > 5 ? 5 : minutes),
+    );
+  }
+
+  /// Passada leve: envia só as posições guardadas, logo depois de cada captura.
+  /// Sem rede fica guardado; respeita a troca de organização, a passada em
+  /// curso e a sessão viva.
+  Future<void> sendPositions() async {
+    if (_held || _running || _waitingToRetry) return;
+    if (ref.read(networkStatusProvider) == NetworkStatus.offline) return;
+    final session = ref.read(bootstrapSessionProvider).asData?.value;
+    if (session == null || !_passSessionStillLive(session)) return;
+    _running = true;
+    _sendingPositions = true;
+    final epoch = _currentEpoch();
+    try {
+      final tenantId = session.activeTenant.tenantId;
+      final settled = await ref
+          .read(locationConsentSyncProvider)
+          .settleDecision(tenantId);
+      // dart format off
+      if (!settled || !ref.mounted || _held || !_passStillValid(epoch) || !_passSessionStillLive(session)) return;
+      // dart format on
+      await _flushPositions(tenantId);
+    } catch (_) {
+      // Fica guardado; a próxima captura ou a passada de um minuto tenta.
+    } finally {
+      _running = false;
+      _sendingPositions = false;
+      final ended = _passEnded;
+      _passEnded = null;
+      ended?.complete();
+      if (_fullRequested) {
+        _fullRequested = false;
+        if (ref.mounted) unawaited(_triggerSync());
+      }
+    }
+  }
+
+  /// A passada de um minuto: só roda quando há o que enviar.
+  Future<void> syncIfPending({bool positions = true}) async {
+    if (_held || _running || _waitingToRetry) return;
+    if (ref.read(networkStatusProvider) == NetworkStatus.offline) return;
+    final session = ref.read(bootstrapSessionProvider).asData?.value;
+    if (session == null) return;
+    final tenantId = session.activeTenant.tenantId;
+    var pending = false;
+    try {
+      final queued = await ref
+          .read(syncQueueRepositoryProvider)
+          .pendingForTenant(tenantId);
+      if (!ref.mounted) return;
+      pending = partitionByUser(
+        queued,
+        ref.read(currentSyncUserIdProvider),
+      ).mine.isNotEmpty;
+    } catch (_) {}
+    if (!pending && positions && ref.mounted) {
+      try {
+        final stored = await ref
+            .read(telemetryLocalStoreProvider)
+            .pendingForTenant(tenantId, limit: 1);
+        pending = stored.isNotEmpty;
+      } catch (_) {}
+    }
+    if (pending && ref.mounted) await _triggerSync();
+  }
+
   @override
   AutoSyncState build() {
     ref.listen<NetworkStatus>(networkStatusProvider, (prev, next) {
@@ -199,8 +313,15 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     await _triggerSync();
   }
 
-  /// Manually request a sync pass (e.g. from a button tap).
-  Future<void> triggerManual() => _triggerSync();
+  /// Manually request a sync pass (e.g. from a button tap): o toque tenta as
+  /// posições na hora.
+  Future<void> triggerManual() {
+    _positionRetryAt = null;
+    return _triggerSync();
+  }
+
+  /// A passada que o app pede sozinho (abrir e voltar): respeita a espera.
+  Future<void> syncAutomatic() => _triggerSync();
 
   /// T-c: o bootstrap da passada ainda é da sessão viva.
   bool _passSessionStillLive(BootstrapSession? passSession) =>
@@ -212,7 +333,10 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
 
   Future<void> _triggerSync() async {
     if (_held) return;
-    if (_running) return;
+    if (_running) {
+      if (_sendingPositions) _fullRequested = true;
+      return;
+    }
     _running = true;
     final epoch = _currentEpoch();
     BootstrapSession? passSession;
@@ -270,7 +394,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       try {
         final consentSync = ref.read(locationConsentSyncProvider);
         if (await consentSync.settleDecision(tenantId)) {
-          await ref.read(telemetrySyncServiceProvider).flushTenant(tenantId);
+          await _flushPositions(tenantId);
         }
       } catch (_) {
         // Telemetria falha isolada nao deve bloquear os demais dominios.

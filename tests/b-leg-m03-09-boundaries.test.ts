@@ -460,11 +460,12 @@ test("T-F1-32 · mascara aplica a PAN em texto livre com separadores comuns e PA
 });
 
 // ── T-F1-33 — máscara não recusa CNPJ nem telefone e preserva legítimos curtos ────────────────────────────────
-test("T-F1-33 · mascara nao recusa CNPJ nem telefone e preserva legitimos curtos", () => {
-  for (const note of [CNPJ_LUHN, PHONE_LUHN]) {
+test("T-F1-33 · mascara nao recusa nem altera CNPJ, telefone e processo, e preserva legitimos curtos", () => {
+  // Passar no verificador não basta: sem prefixo de bandeira, ou com formato próprio, o dado sai idêntico.
+  for (const note of [CNPJ_LUHN, PHONE_LUHN, PROCESSO_CNJ]) {
     const parsed = parseSettlementBody(reconBody(note));
     assert.equal(parsed.kind, "reconciliation", `aceita ${note}`);
-    assert.ok((parsed.note ?? "").includes("*"), `mascara o trecho ${note} -> ${parsed.note}`);
+    assert.equal(parsed.note, note, `inalterado: ${note} -> ${parsed.note}`);
   }
   for (const note of ["150.00", "2026-12-14", "R$ 1.234.567,89", "14/12/2026 23:59:59", "550e8400-e29b-41d4-a716-446655440000"]) {
     const parsed = parseSettlementBody(reconBody(note));
