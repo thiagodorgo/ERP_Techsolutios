@@ -127,8 +127,7 @@ export class PrismaAuthorityRemovalQueueRepository {
       const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
         SELECT id, authority_name FROM authority_credentials
         WHERE tenant_id = ${actor.tenantId}::uuid AND id = ANY(${credentialIds}::uuid[])`;
-      const latestEntry = row.joined_entries.at(-1);
-      if (open && actor.canReceive && row.new_info_at !== null && latestEntry && canReadJoinedEntry(reach, latestEntry)) {
+      if (open && actor.canReceive && row.new_info_at !== null && row.joined_entries.length > 0 && joinedEntries.length === row.joined_entries.length) {
         await tx.$executeRaw`
           UPDATE authority_removal_requests SET new_info_at = NULL
           WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND new_info_at = ${row.new_info_at}`;

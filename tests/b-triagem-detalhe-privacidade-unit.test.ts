@@ -46,3 +46,12 @@ test("detalhe de pedido absorvido oculta principal fora do alcance", async () =>
   const detail = await repository.find(actor, "pedido", false);
   assert.equal(detail?.mergedIntoId, null);
 });
+
+test("novidade com entradas visíveis e ocultas mantém o sinal", async () => {
+  const { repository, row, writes } = setup();
+  row.joined_entries.push({ ...row.joined_entries[0], id: "visivel", yardId: "a" });
+  row.joined_count = 2;
+  const detail = await repository.find(actor, "pedido", true);
+  assert.equal(detail?.joined.length, 1);
+  assert.deepEqual(writes, []);
+});
