@@ -348,6 +348,21 @@ if (!connectionString) {
     }
   });
 
+  test("P-1246: abertura incompleta não grava e reenvio da pré-entrada é idempotente", { timeout: CASE_TIMEOUT_MS }, async () => {
+    current = makeService();
+    const org = await seedOrg();
+    const incomplete = await post(org, entry(org, { owner_name: null }));
+    assert.equal(incomplete.status, 422, JSON.stringify(incomplete.body));
+    assert.equal(incomplete.body.error?.reason, "creation_requirement_missing");
+    assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
+    const body = entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false, client_action_id: randomUUID() });
+    const first = await post(org, body);
+    const second = await post(org, body);
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.ok(second.status === 200 || second.status === 201, JSON.stringify(second.body));
+    assert.equal(second.body.data.id, first.body.data.id);
+    assert.deepEqual(await counts(org.tenantId), { processes: 1, charges: 0, events: 1 });
+  });
   test("T-B-DB01/04: pré-entrada da recepção usa o tenant do ator e não grava dinheiro", { timeout: CASE_TIMEOUT_MS }, async () => {
     current = makeService();
     const org = await seedOrg();
