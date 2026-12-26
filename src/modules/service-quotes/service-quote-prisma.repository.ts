@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { quoteScopeLateralJoins, quoteVisibleSql, type ServiceQuoteYardScope } from "../financial-entries/financial-yard-scope-sql.js";
+import { quoteScopeLateralJoins, quoteVisibleSql } from "../financial-entries/financial-yard-scope-sql.js";
 import type {
   ServiceQuote,
   ServiceQuoteApprovalResult,
@@ -58,7 +58,7 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
     // custódia e a unidade da OS, e o total sai do MESMO predicado (COUNT(*) OVER ()), contado antes do LIMIT. Sem recorte
     // (organização inteira ou memória), o caminho de hoje fica intocado.
     if (input.visibleTo !== undefined) {
-      return this.listScoped(input, input.visibleTo);
+      return this.listScoped(input);
     }
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
@@ -68,7 +68,7 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
     return { items: items.map(mapServiceQuoteRecord), total, limit: input.limit, offset: input.offset };
   }
 
-  private async listScoped(input: ListServiceQuoteInput, visibleTo: ServiceQuoteYardScope): Promise<ListServiceQuoteResult> {
+  private async listScoped(input: ListServiceQuoteInput): Promise<ListServiceQuoteResult> {
     const filters: Prisma.Sql[] = [Prisma.sql`q.tenant_id = ${input.tenantId}::uuid`];
     if (input.workOrderId !== undefined) filters.push(Prisma.sql`q.work_order_id = ${input.workOrderId}::uuid`);
     if (input.status !== undefined) filters.push(Prisma.sql`q.status = ${input.status}`);
@@ -78,12 +78,12 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
         Prisma.sql`(q.notes ILIKE ${`%${input.search}%`} OR q.status ILIKE ${`%${input.search}%`} OR q.price_source ILIKE ${`%${input.search}%`})`,
       );
     }
+    if (input.visibleTo !== undefined) filters.push(quoteVisibleSql(input.visibleTo)); // recorte lista
     const rows = await this.client.$queryRaw<Array<ServiceQuoteRecord & { readonly row_total: number }>>`
       SELECT q.*, COUNT(*) OVER ()::int AS row_total
         FROM service_quotes q
         ${quoteScopeLateralJoins()}
        WHERE ${Prisma.join(filters, " AND ")}
-         AND ${quoteVisibleSql(visibleTo)}
        ORDER BY q.created_at DESC
        LIMIT ${input.limit} OFFSET ${input.offset}
     `;
