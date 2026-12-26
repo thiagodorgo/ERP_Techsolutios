@@ -7,9 +7,13 @@
     "admin_email": "E-mail do administrador",
     "admin_name": "Nome do administrador",
     "agency": "Agência",
+    "agent_email": "E-mail do agente",
+    "agent_phone": "Telefone do agente",
     "area_id": "Área",
-    "authorization_document_id": "Documento da autorização",
+    "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
+    "authority_unit_name": "Unidade",
+    "authorization_document_id": "Documento da autorização",
     "authorized_until": "Validade da autorização",
     "bank": "Banco",
     "base_yard_id": "Pátio de base",
@@ -442,20 +446,24 @@
     "authorityCredential": {
       "classe": "CADASTRO",
       "exige": [
-        "authority_unit_id"
+        "authority_name",
+        "authority_unit_name",
+        "yard_id",
+        "agent_phone",
+        "agent_email"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/authority/authority-credential.service.ts",
         "funcao": "create"
       },
       "tela": "frontend/src/modules/registry/authority-credentials/components/AuthorityCredentialFormModal.tsx",
-      "teste": null,
+      "teste": "tests/b-cred-autoridade-link.test.ts",
       "rotas": [
         "POST /api/v1/authority-credentials"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "unidade + NOT NULL no banco (linha 21)"
+        "nota": "o servidor cobra os cinco; faltam a tela e o NOT NULL no banco (linha 21)"
       }
     },
     "officialAuctioneer": {
@@ -1854,6 +1862,18 @@
       ],
       "falta": null,
       "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
+    },
+    "authorityCredentialAccessLink": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": "tests/b-cred-autoridade-link.test.ts",
+      "rotas": [
+        "POST /api/v1/authority-credentials/:credentialId/access-link"
+      ],
+      "falta": null,
+      "motivo": "link de uso único que o servidor gera para uma credencial já cadastrada; a rota só reenvia para o e-mail gravado e não recebe dado de cadastro"
     }
   },
   "semCriterio": [

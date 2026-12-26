@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1591** |
-| IDs distintos | 1575 |
-| **ABERTAS** | **1229** |
+| Cabecalhos `## P-` | **1594** |
+| IDs distintos | 1578 |
+| **ABERTAS** | **1232** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1168** |
+| — das quais **ativas nesta rodada** | **1171** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 358 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1591 cabecalhos para 1575 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1594 cabecalhos para 1578 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 475
+## ABERTAS · balde A — material — 478
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -549,6 +549,9 @@
 | `P-08B-FINANCEIRO-APOS-F08` | 19161 | MÉDIA | sim | P-08B-FINANCEIRO-APOS-F08 (2026-12-12) — as fontes financeiras do acervo ficam fora da t |
 | `P-OS-SEM-PATIO-CARGA-TROCA-PADRAO` | 19233 | MÉDIA | sim | P-OS-SEM-PATIO-CARGA-TROCA-PADRAO (2026-12-25) — a carga do sistema antigo troca o pátio |
 | `P-OS-TROCA-PATIO-CHAMADO` | 19239 | MÉDIA | sim | P-OS-TROCA-PATIO-CHAMADO (2026-12-25) — o chamado do órgão mantém o pátio da abertura de |
+| `P-CRED-LINK-SES-LIGACAO` | 19245 | ALTA | sim | P-CRED-LINK-SES-LIGACAO (2026-12-26) — o envio do link de criar senha da autoridade está |
+| `P-CRED-TELAS-CONTRATO-NOVO` | 19251 | ALTA | sim | P-CRED-TELAS-CONTRATO-NOVO (2026-12-26) — a tela atual de credenciais usa o contrato ant |
+| `P-CRED-4` | 19257 | MÉDIA | sim | P-CRED-4 (2026-12-26) — corrigir o e-mail do agente no reenvio do link — MEDIA |
 
 ## ABERTAS · balde B — processo/registro — 693
 

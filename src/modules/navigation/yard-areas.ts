@@ -1090,6 +1090,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /authority-units/:unitId",
     "GET /authority-credentials",
     "POST /authority-credentials",
+    "POST /authority-credentials/:credentialId/access-link",
     "POST /authority-credentials/:credentialId/photo-upload",
     "POST /authority-credentials/:credentialId/reactivate",
     "POST /authority-credentials/:credentialId/revoke",

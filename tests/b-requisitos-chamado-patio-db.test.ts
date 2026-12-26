@@ -280,8 +280,11 @@ assert.deepEqual(recusa(await chamar(m, "POST", "/authority-units", { kind: "ORG
       assert.equal((await m.h.admin.authorityCredential.findUniqueOrThrow({ where: { id: parada } })).status, "SUSPENDED");
     }
     assert.deepEqual(recusa(await reativar(await credencial(m, null, "REVOKED"))), [409, "revoked_is_terminal"]);
-    const criacao = await chamar(m, "POST", "/authority-credentials", { authority_name: "Órgão novo", username: `novo-${randomUUID().slice(0, 8)}`, authority_unit_id: unidadeInativa });
-    assert.deepEqual(recusa(criacao), [400, "authority_unit_yard_required"]);
+    const criacao = await chamar(m, "POST", "/authority-credentials", {
+      authority_name: "Órgão novo", authority_unit_name: "Unidade nova", yard_id: m.inativo,
+      agent_phone: "11988887777", agent_email: "agente@example.com", username: `novo-${randomUUID().slice(0, 8)}`,
+    });
+    assert.deepEqual(recusa(criacao), [422, "yard_not_available"]);
     assert.equal((await reativar(suspensa)).status, 200);
 
     // O console diz qual é o pátio da unidade

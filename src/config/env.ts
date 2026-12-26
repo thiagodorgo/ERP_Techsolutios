@@ -347,6 +347,7 @@ export const envSchema = z.object({
   // Allowlist de origens do portal (CSV). Vazio = permissivo em dev/test; em produção o gate abaixo exige
   // allowlist explícita sem curinga (espelha CORS_ORIGIN). Independente do CORS do core.
   PORTAL_CORS_ORIGIN: z.string().trim().default(""),
+  AUTHORITY_PORTAL_PUBLIC_URL: z.string().url().optional(),
   // Segredo da SESSÃO de portal (jose) — PRÓPRIO, jamais o JWT_SECRET do ERP. Obrigatório em produção.
   PORTAL_SESSION_SECRET: z.string().trim().min(1).optional(),
   // Ω5P PR-18a — segredo da SESSÃO do authority-portal (jose) — PRÓPRIO e DISTINTO: ≠ JWT_SECRET do ERP E ≠

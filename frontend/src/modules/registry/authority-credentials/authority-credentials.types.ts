@@ -1,5 +1,8 @@
 export type AuthorityCredentialStatus = "ACTIVE" | "SUSPENDED" | "REVOKED";
 
+/** AWAITING_SEND: o e-mail não saiu. LINK_SENT: saiu e a senha não foi criada. PASSWORD_SET: o agente já tem senha. */
+export type AuthorityCredentialAccessStatus = "AWAITING_SEND" | "LINK_SENT" | "PASSWORD_SET";
+
 export type AuthorityUnitYard = { readonly name: string; readonly active: boolean };
 
 export type AuthorityCredentialItem = {
@@ -14,27 +17,26 @@ export type AuthorityCredentialItem = {
   readonly authorityUnitYard: AuthorityUnitYard | null;
   readonly status: AuthorityCredentialStatus;
   readonly canUploadPhotos: boolean;
+  readonly agentPhone: string | null;
+  readonly agentEmail: string | null;
+  readonly accessStatus: AuthorityCredentialAccessStatus;
+  readonly accessLinkExpiresAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
 
 export type YardOption = { readonly id: string; readonly name: string };
 
-export type AuthorityUnitOption = {
-  readonly id: string;
-  readonly name: string;
-  readonly defaultYardId: string | null;
-  readonly isActive: boolean;
-};
-
 export type CreateAuthorityCredentialInput = {
   readonly authorityName: string;
+  readonly authorityUnitName: string;
+  readonly yardId: string;
+  readonly agentPhone: string;
+  readonly agentEmail: string;
   readonly username: string;
-  readonly password?: string;
   readonly agentName?: string;
   readonly registrationNumber?: string;
   readonly functionalCard?: string;
-  readonly authorityUnitId: string;
   readonly canUploadPhotos: boolean;
 };
 
@@ -44,11 +46,6 @@ export type AuthorityCredentialApiContext = {
   readonly branchId?: string;
   readonly role?: string;
   readonly permissions?: string[];
-};
-
-export type ProvisionedAuthorityCredential = {
-  readonly credential: AuthorityCredentialItem;
-  readonly generatedPassword: string | null;
 };
 
 export type PhotoToggleOutcome =
