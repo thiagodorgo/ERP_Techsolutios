@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } from "../charging/charge.stock.js";
+import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
 import { moneyFromDecimalStrings, registerQueriedFinancialSpec } from "./report.export.js";
@@ -94,7 +95,7 @@ export class PrismaReportRepository implements ReportRepository {
       const rows = await tx.$queryRaw<StockDbRow[]>`
         SELECT ip.id AS process_id, ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model,
                ip.vehicle_type_id, vt.name AS vehicle_type_name,
-               ip.yard_id, y.name AS yard_name, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+               ip.yard_id, y.name AS yard_name, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
                COALESCE(ip.branch_id, y.branch_id) AS branch_id, b.name AS branch_name,
                ip.entered_at, ip.frozen_at,
                ip.regime_daily_model, ip.regime_daily_cap,
@@ -106,6 +107,7 @@ export class PrismaReportRepository implements ReportRepository {
         FROM impound_processes ip
         LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+        LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
         LEFT JOIN branches b ON b.tenant_id = ip.tenant_id AND b.id = COALESCE(ip.branch_id, y.branch_id)
         LEFT JOIN LATERAL (
           SELECT jsonb_agg(jsonb_build_object(

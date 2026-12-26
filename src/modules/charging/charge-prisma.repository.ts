@@ -1706,6 +1706,13 @@ export async function loadSettlementReceiptSourcesInTx(
   const yard = process.yard_id
     ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { timezone: true, branch_id: true } })
     : null;
+  const [entry] = await tx.$queryRaw<Array<{ entry_yard_id: string | null }>>`
+    SELECT ${ENTRY_YARD_ID_SQL} AS entry_yard_id FROM impound_processes ip
+    WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid`;
+  const entryYard = entry?.entry_yard_id === process.yard_id ? yard : entry?.entry_yard_id
+    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: entry.entry_yard_id }, select: { timezone: true } })
+    : null;
+  // A filial do timbre continua sendo a do pátio atual; apenas o fuso das diárias vem da entrada.
   const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
   const parties = new PrismaProcessPartyRoleRepository(tx);
   const payerRole = (await parties.findActiveByRole(tenantId, processId, "PAYER"))[0];
@@ -1736,7 +1743,7 @@ export async function loadSettlementReceiptSourcesInTx(
       vehicleChassis: process.vehicle_chassis,
       vehicleRenavam: process.vehicle_renavam,
     },
-    yardTimezone: yard?.timezone ?? null,
+    yardTimezone: entryYard?.timezone ?? null,
     branch: branch
       ? {
           branchId: branch.id,
