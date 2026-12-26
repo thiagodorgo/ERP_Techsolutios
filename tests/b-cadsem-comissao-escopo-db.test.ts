@@ -6,6 +6,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { CommissionService } from "../src/modules/commissions/commission.service.js";
 import { RlsPrismaCommissionRepository } from "../src/modules/commissions/commission-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const url = process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório para o teste de banco");
@@ -32,6 +33,8 @@ test("criação de comissão exige critérios e recusa pátio de outro tenant", 
   try {
     await db.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,'A',$3),($2::uuid,'B',$4)", tenantA, tenantB, `f18-ca-${suffix}`, `f18-cb-${suffix}`);
     await db.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,'Usuário',$3)", userId, tenantA, `f18-c-${suffix}@example.test`);
+    await db.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenantA, userId);
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenantA, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
     await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio','Endereço')", yard, tenantB);
     const actor = { tenantId: tenantA, userId, roles: [], permissions: [] };
     const service = new CommissionService(new RlsPrismaCommissionRepository(role.client));

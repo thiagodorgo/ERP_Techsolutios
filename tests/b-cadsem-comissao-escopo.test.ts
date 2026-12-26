@@ -6,6 +6,9 @@ import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/
 
 const actor = { tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", roles: [], permissions: [] };
 const input = { name: "Política", vertical: "field_services", effectiveFrom: "2026-01-01", rules: [] };
+test.beforeEach(async () => {
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+});
 
 test("política exige escopo explícito", async () => {
   const service = new CommissionService(new InMemoryCommissionRepository());

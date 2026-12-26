@@ -116,9 +116,13 @@ export class CommissionService {
     if ((scope !== "tenant" && scope !== "yard") || (scope === "yard" && !body.yardId && !body.yard_id)) {
       throw new CommissionError(422, "COMMISSION_INVALID", "policy_scope_incomplete", "Informe empresa ou pátio para a política.");
     }
+    const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    if (scope === "tenant" && !reach.organizationWide) {
+      throw new CommissionError(404, "COMMISSION_NOT_FOUND", "policy_scope_not_found", "Escopo não encontrado.");
+    }
     const yardId = scope === "yard" ? parseRequiredUuid(body.yardId ?? body.yard_id, "yardId") : undefined;
     if (yardId && (!(await this.repository.policyYardExists(actor.tenantId, yardId)) ||
-      !canAccessRequiredYard(await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId }), yardId))) {
+      !canAccessRequiredYard(reach, yardId))) {
       throw new CommissionError(404, "COMMISSION_NOT_FOUND", "policy_yard_not_found", "Pátio não encontrado.");
     }
     const vertical = optionalString(body.vertical, 80);

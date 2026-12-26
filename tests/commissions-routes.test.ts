@@ -169,6 +169,10 @@ async function withCommissionApi(callback: (context: CommissionApiContext) => Pr
   resetCommissionRuntimeForTests();
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  for (const [tenant, user] of [[seed.tenantA, seed.adminA], [seed.tenantB, seed.adminB]] as const) {
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenant.id, userId: user.id, actorUserId: user.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  }
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);
