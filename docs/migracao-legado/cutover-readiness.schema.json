@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Resumo público de prontidão de corte",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "stage": {
+      "enum": [
+        "T-7",
+        "T0",
+        "opening"
+      ]
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "manifest_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "approved_head": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40,64}$"
+    },
+    "contract_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "transformer_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "blocked",
+        "ready"
+      ]
+    },
+    "source_count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "target_count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "held_count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "structure_only_count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gate_01": {
+          "type": "boolean"
+        },
+        "gate_02": {
+          "type": "boolean"
+        },
+        "gate_03": {
+          "type": "boolean"
+        },
+        "gate_04": {
+          "type": "boolean"
+        },
+        "gate_05": {
+          "type": "boolean"
+        },
+        "gate_06": {
+          "type": "boolean"
+        },
+        "gate_07": {
+          "type": "boolean"
+        },
+        "gate_08": {
+          "type": "boolean"
+        },
+        "gate_09": {
+          "type": "boolean"
+        },
+        "gate_10": {
+          "type": "boolean"
+        },
+        "gate_11": {
+          "type": "boolean"
+        },
+        "gate_12": {
+          "type": "boolean"
+        },
+        "gate_13": {
+          "type": "boolean"
+        },
+        "gate_14": {
+          "type": "boolean"
+        },
+        "gate_15": {
+          "type": "boolean"
+        },
+        "gate_16": {
+          "type": "boolean"
+        },
+        "gate_17": {
+          "type": "boolean"
+        },
+        "gate_18": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "gate_01",
+        "gate_02",
+        "gate_03",
+        "gate_04",
+        "gate_05",
+        "gate_06",
+        "gate_07",
+        "gate_08",
+        "gate_09",
+        "gate_10",
+        "gate_11",
+        "gate_12",
+        "gate_13",
+        "gate_14",
+        "gate_15",
+        "gate_16",
+        "gate_17",
+        "gate_18"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "stage",
+    "snapshot_sha256",
+    "manifest_sha256",
+    "approved_head",
+    "contract_version",
+    "transformer_version",
+    "status",
+    "source_count",
+    "target_count",
+    "held_count",
+    "structure_only_count",
+    "gates"
+  ]
+}
