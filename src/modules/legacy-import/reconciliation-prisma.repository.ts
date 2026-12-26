@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { LegacyReconciliationRepository } from "./reconciliation.repository.js";
@@ -11,11 +11,17 @@ export class PrismaLegacyReconciliationRepository implements LegacyReconciliatio
 
   save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${report.batchId}::uuid FOR UPDATE`);
       const batch = await tx.legacyImportBatch.findFirst({
         where: { tenant_id: tenantId, id: report.batchId },
         select: { id: true },
       });
       if (!batch) throw new Error("legacy_import_batch_not_found");
+      const incompatible = await tx.legacyReconciliationResult.findFirst({
+        where: { tenant_id: tenantId, import_batch_id: report.batchId, report_version: { not: report.version } },
+        select: { id: true },
+      });
+      if (incompatible) throw new Error("reconciliation_version_mismatch");
       const dimensions = report.version === "legacy_reconciliation@2" ? [...DIMENSIONS, "geography" as const] : DIMENSIONS;
       for (const dimension of dimensions) {
         const payload = {
