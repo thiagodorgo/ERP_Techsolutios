@@ -65,7 +65,9 @@ export class AmazonLocationGeocoder implements Geocoder {
       ]);
     } catch { throw new GeocoderUnavailableError(); }
     finally { if (timer) clearTimeout(timer); }
-    const item = (data as { ResultItems?: Array<{ Position?: number[]; MatchScores?: { Overall?: number } }> })?.ResultItems?.[0];
+    const item = (data as { ResultItems?: Array<{ Address?: { Country?: { Code3?: string } }; Position?: number[]; MatchScores?: { Overall?: number } }> })?.ResultItems?.[0];
+    const country = item?.Address?.Country?.Code3;
+    if (country !== undefined && country !== "BRA") return null;
     const score = item?.MatchScores?.Overall;
     const [longitude, latitude] = Array.isArray(item?.Position) ? item.Position : [];
     if (typeof score !== "number" || !Number.isFinite(score) || score < GEOCODE_MIN_MATCH_SCORE || typeof longitude !== "number" || typeof latitude !== "number" || !Number.isFinite(longitude) || !Number.isFinite(latitude) || Math.abs(longitude) > 180 || Math.abs(latitude) > 90 || (latitude === 0 && longitude === 0)) return null;
