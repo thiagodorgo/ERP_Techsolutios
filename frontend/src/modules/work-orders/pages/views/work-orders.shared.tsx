@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Ban, CheckCircle2, Check, Clock, Search, Send, UserRound, Wrench, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Ban, Check, CheckCircle2, Clock, MapPinOff, Search, Send, UserRound, Wrench, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
@@ -151,6 +151,7 @@ const FIXED_TARGETS: Readonly<Record<string, TargetDef>> = {
   atrasadas: { label: "Atrasadas", match: (o, now) => delayed(o, now) },
   concluidas: { label: "Concluídas", match: (o) => o.status === "completed" },
   "sla-vencido": { label: "SLA vencido", match: (o, now) => slaInfo(o, now).risk === "vencido" },
+  "sem-patio": { label: "OS antigas sem pátio", match: (o) => Boolean(o.yardPending) },
   "sem-tecnico": { label: "Sem técnico", match: (o) => !isFinalStatus(o.status) && !o.assignedOperatorId },
   "sem-cliente": { label: "Sem cliente vinculado", match: (o) => !isFinalStatus(o.status) && !o.customerName },
   fila: { label: "Na fila (não finalizadas)", match: (o) => !isFinalStatus(o.status) },
@@ -713,7 +714,7 @@ export function PriorityMark({ priority, inline = false }: { readonly priority: 
 /** "Pátio: nome" ou "Sem pátio", antes do serviço para não ser o cortado; `null` quando o servidor não informou. */
 function yardText(order: WorkOrderListItem): string | null {
   const label = workOrderYardLabel(order);
-  return label && order.yardName ? `Pátio: ${label}` : label;
+  return label && order.yardName && !order.yardPending ? `Pátio: ${label}` : label;
 }
 
 export function ClientCell({ order }: { readonly order: WorkOrderListItem }) {
@@ -923,6 +924,25 @@ export function LifecycleSteps({ order }: { readonly order: WorkOrderListItem })
           <small>{parse(order.cancelledAt) ? clock(parse(order.cancelledAt) as Date) : "sem hora"}</small>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** O bloco clicável das OS antigas sem pátio (só quem vê a empresa inteira o recebe; com zero ele não aparece). Falha da contagem mostra "—", nunca zero. */
+export function YardPendingBlock({ total, pressed, onToggle }: { readonly total: number | null; readonly pressed: boolean; readonly onToggle: () => void }) {
+  return (
+    <div className="pat-kpi-row pat-kpi-row--4">
+      <KpiStatCard
+        icon={MapPinOff}
+        iconColor={TAG_LATE.fg}
+        iconBg={TAG_LATE.bg}
+        value={total ?? "—"}
+        label="OS antigas sem pátio"
+        hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}
+        onClick={onToggle}
+        pressed={pressed}
+        ariaLabel={`OS antigas sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
+      />
     </div>
   );
 }

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-os-completar-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Completar e trocar o pátio da OS depende de trava de linha, transação única e alcance gravado, medidos com sessão real sob papel efêmero sem bypass de RLS."
+}
