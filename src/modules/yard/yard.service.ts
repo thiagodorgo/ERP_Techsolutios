@@ -160,6 +160,15 @@ export class YardService {
     const yardGroupId = hasOwnYardGroup(body)
       ? await this.requireYardGroupChange(actor, scope, body.yard_group_id ?? body.yardGroupId, current.yardGroupId)
       : undefined;
+    for (const [field, value] of [
+      ["city_ibge_code", body.city_ibge_code !== undefined ? body.city_ibge_code : body.cityIbgeCode],
+      ["zip_code", body.zip_code !== undefined ? body.zip_code : body.zipCode],
+      ["timezone", body.timezone],
+    ] as const) {
+      if (value === null || (typeof value === "string" && !value.trim())) {
+        throw new YardError(422, "YARD_INCOMPLETE", "yard_incomplete", `${field} is required.`);
+      }
+    }
     const financialAccountId = parseNullableUuid(rawFinancialAccount(body), "financialAccountId");
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,
