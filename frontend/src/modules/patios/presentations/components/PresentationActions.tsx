@@ -33,12 +33,10 @@ function presentationErrorText(error: unknown): string {
 
 function useMounted() {
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   return mounted;
 }
 

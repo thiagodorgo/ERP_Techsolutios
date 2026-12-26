@@ -79,12 +79,10 @@ function NotificationActionsForm({ context, processId, notificationId, presentat
   const [actionId, setActionId] = useState(newActionId);
 
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   // As pessoas do processo são lidas UMA vez, quando o formulário de envio abre pela primeira vez.
   useEffect(() => {
@@ -146,12 +144,13 @@ function NotificationActionsForm({ context, processId, notificationId, presentat
       } else if (mode === "waive") {
         await waiveNotification(context, processId, notificationId, reason.trim());
       }
+      if (!mounted.current) return;
       setMode(null);
       onDone();
     } catch (caught) {
-      setError(errorText(caught));
+      if (mounted.current) setError(errorText(caught));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 
