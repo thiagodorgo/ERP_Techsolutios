@@ -21,6 +21,10 @@ test("F15 service validation and pricing fields persist in Postgres", async () =
       const created = await service.create(actor, { name: "Complete", category: "General", serviceType: "other", pricingMode: "on_estimate", isVehicleService: false });
       const rows = await tx.$queryRaw<Array<{ pricing_mode: string; is_vehicle_service: boolean; base_price: null }>>`SELECT pricing_mode, is_vehicle_service, base_price FROM service_catalog WHERE id = ${created.id}::uuid`;
       assert.deepEqual(rows, [{ pricing_mode: "on_estimate", is_vehicle_service: false, base_price: null }]);
+      await tx.$executeRaw`UPDATE service_catalog SET category = ${"   "} WHERE id = ${created.id}::uuid`;
+      const incomplete = await service.list(actor, { incomplete: true });
+      assert.equal(incomplete.total, 1);
+      assert.equal(incomplete.items[0]?.id, created.id);
       throw rollback;
     }), (error) => error === rollback);
   } finally {
