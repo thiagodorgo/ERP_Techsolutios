@@ -240,6 +240,8 @@ export function actorReadsAssignedOnly(actor: WorkOrderActorContext, modulo: Wor
   return hasFieldRole && !hasTenantWide; // B-WO-LEITURA:predicado
 }
 
+export type WorkOrderRequestSource = "whatsapp" | "telefone" | "presencial" | "portal_autoridade" | "outro";
+
 export type WorkOrder = {
   readonly id: string;
   readonly tenantId: string;
@@ -249,6 +251,9 @@ export type WorkOrder = {
   readonly customerName?: string;
   readonly customerDocument?: string;
   readonly customerPhone?: string;
+  readonly requestSource?: WorkOrderRequestSource;
+  readonly requestSourceDescription?: string;
+  readonly requesterPhone?: string;
   readonly serviceAddress?: string;
   readonly serviceCity?: string;
   readonly serviceState?: string;

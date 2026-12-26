@@ -60,6 +60,7 @@ import type {
   UpdateWorkOrderInput,
   WorkOrderAssignedToActorScope,
   WorkOrder,
+  WorkOrderRequestSource,
   WorkOrderActorContext,
   WorkOrderCustomerLink,
   WorkOrderEvent,
@@ -149,6 +150,28 @@ import {
 } from "./work-order-create-unit.js";
 
 type RawRecord = Record<string, unknown>;
+
+function parseRequestContact(body: RawRecord, owner: string | undefined, details: Record<string, unknown> | undefined) {
+  const raw = body.requestSource;
+  if (raw === undefined || raw === null || raw === "") return {};
+  const sources: readonly string[] = ["whatsapp", "telefone", "presencial", "portal_autoridade", "outro"];
+  if (typeof raw !== "string" || !sources.includes(raw)) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "invalid_request_source", "Origem do chamado inválida.");
+  }
+  const requestSource = raw as WorkOrderRequestSource;
+  const requesterPhone = optionalString(body.requesterPhone);
+  const requestSourceDescription = optionalString(body.requestSourceDescription);
+  if ((requestSource === "whatsapp" || requestSource === "telefone") && !requesterPhone) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "requester_phone_required", "Telefone de quem pediu é obrigatório.");
+  }
+  if (requestSource === "outro" && !requestSourceDescription) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "request_source_description_required", "Descrição da origem é obrigatória.");
+  }
+  if (!owner || !optionalString(details?.plate) || !optionalString(details?.vehicle) || !optionalString(details?.color)) {
+    throw new WorkOrderError(400, "WORK_ORDER_INVALID", "incomplete_request", "Proprietário, placa, modelo e cor são obrigatórios.");
+  }
+  return { requestSource, requesterPhone, requestSourceDescription };
+}
 
 /**
  * Point-in-time customer data copied onto a work order at create time.
@@ -741,6 +764,7 @@ export class WorkOrderService {
     // Ω3F-2a — destino (espelho da origem) + campos dinâmicos por tipo.
     const destination = this.parseDestination(body);
     const serviceDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
+    const requestContact = parseRequestContact(body, customerSnapshot?.name ?? optionalString(body.customerName), serviceDetails);
 
     // Ω3F-2a — reboque exige destino: bloqueia o create quando o tipo do catálogo pede destino e nenhum
     // campo de destino veio no corpo. Antes do nextCode/create para não consumir número de OS.
@@ -778,6 +802,7 @@ export class WorkOrderService {
       customerSnapshot,
       destination,
       serviceDetails,
+      requestContact,
       checklists,
       yardId,
     };
@@ -788,7 +813,7 @@ export class WorkOrderService {
     prepared: PreparedWorkOrderCreate,
     actor: WorkOrderActorContext,
   ): Promise<WorkOrder> {
-    const { body, customerId, vehicleId, teamId, serviceCatalogId, customerSnapshot, destination, serviceDetails, checklists, yardId } = prepared;
+    const { body, customerId, vehicleId, teamId, serviceCatalogId, customerSnapshot, destination, serviceDetails, requestContact, checklists, yardId } = prepared;
     await repository.confirmCreationYard({ tenantId: actor.tenantId, actorUserId: actor.userId, yardId });
     const code = await repository.nextCode(actor.tenantId);
     const workOrder = await repository.create({
@@ -801,6 +826,7 @@ export class WorkOrderService {
       customerName: customerSnapshot ? customerSnapshot.name : optionalString(body.customerName),
       customerDocument: customerSnapshot ? customerSnapshot.document ?? undefined : optionalString(body.customerDocument),
       customerPhone: customerSnapshot ? customerSnapshot.phone ?? undefined : optionalString(body.customerPhone),
+      ...requestContact,
       serviceAddress: optionalString(body.serviceAddress),
       serviceCity: optionalString(body.serviceCity),
       serviceState: optionalString(body.serviceState),

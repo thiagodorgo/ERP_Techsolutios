@@ -28,6 +28,7 @@ import type {
   WorkOrderEventType,
   WorkOrderFinancialCancellationDecision,
   WorkOrderPriority,
+  WorkOrderRequestSource,
   WorkOrderStatus,
 } from "./work-order.types.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
@@ -230,6 +231,9 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         customer_name: input.customerName ?? null,
         customer_document: input.customerDocument ?? null,
         customer_phone: input.customerPhone ?? null,
+        request_source: input.requestSource ?? null,
+        request_source_description: input.requestSourceDescription ?? null,
+        requester_phone: input.requesterPhone ?? null,
         service_address: input.serviceAddress ?? null,
         service_city: input.serviceCity ?? null,
         service_state: input.serviceState ?? null,
@@ -1416,6 +1420,9 @@ function mapWorkOrderRecord(record: {
   readonly customer_name: string | null;
   readonly customer_document: string | null;
   readonly customer_phone: string | null;
+  readonly request_source: string | null;
+  readonly request_source_description: string | null;
+  readonly requester_phone: string | null;
   readonly service_address: string | null;
   readonly service_city: string | null;
   readonly service_state: string | null;
@@ -1477,6 +1484,9 @@ function mapWorkOrderRecord(record: {
     customerName: record.customer_name ?? undefined,
     customerDocument: record.customer_document ?? undefined,
     customerPhone: record.customer_phone ?? undefined,
+    requestSource: (record.request_source ?? undefined) as WorkOrderRequestSource | undefined,
+    requestSourceDescription: record.request_source_description ?? undefined,
+    requesterPhone: record.requester_phone ?? undefined,
     serviceAddress: record.service_address ?? undefined,
     serviceCity: record.service_city ?? undefined,
     serviceState: record.service_state ?? undefined,

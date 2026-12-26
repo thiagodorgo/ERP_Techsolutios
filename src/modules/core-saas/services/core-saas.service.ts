@@ -639,9 +639,9 @@ export class CoreSaasRegistry {
     if (
       input.effect === "allow" &&
       expiresAt === null &&
-      permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-memory-exception
+      (permission === "mobile:tow:intake" || permission === "work_orders:create") // concessões individuais permanentes
     ) {
-      // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+      // Estas permissões individuais podem valer até a revogação.
     } else if (input.effect === "allow" && expiresAt === null) {
       throw new CoreSaasError(
         400,

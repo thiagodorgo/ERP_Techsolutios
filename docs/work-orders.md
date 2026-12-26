@@ -34,6 +34,9 @@ Funcionalidades:
 
 O frontend usa `frontend/src/modules/work-orders` com types, adapter, service, hooks, mocks e componentes dedicados. O adapter aceita snake_case e camelCase para manter compatibilidade com o contrato da API.
 
+## Origem do chamado
+
+Na criação, `requestSource` aceita `whatsapp`, `telefone`, `presencial`, `portal_autoridade` ou `outro`. Quando informada, a origem identifica a entrada de chamado e exige proprietário em `customerName` ou cliente vinculado, além de `plate`, `vehicle` (modelo) e `color` em `service_details`. `requesterPhone` é obrigatório para `whatsapp` e `telefone`; `requestSourceDescription` é obrigatório para `outro`. Os campos são devolvidos na resposta e independem de `customerPhone`. Clientes antigos podem omitir a origem. WhatsApp é apenas um dado informado manualmente.
 ## Tabelas
 
 - `work_orders`: dados principais da ordem de servico, status, prioridade, local de atendimento, operador atribuido e timestamps operacionais.

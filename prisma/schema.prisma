@@ -3891,6 +3891,9 @@ model WorkOrder {
   customer_name                   String?
   customer_document               String?
   customer_phone                  String?
+  request_source                  String?
+  request_source_description      String?
+  requester_phone                 String?
   service_address                 String?
   service_city                    String?
   service_state                   String?
