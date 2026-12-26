@@ -222,6 +222,8 @@ if (!connectionString) {
             assert.ok(i < 150, `volta ${volta}: ${emVoo.length} pedidos deveriam estar esperando (há ${total})`);
             await new Promise((resolve) => setTimeout(resolve, 10));
           }
+          // Quem troca tem de esperar o chamado antes de travar a OS. A ordem inversa torna este NOWAIT vermelho.
+          await tx.$queryRawUnsafe("SELECT id FROM work_orders WHERE id = $1::uuid FOR UPDATE NOWAIT", os);
         },
         { timeout: 10_000 },
       );
@@ -239,7 +241,7 @@ if (!connectionString) {
       const [evento] = await eventos(os);
       assert.deepEqual((evento!.metadata as { removalCallIds?: string[] }).removalCallIds, [chamado], `volta ${volta}: o evento diz que o chamado mudou junto`);
       const [recebidoAudit] = await admin.$queryRawUnsafe<Array<{ audits: number }>>(
-        "SELECT count(*)::int AS audits FROM audit_logs WHERE tenant_id=$1::uuid AND entity_id=$2::uuid AND action='authority_removal.received'",
+        "SELECT count(*)::int AS audits FROM audit_logs WHERE tenant_id=$1::uuid AND entity_id=$2::text AND action='authority_removal.received'",
         org,
         chamado,
       );
