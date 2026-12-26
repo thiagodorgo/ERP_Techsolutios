@@ -218,11 +218,15 @@ export class AuctionService {
   // passam, aciona markEligibleAtomic (re-verifica sob FOR UPDATE, expectedFrom=ACTIVE_CUSTODY). Os DOIS PISOS
   // (deadline >= max(perfil,60) e OWNER_INITIAL emitido INDEPENDENTE do perfil) fecham os furos do PR-09.
   async markEligible(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    assertAuctionPickupScope(await this.pickupScope(actor), process); // segrecorte:F04a-eligibility predicate
     const [profile, notifications, chain, releaseInProgress, ownerAr] = await Promise.all([
       this.profile(actor.tenantId, normalizedId),
       this.notifications(actor.tenantId, normalizedId),

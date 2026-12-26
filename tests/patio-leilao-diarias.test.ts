@@ -28,6 +28,7 @@ import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from ".
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
@@ -231,6 +232,7 @@ async function scenario(options: ScenarioOptions = {}): Promise<Ctx> {
     event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined },
   });
   const ctx: Ctx = { tenantId, processId: opened.id, profileId, dailyServiceCatalogId: randomUUID(), userId: randomUUID(), enteredAt };
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: ctx.userId, actorUserId: ctx.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   setDailyService(ctx, options.tariff !== false, options.cap ?? "SIX_MONTHS");
   if (options.tariff !== false) await seedTariff(tenantId, ctx.dailyServiceCatalogId);
   getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
@@ -369,7 +371,7 @@ function auctionServiceWith(ports: AuctionPorts): AuctionService {
     ports.inspectionComplete ?? (async () => true),
     ports.removalPosted ?? (async () => true),
     undefined,
-    undefined,
+    getMemoryUserAccessScopeStoreForTests(),
     (tenantId: string, processId: string) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
 }
