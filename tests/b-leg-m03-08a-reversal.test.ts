@@ -38,6 +38,7 @@ import {
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryFiscalDocumentRepositoryForTests } from "../src/modules/fiscal/fiscal-document.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
 
 const HOUR = 3_600_000;
@@ -583,4 +584,24 @@ test("estorno após saída com veículo fora reabre débito sem alterar processo
     assert.ok(after.charges.every((charge) => charge.settledAt === undefined));
     assert.equal(after.events.filter((event) => event.type === "STATUS_CHANGE").length, before.events.filter((event) => event.type === "STATUS_CHANGE").length);
   } finally { patched.mock.restore(); }
+});
+
+test("estorno de saída indevida devolve veículo à vaga e retoma cobrança", async () => {
+  const w = await world();
+  await addCharge(w, "100.00");
+  const { receipt } = await pay(w, "100.00");
+  const impound = getMemoryImpoundRepositoryForTests();
+  const yard = getMemoryYardRepositoryForTests();
+  const process = (await impound.findProcessById(w.tenantId, w.processId))!;
+  const spots = await yard.listSpotsByYard({ tenantId: w.tenantId, yardId: process.yardId! });
+  const spot = spots.find((item) => item.currentProcessId === w.processId)!;
+  await yard.vacate({ tenantId: w.tenantId, spotId: spot.id, expectedProcessId: w.processId });
+  impound.seedProcessForTests({ ...process, status: "RELEASED", frozenAt: new Date(), billingEntryLockedAt: new Date(), billingEnteredAt: process.enteredAt });
+  await undo(w, receipt.settlementId, { client_action_id: randomUUID(), reason: REASON, vehicle_location: "IN_YARD", spot_id: spot.id });
+  const reopened = (await impound.findProcessById(w.tenantId, w.processId))!;
+  assert.equal(reopened.status, "ACTIVE_CUSTODY");
+  assert.equal(reopened.frozenAt, undefined);
+  assert.equal(reopened.billingEntryLockedAt, undefined);
+  assert.equal((await yard.findSpotById(w.tenantId, spot.id))?.currentProcessId, w.processId);
+  assert.equal(await due(w), 10000);
 });
