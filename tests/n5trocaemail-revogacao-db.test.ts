@@ -107,7 +107,7 @@ test("desafio de segundo fator aberto antes da troca é revogado pela confirmaç
   const u = await novoUsuario(h, org.tenantId, "s2f");
   const novo = `c2f-${S}@example.test`;
   const desafio = await h.admin.mfaLoginChallenge.create({
-    data: { tenant_id: org.tenantId, user_id: u.userId, token_hash: Buffer.from(`d-${S}-${u.userId}`).toString("hex").padEnd(64, "0").slice(0, 64), purpose: "login", origin: "test", expires_at: new Date(Date.now() + 600_000) },
+    data: { tenant_id: org.tenantId, user_id: u.userId, token_hash: Buffer.from(`d-${S}-${u.userId}`).toString("hex").padEnd(64, "0").slice(0, 64), purpose: "verify", origin: "login", expires_at: new Date(Date.now() + 600_000) },
   });
   await chg.request({ tenantId: org.tenantId, userId: u.userId, actorUserId: adm.userId, newEmail: novo });
   assert.equal(await chg.confirm(ultimo("troca")), true);

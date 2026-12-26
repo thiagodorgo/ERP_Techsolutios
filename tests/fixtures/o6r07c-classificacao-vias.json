@@ -219,6 +219,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/users/:userId/email-change": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/users/:userId/organization-view": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2183,6 +2187,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/email-change/confirm": {
+  "classe": "N",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/identity-links": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3284,6 +3292,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/users": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/users/:userId/email-change": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

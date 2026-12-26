@@ -518,6 +518,7 @@
  "POST /api/v1/auction-events/:eventId/result-import": "{patios}",
  "POST /api/v1/auction-events/:eventId/results": "{patios}",
  "POST /api/v1/auth/active-tenant": "NUCLEO",
+ "POST /api/v1/auth/email-change/confirm": "NUCLEO",
  "POST /api/v1/auth/identity-links": "NUCLEO",
  "POST /api/v1/auth/invitations/accept": "NUCLEO",
  "POST /api/v1/auth/login": "NUCLEO",

@@ -518,6 +518,7 @@
   "POST /api/v1/auction-events/:eventId/result-import": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/auction-events/:eventId/results": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/auth/active-tenant": {"escopo":"NA","motivo":"SESSAO_PROPRIA: troca da organização ativa da própria sessão"},
+  "POST /api/v1/auth/email-change/confirm": {"escopo":"NA","motivo":"PUBLICA: confirmação da troca pelo token de uso único enviado ao e-mail novo, antes de haver sessão"},
   "POST /api/v1/auth/identity-links": {"escopo":"NA","motivo":"SESSAO_PROPRIA: vínculos de identidade do próprio usuário autenticado pelo JWT"},
   "POST /api/v1/auth/invitations/accept": {"escopo":"NA","motivo":"PUBLICA: aceite de convite pelo token de uso único, antes de haver sessão"},
   "POST /api/v1/auth/login": {"escopo":"NA","motivo":"PUBLICA: entrada por credencial, antes de haver sessão"},

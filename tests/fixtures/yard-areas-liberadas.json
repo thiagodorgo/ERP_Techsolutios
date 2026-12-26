@@ -275,6 +275,7 @@
   "GET /navigation/menu",
   "PATCH /me/preferences",
   "POST /auth/active-tenant",
+  "POST /auth/email-change/confirm",
   "POST /auth/identity-links",
   "POST /auth/invitations/accept",
   "POST /auth/login",

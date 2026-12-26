@@ -170,6 +170,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auth/password-recovery/request",
     "POST /auth/password-recovery/complete",
     "POST /auth/invitations/accept",
+    "POST /auth/email-change/confirm",
     "POST /auth/mfa/challenge/enroll",
     "POST /auth/mfa/challenge/confirm",
     "POST /auth/mfa/enroll",

@@ -459,6 +459,12 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "ROTA POST /api/v1/auth/mfa/challenge/enroll",
     "ROTA POST /api/v1/auth/mfa/challenge/confirm",
   ]) N.add(chave);
+  // TROCA-EMAIL-N4 — a confirmação PÚBLICA da troca administrada de e-mail entra em N pela MESMA regra de
+  // B-LEG-M11-05: nasce sem `attachAuthenticatedActor` (quem confirma é o portador do token de uso único enviado
+  // ao e-mail novo, não uma sessão), o token vai no corpo, a resposta é igual com e sem permissão de campo e não
+  // toca OS, vistoria, despacho nem evidência — irmã direta de `/auth/invitations/accept`, declarada logo abaixo
+  // dela em src/modules/auth/routes/auth.routes.ts.
+  N.add("ROTA POST /api/v1/auth/email-change/confirm");
   // B-LEG-M08-03b (03b-a) — a preferência processFilters (PUT) entra em N: user-scoped (chave tenant+user em
   // ui_preferences), alcança só o perfil do ator e não toca OS, vistoria, despacho nem evidência — mesmo critério
   // do POST /api/v1/mobile/location-consent. A permissão segue impound:read (operator lembra o filtro).
