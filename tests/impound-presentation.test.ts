@@ -11,6 +11,7 @@ import { createMemoryPresentationService, getMemoryPresentationRepositoryForTest
 import { PresentationError, type PresentationActorContext } from "../src/modules/impound/impound.presentation.types.js";
 import { toPresentationListDto } from "../src/modules/impound/impound.presentation.dto.js";
 import { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests, resetImpoundDocumentRuntimeForTests } from "../src/modules/impound/impound.document.service.js";
+import { InMemoryAuthorityPortalQueueRepository } from "../src/modules/authority/authority-portal-queue.repository.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 function actor(tenantId = randomUUID()): PresentationActorContext {
@@ -452,4 +453,29 @@ test("M05-08a T-A13: correção conserva o aviso emitido e atualiza só o prazo 
   assert.deepEqual(await scene.notificationOf(issued.row.id), issuedBefore);
   assert.equal((await scene.notificationOf(pending.row.id))?.id, pendingNotice.id);
   assert.deepEqual((await scene.notificationOf(pending.row.id))?.dueAt, future);
+});
+
+test("M05-08a T-A14: fila antiga da autoridade continua mostrando obrigação notificada pendente", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const serviceOrderId = randomUUID();
+  const unitId = randomUUID();
+  const process = { ...processRow(scene.user.tenantId), serviceOrderId };
+  scene.impoundRepo.seedProcessForTests(process);
+  registerRelease(scene.presentationRepo, process, dueAt);
+  const presentation = await scene.service.create(scene.user, process.id);
+  await issueNotification(scene, process.id, dueAt);
+
+  const portal = new InMemoryAuthorityPortalQueueRepository();
+  portal.linkServiceOrderToUnit(serviceOrderId, unitId);
+  const input = { tenantId: scene.user.tenantId, unitIds: [unitId], now, offset: 0, limit: 1 };
+  const page = await portal.listPresentations(input);
+  assert.equal(page.total, 1);
+  assert.deepEqual(page.items, [{
+    presentationId: presentation.id, processId: process.id, vehiclePlate: process.vehiclePlate,
+    dueAt, state: "OVERDUE",
+  }]);
+  await scene.service.complete(scene.user, process.id, presentation.id, now);
+  assert.deepEqual(await portal.listPresentations(input), { items: [], total: 0 });
 });
