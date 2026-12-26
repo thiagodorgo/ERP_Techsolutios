@@ -155,7 +155,7 @@ test("T-02 cada código atravessa o de-para: modo A → trabalho; fora do A com 
   }
   assert.equal([...seen].filter((code) => Number(code) >= 1 && Number(code) <= 23).length, 23);
   const byKey = new Map(fx.vehicles.map((vehicle) => [vehicle.sourceKey, decideM01VehicleRow(vehicle, ctx)]));
-  assert.equal(byKey.get("V-05-S")!.kind, "work", "modo A com saída física continua trabalho (régua da tela)");
+  assert.equal(byKey.get("V-05-S")!.kind, "hold", "saída física com situação aberta espera conferência");
   assert.equal(byKey.get("V-21-N")!.kind, "hold");
   assert.equal(byKey.get("V-NULO")!.kind, "hold");
 });
@@ -194,7 +194,7 @@ test("T-03 fuso de origem e virada de dia: a data civil não muda, o instante va
     timeSource: "date_only",
   });
   const fx = fixture();
-  const decision = decideM01VehicleRow({ ...fx.vehicles[0]!, status: "5", entryTime: "23:59" }, context(fx));
+  const decision = decideM01VehicleRow({ ...fx.vehicles[0]!, status: "5", exitDate: null, entryTime: "23:59" }, context(fx));
   assert.equal(decision.kind, "work");
   if (decision.kind === "work") assert.deepEqual([decision.entry.civilDate, decision.entry.instantUtc], ["2026-03-10", "2026-03-11T02:59:00.000Z"]);
 });

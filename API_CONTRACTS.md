@@ -2753,3 +2753,9 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 ### Sugestões de endereço
 
 `GET /api/v1/geo/address-suggestions?q=...` exige `geographic:read`. A consulta tem entre 4 e 200 caracteres. Retorna `{ data: { suggestions: { suggestionId: string, label: string }[], reason?: 'disabled' | 'daily_cap' | 'unavailable' } }`; a escolha não é gravada.
+
+# Pendências de importação — resumo da carga
+
+- `GET /api/v1/legacy-import/issues` exige `legacy_import:read` e `legacy_import:read_holds`. Filtros opcionais `batch_id`, `issue_code` e `state` valem igualmente para a lista e as contagens por código. Organização vem do ator.
+- Resposta: `{ data: [...], summary: { total, byCode: [{ issueCode, count }], unidentifiedVehicles } }`. `data` preserva seu formato; `total` soma as pendências filtradas e `byCode` vem ordenado por código.
+- `unidentifiedVehicles` conta processos distintos da organização, com veículo não identificado, vinculados por mapa de importação à carga selecionada; sem `batch_id`, considera todas as cargas. Os filtros de código e estado são das pendências e não dos processos.

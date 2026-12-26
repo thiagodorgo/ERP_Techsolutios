@@ -288,6 +288,17 @@ if (!connectionString) {
       dictionaryVersion: "dictionary-v1",
       scope: "archive",
     });
+    await db.historicalRecord.create({ data: {
+      tenant_id: tenant.id,
+      source_system: "legacy-test",
+      source_table: "veiculos_adicional",
+      source_key: "adicional-controle",
+      record_class: "historical",
+      period_state: "open",
+      payload: { vea_id: "adicional-controle", vea_id_veic: "sem-veiculo" },
+      payload_schema_version: "veiculos_adicional@2",
+      import_batch_id: acquired.batch.id,
+    } });
     return {
       db,
       repo,
