@@ -1258,13 +1258,27 @@ if (!connectionString) {
       ["dar vaga", () => call(people.admin, "POST", `${path}/spot`, { spot_id: other })],
       ["mudar a vaga", () => call(people.admin, "POST", `${path}/spot/move`, { from_spot_id: toSpot, to_spot_id: otherInY })],
       ["tirar a vaga", () => call(people.admin, "DELETE", `${path}/spot`, { spot_id: toSpot })],
-      ["anular", () => call(people.gestor, "POST", `${path}/void`, { reason: "Lançado por engano", client_action_id: randomUUID() })],
       ["abrir a liberação", () => call(people.admin, "POST", `${path}/release/start`, {})],
-      ["marcar apto a leilão", () => call(people.admin, "POST", `${path}/auction/eligibility`, {})],
       ["incluir em lote", () => call(people.admin, "POST", `/auction-events/${event}/lots`, { process_id: processId })],
-      ["incluir em lote, em massa", () => call(people.admin, "POST", `/auction-events/${event}/lots`, { process_ids: [processId] })],
     ];
-    for (const [label, door] of doors) await refused(label, processId, door, [409, "yard_transfer_in_transit"]);
+    const answers: unknown[] = [];
+    const before = await snapshot(processId);
+    for (const [label, door] of doors) {
+      answers.push([label, ...reason(await door())]);
+      assert.deepEqual(await snapshot(processId), before, `${label}: a recusa não grava`);
+    }
+    assert.deepEqual(answers, doors.map(([label]) => [label, 409, "yard_transfer_in_transit"]));
+    // Apto a leilão (depende antes das notificações) e inclusão em massa: a recusa é medida no repositório, sob a trava.
+    const { createPrismaAuctionRepository, createPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+    const inTransitRefusal = (error: any) => { assert.equal(error.reason, "yard_transfer_in_transit"); return true; };
+    await assert.rejects(async () => (await createPrismaAuctionRepository()).markEligibleAtomic({
+      tenantId: a.tenantId, processId, expectedFrom: "ACTIVE_CUSTODY", actorId: people.admin.userId, occurredAt: new Date() } as never), inTransitRefusal);
+    await assert.rejects(async () => (await createPrismaAuctionEventRepository()).addLots(a.tenantId, event, [processId], people.admin.userId, new Map()), inTransitRefusal);
+    assert.deepEqual(await snapshot(processId), before);
+    // Anular só chega à trava sem cobrança lançada.
+    const { processId: mistaken } = await inTransit({ removal: null });
+    await refused("anular", mistaken, () => call(people.gestorUnidade, "POST", `/impound-processes/${mistaken}/void`,
+      { reason: "Lançado por engano", client_action_id: randomUUID() }), [409, "yard_transfer_in_transit"]);
     // A saída judicial só chega à trava com débito em aberto: outro veículo, também em trajeto.
     const { processId: court } = await inTransit({ paid: false });
     const mandate = await document(court, "mandado");
