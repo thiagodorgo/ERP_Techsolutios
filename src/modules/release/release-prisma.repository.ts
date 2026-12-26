@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
+import { assertNoOpenYardTransferTx } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType, ImpoundStatus } from "../impound/impound.types.js";
@@ -167,6 +168,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!locked) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await assertNoOpenYardTransferTx(this.client, input.tenantId, input.processId);
     await assertLegacyBilledPeriodConfirmedTx(this.client, input.tenantId, input.processId, "start");
     await assertNoActiveRenajudTx(this.client, input.tenantId, input.processId, "start");
     if (locked.status !== input.expectedFrom) {

@@ -280,3 +280,76 @@ test("guarda física: trajeto impede saída, mas não bloqueio e desbloqueio jud
   }
   assert.equal(transferReads, 3, "bloqueio e desbloqueio não consultam a guarda de saída física");
 });
+
+// Controle unitário complementar: os repositórios consultam a troca depois de travar o processo.
+test("trajeto bloqueia abertura da liberação e elegibilidade sob a trava do processo", async () => {
+  const [{ PrismaReleaseRepository }, { PrismaAuctionRepository }] = await Promise.all([
+    import("../src/modules/release/release-prisma.repository.js"),
+    import("../src/modules/auction/auction-prisma.repository.js"),
+  ]);
+  for (const kind of ["release", "auction"] as const) {
+    const tenantId = randomUUID();
+    const processId = randomUUID();
+    let locked = false;
+    let reads = 0;
+    const tx = {
+      $queryRaw: async (sql: TemplateStringsArray, ...parameters: unknown[]) => {
+        assert.match(sql.join("?"), /FOR UPDATE/);
+        assert.deepEqual(parameters, [tenantId, processId]);
+        assert.equal(locked, false, "nenhuma outra consulta precede a guarda da troca");
+        locked = true;
+        return [{ status: "ACTIVE_CUSTODY", yard_id: randomUUID(), entered_at: new Date(), frozen_at: null,
+          custody_seq_head: 0, custody_hash_head: null }];
+      },
+      yardTransfer: { findFirst: async ({ where }: { where: { tenant_id: string; process_id: string; status: string } }) => {
+        assert.equal(locked, true);
+        assert.deepEqual(where, { tenant_id: tenantId, process_id: processId, status: "IN_TRANSIT" });
+        reads += 1;
+        return { id: randomUUID() };
+      } },
+    };
+    const input = { tenantId, processId, expectedFrom: "ACTIVE_CUSTODY", occurredAt: new Date() };
+    const attempt = kind === "release"
+      ? () => new PrismaReleaseRepository(tx as never).startReleaseAtomic(input as never)
+      : () => new PrismaAuctionRepository(tx as never).markEligibleAtomic(input as never);
+    await assert.rejects(attempt, (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit", kind);
+    assert.equal(reads, 1, kind);
+  }
+});
+
+// Controle complementar da inclusão em lote; não substitui a prova DB da corrida.
+test("trajeto bloqueia inclusão simples e em massa em lote depois da trava", async () => {
+  const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+  for (const kind of ["simple", "batch"] as const) {
+    const tenantId = randomUUID();
+    const processId = randomUUID();
+    const eventId = randomUUID();
+    const actorId = randomUUID();
+    let lockedProcess = false;
+    let reads = 0;
+    const tx = {
+      $executeRaw: async () => 1,
+      $queryRaw: async (sql: TemplateStringsArray) => {
+        const query = sql.join("?");
+        assert.match(query, /FOR UPDATE/);
+        if (query.includes("auction_events")) return [{ status: "DRAFT", auction_on: new Date() }];
+        assert.match(query, /impound_processes/);
+        lockedProcess = true;
+        return [{ id: processId }];
+      },
+      yardTransfer: { findFirst: async ({ where }: { where: { tenant_id: string; process_id: string; status: string } }) => {
+        assert.equal(lockedProcess, true);
+        assert.deepEqual(where, { tenant_id: tenantId, process_id: processId, status: "IN_TRANSIT" });
+        reads += 1;
+        return { id: randomUUID() };
+      } },
+    };
+    const client = { $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
+    const repo = new RlsPrismaAuctionEventRepository(client as never);
+    const attempt = kind === "simple"
+      ? () => repo.addLot(tenantId, eventId, processId, actorId, null, null)
+      : () => repo.addLots(tenantId, eventId, [processId], actorId, new Map());
+    await assert.rejects(attempt, (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit", kind);
+    assert.equal(reads, 1, kind);
+  }
+});

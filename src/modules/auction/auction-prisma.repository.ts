@@ -7,6 +7,7 @@ import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuer
 import { withTenantRls } from "../../database/rls.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { computeEventHash, genesisHash, verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
+import { assertNoOpenYardTransferTx } from "../impound/impound-yard-transfer.js";
 import { isIntakeComplete } from "../impound/impound.intake.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType, ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
@@ -162,6 +163,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await assertNoOpenYardTransferTx(this.client, input.tenantId, input.processId);
     // Anti-corrida: sob FOR UPDATE, o processo tem de estar AINDA em ACTIVE_CUSTODY (expectedFrom deixa exatamente 1
     // vencer entre eligibility×release/start).
     if (locked.status !== input.expectedFrom) {
@@ -1979,6 +1981,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       const process = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
       if (!process.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+      await assertNoOpenYardTransferTx(tx, tenantId, processId);
       const existing = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, event_id: eventId, process_id: processId, status: "PLANNED" } });
       if (existing) return { lot: lotFromDb(existing), created: false };
       const other = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, process_id: processId, status: "PLANNED" } });
@@ -2033,6 +2036,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       // 2. Lock dos processos em ordem crescente de uuid (evita deadlock).
       const lockedProcesses = await lockProcessesForMassInclusion(tx, tenantId, processIds);
       if (lockedProcesses.length !== processIds.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "One or more custody processes were not found.");
+      for (const processId of processIds) await assertNoOpenYardTransferTx(tx, tenantId, processId);
       // 3. Determine created vs skipped
       const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
       const toCreate: string[] = [];
