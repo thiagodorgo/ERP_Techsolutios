@@ -32,6 +32,7 @@ import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 function manualEntryMinimum() {
   return {
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",

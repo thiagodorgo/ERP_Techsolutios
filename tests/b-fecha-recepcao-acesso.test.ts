@@ -113,7 +113,7 @@ async function call(ctx: Ctx, asRole: string, method: string, path: string, body
 
 const entry = (ctx: Ctx, overrides: Json = {}): Json => ({
   profile_id: ctx.profileId, yard_id: ctx.yardId, origin_authority: "Autoridade Municipal", vehicle_plate: "ABC1D23",
-  vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0001", ...overrides,
+  owner_name: "Proprietario de teste", vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0001", ...overrides,
 });
 const suggestedItem = (ctx: Ctx, overrides: Json = {}): Json => ({
   kind: "REMOVAL", tariff_id: ctx.removalTariffId, service_catalog_id: ctx.removalCatalogId, quantity: "1", ...overrides,
