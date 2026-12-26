@@ -21,6 +21,14 @@ grantFleetScreensForRouteTests();
 
 const SECRET_TOKEN = "sk_live_scheduled_must_not_leak";
 
+async function seedMaintenanceSource(tenantId: string): Promise<string> {
+  const { getMemoryMaintenanceOrderItemRepositoryForTests } = await import("../src/modules/maintenance-orders/maintenance-order.service.js");
+  const item = await getMemoryMaintenanceOrderItemRepositoryForTests().create({
+    tenantId, maintenanceOrderId: randomUUID(), itemType: "service", description: "Vistoria", unitValue: 10, quantity: 1,
+  });
+  return item.id;
+}
+
 test("POST /notifications/scheduled cria a definição (201) — §2.8: DTO sem tenant_id/client_action_id/segredo", async () => {
   await withScheduledApi(async ({ baseUrl }) => {
     const tenant = randomUUID();
@@ -34,7 +42,7 @@ test("POST /notifications/scheduled cria a definição (201) — §2.8: DTO sem 
         visibility: "private",
         client_action_id: `cai-${randomUUID()}`,
         source_type: "maintenance_item",
-        source_id: randomUUID(),
+        source_id: await seedMaintenanceSource(tenant),
       },
     });
 
@@ -51,6 +59,43 @@ test("POST /notifications/scheduled cria a definição (201) — §2.8: DTO sem 
     assert.equal(serialized.includes("client_action_id"), false);
     assert.equal(serialized.includes("clientActionId"), false);
     assert.equal(serialized.includes(SECRET_TOKEN), false);
+  });
+});
+
+test("T-87 fonte inexistente recebe 422 e a criação avulsa continua disponível", async () => {
+  await withScheduledApi(async ({ baseUrl }) => {
+    const tenant = randomUUID();
+    const headers = authHeaders(tenant, randomUUID(), "manager");
+    const path = "/api/v1/notifications/scheduled";
+    const base = { title: "Prazo", message: "Verificar", notify_at: "2999-01-01T09:00", visibility: "private" };
+    const missing = await requestJson(baseUrl, path, {
+      method: "POST", headers, body: { ...base, source_type: "maintenance_item", source_id: randomUUID() },
+    });
+    assert.equal(missing.status, 422);
+    assert.equal(missing.body.error.reason, "scheduled_notification_source_invalid");
+    const list = await requestJson(baseUrl, path, { headers });
+    assert.equal(list.body.pagination.total, 0);
+    const manual = await requestJson(baseUrl, path, { method: "POST", headers, body: base });
+    assert.equal(manual.status, 201);
+  });
+});
+
+test("F24 preserva a ordem de manutenção como fonte do lembrete histórico", async () => {
+  await withScheduledApi(async ({ baseUrl }) => {
+    const tenantId = randomUUID();
+    const { getMemoryMaintenanceOrderRepositoryForTests } = await import("../src/modules/maintenance-orders/maintenance-order.service.js");
+    const order = await getMemoryMaintenanceOrderRepositoryForTests().create({
+      tenantId, vehicleId: randomUUID(), type: "preventiva", status: "agendada", description: "Próxima manutenção",
+    });
+    const result = await requestJson(baseUrl, "/api/v1/notifications/scheduled", {
+      method: "POST", headers: authHeaders(tenantId, randomUUID(), "manager"),
+      body: {
+        title: "Manutenção", message: "Verificar", visibility: "private", notify_at: "2999-01-01T09:00",
+        source_type: "maintenance_item", source_id: order.id,
+      },
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.equal(result.body.data.sourceId, order.id);
   });
 });
 
@@ -462,7 +507,7 @@ test("[NOTIFCEN-02] §2.8 CONDICIONAL — B lista a def. de A SEM custom_recipie
     const creatorB = randomUUID();
     const recipient1 = randomUUID();
     const recipient2 = randomUUID();
-    const sourceId = randomUUID();
+    const sourceId = await seedMaintenanceSource(tenant);
 
     await requestJson(baseUrl, "/api/v1/notifications/scheduled", {
       method: "POST",

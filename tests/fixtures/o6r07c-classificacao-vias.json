@@ -1879,6 +1879,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/expense-policies/:policyId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/expense-reports/:reportId": {
   "classe": "R",
   "n": 1
@@ -2420,6 +2424,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/document-types": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/expense-policies": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

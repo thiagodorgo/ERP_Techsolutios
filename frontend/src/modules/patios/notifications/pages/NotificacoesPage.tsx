@@ -14,6 +14,7 @@ import { NotificationDispatchPanel } from "../components/NotificationDispatchPan
 import { RegisterPerformedNotificationButton } from "../components/RegisterPerformedNotificationModal";
 import { dueLabel, formatInstantDate, isQueueTarget, queueAvailabilityMessage, queueSituationLabel, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
 import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
+import { SealFormModal } from "../../letter-cadastros/components/SealFormModal";
 import { useNotificationQueues } from "../useNotificationQueues";
 import { useDebouncedValue } from "../useDebouncedValue";
 
@@ -52,6 +53,7 @@ export function NotificacoesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = usePermissions();
   const canNotify = can("impound:notify");
+  const [sealsOpen, setSealsOpen] = useState(false);
   const { appearance } = useScreenAppearance("notificacoes-ar");
 
   const target = readTarget(searchParams.get("bloco"));
@@ -270,11 +272,19 @@ export function NotificacoesPage() {
     onRetry: () => void refresh(),
     onOpenNextStep: (key) => setOpenKey(key),
     onExport: exportList,
+    onSeals: can("impound:read") ? () => setSealsOpen(true) : undefined,
     renderQueueDetail,
     renderTrailDetail,
   };
 
-  return <NotificacoesView {...model} />;
+  return (
+    <>
+      <NotificacoesView {...model} />
+      {sealsOpen && can("impound:read") ? (
+        <SealFormModal key={context.tenantId} context={context} onClose={() => setSealsOpen(false)} />
+      ) : null}
+    </>
+  );
 }
 
 export default NotificacoesPage;

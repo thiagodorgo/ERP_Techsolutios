@@ -44,7 +44,10 @@ type Harness = {
 function buildHarness(): Harness {
   resetNotificationRuntimeForTests();
   const schedRepo = new InMemoryScheduledNotificationRepository();
-  const schedService = new ScheduledNotificationService(schedRepo, createMemoryNotificationService());
+  const orders = new InMemoryMaintenanceOrderRepository();
+  const schedService = new ScheduledNotificationService(schedRepo, createMemoryNotificationService(), async (tenantId, type, id) =>
+    type === "maintenance_item" && Boolean(await orders.findById(tenantId, id)),
+  );
   const nextDueCalls: MaintenanceNextDueNotificationInput[] = [];
   const fuelOdometers = new Map<string, number>();
 
@@ -69,7 +72,7 @@ function buildHarness(): Harness {
   };
 
   const service = new MaintenanceOrderService(
-    new InMemoryMaintenanceOrderRepository(),
+    orders,
     references,
     new InMemoryMaintenanceOrderItemRepository(),
   );

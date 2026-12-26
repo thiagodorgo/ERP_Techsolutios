@@ -1,6 +1,7 @@
+import { assertCreationRequirements } from "../../creation-requirements/creation-requirements.js";
 import { env } from "../../../config/env.js";
 import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
-import { InMemoryFaqRepository, type FaqRepository } from "./faq.repository.js";
+import { InMemoryFaqRepository, type FaqRepository, type FaqTopicRepository } from "./faq.repository.js";
 import type {
   CreateFaqInput,
   FaqActorContext,
@@ -39,6 +40,24 @@ export class FaqService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
+    if (readOptionalBoolean(query.duplicate_topics ?? query.duplicateTopics)) {
+      const all: FaqItem[] = [];
+      let offset = 0;
+      for (;;) {
+        const page = await this.repository.list({ tenantId: actor.tenantId, isActive: true, limit: 100, offset });
+        all.push(...page.items);
+        offset += page.items.length;
+        if (!page.items.length || offset >= page.total) break;
+      }
+      const counts = new Map<string, number>();
+      const key = (item: FaqItem) => JSON.stringify([item.tenantId, item.topic]);
+      for (const item of all) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+      const search = input.search?.toLocaleLowerCase();
+      const duplicates = all.filter(item => (counts.get(key(item)) ?? 0) > 1)
+        .filter(item => input.topic === undefined || item.topic === input.topic)
+        .filter(item => !search || [item.topic, item.subject, item.answer].some(value => value.toLocaleLowerCase().includes(search)));
+      return { items: duplicates.slice(input.offset, input.offset + input.limit), total: duplicates.length, limit: input.limit, offset: input.offset };
+    }
     return this.repository.list(input);
   }
 
@@ -57,7 +76,11 @@ export class FaqService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
-    return this.repository.create(input);
+    assertCreationRequirements("faqItem", input);
+    return this.writeTopic(actor.tenantId, input.tenantId, async (repository) => {
+      if (input.isActive) await this.assertTopicAvailable(repository, input.tenantId, input.topic);
+      return repository.create(input);
+    });
   }
 
   async get(actor: FaqActorContext, faqId: string): Promise<FaqItem> {
@@ -83,11 +106,35 @@ export class FaqService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
-    if (!updated) {
-      throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
+    return this.writeTopic(actor.tenantId, item.tenantId, async (repository) => {
+      const current = await repository.findVisible(actor.tenantId, item.id);
+      if (!current) throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
+      const topic = input.topic ?? current.topic;
+      if ((input.isActive ?? current.isActive) && (!current.isActive || topic !== current.topic)) {
+        await this.assertTopicAvailable(repository, current.tenantId, topic, current.id);
+      }
+      const updated = await repository.update(input);
+      if (!updated) throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
+      return updated;
+    });
+  }
+
+  private async writeTopic<T>(tenantId: string, owner: string | null, write: (repository: FaqTopicRepository) => Promise<T>): Promise<T> {
+    try {
+      return await this.repository.withTopicWrite(tenantId, owner, write);
+    } catch (error) {
+      this.mapTopicConflict(error);
     }
-    return updated;
+  }
+
+  private async assertTopicAvailable(repository: FaqTopicRepository, owner: string | null, topic: string, exceptId?: string): Promise<void> {
+    if (await repository.hasActiveTopic(owner, topic, exceptId)) {
+      throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
+    }
+  }
+  private mapTopicConflict(error: unknown): never {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
+    throw error;
   }
 }
 

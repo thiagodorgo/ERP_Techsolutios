@@ -140,7 +140,7 @@ test("POST recorrência duplicada na MESMA organização → 409; em OUTRA organ
     });
 
     assert.equal(duplicado.status, 409);
-    assert.equal(duplicado.body.error.reason, "duplicate_month_day");
+    assert.equal(duplicado.body.error.reason, "holiday_exists");
     assert.equal(outraOrganizacao.status, 201);
   });
 });

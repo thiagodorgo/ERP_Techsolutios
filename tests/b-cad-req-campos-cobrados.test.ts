@@ -256,13 +256,25 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/letter-cadastros/signatories", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), signatory_role: "AUTHORITY", full_name: "Nome", position: "Cargo", valid_from: "2027-01-01", valid_until: "2027-12-31" } }),
     campos: { authority_unit_id: ["authority_unit_id"] },
   },
+  expensePolicy: {
+    monta: async () => ({ rota: "/expense-policies", corpo: { name: "Política", limits: { fuel: 100 } } }),
+    campos: { name: ["name"], policy_terms: ["limits"] },
+  },
+  expenseReport: {
+    monta: async () => ({ rota: "/expense-reports", corpo: { period_start: "2026-06-01", period_end: "2026-06-30", origin: "campo", cost_center: "Operação" } }),
+    campos: { period_start: ["period_start"], period_end: ["period_end"], origin: ["origin"], cost_center: ["cost_center"] },
+  },
+  scheduledNotification: {
+    monta: async () => ({ rota: "/notifications/scheduled", corpo: { title: "Prazo", message: "Verificar", notify_at: "2999-01-01T09:00", visibility: "private" } }),
+    campos: { title: ["title"], message: ["message"], notify_at: ["notify_at"], visibility: ["visibility"] },
+  },
   officialAuthoritySeal: {
-    monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), authorized_from: "2027-01-01" } }),
-    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"] },
+    monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), role_title: "Autoridade", authorized_from: "2027-01-01" } }),
+    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"], role_title: ["role_title"], authorized_from: ["authorized_from"] },
   },
   vehicleType: {
     monta: async () => ({ rota: "/vehicle-types", corpo: { name: `Tipo ${n()}`, category: "CAR" } }),
-    campos: { name: ["name"] },
+    campos: { name: ["name"], category: ["category"] },
   },
   serviceCatalog: {
     monta: async () => ({ rota: "/service-catalog", corpo: { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false } }),
@@ -286,11 +298,11 @@ const CASOS: Record<string, Caso> = {
   },
   tag: { monta: async () => ({ rota: "/tags", corpo: { name: `Marca ${n()}` } }), campos: { name: ["name"] } },
   faqItem: {
-    monta: async () => ({ rota: "/faq", corpo: { topic: "Assunto", subject: `Título ${n()}`, answer: "Resposta" } }),
-    campos: { name: [] },
+    monta: async () => ({ rota: "/faq", corpo: { topic: `Assunto ${n()}`, subject: `Título ${n()}`, answer: "Resposta" } }),
+    campos: { topic: ["topic"], subject: ["subject"], answer: ["answer"] },
   },
   poi: { monta: async () => ({ rota: "/pois", corpo: { name: `Ponto ${n()}`, latitude: -23.5, longitude: -46.6 } }), campos: { name: ["name"] } },
-  holidayDate: { monta: async () => ({ rota: "/holidays", corpo: { name: `Feriado ${n()}`, month: 1 + (sequencia % 12), day: 1 + (sequencia % 27) } }), campos: { name: ["name"] } },
+  holidayDate: { monta: async () => ({ rota: "/holidays", corpo: { name: `Feriado ${n()}`, month: 1 + (sequencia % 12), day: 1 + (sequencia % 27) } }), campos: { name: ["name"], month: ["month"], day: ["day"] } },
   documentType: { monta: async () => ({ rota: "/document-types", corpo: { name: `Documento ${n()}`, paymentMethod: "pix", shortName: String.fromCharCode(65 + (sequencia % 26), 65 + (Math.floor(sequencia / 26) % 26)) } }), campos: { name: ["name"] } },
   financialAccount: {
     monta: async () => ({ rota: "/financial-accounts", corpo: { name: `Banco ${n()}`, kind: "bank", bankName: "001", agency: "1234", accountNumber: `${n()}` } }),

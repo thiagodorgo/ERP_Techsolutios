@@ -7,7 +7,7 @@ import { createDefaultLetterCadastrosService, type LetterCadastrosService } from
 export type LetterCadastrosServiceResolver=()=>Promise<LetterCadastrosService>;
 export class LetterCadastrosController {
   constructor(private readonly resolveService:LetterCadastrosServiceResolver=createDefaultLetterCadastrosService){}
-  private async resolved(req:Request){const c=requireTenantContext(req);return [await this.resolveService(),{tenantId:c.tenantId,userId:c.userId},c.permissions.includes("impound:update")] as const;}
+  private async resolved(req:Request){const c=requireTenantContext(req);return [await this.resolveService(),{tenantId:c.tenantId,userId:c.userId,roles:c.roles},c.permissions.includes("impound:update")] as const;}
   async listAuctioneers(req:Request){const[s,a,e]=await this.resolved(req);return{data:(await s.listAuctioneers(a)).map(x=>toAuctioneerDto(x,e))};}
   async createAuctioneer(req:Request){const[s,a,e]=await this.resolved(req);return{status:201,data:toAuctioneerDto(await s.createAuctioneer(a,(req.body??{}) as Record<string,unknown>),e)};}
   async updateAuctioneer(req:Request){const[s,a,e]=await this.resolved(req);return{data:toAuctioneerDto(await s.updateAuctioneer(a,readRouteParam(req.params.id),(req.body??{}) as Record<string,unknown>),e)};}
@@ -17,7 +17,7 @@ export class LetterCadastrosController {
   async createSignatory(req:Request){const[s,a]=await this.resolved(req);return{status:201,data:toSignatoryDto(await s.createSignatory(a,(req.body??{}) as Record<string,unknown>),true)};}
   async updateSignatory(req:Request){const[s,a]=await this.resolved(req);return{data:toSignatoryDto(await s.updateSignatory(a,readRouteParam(req.params.id),(req.body??{}) as Record<string,unknown>),true)};}
   async deleteSignatory(req:Request){const[s,a]=await this.resolved(req);return{data:toSignatoryDto(await s.deleteSignatory(a,readRouteParam(req.params.id)),true)};}
-  async listSeals(req:Request){const[s,a]=await this.resolved(req);return{data:(await s.listSeals(a)).map(toSealDto)};}
+  async listSeals(req:Request){const[s,a]=await this.resolved(req);return{data:(await s.listSeals(a,req.query as Record<string,unknown>)).map(toSealDto)};}
   async createSeal(req:Request){const[s,a]=await this.resolved(req);return{status:201,data:toSealDto(await s.createSeal(a,(req.body??{}) as Record<string,unknown>))};}
   async updateSeal(req:Request){const[s,a]=await this.resolved(req);return{data:toSealDto(await s.updateSeal(a,readRouteParam(req.params.id),(req.body??{}) as Record<string,unknown>))};}
   async deleteSeal(req:Request){const[s,a]=await this.resolved(req);return{data:toSealDto(await s.deleteSeal(a,readRouteParam(req.params.id)))};}

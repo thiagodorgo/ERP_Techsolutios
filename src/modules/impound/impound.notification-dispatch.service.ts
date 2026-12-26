@@ -5,6 +5,7 @@ import type {
 import {
   NotificationDispatchError,
   type DeliverySummary,
+  type LetterAuthoritySealPort,
   type LetterIssuer,
   type LetterIssuerBranch,
   type LetterIssuerPort,
@@ -13,6 +14,7 @@ import {
   type NotificationLetter,
   type OwnerArSummary,
 } from "./impound.notification-dispatch.types.js";
+import { LetterCadastrosError } from "../letter-cadastros/letter-cadastros.types.js";
 import type { Party } from "../parties/party.types.js";
 import {
   canAccessScopedResource,
@@ -84,6 +86,7 @@ export class NotificationDispatchService {
     // (`ImpoundService.getWithScope`). B-SEG-RECORTE-PATIO F07a: ausente ⇒ 503 `scope_reader_unavailable` em toda
     // porta com ator (só os resumos internos, sem ator, seguem sem leitor).
     private readonly scopeReader?: UserAccessScopeReader,
+    private readonly seals?: LetterAuthoritySealPort,
   ) {}
   async list(
     actor: NotificationActorContext,
@@ -463,7 +466,12 @@ export class NotificationDispatchService {
     // Rodapé de sede (R2.1): a pessoa jurídica da organização do ator; sem ela, rótulos com valor vazio.
     const legal = await this.parties.findLegalParty(actor.tenantId, { type: "ORGANIZATION" });
     const issuer = letterIssuer(branch, legal);
-    const marks = { primaryLogoAvailable: Boolean(branch?.logoAttachmentId) };
+    const seal = await this.selectSeal(actor, ids.processId, body.seal_role_title ?? body.sealRoleTitle);
+    const marks = {
+      primaryLogoAvailable: Boolean(branch?.logoAttachmentId),
+      authoritySeal: seal?.attachmentId ? { attachmentId: seal.attachmentId, roleTitle: seal.roleTitle ?? null } : undefined,
+    };
+
     if (!canReadPersonal)
       return {
         deliveryMode: "MANUAL",
@@ -615,6 +623,35 @@ export class NotificationDispatchService {
       };
     return { source: "none" };
   }
+  async letterSealImage(actor: NotificationActorContext, processId: string, notificationId: string, query: Raw) {
+    const ids = await this.requireNotification(actor, processId, notificationId);
+    const expectedAttachmentId = parseRequiredUuid(query.seal_attachment_id, "seal_attachment_id");
+    const seal = await this.selectSeal(actor, ids.processId, query.seal_role_title);
+    if (!this.seals || !seal || seal.attachmentId !== expectedAttachmentId) {
+      throw new NotificationDispatchError(404, "NOTIFICATION_NOT_FOUND", "seal_attachment_not_found", "Imagem do selo não encontrada para esta carta.");
+    }
+    return this.seals.downloadAuthoritySeal(actor.tenantId, seal.id, expectedAttachmentId);
+  }
+
+  private async selectSeal(actor: NotificationActorContext, processId: string, sealRole: unknown) {
+    if (sealRole !== undefined && (typeof sealRole !== "string" || !sealRole.trim() || sealRole.trim().length > 200)) {
+      throw new NotificationDispatchError(422, "NOTIFICATION_INVALID", "invalid_seal_role", "Informe o papel do selo com até 200 caracteres.");
+    }
+    const roleTitle = typeof sealRole === "string" ? sealRole.trim() : undefined;
+    try {
+      const seal = await this.seals?.loadAuthoritySeal(actor.tenantId, processId, new Date(), roleTitle);
+      if (roleTitle && !seal) {
+        throw new NotificationDispatchError(422, "NOTIFICATION_INVALID", "seal_role_unavailable", "Não há selo disponível para o papel informado.");
+      }
+      return seal;
+    } catch (error) {
+      if (error instanceof LetterCadastrosError && error.reason === "seal_selection_required") {
+        throw new NotificationDispatchError(409, "NOTIFICATION_CONFLICT", error.reason, error.message);
+      }
+      throw error;
+    }
+  }
+
   private async requireNotification(
     actor: NotificationActorContext,
     processId: string,

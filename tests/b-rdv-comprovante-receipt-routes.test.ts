@@ -187,7 +187,7 @@ async function createReportWithItem(
     body: JSON.stringify({
       periodStart: "2026-11-01",
       periodEnd: "2026-11-07",
-      origin: "mobile",
+      origin: "mobile", cost_center: "Operacao",
     }),
   });
   const reportBody = await readJson(reportResponse);

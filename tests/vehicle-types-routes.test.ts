@@ -132,7 +132,7 @@ test("POST nome duplicado na MESMA organização → 409; em OUTRA organização
 
     assert.equal(first.status, 201);
     assert.equal(duplicate.status, 409);
-    assert.equal(duplicate.body.error.reason, "duplicate_name");
+    assert.equal(duplicate.body.error.reason, "vehicle_type_name_exists");
     assert.equal(otherTenant.status, 201);
   });
 });

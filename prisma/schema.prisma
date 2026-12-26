@@ -444,6 +444,7 @@ model OfficialAuthoritySeal {
   tenant_id           String    @db.Uuid
   branch_id           String    @db.Uuid
   authority_unit_id   String    @db.Uuid
+  role_title          String?
   attachment_id       String?   @db.Uuid
   status              String    @default("ACTIVE")
   authorized_from     DateTime  @db.Timestamptz(6)
@@ -458,7 +459,6 @@ model OfficialAuthoritySeal {
   attachment          Attachment? @relation(fields: [tenant_id, attachment_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_attachment_fk")
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, branch_id, authority_unit_id], map: "official_authority_seals_tenant_branch_authority_key")
   @@index([tenant_id, authority_unit_id], map: "official_authority_seals_tenant_authority_idx")
   @@map("official_authority_seals")
 }
@@ -3428,7 +3428,6 @@ model VehicleType {
   impound_processes ImpoundProcess[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, name])
   @@index([tenant_id, is_active])
   @@index([tenant_id, category])
   @@index([tenant_id, created_at])

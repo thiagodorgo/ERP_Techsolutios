@@ -5,6 +5,7 @@ import { Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
+import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
 import { NovaContaModal } from "../accounts/components/NovaContaModal";
 import { getFinancialAccountBalance } from "../accounts/financial-accounts.service";
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
@@ -56,6 +57,8 @@ export function FinanceiroPage() {
   const navigate = useNavigate();
   const { can } = usePermissions();
   const { appearance } = useScreenAppearance("financeiro");
+  const [expensesOpen, setExpensesOpen] = useState(false);
+  const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
   const state = readFinanceState(location.search);
 
   const access = {
@@ -358,6 +361,7 @@ export function FinanceiroPage() {
     onRetry: () => void refreshAll(false),
     onNewAccount: () => setNewAccountOpen(true),
     onNewEntry: () => setNewEntryOpen(true),
+    onExpenses: canOpenExpenses ? () => setExpensesOpen(true) : undefined,
     onPay: (title, initialAccountId) => {
       setPayTitle(title);
       setPayInitialAccountId(initialAccountId ?? null);
@@ -379,6 +383,9 @@ export function FinanceiroPage() {
     <>
       {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
 
+      {expensesOpen && canOpenExpenses ? (
+        <ExpenseManagementModal key={accounts.context.tenantId} context={accounts.context} onClose={() => setExpensesOpen(false)} />
+      ) : null}
       {payTitle && !payInitialAccountId ? (
         <Modal title={receivable ? "Registrar recebimento" : "Registrar pagamento"} open onClose={closePay}>
           {payForm}

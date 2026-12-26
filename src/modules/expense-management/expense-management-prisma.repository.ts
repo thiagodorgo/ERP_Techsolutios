@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -26,6 +27,7 @@ import type {
   ExpenseEvent,
   ExpenseItem,
   ExpensePolicy,
+  WriteExpensePolicyInput,
   ExpenseReceiptRecord,
   ExpenseReport,
   FindExpenseEventInput,
@@ -35,6 +37,7 @@ import type {
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
 import { ExpenseManagementError } from "./expense-management.types.js";
+import { expensePolicyNotFound, expensePolicySuperseded } from "./expense-management.repository.js";
 import type {
   ExpenseManagementRepository,
   ExpenseSyncTransactionRepository,
@@ -79,11 +82,38 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     return { items: items.map(mapPolicyRecord), total, limit: input.limit, offset: input.offset };
   }
 
+  async writePolicy(input: WriteExpensePolicyInput): Promise<ExpensePolicy> {
+    const previous = input.previousId ? await this.client.expensePolicy.findFirst({
+      where: { tenant_id: input.tenantId, id: input.previousId, version: { not: "default" } },
+    }) : undefined;
+    if (input.previousId && !previous) throw expensePolicyNotFound();
+    const now = new Date();
+    if (previous) {
+      const closed = await this.client.expensePolicy.updateMany({
+        where: { tenant_id: input.tenantId, id: previous.id, effective_to: null },
+        data: { effective_to: now, status: "archived" },
+      });
+      if (!closed.count) throw expensePolicySuperseded();
+    }
+    await this.ensureDefaultPolicy(input.tenantId);
+    const policy = await this.client.expensePolicy.create({
+      data: {
+        tenant_id: input.tenantId, version: randomUUID(), name: input.name, status: "active", effective_from: now,
+        category_rules: input.categoryRules as Prisma.InputJsonObject,
+        limits: input.limits as Prisma.InputJsonObject,
+        approval_rules: (previous?.approval_rules ?? {}) as Prisma.InputJsonValue,
+        receipt_rules: (previous?.receipt_rules ?? {}) as Prisma.InputJsonValue,
+      },
+    });
+    return mapPolicyRecord(policy);
+  }
+
   async listReports(input: ListExpenseReportsInput): Promise<ListResult<ExpenseReport>> {
     const where: Prisma.ExpenseReportWhereInput = {
       tenant_id: input.tenantId,
       ...(input.employeeUserId ? { employee_user_id: input.employeeUserId } : {}),
       ...(input.status ? { status: input.status } : {}),
+      ...(input.missingCostCenter ? { OR: [{ cost_center: null }, { cost_center: "" }] } : {}),
     };
     const [items, total] = await Promise.all([
       this.client.expenseReport.findMany({
@@ -446,6 +476,10 @@ export class RlsPrismaExpenseManagementRepository implements ExpenseManagementRe
 
   listPolicies(input: { readonly tenantId: string; readonly limit: number; readonly offset: number }) {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listPolicies(input));
+  }
+
+  writePolicy(input: WriteExpensePolicyInput) {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).writePolicy(input));
   }
 
   listReports(input: ListExpenseReportsInput) {

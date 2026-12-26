@@ -139,7 +139,10 @@ export function toNotificationLetterDto(letter: NotificationLetter) {
           email: letter.issuer.footer.email,
         },
       },
-      marks: { primaryLogoAvailable: letter.marks.primaryLogoAvailable },
+      marks: {
+        primaryLogoAvailable: letter.marks.primaryLogoAvailable,
+        authoritySeal: letter.marks.authoritySeal,
+      },
     },
   };
 }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { ExpenseManagementError } from "./expense-management.types.js";
 
 import {
   SyncActionAlreadyClaimedError,
@@ -18,6 +19,7 @@ import type {
   ExpenseEvent,
   ExpenseItem,
   ExpensePolicy,
+  WriteExpensePolicyInput,
   ExpenseReceiptRecord,
   ExpenseReport,
   FindExpenseEventInput,
@@ -30,6 +32,7 @@ import type {
 /** Operações de domínio de despesa — as mesmas fora e dentro da transação de sync. */
 export interface ExpenseDomainRepository {
   listPolicies(input: { readonly tenantId: string; readonly limit: number; readonly offset: number }): Promise<ListResult<ExpensePolicy>>;
+  writePolicy(input: WriteExpensePolicyInput): Promise<ExpensePolicy>;
   listReports(input: ListExpenseReportsInput): Promise<ListResult<ExpenseReport>>;
   getReport(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReport | undefined>;
   createReport(input: CreateExpenseReportInput): Promise<ExpenseReport>;
@@ -134,11 +137,33 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     return paginate(items, input.limit, input.offset);
   }
 
+  async writePolicy(input: WriteExpensePolicyInput): Promise<ExpensePolicy> {
+    return this.withSyncTransaction(input.tenantId, async () => {
+      const previous = input.previousId ? this.policies.get(input.previousId) : undefined;
+      if (input.previousId && (!previous || previous.tenantId !== input.tenantId || previous.version === "default")) {
+        throw expensePolicyNotFound();
+      }
+      if (previous?.effectiveTo) throw expensePolicySuperseded();
+      this.ensureDefaultPolicy(input.tenantId);
+      const now = new Date();
+      const policy: ExpensePolicy = {
+        id: randomUUID(), tenantId: input.tenantId, version: randomUUID(), name: input.name, status: "active",
+        categoryRules: input.categoryRules, limits: input.limits,
+        approvalRules: previous?.approvalRules ?? {}, receiptRules: previous?.receiptRules ?? {},
+        effectiveFrom: now, createdAt: now, updatedAt: now,
+      };
+      if (previous) this.policies.set(previous.id, { ...previous, effectiveTo: now, updatedAt: now, status: "archived" });
+      this.policies.set(policy.id, policy);
+      return policy;
+    });
+  }
+
   async listReports(input: ListExpenseReportsInput): Promise<ListResult<ExpenseReport>> {
     const items = this.sortedReports()
       .filter((report) => report.tenantId === input.tenantId)
       .filter((report) => !input.employeeUserId || report.employeeUserId === input.employeeUserId)
-      .filter((report) => !input.status || report.status === input.status);
+      .filter((report) => !input.status || report.status === input.status)
+      .filter((report) => !input.missingCostCenter || !report.costCenter?.trim());
 
     return paginate(items, input.limit, input.offset);
   }
@@ -477,6 +502,14 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       updatedAt: now,
     });
   }
+}
+
+export function expensePolicyNotFound(): ExpenseManagementError {
+  return new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "expense_policy_not_found", "Política de despesa não encontrada.");
+}
+
+export function expensePolicySuperseded(): ExpenseManagementError {
+  return new ExpenseManagementError(409, "EXPENSE_CONFLICT", "expense_policy_superseded", "Esta versão já foi substituída. Reabra a política atual.");
 }
 
 export function hashExpensePayload(payload: unknown): string {
