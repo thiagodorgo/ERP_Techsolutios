@@ -7,9 +7,9 @@ function invalid(code: string): never {
   throw Object.assign(new Error(code), { code, status: 422 });
 }
 export class ProviderConnectionService {
-  constructor(private readonly repository: ProviderConnectionRepository) {}
+  constructor(private readonly repository: Pick<ProviderConnectionRepository, "create">) {}
   async create(tenantId: string, input: Input): Promise<ProviderConnection> {
-    if (!Object.hasOwn(providerCatalog, input.provider)) return invalid("invalid_provider");
+    if (typeof input.provider !== "string" || !Object.hasOwn(providerCatalog, input.provider)) return invalid("invalid_provider");
     const provider = providerCatalog[input.provider as keyof typeof providerCatalog];
     if (provider.kind !== input.kind) return invalid("provider_kind_mismatch");
     if (typeof input.label !== "string" || !input.label.trim() || input.label.length > 80) return invalid("invalid_label");
@@ -19,3 +19,4 @@ export class ProviderConnectionService {
     return row;
   }
 }
+
