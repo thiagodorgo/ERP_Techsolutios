@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaWorkOrderRepository } from "../src/modules/work-orders/work-order-prisma.repository.js";
 import { RlsPrismaFieldDispatchRepository } from "../src/modules/field-dispatch/field-dispatch-prisma.repository.js";
 
 // A convergência HTTP/status offline da OS é coberta em b-leg-m10-03-preentry-db.test.ts; despacho offline é independente.
 test("T-29 e T-30: conclusão deriva km apenas para remoção válida e preserva valor anterior", async () => {
   assert.ok(process.env.DATABASE_URL);
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+  const db = createPrismaClient(process.env.DATABASE_URL!);
   const suffix = randomUUID();
   let tenantId: string | undefined;
   try {
@@ -43,7 +42,7 @@ test("T-29 e T-30: conclusão deriva km apenas para remoção válida e preserva
 // A OS está preconcluída nesta prova: não representa nem prova a transição offline da OS.
 test("km offline: escrita, derivação, preservação de valor e replay na mesma unidade", async () => {
   assert.ok(process.env.DATABASE_URL);
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+  const db = createPrismaClient(process.env.DATABASE_URL!);
   const suffix = randomUUID();
   let tenantId: string | undefined;
   try {

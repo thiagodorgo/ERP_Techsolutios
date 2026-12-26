@@ -33,6 +33,8 @@ if (!connectionString) {
   let amplo: Record<string, string>;
   let soA: Record<string, string>;
   let soAUserId = "";
+  let filialA: Record<string, string>;
+  let filialAUserId = "";
   let sAB = "";
   let sB = "";
 
@@ -108,6 +110,9 @@ if (!connectionString) {
     const restrito = await pessoa("soa", { scope_type: "YARD", yard_id: w.a.y });
     soA = restrito.headers;
     soAUserId = restrito.userId;
+    const daFilial = await pessoa("filiala", { scope_type: "BRANCH", branch_id: w.a.br });
+    filialA = daFilial.headers;
+    filialAUserId = daFilial.userId;
     sAB = await supplier(amplo, [Y(w.a.y), Y(w.b.y)]);
     sB = await supplier(amplo, [Y(w.b.y)]);
   });
@@ -137,7 +142,11 @@ if (!connectionString) {
     assert.equal(swap.status, 404, JSON.stringify(swap.body));
     assert.equal(swap.reason, "supplier_not_found");
     assert.deepEqual(await snapshot(rA.id), before1);
-    const ok = await call(soA, "PATCH", `/provider-vehicles/${rA.id}`, { kind: "MUNK" });
+    // Decisão do dono de 12/12 ("vê, mas não edita"): quem só tem o pátio não edita a viatura; quem tem a filial edita.
+    const soPatio = await call(soA, "PATCH", `/provider-vehicles/${rA.id}`, { kind: "MUNK" });
+    assert.deepEqual([soPatio.status, soPatio.reason], [403, "branch_scope_forbidden"], JSON.stringify(soPatio.body));
+    assert.deepEqual(await snapshot(rA.id), before1);
+    const ok = await call(filialA, "PATCH", `/provider-vehicles/${rA.id}`, { kind: "MUNK" });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
   });
 
@@ -152,11 +161,14 @@ if (!connectionString) {
     assert.ok(ids.includes(rA.id));
     assert.ok(!ids.includes(rB.id));
     assert.equal((await call(amplo, "GET", `/provider-vehicles/${rB.id}`)).status, 200);
-    // O antigo sem pátio não é de pátio nenhum: segue só a visibilidade do prestador (o balcão renova a validade dele).
+    // O antigo sem pátio e sem filial é da organização: o do pátio vê (se vê o prestador), mas só a organização edita.
     const legado = (supplier_id: string) => admin.providerVehicle.create({ data: { tenant_id: w.org, supplier_id, plate: plate(), kind: "RAMPA" } });
     const visivel = await legado(sAB);
     const invisivel = await legado(sB);
-    assert.equal((await call(soA, "PATCH", `/provider-vehicles/${visivel.id}`, { kind: "MUNK" })).status, 200);
+    assert.equal((await call(soA, "GET", `/provider-vehicles/${visivel.id}`)).status, 200);
+    assert.equal((await call(soA, "PATCH", `/provider-vehicles/${visivel.id}`, { kind: "MUNK" })).status, 403);
+    assert.equal((await linha(visivel.id)).kind, "RAMPA");
+    assert.equal((await call(amplo, "PATCH", `/provider-vehicles/${visivel.id}`, { kind: "MUNK" })).status, 200);
     assert.equal((await call(soA, "PATCH", `/provider-vehicles/${invisivel.id}`, { kind: "MUNK" })).status, 404);
     assert.equal((await linha(invisivel.id)).kind, "RAMPA");
   });
@@ -164,12 +176,14 @@ if (!connectionString) {
   test("A-04 serviço de criação: pátio fora do alcance e prestador de fora da organização são 404, nada gravado", async () => {
     const { createDefaultProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
     const service = await createDefaultProviderVehicleService();
-    const actor = { tenantId: w.org, userId: soAUserId, roles: ["tenant_admin" as const], permissions: ["provider_vehicles:create" as const] };
+    const actor = { tenantId: w.org, userId: filialAUserId, roles: ["tenant_admin" as const], permissions: ["provider_vehicles:create" as const] };
     const p = plate();
     const base = { plate: p, kind: "RAMPA", authorized_until: "2030-01-15" };
     await assert.rejects(() => service.create(actor, { ...base, supplier_id: sAB, yard_id: w.b.y }), (e: any) => e.statusCode === 404 && e.reason === "yard_not_found");
     await assert.rejects(() => service.create(actor, { ...base, supplier_id: sB, yard_id: w.a.y }), (e: any) => e.statusCode === 404 && e.reason === "supplier_not_found");
     await assert.rejects(() => service.create(actor, { ...base, supplier_id: randomUUID(), yard_id: w.a.y }), (e: any) => e.statusCode === 404 && e.reason === "supplier_not_found");
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.org, plate: p } }), 0);
+    await assert.rejects(() => service.create({ ...actor, userId: soAUserId }, { ...base, supplier_id: sAB, yard_id: w.a.y }), (e: any) => e.statusCode === 403 && e.reason === "branch_scope_forbidden");
     assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.org, plate: p } }), 0);
     const ok = await service.create(actor, { ...base, supplier_id: sAB, yard_id: w.a.y });
     assert.equal(ok.yardId, w.a.y);

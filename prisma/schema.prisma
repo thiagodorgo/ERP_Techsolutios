@@ -6566,6 +6566,7 @@ model ImpoundManualSettlement {
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
   @@unique([tenant_id, entry_id], map: "impound_manual_settlements_entry_key")
   @@index([tenant_id, process_id, paid_at])
+  @@index([tenant_id, paid_at, process_id], map: "impound_manual_settlements_tenant_paid_process_idx")
   @@map("impound_manual_settlements")
 }
 
@@ -6619,6 +6620,7 @@ model ImpoundSettlementReversal {
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_settlement_reversals_actor_action_key")
   @@unique([tenant_id, counter_entry_id], map: "impound_settlement_reversals_counter_entry_key")
   @@index([tenant_id, process_id])
+  @@index([tenant_id, occurred_at, settlement_id], map: "impound_settlement_reversals_tenant_occurred_settlement_idx")
   @@map("impound_settlement_reversals")
 }
 

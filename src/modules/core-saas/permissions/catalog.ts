@@ -1113,6 +1113,9 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
   { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
+  // B-LEG-M05-07 — o edital mensal é do administrador da organização e do gestor, nunca da plataforma.
+  { permission: "impound:notice_edict", role: "super_admin", decisionRef: "decisoes-dono.md:2996" },
+  { permission: "impound:notice_edict", role: "platform_admin", decisionRef: "decisoes-dono.md:2996" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {

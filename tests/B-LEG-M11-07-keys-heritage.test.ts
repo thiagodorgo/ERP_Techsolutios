@@ -96,6 +96,8 @@ const REVERSE_ADMIN_WITHDRAWN: readonly string[] = [
 const ORGANIZATION_VIEW_TENANT_ONLY: readonly string[] = ["users:grant_organization_view"];
 // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a tela Estoque em custódia: dos três administradores, só tenant_admin.
 const STOCK_SCREEN_TENANT_ONLY: readonly string[] = ["screen:reports.stock"];
+// B-LEG-M05-07 (decisoes-dono.md:2996) — o edital mensal: dos três administradores, só tenant_admin.
+const NOTICE_EDICT_TENANT_ONLY: readonly string[] = ["impound:notice_edict"];
 // Triagem: as duas chaves são apenas do administrador da organização.
 const AUTHORITY_REMOVALS_TENANT_ONLY: readonly string[] = ["authority_removals:read", "authority_removals:receive"];
 // B-LEG-M05-01 (decisoes-dono.md:1186, RBAC_MATRIX.md) — repasse do pátio: dos três administradores, só tenant_admin.
@@ -117,6 +119,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...REVERSE_ADMIN_WITHDRAWN,
         ...ORGANIZATION_VIEW_TENANT_ONLY,
         ...STOCK_SCREEN_TENANT_ONLY,
+        ...NOTICE_EDICT_TENANT_ONLY,
         ...AUTHORITY_REMOVALS_TENANT_ONLY,
         ...PAYOUTS_TENANT_ONLY,
       ].includes(key),
@@ -237,6 +240,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     "purchase_orders:approve",
     ...ORGANIZATION_VIEW_TENANT_ONLY,
     ...STOCK_SCREEN_TENANT_ONLY,
+    ...NOTICE_EDICT_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
     ...PAYOUTS_TENANT_ONLY,
   ]);
@@ -254,6 +258,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     "purchase_orders:approve",
     ...ORGANIZATION_VIEW_TENANT_ONLY,
     ...STOCK_SCREEN_TENANT_ONLY,
+    ...NOTICE_EDICT_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
     ...PAYOUTS_TENANT_ONLY,
   ]);

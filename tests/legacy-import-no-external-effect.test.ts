@@ -93,7 +93,10 @@ test("B-LEG-M14-05 C2/C4 varredura: o grafo de execução do importador não alc
   assert.deepEqual(forbiddenFiles, [], "módulo proibido no caminho de carga");
   const unexpectedPackages = [...graph.packages].filter((name) => !ALLOWED_PACKAGES.has(name)).sort();
   assert.deepEqual(unexpectedPackages, [], "pacote fora da lista fechada no caminho de carga");
-  const forbiddenTypeImports = graph.typeOnly.filter((edge) => FORBIDDEN_MODULE.test(edge.specifier));
+  // Uma exceção nomeada (B-LEG-M03-11a): a triagem de cartão usa SÓ o tipo da entrada do arquivo fiscal antigo, que mora
+  // no próprio importador e não alcança o módulo fiscal vivo. Qualquer outro par arquivo → módulo continua proibido.
+  const forbiddenTypeImports = graph.typeOnly.filter((edge) => FORBIDDEN_MODULE.test(edge.specifier) &&
+    !(edge.from === "src/modules/legacy-import/card-sanitizer.ts" && edge.specifier === "./importers/fiscal-documents.js"));
   assert.deepEqual(forbiddenTypeImports, [], "nem por tipo o caminho de carga depende de módulo de efeito externo");
   const callers = [...graph.files].filter((file) => FORBIDDEN_CALL.test(readFileSync(path.join(ROOT, file), "utf8")));
   assert.deepEqual(callers, [], "chamada de rede ou de processo no caminho de carga");

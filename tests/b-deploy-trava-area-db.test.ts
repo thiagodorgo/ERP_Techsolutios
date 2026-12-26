@@ -269,7 +269,8 @@ if (!connectionString) {
     const fechadas = areas.YARD_AREAS.filter((linha) => linha.class === "FECHADA");
     // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA, depois senhas, sessões e trilha (6) e a elegibilidade do leilão (1): restaram 141.
     // Criar e anular reapresentação (POST .../presentations e .../presentations/:presentationId/void) passaram a SEPARA, com o recorte por pátio provado abaixo: restam 139.
-    assert.ok(fechadas.length >= 139, `rotas trancadas: ${fechadas.length}`);
+    // Orçamentos de serviço (11 rotas) passaram a SEPARA, com o recorte provado em b-seg-orcamento-estoque-patio-db: restam 128.
+    assert.ok(fechadas.length >= 128, `rotas trancadas: ${fechadas.length}`);
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
@@ -489,7 +490,12 @@ if (!connectionString) {
         const prestador = await admin.supplier.create({ data: { tenant_id: org, name: "Prestador do pátio A" } });
         await admin.supplierAccessScope.create({ data: { tenant_id: org, supplier_id: prestador.id, scope_type: "YARD", yard_id: a.patio, created_by: autor, updated_by: autor } });
         const { id } = await admin.providerVehicle.create({ data: { tenant_id: org, supplier_id: prestador.id, plate: placaDoReboque, kind: "RAMPA" } });
-        await passo(quem, "PATCH", `/provider-vehicles/${id}`, { authorized_until: new Date(Date.now() + 5 * 86_400_000).toISOString() });
+        // Decisão do dono de 12/12 ("vê, mas não edita"): o reboque sem filial é da organização, e quem só tem o pátio
+        // não muda a validade dele; quem tem a organização inteira a informa, e o balcão segue.
+        const validade = { authorized_until: new Date(Date.now() + 5 * 86_400_000).toISOString() };
+        const doPatio = await chamar(quem, "PATCH", `/provider-vehicles/${id}`, validade);
+        assert.deepEqual([doPatio.status, motivo(doPatio)], [403, "branch_scope_forbidden"], doPatio.texto);
+        await passo(amplo, "PATCH", `/provider-vehicles/${id}`, validade);
         await passo(quem, "GET", `${processo}/release/carrier-check?plate=${placaDoReboque}`);
         await passo(quem, "POST", `${processo}/release/transport`, { transport_mode: "THIRD_PARTY", carrier_plate: placaDoReboque });
       } else {

@@ -128,6 +128,8 @@ if (!connectionString) {
       `CREATE UNIQUE INDEX impound_settlement_reversals_settlement_key ${PREFIX} (tenant_id, settlement_id)`,
       `CREATE UNIQUE INDEX impound_settlement_reversals_tenant_id_id_key ${PREFIX} (tenant_id, id)`,
       `CREATE INDEX impound_settlement_reversals_tenant_id_process_id_idx ${PREFIX} (tenant_id, process_id)`,
+      // Do faturamento mensal (20261230150000_b_leg_m13_04_billing_report_indexes).
+      `CREATE INDEX impound_settlement_reversals_tenant_occurred_settlement_idx ${PREFIX} (tenant_id, occurred_at, settlement_id)`,
     ],
     lineIndexes: [
       `CREATE UNIQUE INDEX impound_manual_settlement_lines_pkey ${LINE} (id)`,

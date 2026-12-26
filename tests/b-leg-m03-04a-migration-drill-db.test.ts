@@ -238,7 +238,8 @@ if (!connectionString) {
     linesForced: 1,
     settlementPolicies: 1,
     linePolicies: 1,
-    settlementIndexes: 5,
+    // 5 da migração do bloco + 1 do faturamento mensal (20261230150000_b_leg_m13_04_billing_report_indexes).
+    settlementIndexes: 6,
     lineIndexes: 4,
     triggers: 2,
     blockFunction: 1,

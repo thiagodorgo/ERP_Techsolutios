@@ -141,6 +141,18 @@ export const LEGACY_SOURCE_LABELS: Readonly<Record<string, string>> = {
   patios: "Pátios do sistema antigo",
   patio_split: "Divisão de recebimentos por pátio",
   itens_planilha_setor_split: "Divisão dos itens de cobrança por setor",
+  auto_socorro_planilha: "Itens de cobrança por auto socorro",
+  contas: "Contas a pagar e a receber",
+  itens_planilha_setor: "Itens de cobrança por setor",
+  patios_planilha: "Itens de cobrança por pátio",
+  plataforma: "Plataformas de pagamento e consulta",
+  plataforma_pessoa: "Plataformas de pagamento por pessoa",
+  plataforma_valores: "Valores dos serviços das plataformas",
+  tipo_veiculo: "Tipos de veículo da cobrança",
+  veiculos: "Veículos em pátio",
+  veiculos_adicional: "Dados adicionais do veículo",
+  veiculos_custo: "Custos de consulta por veículo",
+  veiculos_itens: "Serviços cobrados por veículo",
 };
 
 export function legacySourceLabel(key: string): string {

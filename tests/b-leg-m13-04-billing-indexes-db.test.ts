@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 
 test("T-04a-12: índices de faturamento têm definição integral", async () => {
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
+  const db = createPrismaClient(process.env.DATABASE_URL!);
   try {
     const rows = await db.$queryRaw<Array<{ indexname: string; indexdef: string }>>`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname IN ('process_charges_tenant_settled_process_idx', 'process_charges_tenant_kind_ref_process_idx', 'impound_manual_settlements_tenant_paid_process_idx', 'impound_settlement_reversals_tenant_occurred_settlement_idx')`;
     const normalize = (value: string) => value.replace(/"/g, "").replace(/\s+/g, " ").trim();
