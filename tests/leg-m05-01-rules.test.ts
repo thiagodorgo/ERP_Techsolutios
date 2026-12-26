@@ -1,3 +1,4 @@
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -18,6 +19,7 @@ test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continu
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: user.userId, actorUserId: user.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
 
   const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
@@ -72,6 +74,7 @@ test("T-08: campos mortos do legado não ativam nem importam regra operacional",
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: user.userId, actorUserId: user.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: "Recebedor sintético",
@@ -113,6 +116,7 @@ test("T-08 A-05: repositório em memória só ativa rascunho em DRAFT, como o do
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: user.userId, actorUserId: user.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: "Recebedor sintético",

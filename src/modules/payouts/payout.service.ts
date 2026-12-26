@@ -59,6 +59,7 @@ export class PayoutService {
 
   async createRecipient(actor: PayoutActor, input: RecipientInput): Promise<PayoutRecipient> {
     const yardId = requiredUuid(input.yardId, "yardId");
+    if (!canAccessRequiredYard(await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId }), yardId)) throw notFound("payout_yard_not_found");
     const displayName = requiredText(input.displayName, "displayName", 160);
     const effectiveFrom = input.effectiveFrom ? new Date(input.effectiveFrom) : undefined;
     if (!effectiveFrom || !Number.isFinite(effectiveFrom.getTime())) {
@@ -88,6 +89,7 @@ export class PayoutService {
     const id = requiredUuid(recipientId, "recipientId");
     const current = await this.repository.findRecipient(actor.tenantId, id);
     if (!current) throw notFound("recipient_not_found");
+    if (!canAccessRequiredYard(await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId }), current.yardId)) throw notFound("recipient_not_found");
     if (!current.effectiveFrom) {
       throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
     }

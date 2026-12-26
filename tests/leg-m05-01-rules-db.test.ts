@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -614,6 +615,10 @@ async function seedFixture(db: PrismaClient) {
     "Usuário sintético B",
     `m05-b-${suffix}@example.test`,
   );
+  await db.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now()),($3::uuid,$4::uuid,'ORGANIZATION',$4::uuid,$4::uuid,now())", tenantA, userA, tenantB, userB);
+  for (const [tenantId, userId] of [[tenantA, userA], [tenantB, userB]]) {
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  }
   await db.$executeRawUnsafe(
     `INSERT INTO yards (id,tenant_id,name,address) VALUES
       ($1::uuid,$2::uuid,'Pátio A','Endereço A'),
