@@ -363,3 +363,32 @@ test("[A1] ficha da aparência C explica o acesso pela definição real: viewer 
     await unmount();
   }
 });
+
+test("troca de organização descarta resposta antiga no mesmo hook", async () => {
+  const { useUserPermissionGrants } = await import("../src/modules/users/useUserPermissionGrants");
+  installFetch();
+  const contextA = { tenantId: "org-a", token: "test" };
+  const contextB = { tenantId: "org-b", token: "test" };
+  function Probe({ context }: { context: typeof contextA }) {
+    const { grants } = useUserPermissionGrants(context, "u-ana");
+    return h("p", null, grants === null ? "carregando" : "carregado");
+  }
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await act(async () => root.render(h(Probe, { context: contextA })));
+    assert.equal(grantRequests.length, 1);
+    const oldResponse = grantRequests.shift()!;
+    await act(async () => root.render(h(Probe, { context: contextB })));
+    assert.equal(grantRequests.length, 1);
+    await act(async () => oldResponse(json(200, { data: [] })));
+    await settle();
+    assert.equal(text(container), "carregando");
+    await act(async () => grantRequests.shift()!(json(200, { data: [] })));
+    await settle();
+    assert.equal(text(container), "carregado");
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
