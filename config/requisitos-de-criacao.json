@@ -612,14 +612,11 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-tipo-veiculo-unico-db.test.ts",
       "rotas": [
         "POST /api/v1/vehicle-types"
       ],
-      "falta": {
-        "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável"
-      }
+      "falta": null
     },
     "serviceCatalog": {
       "classe": "CADASTRO",
@@ -765,19 +762,11 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-menores-unicos-db.test.ts",
       "rotas": [
         "POST /api/v1/faq"
       ],
-      "falta": {
-        "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
-      },
-      "naoCobrados": [
-        "topic",
-        "subject",
-        "answer"
-      ]
+      "falta": null
     },
     "poi": {
       "classe": "CADASTRO",
@@ -810,14 +799,11 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-menores-unicos-db.test.ts",
       "rotas": [
         "POST /api/v1/holidays"
       ],
-      "falta": {
-        "bloco": "proposta-linha-49",
-        "nota": "nome não repetido + responsável"
-      }
+      "falta": null
     },
     "documentType": {
       "classe": "CADASTRO",
