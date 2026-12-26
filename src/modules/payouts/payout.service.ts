@@ -57,6 +57,11 @@ export class PayoutService {
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
+  async listDuplicateRecipients(actor: PayoutActor): Promise<PayoutRecipient[]> {
+    const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    return this.repository.listDuplicateRecipients(actor.tenantId, reach.organizationWide ? undefined : [...reach.yardIds]);
+  }
+
   async listRecipientsMissingVigency(actor: PayoutActor): Promise<PayoutRecipient[]> {
     const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
     return this.repository.listRecipientsMissingVigency(actor.tenantId, reach.organizationWide ? undefined : [...reach.yardIds]);

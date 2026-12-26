@@ -60,6 +60,7 @@ export type ActivatePayoutDraftRecord = {
 };
 
 export interface PayoutRepository {
+  listDuplicateRecipients(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]>;
   listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]>;
   recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean>;
   updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined>;
@@ -87,6 +88,13 @@ const scopeKey = (scope: PayoutScope): string =>
 
 export class InMemoryPayoutRepository implements PayoutRepository {
   private readonly recipients = new Map<string, PayoutRecipient>();
+  async listDuplicateRecipients(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    const visible = [...this.recipients.values()].filter((row) => row.tenantId === tenantId && row.status !== "INACTIVE" && (!allowedYardIds || allowedYardIds.includes(row.yardId)));
+    const key = (row: PayoutRecipient) => JSON.stringify([row.yardId, row.displayName]);
+    const counts = new Map<string, number>();
+    for (const row of visible) counts.set(key(row), (counts.get(key(row)) ?? 0) + 1);
+    return visible.filter((row) => (counts.get(key(row)) ?? 0) > 1);
+  }
   async listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
     return [...this.recipients.values()].filter((recipient) => recipient.tenantId === tenantId && !recipient.effectiveFrom && (!allowedYardIds || allowedYardIds.includes(recipient.yardId)));
   }

@@ -32,6 +32,14 @@ export class PrismaPayoutRepository {
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
 
+  async listDuplicateRecipients(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    const where = { tenant_id: tenantId, status: { not: "INACTIVE" }, ...(allowedYardIds ? { yard_id: { in: [...allowedYardIds] } } : {}) };
+    const groups = await this.client.payoutRecipient.groupBy({ by: ["yard_id", "display_name"], where, _count: { id: true }, having: { id: { _count: { gt: 1 } } } });
+    if (!groups.length) return [];
+    const rows = await this.client.payoutRecipient.findMany({ where: { ...where, OR: groups.map((row) => ({ yard_id: row.yard_id, display_name: row.display_name })) }, orderBy: [{ yard_id: "asc" }, { display_name: "asc" }, { id: "asc" }] });
+    return rows.map(mapRecipient);
+  }
+
   async listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
     const rows = await this.client.payoutRecipient.findMany({ where: { tenant_id: tenantId, ...{ effective_from: null }, ...(allowedYardIds ? { yard_id: { in: [...allowedYardIds] } } : {}) }, orderBy: [{ yard_id: "asc" }, { display_name: "asc" }, { id: "asc" }] });
     return rows.map(mapRecipient);
@@ -329,6 +337,10 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     private readonly client: PrismaClient,
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
+
+  listDuplicateRecipients(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).listDuplicateRecipients(tenantId, allowedYardIds));
+  }
 
   listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
     return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).listRecipientsMissingVigency(tenantId, allowedYardIds));
