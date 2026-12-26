@@ -28,7 +28,7 @@ export class EmailChangeService {
     const expiresAt = new Date(now.getTime() + EMAIL_CHANGE_TTL_MS);
     const token = sealActionToken(input.tenantId, newEmail, this.secret, now.getTime());
     await this.repository.replace({ ...input, newEmail, tokenHash: hashOpaqueValue(token), expiresAt });
-    const sent = await this.delivery.sendConfirmation({ tenantId: input.tenantId, userId: input.userId, email: newEmail, token, expiresAt });
+    const sent = await this.delivery.sendConfirmation({ tenantId: input.tenantId, userId: input.userId, email: newEmail, token, expiresAt }).catch(() => false);
     return { delivery: sent ? "sent" : "not_sent" };
   }
 

@@ -28,3 +28,15 @@ test("pedido grava hash e preserva estado quando entrega está desligada", async
   assert.notEqual(saved.tokenHash, issued);
 });
 
+
+test("falha de entrega não desfaz o pedido e retorna envio pendente", async () => {
+  let saved = false;
+  const service = new EmailChangeService({
+    replace: async () => { saved = true; },
+    cancel: async () => {},
+    confirm: async () => false,
+  }, { sendConfirmation: async () => { throw new Error("delivery failed"); } }, "test-secret-with-at-least-32-characters");
+  const result = await service.request({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "other", actorUserId: "admin", newEmail: "new@example.test" });
+  assert.equal(saved, true);
+  assert.equal(result.delivery, "not_sent");
+});
