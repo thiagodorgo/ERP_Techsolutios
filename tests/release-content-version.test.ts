@@ -176,8 +176,8 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Servidor de teste sem porta");
     const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/release`;
-    const postTo = async (id: string, suffix: string, body: Record<string, unknown>, userId = user.id) => {
-      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${id}/release${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" }, body: JSON.stringify(body) });
+    const postTo = async (id: string, suffix: string, body: Record<string, unknown>, userId = user.id, permissions?: string) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${id}/release${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager", ...(permissions ? { "x-permissions": permissions } : {}) }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() as any };
     };
     const post = (suffix: string, body: Record<string, unknown>, userId = user.id) => postTo(processId, suffix, body, userId);
@@ -241,6 +241,16 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     assert.deepEqual(Object.keys(otherRepeat.body.error.details).sort(), ["changedFields", "currentVersion"]);
     assert.deepEqual(otherRepeat.body.error.details.changedFields, ["recipientPhone"]);
     assert.equal(JSON.stringify(otherRepeat.body).includes("11999990000"), false);
+    const restrictedHeaders = { "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager", "x-permissions": "impound:read,release:process" };
+    const restrictedRead = await fetch(base, { headers: restrictedHeaders });
+    const masked = await restrictedRead.json() as any;
+    assert.equal(restrictedRead.status, 200);
+    assert.notEqual(masked.data.recipientPhone, "11999990000");
+    // O mesmo ator sem parties:read_personal não recebe a exceção da repetição nem o valor.
+    const restrictedRepeat = await postTo(processId, "/recipient", { expected_version: initialVersion, recipient_phone: "11999990000" }, user.id, "impound:read,release:process");
+    assert.deepEqual([restrictedRepeat.status, restrictedRepeat.body.error.reason], [409, "release_version_stale"]);
+    assert.deepEqual(restrictedRepeat.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
+    assert.equal(JSON.stringify(restrictedRepeat.body).includes("11999990000"), false);
     const stale = await post("/for-repair/start", { expected_version: initialVersion });
     assert.deepEqual([stale.status, stale.body.error.reason], [409, "release_version_stale"]);
     assert.deepEqual(stale.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
