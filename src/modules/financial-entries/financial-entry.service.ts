@@ -694,12 +694,6 @@ export class FinancialEntryService {
       if (!canSeeFinancialRow(scope, original.yardId)) throw entryNotFoundError();
       // Ordem global de locks: usuário → advisory de período ANTES de qualquer outro row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
-      // Para a saída do balcão, ambas as portas tomam a sessão original antes do lançamento.
-      // Se já fechou, a trava retorna false e o estorno financeiro segue fora do caixa original.
-      let withoutCashSession = false;
-      if (original.cashOutRequestId !== undefined && original.cashSessionId !== undefined) {
-        withoutCashSession = !(await ctx.lockCashSessionIfOpen(original.cashSessionId));
-      }
       // B-GRV-FIN-DEADLOCK — o TÍTULO antes do lançamento e do INSERT: o INSERT prende a conta pela chave estrangeira, e a
       // baixa pede título → conta. Na ordem inversa as duas se travavam (40P01). O título do lançamento nunca muda depois
       // de criado, então o da leitura vale.
@@ -715,7 +709,6 @@ export class FinancialEntryService {
         competencia,
         description: undoReason === undefined ? undefined : `Estorno de ${original.id}. Motivo: ${undoReason}`,
         undo: { reason: undoReason },
-        withoutCashSession,
       });
       return counter;
     }));
