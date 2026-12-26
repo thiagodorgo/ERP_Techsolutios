@@ -173,6 +173,29 @@ export function parseOptionalCnpj(value: unknown): string | null | undefined {
   return text.replace(/\D/g, "");
 }
 
+// B-CADASTROS-COMPLETOS (F12) — filial só nasce com CNPJ e endereço com CEP (`config/requisitos-de-criacao.json`).
+export const FILIAL_ADDRESS_FIELDS = ["postalCode", "street", "city", "state"] as const;
+
+export function filialCompanyRefusal(reason: "branch_company_document_required" | "branch_address_required"): BranchError {
+  const message = reason === "branch_address_required"
+    ? "A filial precisa do endereço com CEP, rua, cidade e UF."
+    : "A filial precisa de um CNPJ válido.";
+  return new BranchError(422, "BRANCH_INVALID", reason, message);
+}
+
+export function assertFilialCompanyComplete(company: BranchCompanyInput): void {
+  if (!company.cnpj) throw filialCompanyRefusal("branch_company_document_required");
+  if (FILIAL_ADDRESS_FIELDS.some((field) => !company[field])) throw filialCompanyRefusal("branch_address_required");
+}
+
+/** Cadastro antigo incompleto segue editável; o que já está preenchido não se apaga. */
+export function assertFilialCompanyKept(current: BranchCompanyInput, changes: BranchCompanyInput): void {
+  if (current.cnpj && changes.cnpj === null) throw filialCompanyRefusal("branch_company_document_required");
+  if (FILIAL_ADDRESS_FIELDS.some((field) => current[field] && changes[field] === null)) {
+    throw filialCompanyRefusal("branch_address_required");
+  }
+}
+
 export function parseBranchCompanyInput(body: Record<string, unknown>): BranchCompanyInput {
   return {
     cnpj: parseOptionalCnpj(body.cnpj),

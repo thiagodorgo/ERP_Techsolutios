@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TEXT_SENTINEL = "SENTINELA-TEXTO-M0303B-7f3a";
 const VALUE_SENTINEL = "4321.98";
-const PERMISSIONS = "charging:create,charging:read,charging:project,screen:impound_charges";
+const PERMISSIONS = "charging:create,charging:entry_items,charging:read,charging:project,screen:impound_charges";
 // A allowlist do §6 para a 03b, por ação.
 const ALLOWED_METADATA: Record<string, readonly string[]> = {
   "charging.charge.created": ["kind", "hasCatalogItem"],

@@ -5,6 +5,7 @@ import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
+import { ACCOUNT_PATH, useAccountShell } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
@@ -27,6 +28,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const { nickname, photoUrl } = useAccountShell(setCollapsed);
   const [unread, setUnread] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
@@ -135,9 +137,11 @@ export function AppShell() {
           navLabel="Menu principal"
           brand={PATIOSUL_MARCA_CURTA}
           groups={nav}
-          activePath={activeSidebarPath(nav, location.pathname, location.search)}
+          activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, location.pathname, location.search)}
           counts={counts}
-          userName={session?.user?.name}
+          userName={nickname ?? session?.user?.name}
+          photoUrl={photoUrl}
+          settingsHref={ACCOUNT_PATH}
           roleLabel={ROLE_SUBTITLE[roleKind]}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}

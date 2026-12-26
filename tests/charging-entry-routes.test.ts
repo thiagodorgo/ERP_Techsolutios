@@ -7,7 +7,7 @@ import test from "node:test";
 
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 
-const CREATE = ["charging:create", "screen:impound_charges"];
+const CREATE = ["charging:create", "charging:entry_items", "screen:impound_charges"];
 const READ = ["charging:read", "screen:impound_charges"];
 
 test("charging-entry-contract — A-34 documenta corpo, resposta, replay e falhas", () => {
@@ -97,6 +97,39 @@ test("charging-entry-routes — isenção", async () => withApi(async (api) => {
   assert.equal(read.body.data.exemptionReason, "Ordem administrativa válida");
 }));
 
+test("B-J5-PERM: chave de itens não autoriza isenção e não grava", async () => withApi(async (api) => {
+  const processId = await api.open(api.a);
+  const permissions = ["charging:entry_items", "screen:impound_charges"];
+  const before = await api.counts(api.a, processId);
+  const denied = await api.post(api.a, processId, { clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" }, permissions);
+  assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  assert.equal(denied.body.error.reason, "entry_exemption_forbidden");
+  assert.deepEqual(await api.counts(api.a, processId), before);
+  const item = await api.item(api.a, "UNIT", 10);
+  const created = await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId: item }] }, permissions);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const receipt = await api.get(api.a, processId, permissions);
+  assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+}));
+
+test("B-J5-PERM: valor digitado exige lançar cobrança; sem ela vale o preço da tarifa", async () => withApi(async (api) => {
+  const permissions = ["charging:entry_items", "screen:impound_charges"];
+  const processId = await api.open(api.a);
+  const serviceCatalogId = await api.item(api.a, "AMOUNT", 100);
+  const before = await api.counts(api.a, processId);
+  const denied = await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId, unitAmount: "0.01" }] }, permissions);
+  assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  assert.equal(denied.body.error.reason, "entry_amount_forbidden");
+  assert.deepEqual(await api.counts(api.a, processId), before);
+  const created = await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId }] }, permissions);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.data.charges[0].totalAmount, "100.00");
+  const manager = await api.open(api.a);
+  const typed = await api.post(api.a, manager, { clientActionId: randomUUID(), items: [{ serviceCatalogId, unitAmount: "80.00" }] });
+  assert.equal(typed.status, 201, JSON.stringify(typed.body));
+  assert.equal(typed.body.data.charges[0].totalAmount, "80.00");
+}));
+
 test("charging-entry-routes — replay usa o corpo canônico do cliente", async () => withApi(async (api) => {
   const processId = await api.open(api.a);
   const serviceCatalogId = await api.item(api.a, "UNIT", 10);
@@ -162,7 +195,7 @@ test("charging-entry-routes — papéis, dois portões e tenant", async () => wi
   const item = await api.item(api.a, "UNIT", 10);
   const body = { clientActionId: randomUUID(), items: [{ serviceCatalogId: item }] };
   assert.equal((await api.post(api.a, processA, body, ["screen:impound_charges"])).status, 403);
-  assert.equal((await api.post(api.a, processA, body, ["charging:create"])).status, 403);
+  assert.equal((await api.post(api.a, processA, body, ["charging:entry_items"])).status, 403);
   const foreign = await api.post(api.a, processB, body);
   assert.equal(foreign.status, 404); assert.equal(foreign.body.error.reason, "process_not_found");
   const foreignRead = await api.get(api.a, processB);

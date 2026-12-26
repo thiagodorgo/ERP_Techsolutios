@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
+import { YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType, ImpoundStatus } from "../impound/impound.types.js";
@@ -13,6 +14,9 @@ import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWher
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite } from "./release-version.js";
+import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
 import {
   approvalChanged,
   approvedInPortal,
@@ -69,6 +73,10 @@ type LockedProcessRow = {
 };
 
 const ACTIVE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
+
+// F1 (G-02) — marcador que consumeReleaseAtomic devolve quando o reajuste do reboque é gravado mas há dívida.
+// O wrapper RLS espera a transação confirmar o reajuste e SÓ ENTÃO lança release_debts_unsettled.
+const REMOVAL_ADJUSTED = Symbol.for("release.removal_adjusted") as unknown as ReleaseView;
 
 function assertYardExitObservationAndAcknowledgement(exitRun: {
   readonly status: string;
@@ -167,6 +175,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!locked) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await new YardTransferReader(this.client).assertNoOpen(input.tenantId, input.processId);
     await assertLegacyBilledPeriodConfirmedTx(this.client, input.tenantId, input.processId, "start");
     await assertNoActiveRenajudTx(this.client, input.tenantId, input.processId, "start");
     if (locked.status !== input.expectedFrom) {
@@ -259,9 +268,52 @@ export class PrismaReleaseRepository implements ReleaseRepository {
   }
 
   async setRecipient(input: SetRecipientInput): Promise<ImpoundRelease> {
-    const updated = await this.client.impoundRelease.updateManyAndReturn({
-      where: { tenant_id: input.tenantId, id: input.releaseId, status: { in: ACTIVE_STATUSES } },
-      data: compact({
+    // Impasse com a conclusão: o terceiro toca a linha do processo (FK). Travar o PROCESSO primeiro, depois a liberação.
+    const target = { processId: input.processId, releaseId: input.releaseId };
+    await this.lockProcess(input.tenantId, target.processId); // processo antes da liberação
+    const current = await this.lockRelease(input.tenantId, target.releaseId); // recipiente: processo travado antes
+    if (!current) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    }
+    if (!ACTIVE_STATUSES.includes(current.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
+    const patch: Record<string, unknown> = {
+      recipientPartyId: input.recipientPartyId,
+      recipientName: input.recipientName,
+      recipientDocument: input.recipientDocument,
+      recipientRelationship: input.recipientRelationship,
+      invoiceRecipientRole: input.invoiceRecipientRole,
+      releaseDateInformed: input.releaseDateInformed,
+      recipientPhone: input.recipientPhone,
+      recipientPostalCode: input.recipientPostalCode,
+      recipientStreet: input.recipientStreet,
+      recipientNumber: input.recipientNumber,
+      recipientComplement: input.recipientComplement,
+      recipientNeighborhood: input.recipientNeighborhood,
+      recipientCity: input.recipientCity,
+      recipientState: input.recipientState,
+    };
+    const plan = planContentWrite(current, patch, input.expectedVersion, RECIPIENT_GROUP, {
+      id: input.actorId,
+      readsPersonal: input.readsPersonal === true,
+    });
+    if (!plan) return current;
+    // Terceiro registrado NO PROCESSO dentro da MESMA transação, depois da conferência da versão.
+    if (input.recipientRegistration) {
+      await new PrismaProcessPartyRoleRepository(this.client).create({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        partyId: input.recipientRegistration.partyId,
+        role: "RECIPIENT",
+        snapshot: input.recipientRegistration.snapshot,
+        source: input.recipientRegistration.source,
+        actorId: input.actorId,
+      });
+    }
+    const updated = await this.client.impoundRelease.update({
+      where: { id: input.releaseId },
+      data: {
         recipient_name: input.recipientName,
         recipient_document: input.recipientDocument,
         recipient_relationship: input.recipientRelationship,
@@ -276,14 +328,12 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         recipient_neighborhood: input.recipientNeighborhood,
         recipient_city: input.recipientCity,
         recipient_state: input.recipientState,
+        content_version: plan.contentVersion,
+        field_versions: plan.fieldVersions as Prisma.InputJsonValue,
         updated_by: input.actorId,
-      }),
+      },
     });
-    if (updated.length === 0) {
-      await this.assertActiveRelease(input.tenantId, input.releaseId);
-      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
-    }
-    return mapRelease(updated[0]);
+    return mapRelease(updated);
   }
 
   // B-LEG-M01-06a — POST …/release/transport: sobrescreve modo e placa numa liberação ATIVA.
@@ -291,28 +341,42 @@ export class PrismaReleaseRepository implements ReleaseRepository {
   // COMPLETED em release_not_active). O repositório só grava; a regra
   // THIRD_PARTY sem placa (422 carrier_plate_missing) é do service.
   async setTransport(input: SetTransportInput): Promise<ImpoundRelease> {
-    const updated = await this.client.impoundRelease.updateManyAndReturn({
-      where: { tenant_id: input.tenantId, id: input.releaseId, status: { in: ACTIVE_STATUSES } },
+    const current = await this.lockRelease(input.tenantId, input.releaseId); // trava transporte
+    if (!current) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    }
+    if (current.status === "COMPLETED") {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_completed", "The release is already completed.");
+    }
+    if (!ACTIVE_STATUSES.includes(current.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
+    const plan = planContentWrite(current, {
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate,
+    }, input.expectedVersion, TRANSPORT_GROUP, {
+      id: input.actorId,
+      readsPersonal: input.readsPersonal === true,
+    });
+    if (!plan) return current;
+    const updated = await this.client.impoundRelease.update({
+      where: { id: input.releaseId },
       data: {
         transport_mode: input.transportMode,
         carrier_plate: input.carrierPlate,
+        content_version: plan.contentVersion,
+        field_versions: plan.fieldVersions as Prisma.InputJsonValue,
         updated_by: input.actorId,
       },
     });
-    if (updated.length === 0) {
-      const current = await this.client.impoundRelease.findFirst({
-        where: { tenant_id: input.tenantId, id: input.releaseId },
-        select: { status: true },
-      });
-      if (!current) {
-        throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
-      }
-      if (current.status === "COMPLETED") {
-        throw new ReleaseError(409, "RELEASE_CONFLICT", "release_completed", "The release is already completed.");
-      }
-      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
-    }
-    return mapRelease(updated[0]);
+    return mapRelease(updated);
+  }
+
+  // F1 — lê a linha da liberação sob FOR UPDATE e relê na MESMA transação (a ordem de trava é de quem chama).
+  private async lockRelease(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined> {
+    await this.client.$queryRaw`SELECT id FROM impound_releases WHERE tenant_id = ${tenantId}::uuid AND id = ${releaseId}::uuid FOR UPDATE`;
+    const row = await this.client.impoundRelease.findFirst({ where: { tenant_id: tenantId, id: releaseId } });
+    return row ? mapRelease(row) : undefined;
   }
 
   // B-LEG-M01-06a — resolução do transportador autorizado: provider_vehicles com tenant_id do ATOR + placa normalizada +
@@ -687,8 +751,10 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     // RE-VERIFICAÇÃO ATÔMICA do gate I5 sob o lock (fecha TOCTOU — invariante financeiro/probatório).
-    const releaseRows = await this.client.$queryRaw<Array<{ status: string; recipient_name: string | null; recipient_party_id: string | null; authority_approved_at: Date | null; transport_mode: string | null; carrier_plate: string | null; recipient_phone: string | null; recipient_street: string | null }>>`
-      SELECT status, recipient_name, recipient_party_id, authority_approved_at, transport_mode, carrier_plate, recipient_phone, recipient_street FROM impound_releases
+    const releaseRows = await this.client.$queryRaw<Array<{ status: string; recipient_name: string | null; recipient_party_id: string | null; authority_approved_at: Date | null; transport_mode: string | null; carrier_plate: string | null; recipient_phone: string | null; recipient_street: string | null; contentVersion: number; fieldVersions: FieldVersions }>>`
+      SELECT status, recipient_name, recipient_party_id, authority_approved_at, transport_mode, carrier_plate, recipient_phone, recipient_street,
+             content_version AS "contentVersion", field_versions AS "fieldVersions"
+      FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.releaseId}::uuid
       FOR UPDATE
     `;
@@ -696,6 +762,12 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release || !ACTIVE_STATUSES.includes(release.status)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
+    const current = {
+      id: input.releaseId,
+      contentVersion: release.contentVersion,
+      fieldVersions: release.fieldVersions,
+    };
+    assertReleaseFresh(current, input.expectedVersion, ALL_CONTENT); // versão consume prisma
     if (release.authority_approved_at === null) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_authority_missing", "The authority release must be registered before release.");
     }
@@ -724,22 +796,23 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release.recipient_phone || !release.recipient_street) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "RELEASE_IN_PROGRESS" }, to: { status: "RELEASED" } }); // renajud consume prisma
-    if (input.closeDailiesInsideTransaction) {
-      const closing = await closeDailiesInReleaseTransaction(input, this.client);
-      if (closing.errors > 0) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
-      }
-    }
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "RELEASE_IN_PROGRESS" }, to: { status: "RELEASED" } }, new YardTransferReader(this.client)); // renajud consume prisma
+    // F1 (G-02) — o reajuste do reboque é gravado DENTRO da transação, DEPOIS das recusas de autorização/contato/
+    // reboque/Renajud e ANTES do fechamento das diárias. Com diferença, devolve um marcador: a transação confirma SÓ
+    // o reajuste e o erro release_debts_unsettled sai depois da confirmação (no wrapper RLS que espera a transação).
     const removalExit = await reconcileRemovalToExitInReleaseTransaction({
       tenantId: input.tenantId,
       processId: input.processId,
       releaseId: input.releaseId,
       occurredAt: input.occurredAt,
       actorId: input.actorId,
-    }, this.client, { readOnly: true });
-    if (removalExit.deltaCents > 0) {
-      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled before release.");
+    }, this.client);
+    if (removalExit.deltaCents > 0) return REMOVAL_ADJUSTED;
+    if (input.closeDailiesInsideTransaction) {
+      const closing = await closeDailiesInReleaseTransaction(input, this.client);
+      if (closing.errors > 0) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
+      }
     }
     await this.assertYardExitInsideTransaction(input, release.recipient_party_id);
     const unmet = await this.client.$queryRaw<Array<{ n: number }>>`
@@ -948,8 +1021,10 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    const releaseRows = await this.client.$queryRaw<Array<{ status: string; kind: string; recipient_name: string | null; authority_approved_at: Date | null; repair_deadline: Date | null; transport_mode: string | null; carrier_plate: string | null }>>`
-      SELECT status, kind, recipient_name, authority_approved_at, repair_deadline, transport_mode, carrier_plate FROM impound_releases
+    const releaseRows = await this.client.$queryRaw<Array<{ status: string; kind: string; recipient_name: string | null; authority_approved_at: Date | null; repair_deadline: Date | null; transport_mode: string | null; carrier_plate: string | null; contentVersion: number; fieldVersions: FieldVersions }>>`
+      SELECT status, kind, recipient_name, authority_approved_at, repair_deadline, transport_mode, carrier_plate,
+             content_version AS "contentVersion", field_versions AS "fieldVersions"
+      FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.releaseId}::uuid
       FOR UPDATE
     `;
@@ -957,6 +1032,11 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release || !ACTIVE_STATUSES.includes(release.status)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
+    assertReleaseFresh({
+      id: input.releaseId,
+      contentVersion: release.contentVersion,
+      fieldVersions: release.fieldVersions,
+    }, input.expectedVersion, ALL_CONTENT); // versão do reparo
     if (release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_kind_mismatch", "This release is not a for-repair release.");
     }
@@ -983,9 +1063,13 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
       assertCarrierAuthorized(carrier);
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }); // renajud repair prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }, new YardTransferReader(this.client)); // renajud repair prisma
     // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
+    // B-SAIDA-SEM-AUTORIZACAO (avisos) — a saída para reparo cria a obrigação de reapresentação com o prazo da
+    // liberação, reusando a inserção existente (não duplica quando já existe a da mesma liberação).
+    const { PrismaPresentationRepository } = await import("../impound/impound.presentation-prisma.repository.js");
+    await new PrismaPresentationRepository(this.client).createFromForRepairRelease({ tenantId: input.tenantId, processId: input.processId, actorId: input.actorId }); // REPAIR_EXIT_CREATES_OBLIGATION
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "RELEASED_FOR_REPAIR", reason: "released_for_repair" },
@@ -1034,6 +1118,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       where: { id: input.releaseId },
       data: { status: "RETURNED", updated_by: input.actorId ?? null },
     });
+    // B-SAIDA-SEM-AUTORIZACAO (avisos) — a volta fecha a obrigação ainda aberta da liberação; 0 linhas não lança erro.
+    const { PrismaPresentationRepository } = await import("../impound/impound.presentation-prisma.repository.js");
+    await new PrismaPresentationRepository(this.client).closeOpenForRelease({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId }); // REPAIR_RETURN_CLOSES_OBLIGATION
     const checks = await this.client.releaseRequirementCheck.findMany({
       where: { tenant_id: input.tenantId, release_id: input.releaseId },
       orderBy: [{ code: "asc" }],
@@ -1194,7 +1281,13 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
   }
 
   consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).consumeReleaseAtomic(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).consumeReleaseAtomic(input))
+      .then((result) => {
+        if ((result as unknown) === REMOVAL_ADJUSTED) {
+          throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled before release.");
+        }
+        return result;
+      });
   }
   revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).revertReleaseAtomic(input));
@@ -1257,6 +1350,8 @@ type ReleaseRecord = {
   readonly released_at: Date | null;
   readonly repair_deadline: Date | null;
   readonly settled_total: Prisma.Decimal | null;
+  readonly content_version: number;
+  readonly field_versions: Prisma.JsonValue;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -1322,6 +1417,8 @@ function mapRelease(record: ReleaseRecord): ImpoundRelease {
     releasedAt: record.released_at ?? undefined,
     repairDeadline: record.repair_deadline ?? undefined,
     settledTotal: record.settled_total !== null ? record.settled_total.toFixed(2) : undefined,
+    contentVersion: record.content_version,
+    fieldVersions: record.field_versions as unknown as Record<string, FieldVersionStamp>,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,

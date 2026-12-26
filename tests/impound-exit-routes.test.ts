@@ -85,7 +85,7 @@ test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e d
   });
 });
 
-test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD", async () => {
+test("T-03: a rota valida o corpo e a troca de patio exige documento", async () => {
   await withImpoundExitApi(async ({ baseUrl, seed }) => {
     const processId = randomUUID();
     getMemoryImpoundRepositoryForTests().seedProcessForTests(seededProcess(seed.tenantA.id, processId));
@@ -101,10 +101,10 @@ test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD", async () =
     const semVaga = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/exits`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:approve"]),
-      body: exitBody({ destination_type: "SAME_TENANT_YARD" }),
+      body: exitBody({ destination_type: "SAME_TENANT_YARD", document_kind: "RELEASE_DOCUMENT", authority_reference: "OF-1" }),
     });
-    assert.equal(semVaga.status, 409, JSON.stringify(semVaga.body));
-    assert.equal(semVaga.body.error.reason, "yard_transfer_unavailable");
+    assert.equal(semVaga.status, 422, JSON.stringify(semVaga.body));
+    assert.equal(semVaga.body.error.reason, "release_document_required");
   });
 });
 

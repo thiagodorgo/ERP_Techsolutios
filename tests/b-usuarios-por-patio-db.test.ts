@@ -234,12 +234,57 @@ if (!connectionString) {
     if (h) await desmontarSessaoReal(h);
   });
 
+  test("T-USR-21 a 26: resets, sessões, histórico e auditoria ocultam pessoa fora do pátio", async () => {
+    const autor = autores.adminA;
+    const alvo = contas.get("operadorB")!;
+    const inativo = contas.get("inativoB")!;
+    const sessao = await entrou(alvo);
+    const sessionId = (await admin.authSession.findFirstOrThrow({ where: { tenant_id: org, user_id: alvo.userId, revoked_at: null }, orderBy: { created_at: "desc" } })).id;
+    for (const suffix of ["reset-password", "reset-second-factor"]) {
+      for (const id of [alvo.userId, inativo.userId]) {
+        const antes = await retrato();
+        const resposta = await chamar(autor, "POST", `/auth/users/${id}/${suffix}`);
+        const ausente = await chamar(autor, "POST", `/auth/users/${randomUUID()}/${suffix}`);
+        assert.equal(resposta.status, 404, resposta.texto);
+        assert.deepEqual(resposta.corpo, ausente.corpo);
+        assert.deepEqual(await retrato(), antes);
+      }
+      const misto = contas.get("operadorAB")!;
+      const maior = await chamar(autor, "POST", `/auth/users/${misto.userId}/${suffix}`);
+      assert.deepEqual([maior.status, motivo(maior)], [403, "target_not_manageable"], maior.texto);
+    }
+    for (const path of ["/sessions", "/sessions/access-history"]) {
+      const invisivel = await chamar(autor, "GET", `${path}?userId=${alvo.userId}`);
+      const ausente = await chamar(autor, "GET", `${path}?userId=${randomUUID()}`);
+      assert.equal(invisivel.status, 200, invisivel.texto);
+      assert.deepEqual(invisivel.corpo, ausente.corpo);
+      const amplo = await chamar(autores.amplo, "GET", `${path}?userId=${alvo.userId}`);
+      assert.equal(amplo.status, 200, amplo.texto);
+      assert.ok(amplo.corpo.data.length > 0, amplo.texto);
+    }
+    const negada = await chamar(autor, "POST", `/sessions/${sessionId}/revoke`);
+    const ausente = await chamar(autor, "POST", `/sessions/${randomUUID()}/revoke`);
+    assert.equal(negada.status, 404, negada.texto);
+    assert.deepEqual(negada.corpo, ausente.corpo);
+    assert.equal((await admin.authSession.findUniqueOrThrow({ where: { id: sessionId } })).revoked_at, null);
+    const trilha = await chamar(autor, "GET", `/audit-events?actorId=${alvo.userId}`);
+    const semTrilha = await chamar(autor, "GET", `/audit-events?actorId=${randomUUID()}`);
+    assert.equal(trilha.status, 200, trilha.texto);
+    assert.deepEqual(trilha.corpo, semTrilha.corpo);
+    assert.ok(sessao.sessao.accessToken);
+    for (const suffix of ["reset-password", "reset-second-factor"]) {
+      const controle = await conta(`controle-${suffix}`, ["operator"], emB());
+      const sucesso = await chamar(autores.amplo, "POST", `/auth/users/${controle.userId}/${suffix}`);
+      assert.equal(sucesso.status, 200, sucesso.texto);
+    }
+  });
+
   test("T-01 quem aparece na lista para quem", async (t) => {
     // Oráculo escrito à mão a partir da tabela aprovada: "mexe" vê e pode mudar; "ve" só vê; quem não está na linha não aparece.
     const doPatioA = ["adminA", "operadorA", "tecnicoA", "comEquipeA", "inativoA"];
     const dosDois = ["operadorAB", "inativoAB"];
     const daEmpresa = ["amplo", "gestorAmplo", "segundo", "inteiraComum"];
-    const doPatioB = ["operadorB", "inativoB"];
+    const doPatioB = ["operadorB", "inativoB", "controle-reset-password", "controle-reset-second-factor"];
     const todos = [...contas.keys()];
     const esperado: Record<string, { readonly mexe: readonly string[]; readonly ve: readonly string[] }> = {
       gestorA: { mexe: doPatioA, ve: ["gestorA", "gestorAB", "gestorFilial", "filialAntiga", ...dosDois, ...daEmpresa] },

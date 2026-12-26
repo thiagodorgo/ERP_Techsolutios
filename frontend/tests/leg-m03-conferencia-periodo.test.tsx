@@ -722,6 +722,95 @@ test("divergente, adiantado, nada cobrado, dia pago duas vezes e sem tarifa", as
   await page.unmount();
 });
 
+// F2 de B-PAGOU-PARA-DIARIA: quem pagou tudo no sistema antigo. O servidor decide; a tela mostra o que ele devolveu.
+const answerOf = (call: Call) => new URL(call.url, "http://x").searchParams.get("other_charges");
+const effectText = (root: MiniDomNode) => text(root).replace(/\s+/g, " ");
+const NOTICES = /limite de|falta tarifa|o ERP cobra a partir|volta a cobrar|nenhuma diária do ERP/i;
+
+test("T-09 a conferência mostra quitado no antigo e nenhum aviso de limite", async () => {
+  // [último dia da parada, texto]: pagamento em 15/06, antes ou depois do último dia cobrado.
+  const quitted = [
+    ["2026-06-15", "Quitado no sistema antigo em 15/06/2026. A diária parou nesse dia: não há nada a cobrar."],
+    ["2026-06-18", "Quitado no sistema antigo em 15/06/2026, com diárias pagas até 18/06/2026. Não há nada a cobrar."],
+  ] as const;
+  const stopEffect = { firstErpDay: null, dailyCount: 0, total: "0.00", remainingCapDays: 0, blocked: null, paidStopBlockedBy: null, openAmount: "0.00" };
+  const saved = record(CHECK_1, "confirmed", "2026-06-14", ME);
+  const confirmedQueue = () => json(200, { ...QUEUE, data: [{ ...row(PID, "TST1A11", "confirmed"), legacyBilledThrough: "2026-06-14", checkedAt: "2026-06-20T13:00:00.000Z" }] });
+
+  for (const [paidStopDay, sentence] of quitted) {
+    // Janela: antes da resposta a prévia é a de sempre; com "nenhuma em aberto", o texto é o de quitado.
+    resetNetwork();
+    onReview = (call) => json(200, review(throughOf(call), null, {}, answerOf(call) === "none" ? { ...stopEffect, paidStopDay } : {}));
+    let page = await mountPage();
+    await openModal(page.container);
+    await change(input(page.container, "situacao", "through"), "through", "Conferido até um dia");
+    await change(input(page.container, "ultimo-dia"), "2026-06-14", "último dia");
+    assert.doesNotMatch(effectText(dialog(page.container)), /Quitado no sistema antigo/, "sem resposta não promete nada");
+    await change(input(page.container, "outras", "none"), "none", "Nenhuma em aberto");
+    const shown = effectText(dialog(page.container));
+    assert.ok(shown.includes(sentence), shown);
+    assert.doesNotMatch(shown, NOTICES);
+    await change(input(page.container, "outras", "posted"), "posted", "Há cobrança");
+    assert.doesNotMatch(effectText(dialog(page.container)), /Quitado no sistema antigo/, "trocou a resposta, trocou o efeito");
+    await page.unmount();
+
+    // Aba: vale a parada do registro atual.
+    resetNetwork();
+    onQueue = confirmedQueue;
+    onReview = (call) => json(200, review(throughOf(call), saved, { currentPaidStop: { paidStopDay, paidStopBlockedBy: null, openAmount: "0.00" } }, { remainingCapDays: 0 }));
+    page = await mountPage();
+    await openRow(page.container, "TST1A11");
+    const tab = effectText(page.container);
+    assert.ok(tab.includes(sentence), tab);
+    assert.doesNotMatch(tab, NOTICES);
+    await page.unmount();
+  }
+
+  // Cobrança em aberto no ERP: a diária continua, e nenhuma das duas telas diz que não há nada a cobrar.
+  const owing = { paidStopDay: null, paidStopBlockedBy: "erp_charges_open", openAmount: "150.00" };
+  resetNetwork();
+  onQueue = confirmedQueue;
+  onReview = (call) => json(200, review(throughOf(call), saved, { currentPaidStop: owing }, owing));
+  let page = await mountPage();
+  await openRow(page.container, "TST1A11");
+  const checkOwing = (shown: string) => {
+    assert.match(shown, /Há R\$\s?150,00 em aberto neste processo\. A diária continua até a quitação\./);
+    assert.doesNotMatch(shown, /não há nada a cobrar|Quitado no sistema antigo|Nenhuma diária do ERP/i);
+  };
+  checkOwing(effectText(page.container));
+  await press(button(page.container, "Corrigir conferência"), "Corrigir conferência");
+  await fillConfirmed(page.container);
+  checkOwing(effectText(dialog(page.container)));
+  await page.unmount();
+
+  // Taxa nova depois da parada: quitado no antigo, mas há o que pagar.
+  resetNetwork();
+  onQueue = confirmedQueue;
+  onReview = (call) => json(200, review(throughOf(call), saved, { currentPaidStop: { paidStopDay: "2026-06-15", paidStopBlockedBy: null, openAmount: "80.00" } }));
+  page = await mountPage();
+  await openRow(page.container, "TST1A11");
+  assert.match(effectText(page.container), /A diária parou\. Há R\$\s?80,00 em aberto neste processo\./);
+  assert.doesNotMatch(effectText(page.container), /não há nada a cobrar/i);
+  await page.unmount();
+
+  // Data que não serve: as duas telas dizem por quê, no lugar de "não consta".
+  for (const [paidOnIssue, sentence] of [
+    ["invalid", "A data de pagamento do sistema antigo é inválida"],
+    ["future", "A data de pagamento do sistema antigo está no futuro"],
+  ] as const) {
+    resetNetwork();
+    onReview = (call) => json(200, review(throughOf(call), null, { legacy: { paidOn: null, paidOnIssue, items: null } }));
+    page = await mountPage();
+    await openRow(page.container, "TST1A11");
+    assert.ok(effectText(page.container).includes(sentence), `aba: ${paidOnIssue}`);
+    await press(button(page.container, "Registrar conferência"), "Registrar conferência");
+    const shown = effectText(dialog(page.container));
+    assert.ok(shown.includes(sentence), `janela: ${paidOnIssue}`);
+    assert.doesNotMatch(shown, /não consta/i);
+    await page.unmount();
+  }
+});
+
 test("contrato: motivo desconhecido nao vaza, valor do leilao nao aparece e corpo sem registro atual e erro", () => {
   assert.doesNotMatch(legacyBillingErrorMessage("some_new_reason", 409), /some_new_reason/);
   const adapted = adaptReview(review(null, null, { legacy: { paidOn: "2026-06-15", items: null, paidAmount: "999.99", ve_valor_pago: "999.99" } }));

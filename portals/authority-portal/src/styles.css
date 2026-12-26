@@ -184,6 +184,22 @@ body {
   min-height: 16px;
 }
 
+.form-success {
+  margin: 0;
+  padding: 12px 14px;
+  border: var(--borda-width) solid var(--ok);
+  border-radius: var(--radius);
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.btn-primary:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 .btn-primary,
 .btn-secondary {
   width: 100%;

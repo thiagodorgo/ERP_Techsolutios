@@ -22,6 +22,7 @@ function entryErrorMessage(reason: string | undefined): string {
     case "zero_quantity": return "Informe uma quantidade maior que zero.";
     case "invalid_exemption_reason": return "Informe um motivo de isenção entre 5 e 500 caracteres.";
     case "exemption_with_items": return "Escolha itens ou isenção, não os dois.";
+    case "entry_amount_forbidden": return "O seu perfil usa o preço da tarifa neste serviço.";
     case "no_charge_items": return "Inclua pelo menos um item ou registre uma isenção.";
     case "entry_composition_already_registered": return "A composição da entrada já foi registrada.";
     default: return "Não foi possível registrar a composição da entrada.";
@@ -38,8 +39,10 @@ export function useEntryComposition(
   onSubmitted?: () => Promise<void> | void,
 ) {
   const { can } = usePermissions();
-  const canRead = can("charging:read") && can("screen:impound_charges");
-  const canCreate = can("charging:create") && can("screen:impound_charges"); // M03-03e-b entry create
+  const canRead = (can("charging:read") || can("charging:entry_items")) && can("screen:impound_charges");
+  const canCreate = can("charging:entry_items") && can("screen:impound_charges"); // M03-03e-b entry create
+  // Isentar e digitar valor são de quem lança cobrança; quem só lança os itens da entrada usa o preço da tarifa.
+  const canPrice = can("charging:create");
   const stableContext = useMemo(() => context, [context]);
   const [options, setOptions] = useState<readonly EntryChargeOption[]>([]);
   const [receipt, setReceipt] = useState<EntryCompositionReceiptView | null>(null);
@@ -107,5 +110,5 @@ export function useEntryComposition(
     }
   }, [canCreate, onSubmitted, processId, reload, stableContext]);
 
-  return { receipt, result, options, loading, saving, error, canRead, canCreate, submit, retry: reload };
+  return { receipt, result, options, loading, saving, error, canRead, canCreate, canPrice, submit, retry: reload };
 }

@@ -16,6 +16,7 @@ import {
   addBusinessDays,
   providerVehicleNotFoundError,
   supplierNotVisibleError,
+  transporterNotFoundError,
   yardNotFoundError,
 } from "./provider-vehicle.types.js";
 import type { ChildActor, ProviderVehicleRepository } from "./provider-vehicle.repository.js";
@@ -42,6 +43,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       // Pátio de outra organização ou fora do alcance de quem cria: o mesmo "não encontrado".
       if (!yard || !canAccessRequiredYard(await this.reachOf(actor), yard.id)) throw yardNotFoundError();
       await this.assertSupplierVisible(actor, input.supplierId);
+      await this.assertTransporter(input.tenantId, input.transporterPartyId);
 
       // #1182: a filial vem do pátio, SEMPRE — filial enviada diferente é recusada (não é gravada).
       if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
@@ -57,6 +59,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           tenant_id: input.tenantId,
           branch_id: yard.branch_id ?? null,
           supplier_id: input.supplierId,
+          transporter_party_id: input.transporterPartyId ?? null,
           yard_id: input.yardId,
           plate: input.plate,
           kind: input.kind,
@@ -69,8 +72,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       });
       return mapVehicleRecord(vehicle);
     } catch (error) {
-      if (isUniqueViolation(error)) throw duplicatePlateError();
-      throw error;
+      throw translateVehicleWriteError(error);
     }
   }
 
@@ -141,6 +143,8 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
         if (yard && input.branchId !== yard.branch_id) throw branchYardMismatchError();
       }
 
+      await this.assertTransporter(input.tenantId, input.transporterPartyId);
+
       // Placa única por organização: pré-checagem (o índice único parcial garante a corrida). Só conta o que mudou:
       // reenviar a mesma placa não trava o antigo repetido.
       const plateChanged = input.plate !== undefined && input.plate !== current.plate;
@@ -154,14 +158,17 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       }
 
       const updated = await this.client.providerVehicle.updateManyAndReturn({
-        // Renovação sem atropelar: a validade lida entra no WHERE do próprio UPDATE (janela de 1 ms: a coluna guarda
+        // Sem atropelar: a validade lida entra no WHERE do próprio UPDATE (janela de 1 ms: a coluna guarda
         // microssegundos e o Date do JS, milissegundos). Se outra pessoa mudou ou retirou a data, nenhuma linha casa.
+        // F2: "sem data" lida → authorized_until IS NULL, sem janela de instante.
         where: {
           tenant_id: input.tenantId,
           id: input.vehicleId,
-          ...(input.expectedAuthorizedUntil !== undefined
-            ? { authorized_until: { gte: input.expectedAuthorizedUntil, lt: new Date(input.expectedAuthorizedUntil.getTime() + 1) } }
-            : {}),
+          ...(input.expectedAuthorizedUntil === undefined
+            ? {}
+            : input.expectedAuthorizedUntil === null
+              ? { authorized_until: null }
+              : { authorized_until: { gte: input.expectedAuthorizedUntil, lt: new Date(input.expectedAuthorizedUntil.getTime() + 1) } }),
         },
         data: compactRecord({
           plate: input.plate,
@@ -169,6 +176,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           plate_duplicate_exempt: plateChanged ? false : undefined,
           kind: input.kind,
           supplier_id: nullable(input.supplierId),
+          transporter_party_id: input.transporterPartyId,
           branch_id: input.yardId !== undefined ? derivedBranch : (input.branchId !== undefined ? nullable(input.branchId) : undefined),
           yard_id: nullable(input.yardId),
           authorized_until: input.authorizedUntil,
@@ -178,8 +186,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       });
       return updated[0] ? mapVehicleRecord(updated[0]) : undefined;
     } catch (error) {
-      if (isUniqueViolation(error)) throw duplicatePlateError();
-      throw error;
+      throw translateVehicleWriteError(error);
     }
   }
 
@@ -196,6 +203,16 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       select: { id: true },
     });
     if (!supplier) throw supplierNotVisibleError();
+  }
+
+  private async assertTransporter(tenantId: string, transporterPartyId: string | null | undefined): Promise<void> {
+    if (!transporterPartyId) return;
+    const party = await this.client.party.findFirst({
+      where: { tenant_id: tenantId, id: transporterPartyId, canonical_party_id: null,
+        kinds: { some: { kind: "AUTHORIZED_TRANSPORTER", ended_at: null } } },
+      select: { id: true },
+    });
+    if (!party) throw transporterNotFoundError();
   }
 
   // Leitura: o prestador visível (462 §3) e, para quem não é motorista vinculado, o pátio no alcance (o antigo sem pátio
@@ -300,6 +317,7 @@ function mapVehicleRecord(record: {
   readonly tenant_id: string;
   readonly branch_id: string | null;
   readonly supplier_id: string | null;
+  readonly transporter_party_id: string | null;
   readonly yard_id?: string | null;
   readonly plate: string;
   readonly kind: string;
@@ -315,6 +333,7 @@ function mapVehicleRecord(record: {
     tenantId: record.tenant_id,
     branchId: record.branch_id ?? undefined,
     supplierId: record.supplier_id ?? undefined,
+    transporterPartyId: record.transporter_party_id ?? undefined,
     yardId: record.yard_id ?? undefined,
     plate: record.plate,
     kind: record.kind as ProviderVehicle["kind"],
@@ -329,6 +348,26 @@ function mapVehicleRecord(record: {
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === "P2002";
+}
+
+function isTransporterForeignKeyViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as {
+    code?: string;
+    meta?: { field_name?: unknown; driverAdapterError?: { cause?: { code?: string; originalCode?: string; constraint?: { index?: string }; originalMessage?: string } } };
+    cause?: { code?: string; originalCode?: string; constraint?: { index?: string }; originalMessage?: string };
+  };
+  const causes = [record.meta?.driverAdapterError?.cause, record.cause];
+  if (record.code !== "P2003" && !causes.some((cause) => cause?.code === "23503" || cause?.originalCode === "23503")) return false;
+  const name = "provider_vehicles_transporter_party_fkey";
+  return (typeof record.meta?.field_name === "string" && record.meta.field_name.includes(name)) ||
+    causes.some((cause) => cause?.constraint?.index === name || cause?.originalMessage?.includes(`"${name}"`));
+}
+
+function translateVehicleWriteError(error: unknown): unknown {
+  if (isUniqueViolation(error)) return duplicatePlateError();
+  if (isTransporterForeignKeyViolation(error)) return transporterNotFoundError();
+  return error;
 }
 
 function duplicatePlateError(): ProviderVehicleError {

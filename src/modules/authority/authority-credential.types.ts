@@ -12,6 +12,10 @@
 export const AUTHORITY_CREDENTIAL_STATUSES = ["ACTIVE", "SUSPENDED", "REVOKED"] as const;
 export type AuthorityCredentialStatus = (typeof AUTHORITY_CREDENTIAL_STATUSES)[number];
 
+// B-CRED-AUTORIDADE-LINK — situação do acesso, separada do status: só PASSWORD_SET entra no portal.
+export const AUTHORITY_ACCESS_STATUSES = ["AWAITING_SEND", "LINK_SENT", "PASSWORD_SET"] as const;
+export type AuthorityAccessStatus = (typeof AUTHORITY_ACCESS_STATUSES)[number];
+
 export type AuthorityCredential = {
   readonly id: string;
   readonly tenantId: string;
@@ -27,6 +31,10 @@ export type AuthorityCredential = {
   readonly functionalCard: string | null;
   readonly agentName: string | null;
   readonly authorityUnitId: string | null;
+  // Contato do agente: obrigatório no cadastro novo; nulo só nas credenciais anteriores ao acesso por link.
+  readonly agentPhone: string | null;
+  readonly agentEmail: string | null;
+  readonly accessStatus: AuthorityAccessStatus;
   // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A). Vai ao DTO de GESTÃO do console (NUNCA ao login
   // do portal). Existentes=true (migração DEFAULT true); novas=false (DEFAULT final + serviço grava false explícito).
   readonly canUploadPhotos: boolean;
@@ -40,10 +48,12 @@ export type AuthorityCredential = {
   readonly updatedAt: Date;
 };
 
-// Ator do PROVISIONAMENTO (console autenticado do ERP). Só o que o serviço usa: tenant + userId do admin.
+// Ator do PROVISIONAMENTO (console autenticado do ERP). `permissions` decide se ele pode criar ou completar a unidade
+// digitada; ausente vale como nenhuma.
 export type AuthorityActorContext = {
   readonly tenantId: string;
   readonly userId: string;
+  readonly permissions?: readonly string[];
 };
 
 // statusCode/code/reason/message espelham o duck-type de `sendRouteError` (core-saas/routes/http.ts) → o

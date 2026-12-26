@@ -69,7 +69,7 @@ test("saida em memoria: quem pode sair devendo", () => {
   assert.deepEqual(owing.sort(), [
     "AUTHORITY/WRITTEN_ORDER", "OTHER/WRITTEN_ORDER", "REPAIR/WRITTEN_ORDER", "SAME_TENANT_YARD/WRITTEN_ORDER", "THEFT_REPORT/POLICE_REPORT", "THEFT_REPORT/WRITTEN_ORDER",
   ]);
-  assert.deepEqual(Object.keys(CLOSED_DESTINATIONS).sort(), ["REPAIR", "SAME_TENANT_YARD"]);
+  assert.deepEqual(Object.keys(CLOSED_DESTINATIONS), ["REPAIR"]);
 });
 
 test("saida em memoria: a forma do pedido", () => {
@@ -129,7 +129,7 @@ test("saida em memoria: quem, qual documento, duas pessoas e boletim da apreensa
   const good = await authorizedExit(w.actor, mine);
   assert.equal(await said(exit(w, mine, { ...good, document_id: (await authorizedExit(w.actor, other)).document_id })), "422 release_document_required");
   assert.equal(await said(exit(w, mine, { ...good, destination_type: "REPAIR" })), "409 repair_uses_release_flow");
-  assert.equal(await said(exit(w, mine, { ...good, destination_type: "SAME_TENANT_YARD" })), "409 yard_transfer_unavailable");
+  assert.equal(await said(exit(w, mine, { ...good, destination_type: "SAME_TENANT_YARD" })), "400 required_field", "troca de pátio pede destino e vaga");
   const report = { ...(await authorizedExit(w.actor, mine, undefined, "POLICE_REPORT")), destination_type: "THEFT_REPORT" };
   assert.equal(await said(exit(w, mine, { ...report, authority_reference: "bo 7712026" })), "422 police_report_is_seizure_number");
   getMemoryReleaseRepositoryForTests().setLegacyBilledPeriodForTests(w.actor.tenantId, mine, { legacyMapped: false, checkedBy: [w.actor.userId] });

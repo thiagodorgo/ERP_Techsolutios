@@ -71,7 +71,11 @@ function supplierRow(tenantId: string, name: string, document: string | null): S
 
 function matchesWhere(row: { tenant_id: string; document: string | null }, where: Record<string, unknown>): boolean {
   if ("tenant_id" in where && where.tenant_id !== row.tenant_id) return false;
-  if ("document" in where && where.document !== row.document) return false;
+  if ("document" in where) {
+    const wanted = where.document as string | { readonly in: readonly string[] };
+    // O cliente consulta as formas do mesmo documento com `in`; o fornecedor, por igualdade.
+    if (typeof wanted === "object" ? !wanted.in.includes(row.document ?? "") : wanted !== row.document) return false;
+  }
   return true;
 }
 

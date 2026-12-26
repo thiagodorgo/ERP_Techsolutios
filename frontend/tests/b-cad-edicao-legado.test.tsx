@@ -27,6 +27,8 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
 const { ReboqueFormModal } = await import("../src/modules/fleet/reboques/components/ReboqueFormModal");
 
+const { BranchFormModal } = await import("../src/modules/registry/branches/components/BranchFormModal");
+
 const act = (React as unknown as { act: (fn: () => Promise<void> | void) => Promise<void> }).act;
 const settle = async () => {
   for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
@@ -118,6 +120,30 @@ test("reboque: antigo sem fornecedor nem pátio desativa; retirar o fornecedor o
     await submit(modal.container);
     assert.deepEqual(sent, [], id);
     assert.ok(text(modal.container).includes("não podem ser retirados"), id);
+    await modal.unmount();
+  }
+});
+
+const filial = { id: "f1", tenantId: "t1", kind: "FILIAL", name: "Antiga", code: "OLD", status: "active", cnpj: null, tradeName: null, stateRegistration: null, phone: null, companyEmail: null, postalCode: null, street: null, number: null, complement: null, district: null, city: null, cityIbge: null, state: null, contactName: null, contactEmail: null, contactPhone: null, accountantName: null, accountantEmail: null, accountantPhone: null, logoAttachmentId: null };
+const filialModal = (branch: unknown) =>
+  React.createElement(BranchFormModal, { branch: branch as never, context: {}, onClose: () => undefined, onSaved: () => undefined });
+
+test("filial antiga sem CNPJ: mudar o nome salva; CNPJ inválido e CNPJ apagado são recusados", async () => {
+  const antiga = await mount(filialModal(filial));
+  await change(byId(antiga.container, "branch-field-name"), { value: "Antiga 2" });
+  await submit(antiga.container);
+  assert.deepEqual(sent.map((c) => [c.method, (c.body as { name: string; cnpj: unknown }).name, (c.body as { cnpj: unknown }).cnpj]), [["PATCH", "Antiga 2", null]]);
+  await antiga.unmount();
+
+  for (const [branch, value, message] of [
+    [filial, "11222333000182", "CNPJ inválido"],
+    [{ ...filial, cnpj: "11222333000181" }, "", "CNPJ é obrigatório."],
+  ] as const) {
+    const modal = await mount(filialModal(branch));
+    await change(byId(modal.container, "branch-field-cnpj"), { value });
+    await submit(modal.container);
+    assert.deepEqual(sent, [], message);
+    assert.ok(text(modal.container).includes(message), message);
     await modal.unmount();
   }
 });

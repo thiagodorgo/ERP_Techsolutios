@@ -6,6 +6,7 @@ import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
+import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, useAccountShell } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
 import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
@@ -22,7 +23,7 @@ function currentTitle(pathname: string, navigation: readonly PlatformMenuGroup[]
       if (pathname.startsWith(item.path)) return item.label;
     }
   }
-  return "Plataforma";
+  return pathname === PLATFORM_ACCOUNT_PATH ? ACCOUNT_PAGE_TITLE : "Plataforma";
 }
 
 export function PlatformLayout() {
@@ -33,6 +34,7 @@ export function PlatformLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
+  const { nickname, photoUrl } = useAccountShell(setCollapsed);
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
   const groups: readonly SidebarGroup[] = PLATFORM_NAV.map((group) => ({
     label: group.label,
@@ -53,8 +55,10 @@ export function PlatformLayout() {
             navLabel="Menu principal"
             brand={PATIOSUL_MARCA_CURTA}
             groups={groups}
-            activePath={activeSidebarPath(groups, location.pathname, location.search)}
-            userName={session?.user?.name}
+            activePath={location.pathname === PLATFORM_ACCOUNT_PATH ? PLATFORM_ACCOUNT_PATH : activeSidebarPath(groups, location.pathname, location.search)}
+            userName={nickname ?? session?.user?.name}
+            photoUrl={photoUrl}
+            settingsHref={PLATFORM_ACCOUNT_PATH}
             roleLabel="Admin Plataforma"
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed((value) => !value)}

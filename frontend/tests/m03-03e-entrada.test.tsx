@@ -256,7 +256,8 @@ async function mountComments(permissions: readonly string[]) {
 }
 
 const READ = ["charging:read", "screen:impound_charges"];
-const WRITE = [...READ, "charging:create"];
+const WRITE = [...READ, "charging:create", "charging:entry_items"];
+const ENTRY_ITEMS_ONLY = ["charging:entry_items", "screen:impound_charges"];
 const openCharge = (root: MiniDomElement) => click(elements(root, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === CHARGE_ID)[0]);
 const chargeField = (root: MiniDomElement) => byId(root, `m03-obs-${CHARGE_ID}`);
 const chargeForm = (root: MiniDomElement) => chargeField(root) ? elements(root, (el) => el.localName === "form" && elements(el, (child) => child === chargeField(root)).length > 0)[0] : undefined;
@@ -333,7 +334,7 @@ test("T-E17 observações: erro ao gravar preserva o texto digitado", async () =
 const ENTRY_OPTION = { serviceCatalogId: "550e8400-e29b-41d4-a716-446655440000", serviceCatalogName: "Guincho", billingMode: "UNIT" as const, freeAllowance: null, quantityCap: null };
 const entryState = (patch: Record<string, unknown> = {}) => ({
   receipt: { registered: false, exempt: false, exemptionReason: null }, result: null, options: [ENTRY_OPTION],
-  loading: false, saving: false, error: null, canRead: true, canCreate: true,
+  loading: false, saving: false, error: null, canRead: true, canCreate: true, canPrice: true,
   submit: async () => true, retry: async () => undefined, ...patch,
 }) as never;
 
@@ -439,6 +440,15 @@ test("T-E13 recibo ausente pelo hook real: formulário, isenção e aviso F-4", 
     assert.match(screen, /Registrar isenção/, "a isenção é oferecida");
     assert.match(screen, /Registrar composição/, "o formulário é oferecido");
     assert.match(screen, /Guincho/);
+  } finally { await view.unmount(); }
+});
+
+test("B-J5-PERM: quem só lança itens da entrada registra, sem isentar", async () => {
+  const view = await mountEntry(ENTRY_ITEMS_ONLY, ENTRY_NONE, true);
+  try {
+    const screen = text(view.container);
+    assert.match(screen, /Registrar composição/);
+    assert.doesNotMatch(screen, /Registrar isenção/);
   } finally { await view.unmount(); }
 });
 

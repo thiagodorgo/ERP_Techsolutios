@@ -86,7 +86,7 @@ test("customers adapter valida obrigatorio, limites e filtra por situacao/busca"
   assert.ok(fields.includes("state"));
   assert.ok(fields.includes("email"));
 
-  assert.equal(validateCustomer({ name: "Cliente Válido" }).length, 0);
+  assert.equal(validateCustomer({ name: "Cliente Válido", document: "529.982.247-25", phone: "11999990000" }).length, 0);
 
   const base = {
     document: null,

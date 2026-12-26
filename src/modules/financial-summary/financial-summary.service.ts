@@ -1,13 +1,22 @@
 import { env } from "../../config/env.js";
+import type { FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
+import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import { InMemoryFinancialSummaryRepository, type FinancialSummaryRepository } from "./financial-summary.repository.js";
 import type { FinancialSummary, FinancialSummaryActorContext } from "./financial-summary.types.js";
 
 export class FinancialSummaryService {
-  constructor(private readonly repository: FinancialSummaryRepository) {}
+  constructor(private readonly repository: FinancialSummaryRepository, private readonly yardAccess?: FinancialYardAccess) {}
 
   // "now" fixado UMA vez aqui → todas as janelas (vencido/competência corrente/fluxo) usam a mesma referência.
   async getSummary(actor: FinancialSummaryActorContext): Promise<FinancialSummary> {
-    return this.repository.getSummary({ tenantId: actor.tenantId, now: new Date() });
+    const scope = await this.yardAccess?.resolveScope(actor);
+    const reach = scope === undefined ? undefined : await this.yardAccess?.accountReach(actor);
+    return this.repository.getSummary({
+      tenantId: actor.tenantId,
+      now: new Date(),
+      ...financialYardSlice(scope),
+      ...(reach === undefined ? {} : { reach }),
+    });
   }
 }
 
@@ -33,6 +42,10 @@ export function resetFinancialSummaryRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialSummaryService(): Promise<FinancialSummaryService> {
-  const { createPrismaFinancialSummaryRepository } = await import("./financial-summary-prisma.repository.js");
-  return new FinancialSummaryService(await createPrismaFinancialSummaryRepository());
+  const [{ createPrismaFinancialSummaryRepository }, { RlsPrismaFinancialYardAccess }, { prisma }] = await Promise.all([
+    import("./financial-summary-prisma.repository.js"),
+    import("../financial-entries/financial-entry-prisma.repository.js"),
+    import("../../database/prisma.js"),
+  ]);
+  return new FinancialSummaryService(await createPrismaFinancialSummaryRepository(), new RlsPrismaFinancialYardAccess(prisma));
 }

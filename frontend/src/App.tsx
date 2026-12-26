@@ -195,6 +195,10 @@ const PlatformApisPage = lazy(() =>
     default: m.PlatformApisPage,
   })),
 );
+// B-CONFIGURACOES-USUARIO — "Minhas configurações".
+const AccountSettingsPage = lazy(() => import("./modules/account/pages/AccountSettingsPage"));
+// A mesma tela no console da plataforma (o nome "Platform…Page" é o que o inventário das telas de plataforma reconhece).
+const PlatformAccountSettingsPage = lazy(() => import("./modules/account/pages/AccountSettingsPage"));
 const PlatformSettingsPage = lazy(() =>
   import("./modules/platform/pages/PlatformSettingsPage").then((m) => ({
     default: m.PlatformSettingsPage,
@@ -281,6 +285,7 @@ export function App() {
           <Route path="/reset-password" element={<AccountLinkPage kind="recovery" />} />
           <Route path="/select-context" element={<ContextSelectionPage />} />
           <Route element={<PlatformLayout />}>
+            <Route path="/platform/minhas-configuracoes" element={<PlatformAccountSettingsPage scope="platform" />} />
             <Route
               path="/platform/overview"
               element={
@@ -372,6 +377,8 @@ export function App() {
             />
           </Route>
           <Route element={<AppShell />}>
+            {/* B-CONFIGURACOES-USUARIO — a conta da própria pessoa: todo usuário autenticado, sem permissão. */}
+            <Route path="/minhas-configuracoes" element={<AccountSettingsPage />} />
             <Route
               path="/dashboard"
               element={

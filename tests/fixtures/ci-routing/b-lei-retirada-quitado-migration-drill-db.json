@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-lei-retirada-quitado-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEI-RETIRADA-QUITADO (CA-08): drill da migração 20261225140000_auction_lots_active_excludes_withdrawn em base descartável (aplica, desfaz, reaplica; unidade de lote ATIVO e índice comum)."
+}

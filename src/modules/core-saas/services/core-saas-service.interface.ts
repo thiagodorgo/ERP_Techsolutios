@@ -75,4 +75,5 @@ export type ICoreSaasService = {
   resolveIdentityForUser(actor: { readonly tenantId: string; readonly userId: string }): Promise<string | null>;
 
   getAuditEventsForTenant(tenantId: string): Promise<AuditEvent[]>;
+  getFinancialAuditEvents(tenantId: string, query: import("../types/core-saas.types.js").FinancialAuditQuery): Promise<import("../types/core-saas.types.js").FinancialAuditPage>;
 };

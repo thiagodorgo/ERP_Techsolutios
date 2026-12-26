@@ -125,6 +125,10 @@ export interface AccountSecurityRepository {
   clearMfaFailures?(tenantId: string, userId: string): Promise<void>;
   countRemainingRecoveryCodes?(tenantId: string, userId: string): Promise<number>;
   readLoginPair?(tenantId: string, userId: string): Promise<SecurityLoginPair | null>;
+  // B-SEG-2FA-ANDAMENTO-SENHA — reconfere, na transação que abre a sessão e sob a trava da família de senha (try,
+  // sem esperar), que a senha do par não mudou desde `sinceMs`. `false` = mudou OU uma redefinição de senha está em
+  // andamento (a trava da família está ocupada). Só `true` com a credencial intacta e destravada.
+  recheckPasswordUnchanged?(tenantId: string, userId: string, sinceMs: number): Promise<boolean>;
   // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator do par: o repositório entregue a `work` roda numa
   // transação só (`work` lançando, nada fica). Sem ela (dublês sem banco), o serviço usa este repositório.
   runSecondFactorUnit?<R>(
@@ -251,8 +255,9 @@ export class AccountSecurityService {
     if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId, personKeys })) {
       throw new AccountSecurityError("delivery_rate_limited", 429);
     }
-    const token = sealActionToken(tenantId, user.email, this.rootSecret);
-    const expiresAt = new Date(this.clock().getTime() + INVITATION_TTL_MS);
+    const issuedAt = this.clock().getTime();
+    const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
+    const expiresAt = new Date(issuedAt + INVITATION_TTL_MS);
     await this.repository.replaceInvitation({
       tenantId,
       userId,
@@ -577,6 +582,7 @@ export class AccountSecurityService {
       const recoveryCodesRemaining = repository.countRemainingRecoveryCodes
         ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
         : 0;
+      await this.recheckChallengePassword(repository, challenge);
       const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), method, tx);
       return { method, recoveryCodesRemaining, session };
     });
@@ -620,7 +626,10 @@ export class AccountSecurityService {
       const { recoveryCodes } = await this.confirmMfaEnrollment(
         { tenantId: challenge.tenantId, userId: challenge.userId, code },
         repository,
-        () => consumeChallengeAndClearFailures(repository, challenge),
+        async () => {
+          await this.recheckChallengePassword(repository, challenge);
+          await consumeChallengeAndClearFailures(repository, challenge);
+        },
       );
       const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), "enrollment", tx);
       return { recoveryCodes, session };
@@ -644,6 +653,20 @@ export class AccountSecurityService {
     return Boolean(pair?.passwordUpdatedAt && pair.passwordUpdatedAt.getTime() > sinceMs);
   }
 
+  // B-SEG-2FA-ANDAMENTO-SENHA — a conclusão do 2º fator (verificar e cadastrar) reconfere a senha NA MESMA
+  // transação que abre a sessão e sob a trava da família de senha: se a senha mudou desde a emissão do desafio, ou
+  // uma redefinição está em andamento (trava ocupada), a etapa morre com o MESMO 401 uniforme de um passe vencido,
+  // sem motivação para quem está de fora; registra o motivo só no log interno.
+  private async recheckChallengePassword(repository: AccountSecurityRepository, challenge: StoredMfaLoginChallenge): Promise<void> {
+    if (!repository.recheckPasswordUnchanged) return;
+    const issuedAt = challenge.expiresAt.getTime() - MFA_LOGIN_CHALLENGE_TTL_MS;
+    const intact = await repository.recheckPasswordUnchanged(challenge.tenantId, challenge.userId, issuedAt);
+    if (!intact) {
+      this.failureLogger?.error("mfa_challenge_password_changed");
+      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    }
+  }
+
   private async consumePassword(
     token: string,
     password: string,
@@ -651,6 +674,11 @@ export class AccountSecurityService {
   ): Promise<PasswordConsumptionResult> {
     const routing = openActionToken(token, this.rootSecret);
     if (!routing) throw new AccountSecurityError("invalid_or_expired_token", 400);
+    // Convites sem emissão autenticada não passam ao cálculo de senha nem ao repositório.
+    if (kind === "invitation" && (routing.issuedAt === undefined || !Number.isFinite(routing.issuedAt)
+      || this.clock().getTime() >= routing.issuedAt + INVITATION_TTL_MS)) {
+      throw new AccountSecurityError("invalid_or_expired_token", 400);
+    }
     if (
       password.length < 8
       || password.length > 256

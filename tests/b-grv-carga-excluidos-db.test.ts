@@ -630,6 +630,7 @@ async function createWorld(label: string) {
       await db.jurisdictionProfile.deleteMany({ where });
       await db.yard.deleteMany({ where });
       await db.userAccessScope.deleteMany({ where });
+      await db.$executeRawUnsafe("DELETE FROM legacy_import_tenant_branch_bindings WHERE tenant_id = $1::uuid", tenantId);
       await db.branch.deleteMany({ where });
       await cleanupIdentityFixture(db, [tenantId]);
       await db.$disconnect();

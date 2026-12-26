@@ -139,12 +139,9 @@ test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta i
 });
 
 const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
-  tenant: ["admin_name", "admin_email"], branch: ["company_document", "address"],
+  tenant: ["admin_name", "admin_email"],
   yard: ["yard_group_id", "financial_account_id"], yardSpot: ["vehicle_class"],
-  operatorProfile: ["full_name", "phone"], team: ["leader_user_id", "branch_id"],
-  teamMember: ["role_in_team"],
-  customer: ["document", "contact"],
-  party: ["document", "contact"],
+  operatorProfile: ["full_name", "phone"],
 };
 
 test("T-01 amostra: critérios ainda não cobrados são identificados com falta e fatia", () => {
@@ -159,9 +156,9 @@ test("T-01 amostra: critérios ainda não cobrados são identificados com falta 
 
 test("T-01 critério não cobrado sem falta reprova a guarda", () => {
   const registro = JSON.parse(JSON.stringify(lerRegistro()));
-  registro.cadastros.customer.falta = null;
+  registro.cadastros.operatorProfile.falta = null;
   const resultado = verificarCobertura({ ...censo, registro });
-  assert.ok(resultado.violacoes.some((v: string) => v.includes("customer") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
+  assert.ok(resultado.violacoes.some((v: string) => v.includes("operatorProfile") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
 });
 
 

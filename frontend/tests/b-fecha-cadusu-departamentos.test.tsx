@@ -106,6 +106,7 @@ function installFetch() {
       return json(200, { data: options });
     }
     if (method === "GET" && path.endsWith("/access-scope")) return json(200, { data: { scopes: [] } });
+    if (method === "GET" && path === "/branches") return json(200, { data: { items: [{ id: `fil-${tenant}`, name: "Filial Centro", code: "FIL", kind: "FILIAL", status: "active" }], pagination: { limit: 100, offset: 0, total: 1 } } });
     if (method === "GET" && /^\/(branches|yards|impound|patios|authority)/.test(path)) return json(200, { data: { items: [], pagination: { limit: 20, offset: 0, total: 0 } } });
     if ((method === "POST" || method === "PATCH") && writeReason) return apiError(409, writeReason);
     if (method === "POST" && path === "/teams") {
@@ -233,6 +234,8 @@ test("T-04 · CA-04: criar departamento e filtrar pelo bloco", async () => {
     const departamento = elements(tipo, (el) => el.localName === "option" && text(el).trim() === "Departamento")[0];
     await type(byId(page.container, "team-field-name"), "Financeiro", "nome");
     await type(tipo, String(propsOf(departamento).value), "tipo = Departamento");
+    await type(byId(page.container, "team-field-leader"), "u-ana", "líder");
+    await type(byId(page.container, "team-field-branch"), "fil-org-a", "filial");
     await submitForm(page.container);
 
     const post = writes().at(-1);
@@ -374,8 +377,10 @@ test("T-04b: trocar de organização sem recarregar não mostra nem salva nada d
     assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "");
     assert.equal(propsOf(byId(page.container, "team-field-type")!).value, "operational");
     const lideres = options(byId(page.container, "team-field-leader")!);
-    assert.deepEqual(lideres, ["Sem líder", "Nair Costa"], "só pessoas da organização B");
+    assert.deepEqual(lideres, ["Selecione o líder", "Nair Costa"], "só pessoas da organização B");
     await type(byId(page.container, "team-field-name"), "Equipe de B", "nome");
+    await type(byId(page.container, "team-field-leader"), "u-nair", "líder");
+    await type(byId(page.container, "team-field-branch"), "fil-org-b", "filial");
     await submitForm(page.container);
     assert.equal(writes().length, 1);
     assert.equal(writes()[0].tenant, ORG_B);

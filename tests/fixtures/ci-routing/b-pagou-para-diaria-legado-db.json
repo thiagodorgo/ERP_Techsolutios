@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-pagou-para-diaria-legado-db.test.ts",
+  "destination": "postgres",
+  "reason": "Registro, varredura, liberação e isolamento sob papel sem BYPASSRLS, com transações reais."
+}

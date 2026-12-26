@@ -49,6 +49,8 @@ export const LEGACY_HOLD_ISSUE_LABELS: Readonly<Record<string, string>> = {
   M05_E05: "Percentual de pessoa só no histórico",
   M05_E06: "Percentual ou conta de repasse inválidos",
   M05_E07: "Recebedor do repasse não definido",
+  hold_missing_criteria: "Cadastro aguardando dados obrigatórios",
+  PATIO_FILIAL_DIVERGENTE: "Filial do pátio diferente da do sistema antigo",
   DOCUMENTO_INVALIDO: "Documento inválido",
   DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO: "Documento com formato de outro campo",
   PROCURADOR_SEM_DADOS: "Procurador sem dados",
@@ -98,6 +100,7 @@ export function formatLegacyBusinessDate(value: string | null): string {
 export const LEGACY_SOURCE_LABELS: Readonly<Record<string, string>> = {
   bloqueios: "Tipos de bloqueio do veículo",
   config: "Configuração geral",
+  conferencia_evidencia: "Conferência de recebimentos do sistema antigo",
   conta_corrente: "Recebimentos de cobrança on-line",
   duvidas: "Perguntas frequentes",
   feriados_municipais: "Feriados municipais",

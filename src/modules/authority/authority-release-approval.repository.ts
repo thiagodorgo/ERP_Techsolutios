@@ -49,11 +49,7 @@ export class InMemoryAuthorityReleaseApprovalRepository implements AuthorityRele
 
   // Legado PR-19 — work orders originados pela PRÓPRIA credencial (usado pela foto de reparo).
   private workOrderIdsFor(tenantId: string, credentialId: string): Set<string> {
-    const ids = this.removals
-      .readForTests()
-      .filter((row) => row.tenantId === tenantId && row.credentialId === credentialId && row.workOrderId)
-      .map((row) => row.workOrderId as string);
-    return new Set(ids);
+    return new Set(this.removals.workOrderIdsOfCredential(tenantId, credentialId));
   }
 
   // B-LEG-M09-05 (escopo C) — work orders cuja unidade pertence ao escopo (self + descendentes).
@@ -200,7 +196,9 @@ export class PrismaAuthorityReleaseApprovalRepository implements AuthorityReleas
         FROM impound_releases ir
         JOIN impound_processes ip ON ip.tenant_id = ir.tenant_id AND ip.id = ir.process_id
         JOIN authority_removal_requests arr
-          ON arr.tenant_id = ir.tenant_id AND arr.work_order_id = ip.service_order_id AND arr.credential_id = ${credentialId}::uuid
+          ON arr.tenant_id = ir.tenant_id AND arr.credential_id = ${credentialId}::uuid
+        JOIN authority_removal_requests principal
+          ON principal.tenant_id = arr.tenant_id AND principal.id = COALESCE(arr.merged_into_id, arr.id) AND principal.work_order_id = ip.service_order_id -- TRI:m-17
         WHERE ir.tenant_id = ${tenantId}::uuid AND ir.status = 'IN_PROGRESS' AND ir.authority_approved_at IS NULL
         ORDER BY ir.created_at ASC
       `;
@@ -230,7 +228,9 @@ export class PrismaAuthorityReleaseApprovalRepository implements AuthorityReleas
         SELECT ip.id AS process_id, ir.id AS release_id, ir.authority_approved_at
         FROM impound_processes ip
         JOIN authority_removal_requests arr
-          ON arr.tenant_id = ip.tenant_id AND arr.work_order_id = ip.service_order_id AND arr.credential_id = ${credentialId}::uuid
+          ON arr.tenant_id = ip.tenant_id AND arr.credential_id = ${credentialId}::uuid
+        JOIN authority_removal_requests principal
+          ON principal.tenant_id = arr.tenant_id AND principal.id = COALESCE(arr.merged_into_id, arr.id) AND principal.work_order_id = ip.service_order_id -- TRI:m-17
         JOIN impound_releases ir
           ON ir.tenant_id = ip.tenant_id AND ir.process_id = ip.id AND ir.status IN ('IN_PROGRESS', 'AUTHORIZED')
         WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid

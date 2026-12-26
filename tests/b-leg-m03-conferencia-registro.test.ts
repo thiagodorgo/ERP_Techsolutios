@@ -233,14 +233,15 @@ test("revisao nunca mostra o valor do leilao", async () => {
   await withApi(service, async (call) => {
     const { status, body } = await call("GET", `${ROUTES[1][1]}?through=2026-06-14`, headers("manager", ALL));
     assert.equal(status, 200, JSON.stringify(body));
-    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "effect", "entryDay", "history", "lastCapDay", "legacy", "otherCharges", "status", "today"]);
-    assert.deepEqual(body.data.legacy, { paidOn: "2026-06-15", items: null });
+    assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "currentPaidStop", "effect", "entryDay", "history", "lastCapDay", "legacy", "otherCharges", "status", "today"]);
+    assert.deepEqual(body.data.legacy, { paidOn: "2026-06-15", paidOnIssue: null, items: null });
     assert.equal(JSON.stringify(body).includes("9999"), false);
     assert.deepEqual(body.data.otherCharges, [{ id: removal.id, kind: "REMOVAL", kindLabel: "Reboque", description: "Reboque", amount: "150.00", settled: false }]);
     // O efeito é o do motor: 5 diárias de 15 a 19/06, R$ 225,00, e o que resta do teto de 180.
     assert.deepEqual(body.data.effect, {
       legacyBilledThrough: "2026-06-14", requiresPrepaid: false, firstErpDay: "2026-06-15", dailyCount: 5, unitAmount: "45.00", total: "225.00",
       remainingCapDays: 170, reversedDailies: 1, settledDays: ["2026-06-12"], blocked: null,
+      paidStopDay: null, paidStopBlockedBy: null, openAmount: "150.00",
     });
     const nothing = (await call("GET", ROUTES[1][1], headers("manager", ALL))).body.data.effect;
     assert.deepEqual([nothing.firstErpDay, nothing.dailyCount, nothing.total, nothing.settledDays], ["2026-06-10", 10, "450.00", []]);
@@ -248,6 +249,8 @@ test("revisao nunca mostra o valor do leilao", async () => {
     assert.deepEqual([prepaid.requiresPrepaid, prepaid.firstErpDay, prepaid.dailyCount, prepaid.total], [true, "2026-06-26", 0, "0.00"]);
     assert.equal((await call("GET", `${ROUTES[1][1]}?through=2026-06-01`, headers("manager", ALL))).status, 422);
     assert.equal((await call("GET", `${ROUTES[1][1]}?through=ontem`, headers("manager", ALL))).status, 422);
+    const unknown = await call("GET", `${ROUTES[1][1]}?other_charges=talvez`, headers("manager", ALL));
+    assert.deepEqual([unknown.status, unknown.body.error.reason], [400, "invalid_other_charges"]);
   });
   assert.deepEqual(["2026-06-15", "2026-06-15 00:00:00", "0000-00-00", "", null, 15].map(parseLegacyPaidOn), ["2026-06-15", "2026-06-15", null, null, null, null]);
 

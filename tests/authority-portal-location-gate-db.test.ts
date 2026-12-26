@@ -42,8 +42,8 @@ if (!connectionString) {
     status = "ACTIVE",
   ) => {
     const [row] = await admin.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status)
-      VALUES (${tenantId}::uuid, 'Orgao sintetico', ${username}, 'scrypt$n$r$p$salt$hash-sintetico', ${status}::text)
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, access_status)
+      VALUES (${tenantId}::uuid, 'Orgao sintetico', ${username}, 'scrypt$n$r$p$salt$hash-sintetico', ${status}::text, 'PASSWORD_SET')
       RETURNING id
     `;
     return row!.id;

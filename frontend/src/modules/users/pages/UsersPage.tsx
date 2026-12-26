@@ -16,7 +16,9 @@ import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
 import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
+import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
+import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
 import { UserFormModal } from "../components/UserFormModal";
 import {
@@ -31,7 +33,7 @@ import {
   UsersKpiSkeleton,
   UsersMatrixC,
 } from "../components/UsersAccessPanels";
-import { getUserStatusLabel, hasOrganizationView, interpretUserSubmitError, profileRoles, userRoleLabel } from "../users.adapter";
+import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, profileRoles, userRoleLabel } from "../users.adapter";
 import {
   attentionSignals,
   buildRoleModuleMatrix,
@@ -53,7 +55,7 @@ import {
   type UserAccessRow,
 } from "../users.appearance";
 import { updateUser } from "../users.service";
-import type { RoleDefinition, User, UsersFilters, UserStatus } from "../users.types";
+import type { InvitationStatus, RoleDefinition, User, UsersFilters, UserStatus } from "../users.types";
 import { useRoleDefinitions } from "../useRoleDefinitions";
 import { useUsers } from "../useUsers";
 
@@ -260,6 +262,10 @@ export function UsersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   // B-APP-ORG-2S (S3) — a provisória da criação vive SÓ aqui, até o diálogo fechar (plano 1.8.3 §2.3).
   const [revealed, setRevealed] = useState<{ readonly userName: string; readonly temporaryPassword: string } | null>(null);
+  // B-SENHA-CONVITE (F4) — o resultado do convite da criação e, se a pessoa pedir, o reenvio. Vale só na organização
+  // em que o usuário foi criado.
+  const [invited, setInvited] = useState<{ readonly tenantId?: string; readonly user: User; readonly status: Exclude<InvitationStatus, "disabled">; readonly resending: boolean } | null>(null);
+  const invitation = invited && invited.tenantId === activeContext?.tenantId ? invited : null;
   // B-APP-ORG-2S (S3) — "Dar acesso a este login neste pátio", aberto pela recusa `email_in_group` da criação.
   const [grantDraft, setGrantDraft] = useState<{ readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -800,9 +806,11 @@ export function UsersPage() {
           assignableRoles={viewer?.assignableRoles}
           wholeCompany={viewer?.wholeCompany}
           onClose={closeModal}
-          onSaved={(saved, temporaryPassword) => {
+          onSaved={(saved, temporaryPassword, invitationStatus) => {
             closeModal();
-            if (saved && temporaryPassword) setRevealed({ userName: saved.name, temporaryPassword });
+            // B-SENHA-CONVITE (F4): a provisória só aparece com o envio desligado; nos demais resultados, o do convite.
+            if (saved && invitationStatus && invitationStatus !== "disabled") setInvited({ tenantId: activeContext?.tenantId, user: saved, status: invitationStatus, resending: false });
+            else if (saved && temporaryPassword) setRevealed({ userName: saved.name, temporaryPassword });
             void refresh();
           }}
           onRequestAccessGrant={(draft) => {
@@ -826,6 +834,15 @@ export function UsersPage() {
           }}
         />
       ) : null}
+
+      {invitation && !invitation.resending ? (
+        <InvitationResultDialog
+          outcome={interpretCreationInvitation(invitation.status, invitation.user.email)}
+          onResend={() => setInvited({ ...invitation, resending: true })}
+          onClose={() => setInvited(null)}
+        />
+      ) : null}
+      {invitation?.resending ? <ResendInvitationFlow user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
 
       {revealed ? <TemporaryPasswordDialog userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 

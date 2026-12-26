@@ -10,7 +10,7 @@ import {
   type LegacyCheckRepository,
 } from "./legacy-billed-period-check-prisma.repository.js";
 import { buildLegacyCheckEffect, toLegacyCheckQueueDto, toLegacyCheckReviewDto, type LegacyCheckQueueStatus } from "./legacy-billed-period-check.dto.js";
-import { assertLegacyThroughDay, invalid, legacyCheckDays, parseDay, parseLegacyCheckBody } from "./legacy-billed-period-check.validators.js";
+import { assertLegacyThroughDay, invalid, legacyCheckDays, parseDay, parseLegacyCheckBody, parseReviewOtherCharges } from "./legacy-billed-period-check.validators.js";
 import { ReleaseError } from "./release.types.js";
 import { parseRequiredUuid } from "./release.validators.js";
 
@@ -53,19 +53,20 @@ export class LegacyBilledPeriodCheckService {
     };
   }
 
-  async review(actor: ChargeActorContext, processId: string, throughQuery: unknown) {
+  async review(actor: ChargeActorContext, processId: string, throughQuery: unknown, otherChargesQuery?: unknown) {
     const id = await this.assertProcessAccess(actor, processId);
     const scope = await this.resolveScope(actor);
     const canPostNewItems = this.canPostNewItems(actor, scope);
     // Sem data = "o sistema antigo não cobrou nada".
     const through = throughQuery === undefined || throughQuery === "" ? null : parseDay(throughQuery);
+    const otherCharges = parseReviewOtherCharges(otherChargesQuery);
     const source = await this.ports.repository.review(actor, id);
     const now = this.now();
-    if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null, canPostNewItems);
+    if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null, canPostNewItems, now);
     const context: AccrualContext & { enteredAt: Date } = { ...source.context, enteredAt: source.context.enteredAt };
     const days = legacyCheckDays(context, now);
     if (source.block === "legacy_billed_period_not_applicable" || source.block === "legacy_billed_period_promoted_undecided") {
-      return toLegacyCheckReviewDto(source, days, null, canPostNewItems);
+      return toLegacyCheckReviewDto(source, days, null, canPostNewItems, now);
     }
     // Só o limite de datas: a revisão mostra o efeito do adiantado antes de a pessoa escrever o motivo.
     if (through !== null) assertLegacyThroughDay({ prepaid: true }, through, "", days);
@@ -79,13 +80,16 @@ export class LegacyBilledPeriodCheckService {
         date: context.enteredAt, // a mesma data que o motor usa: a tarifa vigente na entrada
       })
       : undefined;
-    return toLegacyCheckReviewDto(source, days, buildLegacyCheckEffect({ context, lines: source.lines, through, days, unitPrice: tariff?.unitPrice, now }), canPostNewItems);
+    const effect = buildLegacyCheckEffect({
+      context, lines: source.lines, through, otherCharges, paidOnText: source.legacy.paidOn, days, unitPrice: tariff?.unitPrice, now,
+    });
+    return toLegacyCheckReviewDto(source, days, effect, canPostNewItems, now);
   }
 
   async queue(actor: ChargeActorContext, query: Record<string, unknown>) {
     this.assertTenantIdentity(actor);
     const filter = parseQueueFilter(query);
-    return toLegacyCheckQueueDto(await this.ports.repository.queue(actor, filter), filter);
+    return toLegacyCheckQueueDto(await this.ports.repository.queue(actor, filter, this.now()), filter);
   }
 
   // Depois do commit, o motor lança o que ficou devido. Se faltar tarifa, o registro vale e a varredura tenta de novo; a

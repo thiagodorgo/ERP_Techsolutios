@@ -32,7 +32,8 @@ export type CarrierCheckDto = {
 // Situação do reboque na tela. Só "authorized" libera; "unverified" é consulta que falhou e nunca conta como autorizado.
 export type CarrierState = "none" | "checking" | "authorized" | "unverified" | CarrierDenial;
 
-export type TransportInput = { readonly transportMode: TransportMode; readonly carrierPlate?: string };
+// `expectedVersion`: a versão que a pessoa viu, devolvida como veio. O servidor compara e recusa a que ficou velha.
+export type TransportInput = { readonly transportMode: TransportMode; readonly carrierPlate?: string; readonly expectedVersion?: string };
 
 export type RecipientContactKey =
   | "recipientPhone"
@@ -50,6 +51,8 @@ export type RecipientContactInput = { readonly [K in RecipientContactKey]?: stri
 // string | null; settledTotal string canônica | null; repairOverdue é o boolean do SERVIDOR (art. 23 §1º).
 export type ReleaseDto = {
   readonly id: string;
+  /** Versão do que a pessoa digita nesta liberação. Texto opaco: a tela guarda e devolve, nunca interpreta. */
+  readonly version: string;
   readonly processId: string;
   readonly kind: ReleaseKind;
   readonly kindLabel: string;
@@ -170,7 +173,16 @@ export type RecipientInput = RecipientContactInput & {
   readonly recipientPartyId?: string;
   readonly invoiceRecipient?: InvoiceRecipientRole;
   readonly recipientAuthorization?: string;
+  readonly expectedVersion?: string;
 };
+
+/** A liberação mudou depois de lida. `current` é o que está gravado agora; `null` = não deu para ler. */
+export type ReleaseConflict = {
+  readonly currentVersion: string;
+  readonly changedFields: readonly string[];
+  readonly current: ReleaseDto | null;
+};
+export type CardSaveResult = { readonly saved: boolean; readonly conflict?: ReleaseConflict };
 
 // Entrada do ato da autoridade (release:approve) — idempotente. Referência/nota são opcionais (§2.8: só comprovante).
 export type ApproveInput = {

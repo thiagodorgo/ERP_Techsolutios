@@ -42,6 +42,18 @@
   "GET /api/v1/authority-credentials": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-removals": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-removals/:callId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-removals/:callId/options": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-removals/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/authority-units": {
     "classe": "NAO-ALCANCADA"
   },
@@ -258,6 +270,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-titles/next-document": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-yard-stamps/batches/:batchId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-yard-stamps/pending": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fines": {
@@ -500,6 +518,9 @@
   },
   "GET /api/v1/impound-processes/legacy-billed-periods/queue": {
     "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/yard-transfers": {
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-qr/:code": {
     "classe": "SEM-DADO-DE-OS"
@@ -910,6 +931,9 @@
   "GET /api/v1/reference-documents/:documentId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/reports/cash-flow-projection": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/exports/:exportJobId": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1149,6 +1173,15 @@
   },
   "GET /api/v1/yard-cash-sessions/:cashSessionId": {
     "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/yard-cash-sessions/history": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/yard-cash-sessions/movements": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/yard-groups": {
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/yard-spots/:spotId": {
     "classe": "SEM-DADO-DE-OS"

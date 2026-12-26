@@ -155,4 +155,8 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
   async getAuditEventsForTenant(tenantId: string): Promise<AuditEvent[]> {
     return this.registry.getAuditEventsForTenant(tenantId);
   }
+
+  async getFinancialAuditEvents(tenantId: string, query: import("../types/core-saas.types.js").FinancialAuditQuery): Promise<import("../types/core-saas.types.js").FinancialAuditPage> {
+    return this.registry.getFinancialAuditEvents(tenantId, query);
+  }
 }

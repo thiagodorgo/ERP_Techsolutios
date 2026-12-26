@@ -35,6 +35,22 @@ export function toAuthorityRemovalTrackingDto(view: RemovalTrackingView) {
   };
 }
 
+// Pedido gravado e ainda sem guincho despachado: o órgão vê que ele está em análise, e nada mais.
+export function toAuthorityRemovalUnderReviewDto() {
+  return {
+    status: "under_review",
+    statusLabel: "Pedido recebido, em análise",
+    terminal: false,
+    driverLabel: null,
+    towVehicleLabel: null,
+    position: null,
+    capturedAt: null,
+    isStale: false,
+    yardLabel: null,
+    travel: null,
+  };
+}
+
 // ── B-LEG-M09-02 (aditivo) — DTOs das FILAS do portal (A-6..A-9, E1) ───────────────────────────────────────────
 // Allowlist ESTRITA (T-015): placa/marca/modelo/entrada/pátio/status + ids de recurso do próprio portal.
 // NUNCA: tenant_id, ownerName/CPF ou qualquer PII do proprietário, base64, storage key, bucket,

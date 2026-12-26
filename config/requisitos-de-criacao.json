@@ -7,8 +7,13 @@
     "admin_email": "E-mail do administrador",
     "admin_name": "Nome do administrador",
     "agency": "Agência",
+    "agent_email": "E-mail do agente",
+    "agent_phone": "Telefone do agente",
     "area_id": "Área",
+    "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
+    "authority_unit_name": "Unidade",
+    "authorization_document_id": "Documento da autorização",
     "authorized_until": "Validade da autorização",
     "bank": "Banco",
     "base_yard_id": "Pátio de base",
@@ -42,6 +47,7 @@
     "plate": "Placa",
     "price": "Preço",
     "price_table_id": "Tabela de preços",
+    "process_id": "Processo",
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
@@ -52,6 +58,8 @@
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
     "template_id": "Modelo",
+    "to_spot_id": "Vaga de destino",
+    "to_yard_id": "Pátio de destino",
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
@@ -101,14 +109,23 @@
       "rotas": [
         "POST /api/v1/branches"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "CNPJ+endereço; setor/UOP com pai; UOP com pátio ativo; ainda não cobrados pelo servidor: company_document, address"
+      "falta": null
+    },
+    "yardGroup": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/yard/yard-group.service.ts",
+        "funcao": "create"
       },
-      "naoCobrados": [
-        "company_document",
-        "address"
-      ]
+      "tela": "frontend/src/modules/patios/yards/components/YardGroupModal.tsx",
+      "teste": "tests/b-cad-yard-groups-db.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-groups"
+      ],
+      "nota": "Nome obrigatório e sem repetição entre grupos ativos da organização."
     },
     "yard": {
       "classe": "CADASTRO",
@@ -240,14 +257,7 @@
       "rotas": [
         "POST /api/v1/teams"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "líder + filial/pátio (linha 12); ainda não cobrados pelo servidor: leader_user_id, branch_id"
-      },
-      "naoCobrados": [
-        "leader_user_id",
-        "branch_id"
-      ]
+      "falta": null
     },
     "teamMember": {
       "classe": "FILHO",
@@ -261,17 +271,11 @@
         "funcao": "addMember"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-equipe-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/teams/:teamId/members"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "membro com papel (linha 12); ainda não cobrados pelo servidor: role_in_team"
-      },
-      "naoCobrados": [
-        "role_in_team"
-      ]
+      "falta": null
     },
     "towDriver": {
       "classe": "CADASTRO",
@@ -304,7 +308,7 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-reboque-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/provider-vehicles"
       ],
@@ -341,16 +345,11 @@
       "tela": "frontend/src/modules/registry/customers/components/CustomerFormModal.tsx",
       "teste": "tests/b-cad-cliente-criterio-db.test.ts",
       "rotas": [
-        "POST /api/v1/customers"
+        "POST /api/v1/customers",
+        "POST /api/v1/financial-titles",
+        "POST /api/v1/financial-titles/installments"
       ],
-      "falta": {
-        "bloco": "F14",
-        "nota": "documento+contato (linha 16); ainda não cobrados pelo servidor: document, contact"
-      },
-      "naoCobrados": [
-        "document",
-        "contact"
-      ]
+      "falta": null
     },
     "party": {
       "classe": "CADASTRO",
@@ -368,13 +367,25 @@
         "POST /api/v1/parties",
         "POST /api/v1/parties/authorized-transporters"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "documento-ou-motivo + contato (linha 17); ainda não cobrados pelo servidor: document, contact"
+      "falta": null
+    },
+    "yardTransfer": {
+      "classe": "FILHO",
+      "exige": [
+        "process_id",
+        "to_yard_id",
+        "to_spot_id",
+        "authorization_document_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.service.ts",
+        "funcao": "exitToOtherDestination"
       },
-      "naoCobrados": [
-        "document",
-        "contact"
+      "tela": null,
+      "teste": "tests/b-troca-patio.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel",
+        "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive"
       ]
     },
     "partyBankAccount": {
@@ -435,20 +446,24 @@
     "authorityCredential": {
       "classe": "CADASTRO",
       "exige": [
-        "authority_unit_id"
+        "authority_name",
+        "authority_unit_name",
+        "yard_id",
+        "agent_phone",
+        "agent_email"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/authority/authority-credential.service.ts",
         "funcao": "create"
       },
       "tela": "frontend/src/modules/registry/authority-credentials/components/AuthorityCredentialFormModal.tsx",
-      "teste": null,
+      "teste": "tests/b-cred-autoridade-link.test.ts",
       "rotas": [
         "POST /api/v1/authority-credentials"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "unidade + NOT NULL no banco (linha 21)"
+        "nota": "o servidor cobra os cinco; faltam a tela e o NOT NULL no banco (linha 21)"
       }
     },
     "officialAuctioneer": {
@@ -1223,6 +1238,50 @@
     }
   },
   "internos": {
+    "legacy_import_tenant_branch_bindings": {
+      "classe": "INTERNO",
+      "exige": [
+        "branch_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-import-branch-binding.ts",
+        "funcao": "assertAndClaimLegacyImportBranch / claimLegacyImportBranchForWrite"
+      },
+      "tela": null,
+      "teste": "tests/b-patio-filial-f2-legacy-db.test.ts",
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO: gravado pela carga do sistema antigo, na transação da primeira gravação com filial"
+      },
+      "motivo": "vínculo técnico criado pela carga do sistema antigo, sem porta de cadastro: cobra filial da mesma organização, do tipo Filial e ativa, e uma só filial por organização (a segunda é recusada)"
+    },
+    "authorityRemovalTriage": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/authority-removals/:callId/merge",
+        "POST /api/v1/authority-removals/:callId/receive"
+      ],
+      "falta": null,
+      "motivo": "junção e aceite de um pedido do órgão que já existe; a OS do aceite só nasce com proprietário, placa, modelo, cor, pátio e serviço (422 triage_incomplete, provado em tests/b-triagem-aceite-db.test.ts)"
+    },
+    "auctionSamePersonException": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-prisma.repository.ts",
+        "funcao": "recordSamePersonExceptionTx"
+      },
+      "tela": null,
+      "teste": "tests/b-grv-leilao-segregacao-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "registro gravado pelo sistema quando o gestor do grupo usa a exceção no leilão; não tem porta de criação própria"
+    },
     "geographicCode": {
       "classe": "INTERNO",
       "exige": [],
@@ -1773,6 +1832,61 @@
       "rotas": [],
       "falta": null,
       "motivo": "metadado de mídia histórica privado, escrito pelo importador como peça de origem; não é cadastro de negócio"
+    },
+    "financialYardStampBatch": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-yard-stamps/financial-yard-stamp.service.ts",
+        "funcao": "createBatch"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/financial-yard-stamps/batches",
+        "POST /api/v1/financial-yard-stamps/batches/:batchId/apply",
+        "POST /api/v1/financial-yard-stamps/batches/:batchId/exclude",
+        "POST /api/v1/financial-yard-stamps/batches/:batchId/undo"
+      ],
+      "falta": null,
+      "motivo": "lote de conferência que marca o pátio do dinheiro antigo que nasceu sem ele; corrige registros que já existem e não cria título, cheque nem lançamento; não é cadastro de negócio"
+    },
+    "financialYardStampItem": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts",
+        "funcao": "saveDraft"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "linha do lote de marcação de pátio: aponta um título, cheque ou lançamento que já existe, com o pátio proposto e a prova; não é cadastro de negócio"
+    },
+    "reenvioConviteAdministrador": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": "tests/convite-plataforma-db.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite"
+      ],
+      "falta": null,
+      "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
+    },
+    "authorityCredentialAccessLink": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": "tests/b-cred-autoridade-link.test.ts",
+      "rotas": [
+        "POST /api/v1/authority-credentials/:credentialId/access-link"
+      ],
+      "falta": null,
+      "motivo": "link de uso único que o servidor gera para uma credencial já cadastrada; a rota só reenvia para o e-mail gravado e não recebe dado de cadastro"
     }
   },
   "semCriterio": [

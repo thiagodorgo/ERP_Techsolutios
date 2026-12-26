@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-avisos-saida-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-SAIDA-SEM-AUTORIZACAO (avisos): obrigação de reapresentação na saída/volta do reparo, aviso de atraso por cadência semanal e aviso de mesma pessoa na saída, por sessão real, em base descartável e sob papel sem bypass de RLS."
+}

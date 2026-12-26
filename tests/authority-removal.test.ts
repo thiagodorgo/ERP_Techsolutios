@@ -124,7 +124,8 @@ async function postRemoval(baseUrl: string, token: string | null, body: unknown)
 }
 
 // ── (1) SoD — a OS nasce 'open' (NUNCA 'completed'), vinculada ao catálogo de remoção, veículo NÃO identificado ────
-test("(1) removal cria OS OPEN (nunca completed) no catálogo de remoção; ator SISTEMA; white-label", async () => {
+// decisoes-dono.md:3034 — o pedido entra sempre; a OS nasce no aceite.
+test("(1) o pedido entra sem OS; o aceite cria OS OPEN (nunca completed) no catálogo de remoção; ator SISTEMA; white-label", async () => {
   const catalogId = randomUUID();
   const h = buildHarness({ catalogId });
   const credId = await seedCredential(h.credentials, { authorityName: "Departamento de Trânsito XYZ" });
@@ -137,9 +138,10 @@ test("(1) removal cria OS OPEN (nunca completed) no catálogo de remoção; ator
   assert.equal(rows.length, 1);
   assert.equal(rows[0].status, "OPEN");
   assert.equal(rows[0].credentialId, credId);
-  assert.notEqual(rows[0].workOrderId, null, "catálogo resolvido → origina a OS");
+  assert.equal(rows[0].workOrderId, null, "a entrada não cria a OS");
+  assert.equal(await totalWorkOrders(h), 0);
 
-  const wo = await h.workOrders.findById(TENANT, rows[0].workOrderId as string);
+  const wo = await h.workOrders.findById(TENANT, (await h.removals.acceptForTests(TENANT, rows[0].id)) as string);
   assert.ok(wo, "a OS foi criada");
   assert.equal(wo?.status, "open", "SoD: a OS nasce OPEN — a custódia só abre na CONCLUSÃO pelo operador");
   assert.notEqual(wo?.status, "completed");
@@ -192,14 +194,15 @@ test("(3) credentialId/authority_name/service_catalog do corpo IGNORADOS (autor=
   assert.equal(rows.length, 1);
   assert.equal(rows[0].credentialId, realCred, "autoria = credentialId da SESSÃO, nunca do corpo");
   assert.notEqual(rows[0].credentialId, attackerCred);
-  const wo = await h.workOrders.findById(TENANT, rows[0].workOrderId as string);
+  const wo = await h.workOrders.findById(TENANT, (await h.removals.acceptForTests(TENANT, rows[0].id)) as string);
   assert.equal(wo?.serviceCatalogId, catalogId, "catálogo resolvido server-side, nunca do corpo");
   assert.notEqual(wo?.serviceCatalogId, attackerCatalog);
   assert.equal(JSON.stringify(wo).includes("FALSO"), false, "o nome de órgão do corpo NÃO entra na OS");
 });
 
-// ── (4) Anti-spam partial-unique — 2ª OPEN mesma placa (normalizada) → 1 solicitação/1 OS; ambas genéricas ────────
-test("(4) anti-spam: 2ª solicitação OPEN da MESMA placa → 1 solicitação/1 OS; ambas {received:true}", async () => {
+// ── (4) 2ª OPEN da mesma placa (normalizada) se junta à primeira; o próprio órgão sabe que juntou ────────────────
+// decisoes-dono.md:3034 — o pedido entra sempre; a OS nasce no aceite.
+test("(4) 2ª solicitação da MESMA placa → 1 solicitação, com o conteúdo novo juntado", async () => {
   const h = buildHarness({ catalogId: randomUUID() });
   const credId = await seedCredential(h.credentials);
   const token = await makeSession(credId);
@@ -208,12 +211,14 @@ test("(4) anti-spam: 2ª solicitação OPEN da MESMA placa → 1 solicitação/1
     const r1 = await postRemoval(baseUrl, token, { plate: "ABC1D23" });
     const r2 = await postRemoval(baseUrl, token, { plate: "abc-1d23" }); // normaliza → MESMA placa
     assert.equal(r1.status, 200);
-    assert.equal(r2.status, 200, "resposta genérica também na duplicata (anti-oráculo)");
-    assert.equal(r1.text, r2.text);
+    assert.equal(r2.status, 200);
+    assert.equal(r1.text, JSON.stringify({ data: { received: true, joined: false } }));
+    assert.equal(r2.text, JSON.stringify({ data: { received: true, joined: true } }));
   });
 
   assert.equal(h.removals.readForTests().length, 1, "no máx. 1 solicitação ABERTA por placa");
-  assert.equal(await totalWorkOrders(h), 1, "exatamente 1 OS");
+  assert.equal(h.removals.readForTests()[0].joinedEntries.length, 1, "nada do segundo envio se perde");
+  assert.equal(await totalWorkOrders(h), 0, "nenhuma OS antes do aceite");
 });
 
 // ── (6) Fail-closed do catálogo — 0/≥2 catálogos → ENFILEIRADA (work_order_id NULL), sem OS ───────────────────────
@@ -232,7 +237,7 @@ test("(6) fail-closed: sem catálogo de remoção resolvido → ENFILEIRADA (wor
 });
 
 // ── (7) §2.8 — resposta genérica, sem WorkOrder/tenant_id/process id (regex UUID + allowlist) ─────────────────────
-test("(7) §2.8: resposta = {data:{received:true}}, SEM UUID (WorkOrder/tenant/process/credential)", async () => {
+test("(7) §2.8: resposta = {data:{received:true,joined}}, SEM UUID (WorkOrder/tenant/process/credential)", async () => {
   const h = buildHarness({ catalogId: randomUUID() });
   const credId = await seedCredential(h.credentials);
   const token = await makeSession(credId);
@@ -240,12 +245,10 @@ test("(7) §2.8: resposta = {data:{received:true}}, SEM UUID (WorkOrder/tenant/p
   await withApp(h.service, async (baseUrl) => {
     const res = await postRemoval(baseUrl, token, { plate: "ABC1D23", legalBasis: "Art. 269 CTB", location: { address: "Rua X, 100" } });
     assert.equal(res.status, 200);
-    assert.equal(res.text, JSON.stringify({ data: { received: true } }));
+    assert.equal(res.text, JSON.stringify({ data: { received: true, joined: false } }));
     assert.equal(UUID_RE.test(res.text), false, "nenhum UUID na resposta pública");
   });
-  // a OS existe internamente, mas o id NUNCA vazou na resposta.
-  const wo = await h.workOrders.findById(TENANT, h.removals.readForTests()[0].workOrderId as string);
-  assert.ok(wo);
+  assert.equal(h.removals.readForTests().length, 1, "o pedido existe, e o id nunca vazou na resposta");
 });
 
 // ── §2.8 — o PortalAccessLog minimiza (só HMAC); NUNCA placa/fundamento/local/credentialId crus ───────────────────
@@ -316,17 +319,20 @@ test("(10) rate-limit sessão+IP → 429 quando o readBucket esgota", async () =
   });
 });
 
-// ── Formato inválido → 400 BAD_REQUEST (não é oráculo; independe da sessão) ───────────────────────────────────────
-test("400: placa ausente/curta → BAD_REQUEST (genérico, independe da sessão)", async () => {
+// ── Só o corpo que não é objeto é 400; falta de dado nunca recusa ────────────────────────────────────────────────
+// decisoes-dono.md:3034 — o pedido entra sempre; a OS nasce no aceite.
+test("placa ausente ou curta entra pendente; corpo que não é objeto → 400", async () => {
   const h = buildHarness({ catalogId: randomUUID() });
   const credId = await seedCredential(h.credentials);
   const token = await makeSession(credId);
   await withApp(h.service, async (baseUrl) => {
     const noPlate = await postRemoval(baseUrl, token, { legalBasis: "x" });
     const shortPlate = await postRemoval(baseUrl, token, { plate: "A1" });
-    assert.equal(noPlate.status, 400);
-    assert.equal(shortPlate.status, 400);
-    assert.equal(JSON.parse(noPlate.text).error.code, "BAD_REQUEST");
+    const notObject = await postRemoval(baseUrl, token, ["ABC1D23"]);
+    assert.deepEqual([noPlate.status, shortPlate.status, notObject.status], [200, 200, 400]);
+    assert.equal(JSON.parse(notObject.text).error.code, "BAD_REQUEST");
   });
-  assert.equal(h.removals.readForTests().length, 0, "formato inválido não cria nada");
+  const rows = h.removals.readForTests();
+  assert.deepEqual(rows.map((row) => row.plate ?? null), [null, null]);
+  assert.equal(rows[1].rawInput?.fields.plate, "A1", "o que o órgão escreveu fica guardado");
 });

@@ -9,6 +9,7 @@ import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from 
 import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests, resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { createMemoryPresentationService, getMemoryPresentationRepositoryForTests, resetPresentationRuntimeForTests } from "../src/modules/impound/impound.presentation.service.js";
 import { PresentationError, type PresentationActorContext } from "../src/modules/impound/impound.presentation.types.js";
+import { toPresentationListDto } from "../src/modules/impound/impound.presentation.dto.js";
 import { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests, resetImpoundDocumentRuntimeForTests } from "../src/modules/impound/impound.document.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
@@ -336,4 +337,63 @@ test("T-05 sem notified a paginação continua igual (página 2 devolve os itens
   assert.deepEqual(second.items.map((item) => item.presentation.id), [added[2], added[3]]);
   assert.equal(first.total, 4);
   assert.equal(second.total, 4);
+});
+test("M05-08a atraso independente respeita prazo exato e encerramento", async () => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00.000Z"));
+  const first = await scene.add();
+  const second = await scene.add(new Date("2026-12-02T00:00:00.000Z"));
+  const now = new Date("2026-12-02T00:00:00.000Z");
+  const before = await scene.service.list(scene.user, {}, now);
+  const rows = before.items as ReadonlyArray<(typeof before.items)[number] & { overdue?: boolean }>;
+  assert.equal(rows.find((item) => item.presentation.id === first.presentation.id)?.overdue, true);
+  assert.equal(rows.find((item) => item.presentation.id === second.presentation.id)?.overdue, false);
+  const publicRows = toPresentationListDto(before).items as ReadonlyArray<{ id: string; overdue?: boolean }>;
+  assert.equal(publicRows.find((item) => item.id === first.presentation.id)?.overdue, true);
+  assert.equal(publicRows.find((item) => item.id === second.presentation.id)?.overdue, false);
+  await scene.service.complete(scene.user, first.row.id, first.presentation.id, now);
+  const after = await scene.service.list(scene.user, {}, now);
+  assert.equal((after.items.find((item) => item.presentation.id === first.presentation.id) as { overdue?: boolean })?.overdue, false);
+});
+
+test("M05-08a filtro de atraso combina emissão, limite e paginação antes da contagem", async () => {
+  const past = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(past);
+  const notified = await scene.add(past);
+  const first = await scene.add(new Date(past.getTime() + 1));
+  const second = await scene.add(new Date(past.getTime() + 2));
+  const atBoundary = await scene.add(now);
+  const closed = await scene.add(new Date(past.getTime() + 3));
+  await issueNotification(scene, notified.row.id, past);
+  await scene.service.complete(scene.user, closed.row.id, closed.presentation.id, now);
+
+  const allOverdue = await scene.service.list(scene.user, { overdue: "true" }, now);
+  assert.equal(allOverdue.total, 3);
+  assert.deepEqual(scene.idsOf(allOverdue), [notified.presentation.id, first.presentation.id, second.presentation.id].sort());
+  const page1 = await scene.service.list(scene.user, { overdue: "true", notified: "false", page: 1, page_size: 1 }, now);
+  const page2 = await scene.service.list(scene.user, { overdue: true, notified: false, page: 2, page_size: 1 }, now);
+  assert.equal(page1.total, 2);
+  assert.equal(page2.total, 2);
+  assert.deepEqual(page1.items.map((item) => item.presentation.id), [first.presentation.id]);
+  assert.deepEqual(page2.items.map((item) => item.presentation.id), [second.presentation.id]);
+  const notOverdue = await scene.service.list(scene.user, { overdue: "false" }, now);
+  assert.deepEqual(scene.idsOf(notOverdue), [atBoundary.presentation.id, closed.presentation.id].sort());
+  await assert.rejects(() => scene.service.list(scene.user, { overdue: "talvez" }, now),
+    (error: unknown) => error instanceof PresentationError && error.statusCode === 400 && error.reason === "invalid_overdue");
+});
+
+test("M05-08a encerramento exige autor da sessão e não grava em caso de ausência", async () => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00.000Z"));
+  const toComplete = await scene.add();
+  const toVoid = await scene.add();
+  const anonymous = { ...scene.user, userId: undefined } as unknown as PresentationActorContext;
+  const withoutAuthor = (error: unknown) => error instanceof PresentationError && error.statusCode === 401 && error.reason === "authentication_required";
+  await assert.rejects(() => scene.service.complete(anonymous, toComplete.row.id, toComplete.presentation.id), withoutAuthor);
+  await assert.rejects(() => scene.service.void(anonymous, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" }), withoutAuthor);
+  assert.equal((await scene.service.findById(scene.user.tenantId, toComplete.row.id, toComplete.presentation.id))?.presentedAt, undefined);
+  assert.equal((await scene.service.findById(scene.user.tenantId, toVoid.row.id, toVoid.presentation.id))?.voidedAt, undefined);
+  assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toComplete.row.id)).length, 0);
+  assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toVoid.row.id)).length, 0);
+  assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id)).presentedBy, scene.user.userId);
+  assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" })).voidedBy, scene.user.userId);
 });

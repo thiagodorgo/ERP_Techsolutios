@@ -12,9 +12,30 @@ import {
 import { LegacyDaysSettledError } from "./legacy-billed-period-check-prisma.repository.js";
 import type { LegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
 import type { ReleaseService } from "./release.service.js";
+import { parseExpectedReleaseVersion, parseOptionalExpectedReleaseVersion, ReleaseVersionConflictError } from "./release-version.js";
 
 export type ReleaseServiceResolver = () => Promise<ReleaseService>;
 export type LegacyCheckServiceResolver = () => Promise<LegacyBilledPeriodCheckService>;
+
+// B-LIBERACAO-VERSAO (F1) — 409 release_version_stale nas 4 rotas de gravação, montado por UM só ajudante.
+// §2.8: só nomes de campo e o token da versão, nunca valor de dado pessoal.
+function releaseVersionConflictResult(error: unknown): { status: number; body: { error: Record<string, unknown> } } | undefined {
+  if (!(error instanceof ReleaseVersionConflictError)) return undefined;
+  return {
+    status: error.statusCode,
+    body: {
+      error: {
+        code: error.code,
+        reason: error.reason,
+        message: error.message,
+        details: {
+          currentVersion: error.currentVersion,
+          changedFields: error.changedFields,
+        },
+      },
+    },
+  };
+}
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2). A auditoria do registro é gravada pelo repositório, na mesma transação.
 export class LegacyBilledPeriodCheckController {
@@ -34,7 +55,8 @@ export class LegacyBilledPeriodCheckController {
 
   async review(request: Request) {
     const service = await this.resolveService();
-    return { body: { data: await service.review(requireTenantContext(request), readRouteParam(request.params.processId), request.query.through) } };
+    const { through, other_charges: otherCharges } = request.query;
+    return { body: { data: await service.review(requireTenantContext(request), readRouteParam(request.params.processId), through, otherCharges) } };
   }
 
   async queue(request: Request) {
@@ -90,32 +112,54 @@ export class ReleaseController {
 
   async setRecipient(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const release = await service.setRecipient(actor, readRouteParam(request.params.processId), request.body ?? {});
-    await recordRequestAuditBestEffort(request, {
-      action: "release.recipient_set",
-      resourceType: "impound_release",
-      resourceId: release.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { status: release.status },
-    });
-    return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) } };
+    try {
+      const release = await service.setRecipient(
+        actor,
+        readRouteParam(request.params.processId),
+        request.body ?? {},
+        parseExpectedReleaseVersion(request.body ?? {}),
+      );
+      await recordRequestAuditBestEffort(request, {
+        action: "release.recipient_set",
+        resourceType: "impound_release",
+        resourceId: release.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { status: release.status },
+      });
+      return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) } };
+    } catch (error) {
+      const conflict = releaseVersionConflictResult(error);
+      if (conflict) return conflict;
+      throw error;
+    }
   }
 
   // POST …/release/transport — B-LEG-M01-06a. §2.8: SÓ id/status no audit — a placa do
   // transportador NUNCA entra em metadados de auditoria.
   async setTransport(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const { release, carrierCheck } = await service.setTransport(actor, readRouteParam(request.params.processId), request.body ?? {});
-    await recordRequestAuditBestEffort(request, {
-      action: "release.transport_set",
-      resourceType: "impound_release",
-      resourceId: release.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { status: release.status },
-    });
-    return { body: { data: { ...toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)), carrierCheck } } };
+    try {
+      const { release, carrierCheck } = await service.setTransport(
+        actor,
+        readRouteParam(request.params.processId),
+        request.body ?? {},
+        parseExpectedReleaseVersion(request.body ?? {}),
+      );
+      await recordRequestAuditBestEffort(request, {
+        action: "release.transport_set",
+        resourceType: "impound_release",
+        resourceId: release.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { status: release.status },
+      });
+      return { body: { data: { ...toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)), carrierCheck } } };
+    } catch (error) {
+      const conflict = releaseVersionConflictResult(error);
+      if (conflict) return conflict;
+      throw error;
+    }
   }
 
   // GET …/release/carrier-check — B-LEG-M01-06a. Leitura: SEM auditoria — a placa consultada nunca
@@ -192,32 +236,50 @@ export class ReleaseController {
 
   async consume(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const view = await service.consume(actor, readRouteParam(request.params.processId));
-    await recordRequestAuditBestEffort(request, {
-      action: "release.consumed",
-      resourceType: "impound_release",
-      resourceId: view.release.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { status: view.release.status },
-    });
-    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
+    try {
+      const view = await service.consume(actor, readRouteParam(request.params.processId), parseExpectedReleaseVersion(request.body ?? {}));
+      await recordRequestAuditBestEffort(request, {
+        action: "release.consumed",
+        resourceType: "impound_release",
+        resourceId: view.release.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { status: view.release.status },
+      });
+      return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
+    } catch (error) {
+      const conflict = releaseVersionConflictResult(error);
+      if (conflict) return conflict;
+      throw error;
+    }
   }
 
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). 1ª chamada (sem dossiê ativo) MONTA (201); 2ª (dossiê pronto)
   // dispara a SAÍDA (200). §2.8: só id/kind/status + transitioned no audit (NUNCA recipient/authority_reference).
   async startForRepair(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const result = await service.startForRepair(actor, readRouteParam(request.params.processId), request.body ?? {});
-    await recordRequestAuditBestEffort(request, {
-      action: result.transitioned ? "release.for_repair_started" : "release.for_repair_setup",
-      resourceType: "impound_release",
-      resourceId: result.view.release.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { kind: result.view.release.kind, status: result.view.release.status, transitioned: result.transitioned },
-    });
-    return { status: result.transitioned ? 200 : 201, body: toReleaseViewDto(result.view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
+    try {
+      const result = await service.startForRepair(
+        actor,
+        readRouteParam(request.params.processId),
+        request.body ?? {},
+        parseOptionalExpectedReleaseVersion(request.body ?? {}),
+        { versionRequired: true },
+      );
+      await recordRequestAuditBestEffort(request, {
+        action: result.transitioned ? "release.for_repair_started" : "release.for_repair_setup",
+        resourceType: "impound_release",
+        resourceId: result.view.release.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { kind: result.view.release.kind, status: result.view.release.status, transitioned: result.transitioned },
+      });
+      return { status: result.transitioned ? 200 : 201, body: toReleaseViewDto(result.view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
+    } catch (error) {
+      const conflict = releaseVersionConflictResult(error);
+      if (conflict) return conflict;
+      throw error;
+    }
   }
 
   // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). §2.8: só id/kind/status.

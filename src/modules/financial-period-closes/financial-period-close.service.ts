@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import type { FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
 import {
   createMemoryFinancialPeriodCloseStore,
   type CloseEvaluator,
@@ -20,22 +21,31 @@ import { parseForce, parseLimit, parseOffset, parsePeriod, parseReason } from ".
 type RawRecord = Record<string, unknown>;
 
 type CloseResult = { readonly record: FinancialPeriodClose; readonly meta: CloseMeta };
-type PeriodStatusResult = { readonly record?: FinancialPeriodClose; readonly period: string; readonly checklist: Checklist };
+type PeriodStatusResult = { readonly record?: FinancialPeriodClose; readonly period: string; readonly checklist: Checklist | null };
 
 export class FinancialPeriodCloseService {
-  constructor(private readonly store: FinancialPeriodCloseStore) {}
+  constructor(private readonly store: FinancialPeriodCloseStore, private readonly yardAccess?: FinancialYardAccess) {}
 
   async list(actor: FinancialPeriodCloseActorContext, query: RawRecord): Promise<ListFinancialPeriodCloseResult> {
     const limit = parseLimit(query.limit);
     const offset = parseOffset(query.offset);
     const { items, total } = await this.store.list(actor.tenantId, { limit, offset });
-    return { items, total, limit, offset };
+    // B-SEG-FINANCEIRO-PATIO (§4.5-3) — a situação (aberto/fechado) continua para todos; o retrato e o
+    // histórico (snapshot) só vão a quem vê a organização inteira.
+    const masked = (await this.isOrganizationWide(actor)) ? items : items.map((record) => this.maskPeriod(record));
+    return { items: masked, total, limit, offset };
   }
 
   // GET status — devolve a linha (status/snapshot CONGELADO) + um checklist AO VIVO das linhas atuais da
   // competência (pré-visualização informativa de pendências, mesmo depois de fechado).
   async get(actor: FinancialPeriodCloseActorContext, periodParam: string): Promise<PeriodStatusResult> {
     const period = parsePeriod(periodParam);
+    const organizationWide = await this.isOrganizationWide(actor);
+    if (!organizationWide) {
+      // B-SEG-FINANCEIRO-PATIO (§4.5-3) — restrito: só a situação; retrato, histórico e pendências vêm nulos.
+      const record = await this.store.find(actor.tenantId, period);
+      return { record: record ? this.maskPeriod(record) : undefined, period, checklist: null };
+    }
     const [record, { titles, entries }] = await Promise.all([
       this.store.find(actor.tenantId, period),
       this.store.loadCompetencia(actor.tenantId, period),
@@ -48,6 +58,7 @@ export class FinancialPeriodCloseService {
   // gate bloqueante, mas EXIGE reason (e/ataque) e carimba forced/forcedReason no snapshot + os ids das disputas
   // sobrepostas na auditoria (server-side). O flip open→closed (ou reopened→closed) grava snapshot no MESMO write.
   async close(actor: FinancialPeriodCloseActorContext, periodParam: string, body: RawRecord): Promise<CloseResult> {
+    await this.assertOrganizationWide(actor); // fechar o mes
     const period = parsePeriod(periodParam);
     const force = parseForce(body.force);
     const reason = force ? parseReason(body.reason) : null;
@@ -88,6 +99,7 @@ export class FinancialPeriodCloseService {
   // REOPEN — reason OBRIGATÓRIO (RN-FIN-009) validado ANTES (400 reason_required precede o 422). Linha
   // inexistente OU status ≠ closed → 422 period_not_closed. closed→reopened (isPeriodClosed volta a false).
   async reopen(actor: FinancialPeriodCloseActorContext, periodParam: string, body: RawRecord): Promise<FinancialPeriodClose> {
+    await this.assertOrganizationWide(actor); // reabrir o mes
     const period = parsePeriod(periodParam);
     const reason = parseReason(body.reason);
     const now = new Date();
@@ -101,6 +113,30 @@ export class FinancialPeriodCloseService {
 
     return this.store.reopen(actor.tenantId, period, evaluate);
   }
+
+  // B-SEG-FINANCEIRO-PATIO (§4.5-3) — fechar/reabrir o mês vale para todos os pátios: só quem vê a organização.
+  private async assertOrganizationWide(actor: FinancialPeriodCloseActorContext): Promise<void> {
+    if (!(await this.isOrganizationWide(actor))) throw organizationScopeRequiredError();
+  }
+
+  private async isOrganizationWide(actor: FinancialPeriodCloseActorContext): Promise<boolean> {
+    if (this.yardAccess === undefined) return true; // memória não recorta
+    return (await this.yardAccess.resolveScope(actor)).organizationWide;
+  }
+
+  // Retrato e histórico (snapshot) saem nulos para o restrito, mantendo a situação (status) da linha.
+  private maskPeriod(record: FinancialPeriodClose): FinancialPeriodClose {
+    return { ...record, snapshot: undefined };
+  }
+}
+
+function organizationScopeRequiredError(): FinancialPeriodCloseError {
+  return new FinancialPeriodCloseError(
+    403,
+    "FINANCIAL_PERIOD_FORBIDDEN",
+    "organization_scope_required",
+    "Closing or reopening a financial period requires organization-wide access.",
+  );
 }
 
 function periodAlreadyClosedError(period: string): FinancialPeriodCloseError {
@@ -154,6 +190,10 @@ export function resetFinancialPeriodCloseRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialPeriodCloseService(): Promise<FinancialPeriodCloseService> {
-  const { createPrismaFinancialPeriodCloseStore } = await import("./financial-period-close-prisma.repository.js");
-  return new FinancialPeriodCloseService(await createPrismaFinancialPeriodCloseStore());
+  const [{ createPrismaFinancialPeriodCloseStore }, { RlsPrismaFinancialYardAccess }, { prisma }] = await Promise.all([
+    import("./financial-period-close-prisma.repository.js"),
+    import("../financial-entries/financial-entry-prisma.repository.js"),
+    import("../../database/prisma.js"),
+  ]);
+  return new FinancialPeriodCloseService(await createPrismaFinancialPeriodCloseStore(), new RlsPrismaFinancialYardAccess(prisma));
 }

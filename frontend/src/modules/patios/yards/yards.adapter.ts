@@ -5,6 +5,7 @@ import type {
   YardCreatePayload,
   YardFieldError,
   YardFormDraft,
+  YardGroup,
   YardItem,
   YardOccupancy,
   YardPricingMode,
@@ -77,6 +78,19 @@ export function adaptYardResponse(response: unknown): YardItem | null {
   return adaptYard(readRecord(payload?.data) ?? response);
 }
 
+// B-CADASTROS-COMPLETOS (F4) — grupos de pátios (GET /yard-groups lista; POST criou; PATCH renomeou/desativou).
+export function adaptYardGroupsResponse(response: unknown): YardGroup[] {
+  const payload = readRecord(response);
+  const dataRecord = readRecord(payload?.data);
+  const source = Array.isArray(response) ? response : readArray(payload?.data) ?? readArray(dataRecord?.items) ?? [];
+  return source.map((item) => mapYardGroup(item)).filter((item): item is YardGroup => Boolean(item));
+}
+
+export function adaptYardGroupResponse(response: unknown): YardGroup | null {
+  const payload = readRecord(response);
+  return mapYardGroup(readRecord(payload?.data) ?? response);
+}
+
 export function adaptYardAreasResponse(response: unknown): YardAreaItem[] {
   const payload = readRecord(response);
   const dataRecord = readRecord(payload?.data);
@@ -130,13 +144,19 @@ export function filterYards(items: readonly YardItem[], filters: { search: strin
   });
 }
 
-export function validateYard(input: YardCreatePayload, options: { readonly legacyWithoutBranch?: boolean } = {}): YardFieldError[] {
+export function validateYard(input: YardCreatePayload, options: { readonly legacyWithoutBranch?: boolean; readonly requireGroup?: boolean } = {}): YardFieldError[] {
   const errors: YardFieldError[] = [];
 
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (o servidor decide; aqui é só a ajuda local).
   // Obrigatória na criação. Na edição de pátio legado sem filial (até a F2/F3), não bloqueia: o modal só avisa.
   if (!options.legacyWithoutBranch) {
     if (!(input.branchId ?? "").trim()) errors.push({ field: "branchId", message: "Informe a filial do pátio." });
+  }
+
+  // B-CADASTROS-COMPLETOS (F4) — todo pátio nasce num grupo ativo da organização (o servidor decide; aqui é a
+  // ajuda local). A trava é desligável pela âncora `grupoObrigatorio` do formulário (mutação M-08).
+  if (options.requireGroup !== false) {
+    if (!(input.yardGroupId ?? "").trim()) errors.push({ field: "yardGroupId", message: "Informe o grupo do pátio." });
   }
 
   const name = (input.name ?? "").trim();
@@ -272,6 +292,10 @@ export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): Y
   const branchId = (draft.branchId ?? "").trim();
   if (branchId && branchId !== (initial.branchId ?? "")) patch.branchId = branchId;
 
+  // B-CADASTROS-COMPLETOS (F4) — o grupo só vai quando mudou; o grupo nunca sai (`null` é recusado no servidor).
+  const yardGroupId = (draft.yardGroupId ?? "").trim();
+  if (yardGroupId && yardGroupId !== (initial.yardGroupId ?? "")) patch.yardGroupId = yardGroupId;
+
   return patch as YardUpdatePayload;
 }
 
@@ -315,6 +339,9 @@ export function describeYardSaveError(status: number, reason: string | undefined
   if (reason === "invalid_branch_reference") return "Filial não encontrada.";
   if (reason === "branch_not_filial") return "Escolha uma filial (não setor nem UOP).";
   if (reason === "branch_inactive") return "Esta filial está inativa.";
+  if (reason === "yard_group_required") return "Informe o grupo do pátio.";
+  if (reason === "yard_group_not_available") return "Este grupo está indisponível. Escolha outro grupo ativo.";
+  if (reason === "org_wide_required") return "Mover o pátio de grupo exige acesso à empresa inteira.";
   if (reason === "invalid_financial_account_reference") return ACCOUNT_NOT_ALLOWED;
   if (reason === "account_link_forbidden") return ACCOUNT_REMOVAL_FORBIDDEN;
   if (reason === "financial_account_inactive") return ACCOUNT_INACTIVE;
@@ -426,6 +453,7 @@ function adaptYard(input: unknown): YardItem | null {
     managerDocument: readString(item, ["managerDocument", "manager_document"]) ?? null,
     policeStationId: readString(item, ["policeStationId", "police_station_id"]) ?? null,
     branchId: readString(item, ["branchId", "branch_id"]) ?? null,
+    yardGroupId: readString(item, ["yardGroupId", "yard_group_id"]) ?? null,
     financialAccountId: readString(item, ["financialAccountId", "financial_account_id"]) ?? null,
     bankCode: readString(item, ["bankCode", "bank_code"]) ?? null,
     bankAgency: readString(item, ["bankAgency", "bank_agency"]) ?? null,
@@ -435,6 +463,21 @@ function adaptYard(input: unknown): YardItem | null {
     bankAccountType: readString(item, ["bankAccountType", "bank_account_type"]) ?? null,
     latitude: readNumber(item, ["latitude"]) ?? null,
     longitude: readNumber(item, ["longitude"]) ?? null,
+  };
+}
+
+function mapYardGroup(input: unknown): YardGroup | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  const name = readString(item, ["name"]);
+  if (!id || !name) return null;
+  return {
+    id,
+    name,
+    active: readBoolean(item, ["active"]) ?? true,
+    createdAt: readString(item, ["createdAt", "created_at"]) ?? "",
+    updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? "",
   };
 }
 

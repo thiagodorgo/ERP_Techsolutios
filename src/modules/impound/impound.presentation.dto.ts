@@ -23,6 +23,7 @@ export function toPresentationListDto(result: PresentationListResult) {
     items: result.items.map((item) => ({
       ...toPresentationDto(item.presentation),
       state: item.state,
+      overdue: item.overdue,
       vehicle: {
         plate: item.plate ?? null,
         brand: item.brand ?? null,

@@ -1179,7 +1179,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos dez da leitura", async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos onze da leitura", async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1189,7 +1189,7 @@ if (!connectionString) {
     const moments: Array<Record<string, unknown>> = [];
     const snap = async () => {
       const data = (await http(ctx, "GET", "")).data;
-      moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), aviso: data.closeBlockedReason, campos: Object.keys(data).sort() });
+      moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), aviso: data.closeBlockedReason, gestor: data.samePersonExceptionAvailable, campos: Object.keys(data).sort() });
     };
     await snap();
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
@@ -1210,13 +1210,14 @@ if (!connectionString) {
       "financialInstitutionName",
       "maxAttempts",
       "resalePending",
+      "samePersonExceptionAvailable",
       "status",
       "strikeCount",
       "strikesRemaining",
     ];
     check({ venda3, moments }, { venda3: "aceito", moments: ([
       [false, "self_confirmation_forbidden"], [true, null], [false, null], [false, "self_confirmation_forbidden"],
-    ] as const).map(([pendente, aviso]) => ({ pendente, seqInteiro: true, aviso, campos })) });
+    ] as const).map(([pendente, aviso]) => ({ pendente, seqInteiro: true, aviso, gestor: false, campos })) });
   });
 
   test("RV15 · relote da rodada 3 com s0 e depois resgate com a mesma leitura s0: relote 200; resgate 409 auction_reading_stale; segue LOTTED com o edital 3 em lote; nenhum STATUS_CHANGE de resgate", async () => {

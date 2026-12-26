@@ -1,37 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { AmazonLocationClient } from "../src/integrations/amazon-location/index.js";
+import { AmazonLocationGeocoder } from "../src/modules/work-orders/geocoding/amazon-location-geocoder.js";
 import { buildGeocodeQueryString, GeocoderUnavailableError } from "../src/modules/work-orders/geocoding/geocoder.js";
-import { NominatimGeocoder } from "../src/modules/work-orders/geocoding/nominatim-geocoder.js";
 import { NoopGeocoder } from "../src/modules/work-orders/geocoding/noop-geocoder.js";
 
-type Call = { readonly url: string; readonly headers: Record<string, string> };
-
-function jsonResponse(body: unknown, ok = true, status = 200) {
-  return { ok, status, json: async () => body };
-}
-
-function recordingFetch(handler: (call: number) => ReturnType<typeof jsonResponse> | Promise<ReturnType<typeof jsonResponse>>) {
-  const calls: Call[] = [];
-  const impl = async (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => {
-    calls.push({ url, headers: init.headers });
-    return handler(calls.length);
+const HIT = { ResultItems: [{ Position: [-46.656, -23.561], MatchScores: { Overall: 1 } }] };
+function fakeHttp(body: unknown = HIT, status = 200) {
+  const calls: Array<{ input: string; init: RequestInit }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls.push({ input: String(input), init: init ?? {} });
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   };
-  return { calls, impl };
-}
-
-const HIT = [{ lat: "-23.561", lon: "-46.656" }];
-
-function makeGeocoder(impl: ReturnType<typeof recordingFetch>["impl"], overrides = {}) {
-  return new NominatimGeocoder({
-    baseUrl: "https://nominatim.test/search",
-    userAgent: "ERP-Test/1.0",
-    countryCodes: "br",
-    minIntervalMs: 0,
-    timeoutMs: 500,
-    fetchImpl: impl,
-    ...overrides,
-  });
+  const client = new AmazonLocationClient({ region: "sa-east-1", serverKey: "fake-test-key", fetchImpl });
+  return { calls, client };
 }
 
 test("G1: buildGeocodeQueryString junta partes não-vazias e retorna null quando tudo vazio", () => {
@@ -41,71 +24,171 @@ test("G1: buildGeocodeQueryString junta partes não-vazias e retorna null quando
 });
 
 test("G2: query vazia → null sem tocar o fetch", async () => {
-  const { calls, impl } = recordingFetch(() => jsonResponse(HIT));
-  const geocoder = makeGeocoder(impl);
-  assert.equal(await geocoder.geocode({ address: "   " }), null);
+  const { calls, client } = fakeHttp();
+  assert.equal(await new AmazonLocationGeocoder({ client }).geocode({ address: "   " }), null);
   assert.equal(calls.length, 0);
 });
 
-test("G3/G4: request com User-Agent + params corretos; parse lat/lon → número + source", async () => {
-  const { calls, impl } = recordingFetch(() => jsonResponse(HIT));
-  const geocoder = makeGeocoder(impl);
-  const result = await geocoder.geocode({ address: "Av. Paulista, 1000", city: "São Paulo" });
-  assert.deepEqual(result, { latitude: -23.561, longitude: -46.656, source: "nominatim" });
+test("G3/G4: pedido correto e parse lat/lon → número + source", async () => {
+  const { calls, client } = fakeHttp();
+  const result = await new AmazonLocationGeocoder({ client }).geocode({ address: "Av. Paulista, 1000", city: "São Paulo" });
+  assert.deepEqual(result, { latitude: -23.561, longitude: -46.656, source: "amazon-location" });
   assert.equal(calls.length, 1);
-  assert.match(calls[0]!.url, /format=jsonv2/);
-  assert.match(calls[0]!.url, /limit=1/);
-  assert.match(calls[0]!.url, /countrycodes=br/);
-  assert.equal(calls[0]!.headers["User-Agent"], "ERP-Test/1.0");
+  assert.match(calls[0]!.input, /\/v2\/geocode\?/);
+  assert.equal(calls[0]!.init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), { QueryText: "Av. Paulista, 1000, São Paulo", IntendedUse: "Storage", Filter: { IncludeCountries: ["BRA"] }, Language: "pt-BR", MaxResults: 1 });
 });
 
-test("G5: array vazio → null e cacheia o 'não encontrado' (2ª chamada não busca)", async () => {
-  const { calls, impl } = recordingFetch(() => jsonResponse([]));
-  const geocoder = makeGeocoder(impl);
-  assert.equal(await geocoder.geocode({ address: "Rua Inexistente" }), null);
-  assert.equal(await geocoder.geocode({ address: "Rua Inexistente" }), null);
+test("G5: resultado vazio → null e cacheia o não encontrado", async () => {
+  const { calls, client } = fakeHttp({ ResultItems: [] });
+  const geocoder = new AmazonLocationGeocoder({ client, minIntervalMs: 0 });
+  assert.equal(await geocoder.geocode({ address: "Rua Inexistente" }, "tenant-a"), null);
+  assert.equal(await geocoder.geocode({ address: "Rua Inexistente" }, "tenant-a"), null);
   assert.equal(calls.length, 1);
 });
 
-test("G6: cache — query idêntica dispara um único fetch em duas chamadas", async () => {
-  const { calls, impl } = recordingFetch(() => jsonResponse(HIT));
-  const geocoder = makeGeocoder(impl);
-  await geocoder.geocode({ address: "Av. Paulista", city: "SP" });
-  await geocoder.geocode({ address: "Av. Paulista", city: "SP" });
+test("G6: cache — query idêntica dispara um único fetch; organizações não compartilham cache", async () => {
+  const { calls, client } = fakeHttp();
+  const geocoder = new AmazonLocationGeocoder({ client, minIntervalMs: 0 });
+  await geocoder.geocode({ address: "Av. Paulista", city: "SP" }, "tenant-a");
+  await geocoder.geocode({ address: "Av. Paulista", city: "SP" }, "tenant-a");
+  assert.equal(calls.length, 1);
+  await geocoder.geocode({ address: "Av. Paulista", city: "SP" }, "tenant-b");
+  assert.equal(calls.length, 2);
+});
+
+test("G7: chamadas concorrentes não duplicam a mesma busca", async () => {
+  const { calls, client } = fakeHttp();
+  const geocoder = new AmazonLocationGeocoder({ client, minIntervalMs: 0 });
+  const [a, b] = await Promise.all([geocoder.geocode({ address: "A" }, "tenant-a"), geocoder.geocode({ address: "A" }, "tenant-a")]);
+  assert.deepEqual(a, b);
   assert.equal(calls.length, 1);
 });
 
 test("G7: throttle respeita o intervalo mínimo entre chamadas reais", async () => {
-  const { impl } = recordingFetch(() => jsonResponse(HIT));
-  const geocoder = makeGeocoder(impl, { minIntervalMs: 60 });
-  const start = Date.now();
-  await geocoder.geocode({ address: "A" });
-  await geocoder.geocode({ address: "B" });
-  assert.ok(Date.now() - start >= 55, "segunda chamada deve esperar o intervalo mínimo");
+  const { calls, client } = fakeHttp();
+  let now = 1000;
+  const waits: number[] = [];
+  const geocoder = new AmazonLocationGeocoder({ client, minIntervalMs: 60, now: () => now, wait: async (ms) => { waits.push(ms); now += ms; } });
+  await geocoder.geocode({ address: "A" }, "tenant-a");
+  await geocoder.geocode({ address: "B" }, "tenant-a");
+  assert.deepEqual(waits, [60], "segunda chamada deve esperar o intervalo mínimo");
+  assert.equal(calls.length, 2);
+});
+
+test("resposta malformada não produz coordenadas", async () => {
+  const { client } = fakeHttp({ ResultItems: [{ Position: {}, MatchScores: { Overall: 1 } }] });
+  assert.equal(await new AmazonLocationGeocoder({ client }).geocode({ address: "A" }), null);
 });
 
 test("G8/G9: 429 e 500 do provedor → GeocoderUnavailableError", async () => {
-  const g429 = makeGeocoder(recordingFetch(() => jsonResponse([], false, 429)).impl);
-  await assert.rejects(() => g429.geocode({ address: "A" }), GeocoderUnavailableError);
-  const g500 = makeGeocoder(recordingFetch(() => jsonResponse([], false, 500)).impl);
-  await assert.rejects(() => g500.geocode({ address: "A" }), GeocoderUnavailableError);
+  for (const status of [429, 500]) {
+    await assert.rejects(() => new AmazonLocationGeocoder({ client: fakeHttp({}, status).client }).geocode({ address: "A" }), GeocoderUnavailableError);
+  }
 });
 
-test("R3: fetch pendurado que respeita o abort → timeout vira GeocoderUnavailableError, não trava", async () => {
-  const impl = (_url: string, init: { headers: Record<string, string>; signal: AbortSignal }) =>
-    new Promise<ReturnType<typeof jsonResponse>>((_resolve, reject) => {
-      init.signal.addEventListener("abort", () => reject(new Error("aborted")));
-    });
-  const geocoder = makeGeocoder(impl, { timeoutMs: 40 });
+test("R3: fetch pendurado que respeita o abort vira GeocoderUnavailableError", async () => {
+  let aborted = false;
+  const fetchImpl: typeof fetch = async (_input, init) => new Promise<Response>((_resolve, reject) => {
+    init!.signal!.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); }, { once: true });
+  });
+  const client = new AmazonLocationClient({ region: "sa-east-1", serverKey: "fake-test-key", fetchImpl, timeoutMs: 40 });
+  const geocoder = new AmazonLocationGeocoder({ client, timeoutMs: 100 });
   await assert.rejects(() => geocoder.geocode({ address: "hang" }), GeocoderUnavailableError);
+  assert.equal(aborted, true);
 });
 
-test("R3: fetch que IGNORA o abort ainda resolve pela corrida de segurança (não trava a fila)", async () => {
-  const impl = () => new Promise<ReturnType<typeof jsonResponse>>(() => {});
-  const geocoder = makeGeocoder(impl, { timeoutMs: 40 });
+test("R3: cliente pendurado respeita o prazo de segurança", async () => {
+  const geocoder = new AmazonLocationGeocoder({ client: { geocode: async () => new Promise(() => {}) }, timeoutMs: 40 });
   await assert.rejects(() => geocoder.geocode({ address: "hang-forever" }), GeocoderUnavailableError);
 });
 
 test("G10: NoopGeocoder sempre null, sem rede", async () => {
   assert.equal(await new NoopGeocoder().geocode(), null);
+});
+
+const oneActiveYard = { listYards: async () => ({ items: [], total: 1, limit: 1, offset: 0 }) };
+
+test("teto de geocodificação consome organização e global antes de acessar o provedor", async () => {
+  const { buildGeocodeCapConsumer } = await import("../src/modules/work-orders/geocoding/geocoder.factory.js");
+  const keys: string[] = [];
+  const redis = { command: async (_command: string, ...args: readonly string[]) => {
+    const key = args[2]!;
+    keys.push(key);
+    return key.includes(":global:") ? 2 : 1;
+  } };
+  let calls = 0;
+  const geocoder = new AmazonLocationGeocoder({
+    client: { geocode: async () => { calls += 1; return HIT; } },
+    consumeCap: buildGeocodeCapConsumer(redis, 1, 1, () => new Date("2026-12-25T12:00:00Z"), oneActiveYard),
+  });
+  await assert.rejects(() => geocoder.geocode({ address: "A" }, "tenant-a"), GeocoderUnavailableError);
+  assert.equal(calls, 0);
+  assert.equal(keys.length, 2);
+  assert.match(keys[0]!, /:tenant-a:geocode$/);
+  assert.match(keys[1]!, /:global:geocode$/);
+});
+
+test("teto de organização impede contador global e chamada ao provedor", async () => {
+  const { buildGeocodeCapConsumer } = await import("../src/modules/work-orders/geocoding/geocoder.factory.js");
+  const keys: string[] = [];
+  const redis = { command: async (_command: string, ...args: readonly string[]) => { keys.push(args[2]!); return 2; } };
+  let calls = 0;
+  const geocoder = new AmazonLocationGeocoder({
+    client: { geocode: async () => { calls += 1; return HIT; } },
+    consumeCap: buildGeocodeCapConsumer(redis, 1, 1, () => new Date("2026-12-25T12:00:00Z"), oneActiveYard),
+  });
+  await assert.rejects(() => geocoder.geocode({ address: "A" }, "tenant-a"), GeocoderUnavailableError);
+  assert.equal(calls, 0);
+  assert.equal(keys.length, 1);
+  assert.match(keys[0]!, /:tenant-a:geocode$/);
+});
+
+test("P-MAPA-3: teto diário da geocodificação multiplica pelo total de pátios ativos da organização", async () => {
+  const { InMemoryYardRepository } = await import("../src/modules/yard/yard.repository.js");
+  const { buildGeocodeCapConsumer } = await import("../src/modules/work-orders/geocoding/geocoder.factory.js");
+  const yards = new InMemoryYardRepository();
+  const create = (tenantId: string, name: string, active: boolean) =>
+    yards.createYard({ tenantId, branchId: "branch", name, active, address: "Rua A", timezone: "America/Sao_Paulo" });
+  await create("tenant-a", "A1", true);
+  await create("tenant-a", "A2", true);
+  await create("tenant-a", "A inativo", false);
+  await create("tenant-b", "B1", true);
+  const counts = new Map<string, number>();
+  const redis = { command: async (_command: string, ...args: readonly string[]) => {
+    const key = args[2]!;
+    const next = (counts.get(key) ?? 0) + 1;
+    counts.set(key, next);
+    return next;
+  } };
+  let calls = 0;
+  const geocoder = new AmazonLocationGeocoder({
+    client: { geocode: async () => { calls += 1; return HIT; } },
+    consumeCap: buildGeocodeCapConsumer(redis, 1, 100, () => new Date("2026-12-25T12:00:00Z"), yards),
+    minIntervalMs: 0,
+  });
+  assert.ok(await geocoder.geocode({ address: "A1" }, "tenant-a"));
+  assert.ok(await geocoder.geocode({ address: "A2" }, "tenant-a"));
+  await assert.rejects(() => geocoder.geocode({ address: "A3" }, "tenant-a"), GeocoderUnavailableError);
+  assert.ok(await geocoder.geocode({ address: "B1" }, "tenant-b"));
+  await assert.rejects(() => geocoder.geocode({ address: "B2" }, "tenant-b"), GeocoderUnavailableError);
+  await assert.rejects(() => geocoder.geocode({ address: "C1" }, "tenant-without-yards"), GeocoderUnavailableError);
+  assert.equal(calls, 3);
+});
+
+test("falha da contagem de pátios ou produto inseguro não consomem contador nem chamam provedor", async () => {
+  const { buildGeocodeCapConsumer } = await import("../src/modules/work-orders/geocoding/geocoder.factory.js");
+  let counters = 0;
+  let calls = 0;
+  const redis = { command: async () => { counters += 1; return 1; } };
+  const clients = { geocode: async () => { calls += 1; return HIT; } };
+  const unavailable = { listYards: async () => { throw new Error("db unavailable"); } };
+  const tooMany = { listYards: async () => ({ items: [], total: 2, offset: 0, limit: 1 }) };
+  const date = () => new Date("2026-12-25T12:00:00Z");
+  const failing = new AmazonLocationGeocoder({ client: clients, consumeCap: buildGeocodeCapConsumer(redis, 1, 100, date, unavailable) });
+  const overflow = new AmazonLocationGeocoder({ client: clients, consumeCap: buildGeocodeCapConsumer(redis, Number.MAX_SAFE_INTEGER, 100, date, tooMany) });
+  await assert.rejects(() => failing.geocode({ address: "A" }, "tenant-a"), GeocoderUnavailableError);
+  await assert.rejects(() => overflow.geocode({ address: "B" }, "tenant-a"), GeocoderUnavailableError);
+  assert.equal(counters, 0);
+  assert.equal(calls, 0);
 });

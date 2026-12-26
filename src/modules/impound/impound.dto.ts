@@ -1,4 +1,5 @@
 import type { VerifyChainResult } from "./impound.hashchain.js";
+import type { YardTransfer, YardTransferView } from "./impound-yard-transfer.js";
 import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import { maskName } from "../parties/party.dto.js";
 import type {
@@ -490,6 +491,7 @@ type ExitViewDtoOptions = { readonly chargingRead?: boolean; readonly userNames?
 export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions & ExitViewDtoOptions = {}) {
   return {
     ...toExitViewDto(detail, options),
+    ...(detail.yardTransfer ? { yardTransfer: toYardTransferViewDto(detail.yardTransfer) } : {}),
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),
@@ -497,6 +499,45 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options:
   };
 }
 
+
+/** O que o pátio vê de uma troca em trajeto. Sem valor de dívida. */
+export function toYardTransferViewDto(transfer: YardTransferView) {
+  return {
+    id: transfer.id,
+    processId: transfer.processId,
+    vehiclePlate: transfer.vehiclePlate ?? null,
+    vehicleBrand: transfer.vehicleBrand ?? null,
+    vehicleModel: transfer.vehicleModel ?? null,
+    fromYardId: transfer.fromYardId,
+    fromYardName: transfer.fromYardName,
+    toYardId: transfer.toYardId,
+    toYardName: transfer.toYardName,
+    toSpotId: transfer.toSpotId,
+    toSpotCode: transfer.toSpotCode,
+    authorizedByName: transfer.authorizedByName ?? null,
+    startedAt: transfer.startedAt.toISOString(),
+  };
+}
+
+/** Resposta de iniciar, receber e cancelar. O saldo do início só sai para quem lê cobrança. */
+export function toYardTransferDto(transfer: YardTransfer, chargingRead: boolean) {
+  return {
+    id: transfer.id,
+    processId: transfer.processId,
+    status: transfer.status,
+    fromYardId: transfer.fromYardId,
+    toYardId: transfer.toYardId,
+    fromSpotId: transfer.fromSpotId ?? null,
+    toSpotId: transfer.toSpotId,
+    reason: transfer.reason ?? null,
+    authorizationDocumentKind: transfer.authorization.kind,
+    startedAt: transfer.createdAt.toISOString(),
+    closedAt: transfer.closedAt?.toISOString() ?? null,
+    divergenceNote: transfer.divergenceNote ?? null,
+    cancelReason: transfer.cancelReason ?? null,
+    ...(chargingRead ? { debtOpenAmount: transfer.debtOpenAmount ?? null } : {}),
+  };
+}
 
 // B-GRV-VALOR-SEM-PERMISSAO — sem charging:read, o retrato do débito sai com a MESMA FORMA (as chaves que
 // existem no retrato persistem) e settledTotal nulo; com charging:read, o retrato é integral. Só mapeia

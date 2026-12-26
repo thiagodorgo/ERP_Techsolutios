@@ -59,7 +59,13 @@ export function filterUsersWithoutTeam(users: readonly TenantUser[]): TenantUser
   return users.filter((user) => !user.hasTeam);
 }
 
-export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
+// Critérios da equipe (espelho do servidor): líder e filial de atuação.
+export function teamMissingFields(team: { readonly leaderUserId?: string | null; readonly branchId?: string | null }): string[] {
+  return [team.leaderUserId ? null : "líder", team.branchId ? null : "filial de atuação"].filter((item): item is string => item !== null);
+}
+
+/** `requireAssignment: false` só na edição de equipe antiga, que segue editável sem líder ou filial. */
+export function validateTeam(input: TeamCreatePayload, requireAssignment = true): TeamFieldError[] {
   const errors: TeamFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -68,6 +74,9 @@ export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
 
   const status = (input.status ?? "").trim();
   if (status && status.length > STATUS_MAX) errors.push({ field: "status", message: `Situação operacional deve ter no máximo ${STATUS_MAX} caracteres.` });
+
+  if (requireAssignment && !(input.leaderUserId ?? "").trim()) errors.push({ field: "leaderUserId", message: "Escolha o líder." });
+  if (requireAssignment && !(input.branchId ?? "").trim()) errors.push({ field: "branchId", message: "Escolha a filial de atuação." });
 
   const notes = input.notes ?? "";
   if (notes.length > NOTES_MAX) errors.push({ field: "notes", message: `Observações devem ter no máximo ${NOTES_MAX} caracteres.` });
@@ -139,6 +148,7 @@ function adaptTeam(input: unknown): Team | null {
     name,
     type: readString(item, ["type"]) ?? "operational",
     leaderUserId: readNullableString(item, ["leaderUserId", "leader_user_id"]),
+    branchId: readNullableString(item, ["branchId", "branch_id"]),
     status: readString(item, ["status"]) ?? "active",
     notes: readNullableString(item, ["notes"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,

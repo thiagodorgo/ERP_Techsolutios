@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-cliente-criterio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova em PostgreSQL com RLS: recusa do cliente incompleto sem gravar, documento repetido nas duas formas e corrida de duas criações."
+}

@@ -35,6 +35,7 @@ if (!connectionString) {
     await h.admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.geographicCode.deleteMany({ where: { tenant_id: { in: all } } });
+    for (const id of all) await h.admin.$executeRawUnsafe("DELETE FROM legacy_import_tenant_branch_bindings WHERE tenant_id = $1::uuid", id);
     await h.admin.branch.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.tenant.deleteMany({ where: { id: { in: all } } });
     await h.role.drop();

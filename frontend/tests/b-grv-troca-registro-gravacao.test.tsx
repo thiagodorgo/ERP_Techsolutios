@@ -256,6 +256,9 @@ const EDIT = inDialog("Corrigir dados do processo", (window) => type(field(windo
 const PERSON = inDialog("Registrar pessoa", async (window) => {
   await type(field(window, /^Nome/), MARK);
   await type(field(window, /^Documento/), "12345678909");
+  // A pessoa nova só nasce com contato; o condutor não pede endereço, que é só do proprietário.
+  await type(byTag(window, "select").find((el) => /^Papel/.test(text(el.parentNode as MiniDomElement).trim()))!, "DRIVER");
+  await type(field(window, /^Telefone/), "11987654321");
 }, /^Salvar pessoa/);
 const CHARGE = inDialog("Lançar encargo manual", async (window) => {
   await type(field(window, /^Descrição/), MARK);

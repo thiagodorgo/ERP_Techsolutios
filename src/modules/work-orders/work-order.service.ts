@@ -374,7 +374,7 @@ export class WorkOrderService {
         city: workOrder.serviceCity,
         state: workOrder.serviceState,
         zipCode: workOrder.serviceZipCode,
-      });
+      }, actor.tenantId);
     } catch (error) {
       if (error instanceof GeocoderUnavailableError) {
         throw new WorkOrderError(502, "GEOCODER_UNAVAILABLE", "geocoder_unavailable", "Geocoding provider is unavailable.");
@@ -460,7 +460,7 @@ export class WorkOrderService {
         city: workOrder.destinationCity,
         state: workOrder.destinationState,
         zipCode: workOrder.destinationZipCode,
-      });
+      }, actor.tenantId);
     } catch (error) {
       if (error instanceof GeocoderUnavailableError) {
         throw new WorkOrderError(502, "GEOCODER_UNAVAILABLE", "geocoder_unavailable", "Geocoding provider is unavailable.");
@@ -1378,7 +1378,10 @@ export class WorkOrderService {
     body: RawRecord,
     audit: AuditRequestContext = {},
   ): Promise<ChangeWorkOrderYardResult> {
-    if (actorMutatesAssignedOnly(actor)) throw yardChangeFieldForbiddenError(); // OS-PATIO-F3:campo
+    if (actorMutatesAssignedOnly(actor)) {
+      await this.getForMutation(actor, workOrderId); // a OS de outro técnico recusa como em toda via da OS
+      throw yardChangeFieldForbiddenError(); // OS-PATIO-F3:campo
+    }
     const yardId = parseRequiredUuid(String(body.yard_id ?? ""), "yardId").toLowerCase();
     if (body.expected_yard_id === undefined) throw yardExpectedRequiredError();
     const expected =
@@ -3328,7 +3331,7 @@ async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
   };
 
   // Ω1b-2 — só o serviço Prisma recebe o geocoder real (gated por GEOCODING_ENABLED, default noop).
-  return new WorkOrderService(repository, references, createDefaultGeocoder());
+  return new WorkOrderService(repository, references, createDefaultGeocoder(yards));
 }
 
 const ACTIVE_YARDS_PAGE = 500;

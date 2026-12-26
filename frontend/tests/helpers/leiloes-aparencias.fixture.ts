@@ -191,7 +191,18 @@ export function eventLots(id: string): RawEvent {
         status: "PLANNED",
         process_restricted: true,
       },
+      // B-LEI-RETIRADA-QUITADO — o retirado continua no lote (a tela mostra o que houve), com a data e o motivo.
+      {
+        id: "lot-3",
+        process_id: "proc-12",
+        classification: "CONSERVED",
+        status: "PLANNED",
+        withdrawn_at: "2026-02-24T10:00:00.000Z",
+        withdraw_reason: "owner_settled_before_auction",
+        process_restricted: false,
+        process: { plate: "GGG4H55", vehicle_label: "Chevrolet Onix", vehicle_type_name: "Automóvel", entered_at: "2026-01-15T08:00:00.000Z", restriction_alerts: [] },
+      },
     ],
-    total: 2,
+    total: 3,
   };
 }

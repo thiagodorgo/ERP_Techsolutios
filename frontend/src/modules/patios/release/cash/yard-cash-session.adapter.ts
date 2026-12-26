@@ -9,7 +9,7 @@ export class YardCashContractError extends Error {
 }
 
 const MONEY = /^-?\d+\.\d{2}$/;
-const PROBLEMS: readonly unknown[] = [null, "yard_account_missing", "yard_account_inactive"];
+const PROBLEMS: readonly unknown[] = [null, "yard_account_missing", "yard_account_inactive", "yard_disabled"];
 
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new YardCashContractError();
@@ -55,6 +55,23 @@ export function adaptYardCashBoard(payload: unknown): YardCashLine[] {
           expected: money(current.expected),
         };
       }),
+      previous: !("previous" in line) ? null : nullable(line.previous, (value) => {
+        const previous = record(value);
+        return {
+          counted: money(previous.counted),
+          closedAt: instant(previous.closedAt),
+          closedBy: text(previous.closedBy),
+        };
+      }),
+      others: !("others" in line) ? [] : list(line.others).map((value) => {
+        const other = record(value);
+        return {
+          id: text(other.id),
+          openedAt: instant(other.openedAt),
+          openedBy: text(other.openedBy),
+          accountName: nullable(other.accountName, text),
+        };
+      }),
     };
   });
 }
@@ -78,11 +95,11 @@ export function adaptYardCashDetail(payload: unknown): YardCashDetail {
     closedAt: nullable(data.closedAt, instant),
     receipts: list(data.receipts).map((item) => {
       const receipt = record(item);
-      if (receipt.origin !== "settlement" && receipt.origin !== "other") throw new YardCashContractError();
+      if (receipt.origin !== "settlement" && receipt.origin !== "other" && receipt.origin !== "other_out") throw new YardCashContractError();
       return {
         amount: money(receipt.amount),
         occurredAt: instant(receipt.occurredAt),
-        receivedBy: text(receipt.receivedBy),
+        receivedBy: nullable(receipt.receivedBy, text),
         origin: receipt.origin,
         postClosure: receipt.postClosure === true,
       };
@@ -117,6 +134,8 @@ export function cashRefusalMessage(reason: string | null | undefined, status: nu
     case "yard_account_inactive":
     case "account_inactive":
       return "A conta de recebimento deste pátio está desativada. Peça ao gestor para revisar em Pátios.";
+    case "yard_disabled":
+      return "Este pátio está desativado e não tem caixa aberto para receber em dinheiro.";
     case "account_not_linked_to_yard":
       return "A conta de recebimento deste pátio mudou. Atualize a página e tente de novo.";
     case "invalid_opening_amount":

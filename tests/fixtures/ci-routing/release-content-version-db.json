@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/release-content-version-db.test.ts",
+  "destination": "postgres",
+  "reason": "Duas gravacoes sob corrida, outro patio/outra organizacao e a mudanca de contato segurando a trava exigem PostgreSQL com papel NOSUPERUSER NOBYPASSRLS."
+}

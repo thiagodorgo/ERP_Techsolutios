@@ -71,6 +71,8 @@ export class InMemoryFinancialSettlementRepository implements FinancialSettlemen
       if (title === undefined) continue;
       if (!matchesTitle(title, input)) continue;
       if (!matchesEntry(entry, input)) continue;
+      // B-SEG-FINANCEIRO-PATIO (§4.4-1) — lançamento E título visíveis: o pátio de cada um precisa estar no alcance.
+      if (!matchesYard(entry, title, input)) continue;
       rows.push({
         entryId: entry.id,
         titleId: entry.titleId,
@@ -119,6 +121,12 @@ function matchesTitle(title: FinancialTitle, input: ListFinancialSettlementInput
     if (!haystack.includes(needle)) return false;
   }
   return true;
+}
+
+function matchesYard(entry: FinancialEntry, title: FinancialTitle, input: ListFinancialSettlementInput): boolean {
+  if (input.yardIds === undefined) return true;
+  const inYards = (yardId: string | undefined): boolean => yardId !== undefined && input.yardIds!.includes(yardId);
+  return inYards(entry.yardId) && inYards(title.yardId);
 }
 
 function matchesEntry(entry: FinancialEntry, input: ListFinancialSettlementInput): boolean {

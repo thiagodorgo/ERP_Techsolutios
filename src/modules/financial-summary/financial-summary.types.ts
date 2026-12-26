@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { AccountReach } from "../financial-entries/financial-entry.repository.js";
 
 // Ω4-8 — Agregado financeiro do tenant computado NO BACKEND (o front NUNCA soma; resolve P-Ω4-2B-KPI-AGREGADO:
 // os KPIs somavam só a página carregada). Read-only: varre TÍTULOS, LANÇAMENTOS, CONTAS e CHEQUES do tenant e
@@ -15,6 +16,10 @@ export type FinancialSummaryActorContext = {
 export type FinancialSummaryInput = {
   readonly tenantId: string;
   readonly now: Date;
+  // B-SEG-FINANCEIRO-PATIO (§4.4-2) — recorte de pátio de título/lançamento/cheque. Ausente = organização inteira.
+  readonly yardIds?: readonly string[];
+  // Contas que a pessoa vê INTEIRAS (decide o caixa). Ausente = organização inteira (painel do grupo inalterado).
+  readonly reach?: AccountReach;
 };
 
 // Um lado (receber/pagar): aberto = Σ(amount − paidAmount) de status ∉ {paid,cancelled}; vencido = subconjunto
@@ -82,6 +87,9 @@ export type FinancialSummary = {
     readonly totalBalance: number;
     readonly accountCount: number;
     readonly currency: string;
+    // B-SEG-FINANCEIRO-PATIO (§4.4-2) — false quando alguma conta ficou de fora do caixa (a pessoa não a vê inteira). Só
+    // existe nesse caso: o resumo de quem vê tudo, e o painel do grupo que o repassa, seguem com as chaves de sempre.
+    readonly consolidated?: false;
   };
   readonly cheques: ChequeSummary;
   readonly cashFlow: readonly CashFlowPoint[];

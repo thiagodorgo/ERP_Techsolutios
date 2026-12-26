@@ -150,9 +150,14 @@ export type UserOptionsData = {
 
 // A criação devolve a senha provisória UMA vez, no 201 (`temporaryPassword`). Ela nunca entra na lista de usuários: o
 // chamador a entrega ao diálogo da provisória e a descarta ao fechar.
+// B-SENHA-CONVITE (F4) — o resultado do convite enviado na criação (`creation-invitation.ts`). `disabled` = envio de
+// e-mail desligado: só nesse caso a senha provisória vem na resposta.
+export type InvitationStatus = "sent" | "disabled" | "failed" | "rate_limited" | "not_sent_inactive";
+
 export type CreatedUserResult = {
   readonly user: User | null;
   readonly temporaryPassword: string | null;
+  readonly invitationStatus: InvitationStatus | null;
 };
 
 // `POST /auth/users/:userId/reset-password` (plano 1.8.3 §2.3): a provisória, uma vez, e quantos pátios ela atinge.

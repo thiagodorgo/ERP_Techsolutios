@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
+import { contatoEmail } from "./helpers/pessoa-completa.js";
+
 // Pendência B1 da conferência do #716: o cadastro de pessoa com espécie, endereço, telefone, e-mail ou RG/IE
 // falhava no caminho Prisma de produção (`Unknown argument tenant_id` nos creates aninhados). Esta suíte
 // exercita o mesmo caminho que `createDefaultPartyService` usa com CORE_SAAS_PERSISTENCE=prisma:
@@ -74,10 +76,12 @@ if (!rawConnection) {
         kind: "PERSON",
         display_name: `Sonda ${label}`,
         document_type: "NONE",
+        document_absence_reason: "Documento não apresentado",
         ...extra,
+        contacts: [...((extra.contacts as unknown[] | undefined) ?? []), contatoEmail()],
       });
       const expectedKinds = (extra.kinds as string[] | undefined) ?? [];
-      const expectedContacts = (extra.contacts as unknown[] | undefined)?.length ?? 0;
+      const expectedContacts = ((extra.contacts as unknown[] | undefined)?.length ?? 0) + 1;
       const expectedDocuments = (extra.documents as unknown[] | undefined)?.length ?? 0;
       assert.deepEqual(party.kinds, expectedKinds);
       assert.equal(party.contacts.length, expectedContacts);

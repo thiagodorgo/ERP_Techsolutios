@@ -325,9 +325,10 @@ class MemoryRepository implements LegacyImportRepository {
     return { batch: this.batch, records: saved };
   }
 
-  async listTenantBranchIds(_tenant: string, branchIds: readonly string[]): Promise<readonly string[]> {
-    return branchIds;
+  async listTenantBranches(_tenant: string, branchIds: readonly string[]) {
+    return branchIds.map((id) => ({ id, kind: "FILIAL", status: "active" }));
   }
+  async readLegacyImportBranchBinding(): Promise<string | null> { return null; }
 
   async countOpenBlockingIssues(): Promise<number> {
     return this.openBlockingIssues;

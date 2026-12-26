@@ -4,6 +4,8 @@ import test from "node:test";
 
 import type { Request } from "express";
 
+import { AmazonLocationClient } from "../src/integrations/amazon-location/index.js";
+import { AmazonLocationGeocoder } from "../src/modules/work-orders/geocoding/amazon-location-geocoder.js";
 import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-order.repository.js";
 import { WorkOrderService } from "../src/modules/work-orders/work-order.service.js";
 import { WorkOrderController } from "../src/modules/work-orders/work-order.controller.js";
@@ -17,6 +19,17 @@ function stub(result: GeocodeResult | null): Geocoder {
   return { geocode: async () => result, isEnabled: () => true };
 }
 
+function provider(score: number, status = 200, capTenants: string[] = []): AmazonLocationGeocoder {
+  const fetchImpl: typeof fetch = async () => new Response(JSON.stringify({
+    ResultItems: [{ Position: [-46.6, -23.5], MatchScores: { Overall: score } }],
+  }), { status, headers: { "content-type": "application/json" } });
+  return new AmazonLocationGeocoder({
+    client: new AmazonLocationClient({ region: "sa-east-1", serverKey: "fake-test-key", fetchImpl }),
+    consumeCap: async (tenantId) => { capTenants.push(tenantId); return true; },
+    minIntervalMs: 0,
+  });
+}
+
 function actor(tenantId = randomUUID()): WorkOrderActorContext {
   return { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["work_orders:update", "work_orders:create"] };
 }
@@ -27,16 +40,32 @@ async function seedWorkOrder(service: WorkOrderService, ctx: WorkOrderActorConte
 
 test("E1: geocode com sucesso persiste coordenada + fonte + geocoded_at", async () => {
   const repo = new InMemoryWorkOrderRepository();
-  const service = new WorkOrderService(repo, {}, stub({ latitude: -23.5, longitude: -46.6, source: "stub" }));
+  const capTenants: string[] = [];
+  const service = new WorkOrderService(repo, {}, provider(1, 200, capTenants));
   const ctx = actor();
   const wo = await seedWorkOrder(service, ctx);
 
   const result = await service.geocodeById(ctx, wo.id);
+  assert.deepEqual(capTenants, [ctx.tenantId]);
   assert.equal(result.geocoded, true);
   assert.equal(result.workOrder?.serviceLatitude, -23.5);
   assert.equal(result.workOrder?.serviceLongitude, -46.6);
-  assert.equal(result.workOrder?.serviceGeocodeSource, "stub");
+  assert.equal(result.workOrder?.serviceGeocodeSource, "amazon-location");
   assert.ok(result.workOrder?.serviceGeocodedAt instanceof Date);
+});
+
+test("destino: geocodificação usa a organização da OS e persiste a fonte", async () => {
+  const repo = new InMemoryWorkOrderRepository();
+  const capTenants: string[] = [];
+  const service = new WorkOrderService(repo, {}, provider(1, 200, capTenants));
+  const ctx = actor();
+  const wo = await seedWorkOrder(service, ctx, { destinationAddress: "Rua B, 100" });
+  const result = await service.geocodeDestinationById(ctx, wo.id);
+  assert.equal(result.geocoded, true);
+  assert.equal(result.workOrder?.destinationLatitude, -23.5);
+  assert.equal(result.workOrder?.destinationLongitude, -46.6);
+  assert.equal(result.workOrder?.destinationGeocodeSource, "amazon-location");
+  assert.deepEqual(capTenants, [ctx.tenantId]);
 });
 
 test("E2: OS de outro tenant → 404 (nunca vaza existência)", async () => {
@@ -91,7 +120,7 @@ test("E6: OS sem endereço → 422", async () => {
 
 test("E7: provedor sem match → 200 {geocoded:false} e nada persiste", async () => {
   const repo = new InMemoryWorkOrderRepository();
-  const service = new WorkOrderService(repo, {}, stub(null));
+  const service = new WorkOrderService(repo, {}, provider(0.71));
   const ctx = actor();
   const wo = await seedWorkOrder(service, ctx);
 
@@ -100,17 +129,14 @@ test("E7: provedor sem match → 200 {geocoded:false} e nada persiste", async ()
   assert.ok(result.reason);
   const after = await service.get(ctx, wo.id);
   assert.equal(after.serviceLatitude, undefined);
+  assert.equal(after.serviceLongitude, undefined);
+  assert.equal(after.serviceGeocodeSource, undefined);
+  assert.equal(after.serviceGeocodedAt, undefined);
 });
 
 test("E8: provedor indisponível (throw) → 502, nada persiste (fail-open)", async () => {
   const repo = new InMemoryWorkOrderRepository();
-  const throwing: Geocoder = {
-    geocode: async () => {
-      throw new GeocoderUnavailableError();
-    },
-    isEnabled: () => true,
-  };
-  const service = new WorkOrderService(repo, {}, throwing);
+  const service = new WorkOrderService(repo, {}, provider(1, 429));
   const ctx = actor();
   const wo = await seedWorkOrder(service, ctx);
 
@@ -120,6 +146,9 @@ test("E8: provedor indisponível (throw) → 502, nada persiste (fail-open)", as
   );
   const after = await service.get(ctx, wo.id);
   assert.equal(after.serviceLatitude, undefined);
+  assert.equal(after.serviceLongitude, undefined);
+  assert.equal(after.serviceGeocodeSource, undefined);
+  assert.equal(after.serviceGeocodedAt, undefined);
 });
 
 test("R4: create NUNCA invoca o geocoder — OS é criada mesmo com geocoder que lança", async () => {

@@ -37,12 +37,17 @@ export class ReceivedDocumentService {
     return this.repository.listForProcess(actor.tenantId, validProcessId, includeVoided);
   }
 
-  // Usado pelo módulo de anexos para provar a posse do ofício (404 fora da organização).
+  // Usado pelo módulo de anexos para provar a posse do ofício (404 fora da organização ou do pátio do ator).
   async get(actor: ImpoundActorContext, documentId: string): Promise<ImpoundReceivedDocument> {
     const validId = parseUuid(documentId, "documentId");
+    const notFound = () => new ReceivedDocumentError(404, "RECEIVED_DOCUMENT_NOT_FOUND", "received_document_not_found", "Received document was not found.");
     const document = await this.repository.findById(actor.tenantId, validId);
-    if (!document) {
-      throw new ReceivedDocumentError(404, "RECEIVED_DOCUMENT_NOT_FOUND", "received_document_not_found", "Received document was not found.");
+    if (!document) throw notFound();
+    try {
+      await this.requireProcess(actor, document.processId); // o ofício de pátio fora do alcance é igual ao ausente
+    } catch (error) {
+      if (error instanceof ReceivedDocumentError && error.statusCode === 404) throw notFound();
+      throw error;
     }
     return document;
   }

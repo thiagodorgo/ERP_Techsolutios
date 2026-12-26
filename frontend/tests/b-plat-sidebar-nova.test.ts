@@ -178,7 +178,8 @@ test("B-PLAT-SIDEBAR-NOVA T-03: menu igual e um só item ativo", async () => {
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Super Admin"], permissions: ["platform:health:read"] } });
   const limited = await mount();
   try {
-    const links = byTag(limited.container, "a").map((a) => text(a).trim());
+    // Só o menu: a engrenagem do cartão não é item de menu.
+    const links = byTag(byTag(limited.container, "nav")[0], "a").map((a) => text(a).trim());
     assert.deepEqual(links, platformMenuGroups({ roles: ["Super Admin"], permissions: ["platform:health:read"] }).flatMap((group) => group.items.map((item) => item.label)));
     assert.ok(!links.includes("Cobrança") && !links.includes("Custo da nuvem"), "item sem permissão não aparece");
   } finally {

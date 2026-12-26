@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
-import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
@@ -20,6 +20,8 @@ import {
 } from "./release-legacy-billed-period.js";
 import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
+import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite } from "./release-version.js";
+import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
 import {
   approvalChanged,
   approvedInPortal,
@@ -46,6 +48,7 @@ import {
   type ReleaseView,
   type RequirementSnapshot,
   type RecipientContactFields,
+  type RecipientRegistration,
   type ReleaseAuthorityReversal,
   type ReleaseInternalApprovalUndo,
   type ReturnFromRepairInput,
@@ -61,7 +64,8 @@ import {
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
 export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent">
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
 export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate" | "findYardById">;
@@ -209,6 +213,30 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly occurredAt: Date;
       readonly actorId?: string;
     }) => Promise<unknown>,
+    // B-SAIDA-SEM-AUTORIZACAO (avisos) — a saída para reparo cria a obrigação e a volta a fecha (memória).
+    private createPresentationForExit?: (input: {
+      readonly tenantId: string;
+      readonly processId: string;
+      readonly releaseId: string;
+      readonly repairDeadline: Date;
+      readonly actorId?: string;
+    }) => Promise<void>,
+    private closePresentationForReturn?: (input: {
+      readonly tenantId: string;
+      readonly releaseId: string;
+      readonly presentedAt: Date;
+      readonly actorId?: string;
+    }) => Promise<void>,
+    // F1 — registro do terceiro NO PROCESSO dentro da "transação" da gravação (memória: single-thread). Sem a função
+    // o repositorio recusa parties_unavailable antes de gravar papel.
+    private registerRecipientForWrite?: (input: {
+      readonly tenantId: string;
+      readonly processId: string;
+      readonly partyId: string;
+      readonly snapshot: PartyRoleSnapshot;
+      readonly source: string;
+      readonly actorId?: string;
+    }) => Promise<ProcessPartyRole>,
   ) {}
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
@@ -258,6 +286,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    this.impound.assertNoOpenYardTransfer?.(input.tenantId, input.processId);
     // Anti-dupla-liberação (backstop app; o partial-unique é o backstop de DB no Prisma).
     if (await this.hasActiveRelease(input.tenantId, input.processId)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
@@ -276,6 +305,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       recipientRelationship: input.recipientRelationship,
       recipientPartyId: input.recipientPartyId,
       invoiceRecipientRole: input.invoiceRecipientRole,
+      contentVersion: 1,
+      fieldVersions: {},
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -334,8 +365,43 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async setRecipient(input: SetRecipientInput): Promise<ImpoundRelease> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const current = this.releases[index];
-    const apply = (field: string | undefined, patch: string | undefined): string | undefined =>
-      patch === undefined ? field : patch;
+    const patch: Record<string, unknown> = {
+      recipientPartyId: input.recipientPartyId,
+      recipientName: input.recipientName,
+      recipientDocument: input.recipientDocument,
+      recipientRelationship: input.recipientRelationship,
+      invoiceRecipientRole: input.invoiceRecipientRole,
+      releaseDateInformed: input.releaseDateInformed,
+      recipientPhone: input.recipientPhone,
+      recipientPostalCode: input.recipientPostalCode,
+      recipientStreet: input.recipientStreet,
+      recipientNumber: input.recipientNumber,
+      recipientComplement: input.recipientComplement,
+      recipientNeighborhood: input.recipientNeighborhood,
+      recipientCity: input.recipientCity,
+      recipientState: input.recipientState,
+    };
+    const plan = planContentWrite(current, patch, input.expectedVersion, RECIPIENT_GROUP, {
+      id: input.actorId,
+      readsPersonal: input.readsPersonal === true,
+    });
+    if (!plan) return current;
+    // Terceiro registrado NO PROCESSO na mesma "operação" (memória: single-thread), depois da conferência da versão.
+    if (input.recipientRegistration) {
+      if (!this.registerRecipientForWrite) {
+        throw new ReleaseError(409, "RELEASE_PARTIES_UNAVAILABLE", "parties_unavailable", "Process people are not available in this runtime.");
+      }
+      await this.registerRecipientForWrite({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        partyId: input.recipientRegistration.partyId,
+        snapshot: input.recipientRegistration.snapshot,
+        source: input.recipientRegistration.source,
+        actorId: input.actorId,
+      });
+    }
+    const apply = (field: string | undefined, patchValue: string | undefined): string | undefined =>
+      patchValue === undefined ? field : patchValue;
     const updated: ImpoundRelease = {
       ...current,
       recipientName: apply(current.recipientName, input.recipientName),
@@ -347,6 +413,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       // correntes da Party; body explícito vence o pré-preenchimento (T-10); null apaga o da pessoa anterior.
       releaseDateInformed: input.releaseDateInformed ?? current.releaseDateInformed,
       ...patchContacts(current, input),
+      contentVersion: plan.contentVersion,
+      fieldVersions: plan.fieldVersions,
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -368,10 +436,20 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!ACTIVE_STATUSES.has(current.status)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
+    const plan = planContentWrite(current, {
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate,
+    }, input.expectedVersion, TRANSPORT_GROUP, {
+      id: input.actorId,
+      readsPersonal: input.readsPersonal === true,
+    });
+    if (!plan) return current;
     const updated: ImpoundRelease = {
       ...current,
       transportMode: input.transportMode,
       carrierPlate: input.carrierPlate ?? undefined,
+      contentVersion: plan.contentVersion,
+      fieldVersions: plan.fieldVersions,
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -483,7 +561,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   }
 
   /** O que não serve a outra saída: só o documento de uma autorização de pé. */
-  private documentsOfStandingApprovals(tenantId: string): ReadonlySet<string> {
+  documentsOfStandingApprovals(tenantId: string): ReadonlySet<string> {
     return new Set(
       this.releases.flatMap((release) =>
         release.tenantId === tenantId && release.status !== "REVOKED" && release.authorityDocumentId ? [release.authorityDocumentId] : []),
@@ -497,6 +575,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
+    assertReleaseFresh(release, input.expectedVersion, ALL_CONTENT); // versão do consume em memória
     const legacyBilledPeriod = this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
     // RE-VERIFICAÇÃO do gate I5 sob "lock" (single-thread). O charging-side (débitos/reconciliação) foi checado
     // pelo serviço via resolveTransition imediatamente antes (single-thread ⇒ sem TOCTOU; a re-verificação
@@ -616,6 +695,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       carrierPlate: input.carrierPlate,
       ...patchContacts({}, input),
       repairDeadline: input.repairDeadline,
+      contentVersion: 1,
+      fieldVersions: {},
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -631,6 +712,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
+    assertReleaseFresh(release, input.expectedVersion, ALL_CONTENT); // versão do reparo em memória
     if (release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_kind_mismatch", "This release is not a for-repair release.");
     }
@@ -675,6 +757,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const updated: ImpoundRelease = { ...release, updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = updated;
     await this.vacateProcessSpot(input.tenantId, input.processId, input.actorId);
+    await this.createPresentationForExit?.({ tenantId: input.tenantId, processId: input.processId, releaseId: release.id, repairDeadline: release.repairDeadline!, actorId: input.actorId });
     return { release: updated, checks: this.checksFor(input.tenantId, release.id) };
   }
 
@@ -703,6 +786,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     });
     const returned: ImpoundRelease = { ...release, status: "RETURNED", updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = returned;
+    await this.closePresentationForReturn?.({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId });
     return { release: returned, checks: this.checksFor(input.tenantId, release.id) };
   }
 

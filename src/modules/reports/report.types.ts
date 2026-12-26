@@ -283,3 +283,29 @@ export type StockAgingBin = {
 };
 
 export type StockAgingTotal = { readonly count: number; readonly integralDue: string };
+
+// B-LEG-M04-06a: contrato somente da série; itens detalhados pertencem ao corte seguinte.
+export type CashFlowProjectionFilters = {
+  readonly from: string; readonly to: string; readonly currency: string;
+  readonly branchId?: string; readonly yardId?: string;
+};
+export type CashFlowProjectionQuery = CashFlowProjectionFilters & {
+  readonly tenantId: string; readonly today: string; readonly organizationWide: boolean;
+  readonly allowedBranchIds: readonly string[]; readonly allowedYardIds: readonly string[];
+};
+export type ProjectionYard = { readonly id: string; readonly branchId: string | null };
+export type ProjectionAccount = { readonly id: string; readonly currency: string; readonly openingBalance: string; readonly yardIds: readonly (string | null)[] };
+export type ProjectionEntry = { readonly id: string; readonly accountId: string; readonly yardId: string | null; readonly occurredAt: Date; readonly direction: string; readonly amount: string; readonly currency: string };
+export type ProjectionTitle = { readonly id: string; readonly yardId: string | null; readonly dueDate: string; readonly direction: string; readonly amount: string; readonly paidAmount: string; readonly currency: string; readonly status: string; readonly count?: number };
+export type ProjectionData = { readonly yards: readonly ProjectionYard[]; readonly accounts: readonly ProjectionAccount[]; readonly entries: readonly ProjectionEntry[]; readonly titles: readonly ProjectionTitle[] };
+export type CashFlowProjectionRepositoryResult = {
+  readonly consolidated: boolean; readonly openingConfirmedBalance: string | null;
+  readonly entries: readonly ProjectionEntry[]; readonly titles: readonly ProjectionTitle[];
+};
+export type CashFlowProjectionResult = {
+  readonly period: { readonly from: string; readonly to: string; readonly timezone: string };
+  readonly currency: string; readonly consolidated: boolean; readonly openingConfirmedBalance: string | null;
+  readonly totals: { readonly confirmedIn: string; readonly confirmedOut: string; readonly forecastIn: string; readonly forecastOut: string };
+  readonly overdueOpen: { readonly receivable: string; readonly payable: string; readonly count: number };
+  readonly days: readonly { readonly date: string; readonly confirmedIn: string; readonly confirmedOut: string; readonly forecastIn: string; readonly forecastOut: string; readonly confirmedBalance: string | null; readonly projectedBalance: string | null }[];
+};

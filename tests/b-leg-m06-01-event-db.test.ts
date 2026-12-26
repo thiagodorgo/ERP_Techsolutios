@@ -422,9 +422,9 @@ test("T-06 -db: FORCE, policies, indexes, trigger and app role are exact", async
     auction_events_tenant_id_id_key: "CREATE UNIQUE INDEX auction_events_tenant_id_id_key ON public.auction_events USING btree (tenant_id, id)",
     auction_events_tenant_id_status_auction_on_idx: "CREATE INDEX auction_events_tenant_id_status_auction_on_idx ON public.auction_events USING btree (tenant_id, status, auction_on)",
     auction_lots_event_lot_number_key: "CREATE UNIQUE INDEX auction_lots_event_lot_number_key ON public.auction_lots USING btree (tenant_id, event_id, lot_number) WHERE ((lot_number IS NOT NULL) AND (withdrawn_at IS NULL))",
-    auction_lots_one_active_process_key: "CREATE UNIQUE INDEX auction_lots_one_active_process_key ON public.auction_lots USING btree (tenant_id, process_id) WHERE (status = 'PLANNED'::text)",
+    auction_lots_one_active_process_key: "CREATE UNIQUE INDEX auction_lots_one_active_process_key ON public.auction_lots USING btree (tenant_id, process_id) WHERE ((status = 'PLANNED'::text) AND (withdrawn_at IS NULL))",
     auction_lots_pkey: "CREATE UNIQUE INDEX auction_lots_pkey ON public.auction_lots USING btree (id)",
-    auction_lots_tenant_id_event_id_process_id_key: "CREATE UNIQUE INDEX auction_lots_tenant_id_event_id_process_id_key ON public.auction_lots USING btree (tenant_id, event_id, process_id)",
+    auction_lots_tenant_id_event_id_process_id_idx: "CREATE INDEX auction_lots_tenant_id_event_id_process_id_idx ON public.auction_lots USING btree (tenant_id, event_id, process_id)",
     auction_lots_tenant_id_id_key: "CREATE UNIQUE INDEX auction_lots_tenant_id_id_key ON public.auction_lots USING btree (tenant_id, id)",
     auction_lots_tenant_id_process_id_idx: "CREATE INDEX auction_lots_tenant_id_process_id_idx ON public.auction_lots USING btree (tenant_id, process_id)",
   });

@@ -30,6 +30,7 @@ import { cleanupIdentityFixture, closeServer, createEphemeralRole, getBaseUrl, t
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { entrar, novoUsuario, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 const connectionString = process.env.DATABASE_URL;
 const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
@@ -206,9 +207,9 @@ if (!connectionString) {
       } : undefined,
     } as never);
     const seeder = new branches.BranchService(seedBranchRepo, async () => attachmentSeeder);
-    seed.filialX = (await seeder.create(a.actor as never, { name: "Filial X", code: `FX-${tag}` })).id;
+    seed.filialX = (await seeder.create(a.actor as never, { ...FILIAL_COMPLETA, name: "Filial X", code: `FX-${tag}` })).id;
     seed.setorS = (await seeder.create(a.actor as never, { name: "Setor S", code: `SS-${tag}`, kind: "SETOR", parent_branch_id: seed.filialX })).id;
-    seed.filialZ = (await seeder.create(b.actor as never, { name: "Filial Z", code: `FZ-${tag}` })).id;
+    seed.filialZ = (await seeder.create(b.actor as never, { ...FILIAL_COMPLETA, name: "Filial Z", code: `FZ-${tag}` })).id;
     seed.yardX = (await admin.yard.create({ data: { tenant_id: seed.tenantA, branch_id: seed.filialX, name: "Pátio X", address: "Rua Sintética, 1" } })).id;
     const logo = await seeder.uploadLogo(a.actor as never, seed.filialX, {
       entityType: "", entityId: "", file: uploadFile(Buffer.concat([PNG_BYTES, Buffer.from([0xc])]), "logo-x.png", "image/png"),
@@ -343,7 +344,7 @@ if (!connectionString) {
       };
       const setor = (pai: string) => ({ name: "Setor novo", code: `N-${randomUUID().slice(0, 8)}`, kind: "SETOR", parent_branch_id: pai });
       const logoDe = async (id: string) => (await admin.branch.findUnique({ where: { id }, select: { logo_attachment_id: true } })).logo_attachment_id as string;
-      const criaFilial = (token: string) => call(token, "POST", "/branches", { name: "Filial nova", code: `F-${randomUUID().slice(0, 8)}` });
+      const criaFilial = (token: string) => call(token, "POST", "/branches", { ...FILIAL_COMPLETA, name: "Filial nova", code: `F-${randomUUID().slice(0, 8)}` });
 
       // Todos os atos para uma pessoa de cada tipo; nas demais, o que as distingue. A regra por pessoa está inteira nos
       // testes em memória; aqui se prova a montagem de produção com o banco.

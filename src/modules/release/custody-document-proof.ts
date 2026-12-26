@@ -23,6 +23,8 @@ export type StoredCustodyDocument = {
   readonly documentType: CustodyDocumentType;
   readonly uploadedAt: Date;
   readonly uploadedBy?: string;
+  /** Presente quando o chamador seleciona `file_name` (a lista da tela); ausente na conferência da gravação. */
+  readonly fileName?: string;
 };
 
 /** Quem grava já travou o processo: apagar documento de custódia espera a mesma trava. `documentId` confere um só. */
@@ -60,6 +62,9 @@ type AttachmentProofRow = {
 
 export const custodyDocumentProofSelect = { id: true, metadata: true, uploaded_at: true, uploaded_by: true } as const;
 
+/** Mesma régua da gravação, mas com o nome do arquivo para a lista da tela. O `where` é o mesmo. */
+export const custodyDocumentListSelect = { id: true, metadata: true, uploaded_at: true, uploaded_by: true, file_name: true } as const;
+
 /**
  * As linhas lidas com `storedCustodyDocumentWhere` que são do tipo pedido. A tela oferece por aqui e a gravação confere por
  * aqui: nunca se oferece um documento que a gravação recusa.
@@ -71,6 +76,19 @@ export function acceptedCustodyDocuments(
   return rows.flatMap((row) => {
     const documentType = acceptedType(row.metadata, input);
     return documentType ? [{ id: row.id, documentType, uploadedAt: row.uploaded_at, uploadedBy: row.uploaded_by ?? undefined }] : [];
+  });
+}
+
+/** A MESMA régua de `acceptedCustodyDocuments`, lendo também o nome do arquivo (para a lista da tela). */
+export function acceptedCustodyDocumentsWithName(
+  rows: readonly (AttachmentProofRow & { readonly file_name?: string | null })[],
+  input: Pick<CustodyDocumentScope, "types">,
+): readonly StoredCustodyDocument[] {
+  return rows.flatMap((row) => {
+    const documentType = acceptedType(row.metadata, input);
+    return documentType
+      ? [{ id: row.id, documentType, uploadedAt: row.uploaded_at, uploadedBy: row.uploaded_by ?? undefined, fileName: row.file_name ?? undefined }]
+      : [];
   });
 }
 
@@ -91,6 +109,6 @@ export function selectStoredCustodyDocuments(
     const mine = row.tenantId === input.tenantId && row.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE && row.entityId === input.processId;
     if (!mine || row.status !== "stored" || row.deletedAt || usedIds.has(row.id)) return [];
     const documentType = acceptedType(row.metadata, input);
-    return documentType ? [{ id: row.id, documentType, uploadedAt: row.uploadedAt, uploadedBy: row.uploadedBy }] : [];
+    return documentType ? [{ id: row.id, documentType, uploadedAt: row.uploadedAt, uploadedBy: row.uploadedBy, fileName: row.fileName }] : [];
   });
 }

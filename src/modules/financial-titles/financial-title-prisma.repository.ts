@@ -513,7 +513,7 @@ type TitleRecord = Parameters<typeof mapRecord>[0];
 // B-LEG-M04-03a (R9) — ESPELHO SQL de civilDueDate (financial-title.validators.ts), a função ÚNICA do
 // vencimento civil: meia-noite UTC exata -> data UTC (é assim que o legado ancora vencimento "so data");
 // senão, data no fuso do negócio. Paridade TS x SQL conferida por teste (T3); alvo da mutação M1.
-const DUE_CIVIL_DATE = Prisma.sql`(CASE WHEN (due_date AT TIME ZONE 'UTC')::time = '00:00:00' THEN to_char(due_date AT TIME ZONE 'UTC', 'YYYY-MM-DD') ELSE to_char(due_date AT TIME ZONE ${BUSINESS_TIMEZONE}, 'YYYY-MM-DD') END)`;
+export const DUE_CIVIL_DATE = Prisma.sql`(CASE WHEN (due_date AT TIME ZONE 'UTC')::time = '00:00:00' THEN to_char(due_date AT TIME ZONE 'UTC', 'YYYY-MM-DD') ELSE to_char(due_date AT TIME ZONE ${BUSINESS_TIMEZONE}, 'YYYY-MM-DD') END)`;
 
 // B-LEG-M04-03a (§5.1) — busca NORMALIZADA (sem acento, sem maiúsculas). O banco não tem a extensão
 // `unaccent` e a fatia não cria migração, então a normalização é um `translate` com o MESMO mapa de

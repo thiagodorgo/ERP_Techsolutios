@@ -9,6 +9,7 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 import type { ImpoundProcess, ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { contatoEmail, contatosDoProprietario } from "./helpers/pessoa-completa.js";
 
 // B-LEG-M08-06 (§7.1) — documentos de saída contra o app REAL em memória (T-U1..T-U16). O backend é a
 // autoridade: permissão, guarda por estado, isolamento entre organizações, a máscara de dado pessoal e o
@@ -270,7 +271,7 @@ function seedProcess(tenantId: string, overrides: Partial<ImpoundProcess> = {}):
   return process;
 }
 async function createParty(api: Api, who: Who, body: Json): Promise<Json> {
-  const response = await requestJson(api.baseUrl, "/api/v1/parties", { method: "POST", who, body });
+  const response = await requestJson(api.baseUrl, "/api/v1/parties", { method: "POST", who, body: { contacts: [contatoEmail()], ...body } });
   assert.equal(response.status, 201, JSON.stringify(response.body));
   return response.body.data;
 }
@@ -296,7 +297,7 @@ async function createTransporter(api: Api, who: Who, name: string, document: str
 }
 
 async function registerRole(api: Api, who: Who, processId: string, body: Json) {
-  return requestJson(api.baseUrl, `/api/v1/impound-processes/${processId}/parties`, { method: "POST", who, body });
+  return requestJson(api.baseUrl, `/api/v1/impound-processes/${processId}/parties`, { method: "POST", who, body: { contacts: body.role === "OWNER" ? contatosDoProprietario() : [contatoEmail()], ...body } });
 }
 
 // Semeia o papel pelo serviço real (a mesma função que a rota chama) quando o caso não é sobre a rota de
@@ -310,7 +311,7 @@ const seedingActor = (tenantId: string) =>
   }) as never;
 
 function seedRole(tenantId: string, processId: string, body: Json) {
-  return createMemoryProcessPartyService().register(seedingActor(tenantId), processId, body);
+  return createMemoryProcessPartyService().register(seedingActor(tenantId), processId, { contacts: body.role === "OWNER" ? contatosDoProprietario() : [contatoEmail()], ...body });
 }
 
 const DRIVER_BODY = {
@@ -610,6 +611,7 @@ test("T-U5 — responsável da oficina com documentType NONE não impede o termo
       role: "REPAIR_SHOP_CONTACT",
       display_name: "Oficina Sem Documento",
       document_type: "NONE",
+      document_absence_reason: "Documento não apresentado",
       contacts: [{ kind: "PHONE", source: "LEGACY", phone: "1136660000" }],
     });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));

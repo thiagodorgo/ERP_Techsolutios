@@ -14,13 +14,14 @@ export interface BranchRepository {
   list(input: ListBranchInput): Promise<ListBranchResult>;
   findById(tenantId: string, branchId: string): Promise<Branch | undefined>;
   update(input: UpdateBranchInput): Promise<Branch | undefined>;
-  findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined>;
+  /** `onlyActive`: pátio desativado responde como inexistente (só a escrita nova pergunta assim). */
+  findYardBranchId(tenantId: string, yardId: string, onlyActive?: boolean): Promise<string | undefined>;
   reset?(): void;
 }
 
 export class InMemoryBranchRepository implements BranchRepository {
   private readonly branches = new Map<string, Branch>();
-  private readonly yards = new Map<string, { readonly tenantId: string; readonly branchId?: string }>();
+  private readonly yards = new Map<string, { readonly tenantId: string; readonly branchId?: string; readonly active: boolean }>();
 
   async create(input: CreateBranchInput): Promise<Branch> {
     if (this.hasCode(input.tenantId, input.code)) {
@@ -111,13 +112,14 @@ export class InMemoryBranchRepository implements BranchRepository {
     return updated;
   }
 
-  async findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+  async findYardBranchId(tenantId: string, yardId: string, onlyActive = false): Promise<string | undefined> {
     const yard = this.yards.get(yardId);
-    return yard?.tenantId === tenantId ? yard.branchId ?? "" : undefined;
+    if (!yard || yard.tenantId !== tenantId || (onlyActive && !yard.active)) return undefined;
+    return yard.branchId ?? "";
   }
 
-  registerYardForTests(tenantId: string, yardId: string, branchId?: string): void {
-    this.yards.set(yardId, { tenantId, branchId });
+  registerYardForTests(tenantId: string, yardId: string, branchId?: string, active = true): void {
+    this.yards.set(yardId, { tenantId, branchId, active });
   }
 
   reset(): void {

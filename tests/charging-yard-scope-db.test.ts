@@ -25,6 +25,7 @@ import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 const connectionString = process.env.DATABASE_URL;
 const PERMISSIONS = [
   "charging:create",
+  "charging:entry_items",
   "charging:read",
   "charging:project",
   "charging:settle",

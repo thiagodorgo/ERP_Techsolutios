@@ -40,6 +40,26 @@ export function accountNotFoundError(): FinancialAccountError {
   return new FinancialAccountError(404, "FINANCIAL_ACCOUNT_NOT_FOUND", "account_not_found", "Financial account was not found.");
 }
 
+// B-SEG-FINANCEIRO-PATIO (§4.5-2) — conta que o ator não vê por inteiro não se altera nem inativa.
+export function accountScopeForbiddenError(): FinancialAccountError {
+  return new FinancialAccountError(
+    403,
+    "FINANCIAL_ACCOUNT_FORBIDDEN",
+    "account_scope_forbidden",
+    "You can only change this account if you see all of its yards.",
+  );
+}
+
+// B-SEG-FINANCEIRO-PATIO (§4.5-2) — criar conta é da organização inteira.
+export function organizationScopeRequiredError(): FinancialAccountError {
+  return new FinancialAccountError(
+    403,
+    "FINANCIAL_ACCOUNT_FORBIDDEN",
+    "organization_scope_required",
+    "Creating a financial account requires organization-wide access.",
+  );
+}
+
 export class InMemoryFinancialAccountRepository implements FinancialAccountRepository {
   private readonly accounts = new Map<string, FinancialAccount>();
 
@@ -68,7 +88,9 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       // Exclui inativos por is_active (NÃO por status); ?includeInactive=true traz todos.
       .filter((account) => (input.includeInactive ? true : account.isActive))
       .filter((account) => input.kind === undefined || account.kind === input.kind)
-      .filter((account) => matchesSearch(account, input.search));
+      .filter((account) => matchesSearch(account, input.search))
+      // B-SEG-FINANCEIRO-PATIO — ausente = organização inteira; vazio falha fechado.
+      .filter((account) => input.reachableIds === undefined || input.reachableIds.includes(account.id));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),

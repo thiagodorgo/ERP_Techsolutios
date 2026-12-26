@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiRequest, type ApiErrorReleaseConflict } from "../../../services/api/client";
 import {
   adaptCarrierCheck,
   adaptReleaseCheckResponse,
@@ -45,6 +45,7 @@ export class ReleaseActionError extends Error {
   constructor(
     readonly status: number,
     readonly reason: string | null,
+    readonly conflict?: ApiErrorReleaseConflict,
   ) {
     super(releaseErrorMessage(reason, status));
     this.name = "ReleaseActionError";
@@ -92,7 +93,7 @@ function releasePath(processId: string, suffix = ""): string {
 
 // Traduz o ApiError do cliente HTTP no erro tipado da fatia (preserva o reason discriminador do backend).
 function rethrow(error: unknown): never {
-  if (error instanceof ApiError) throw new ReleaseActionError(error.status, error.reason ?? null);
+  if (error instanceof ApiError) throw new ReleaseActionError(error.status, error.reason ?? null, error.releaseConflict);
   throw error;
 }
 
@@ -163,7 +164,7 @@ export async function checkCarrier(context: ReleaseApiContext, processId: string
 // POST /release/transport (release:process) — como o veículo sai (conveniado, ou terceiro com a placa do reboque).
 export async function setTransport(context: ReleaseApiContext, processId: string, input: TransportInput): Promise<ReleaseDto | null> {
   try {
-    const body: Record<string, unknown> = { transport_mode: input.transportMode };
+    const body: Record<string, unknown> = { transport_mode: input.transportMode, expected_version: input.expectedVersion };
     if (input.transportMode === "THIRD_PARTY" && input.carrierPlate) body.carrier_plate = input.carrierPlate;
     const response = await apiRequest<unknown>(releasePath(processId, "/transport"), { ...context, method: "POST", body });
     return adaptReleaseData(response);
@@ -242,9 +243,9 @@ export async function revertRelease(context: ReleaseApiContext, processId: strin
 
 // POST /release/consume (impound:transition) — salto B: consuma a liberação (I5 real). 409 IMPOUND_GUARD_FAILED
 // (5 reasons) → PT-BR; o painel recarrega o dossiê (a UI é hint, o backend enforça).
-export async function consumeRelease(context: ReleaseApiContext, processId: string): Promise<ReleaseView | null> {
+export async function consumeRelease(context: ReleaseApiContext, processId: string, expectedVersion: string): Promise<ReleaseView | null> {
   try {
-    const response = await apiRequest<unknown>(releasePath(processId, "/consume"), { ...context, method: "POST", body: {} });
+    const response = await apiRequest<unknown>(releasePath(processId, "/consume"), { ...context, method: "POST", body: { expected_version: expectedVersion } });
     return adaptReleaseView(response);
   } catch (error) {
     rethrow(error);
@@ -353,6 +354,7 @@ function toRecipientBody(input: RecipientInput): Record<string, unknown> {
   if (input.recipientPartyId) body.recipient_party_id = input.recipientPartyId;
   if (input.invoiceRecipient) body.invoice_recipient = input.invoiceRecipient;
   if (input.recipientAuthorization?.trim()) body.recipient_authorization = input.recipientAuthorization.trim();
+  if (input.expectedVersion !== undefined) body.expected_version = input.expectedVersion;
   for (const key of Object.keys(CONTACT_BODY_KEYS) as RecipientContactKey[]) {
     const value = input[key]?.trim();
     if (value) body[CONTACT_BODY_KEYS[key]] = value;

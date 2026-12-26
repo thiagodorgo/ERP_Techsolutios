@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-cad-grupo-patios",
+  "reason": "Inclui no censo a tabela de grupos de pátios com organização obrigatória e RLS forçado.",
+  "decisionRef": "prisma/migrations/20261225210000_create_yard_groups/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "yard_groups" }
+  ]
+}

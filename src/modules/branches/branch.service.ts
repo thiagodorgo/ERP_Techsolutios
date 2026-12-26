@@ -27,6 +27,8 @@ import type {
 } from "./branch.types.js";
 import { BranchError } from "./branch.types.js";
 import {
+  assertFilialCompanyComplete,
+  assertFilialCompanyKept,
   parseBranchCompanyInput,
   parseCode,
   parseLimit,
@@ -87,15 +89,18 @@ export class BranchService {
     const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
     const scope = await this.resolveWriteScope(actor);
     if (kind === "FILIAL" && !scope.organizationWide) throw onlyWholeCompanyCreatesBranch(); // FILIAL:cria
-    await this.validateRelationships(actor.tenantId, kind, parentBranchId, yardId, scope);
+    await this.validateRelationships(actor.tenantId, kind, parentBranchId, yardId, scope, yardId !== undefined);
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
+    const name = parseName(body.name);
+    const code = parseCode(body.code);
     const company = parseBranchCompanyInput(body);
+    if (kind === "FILIAL") assertFilialCompanyComplete(company);
     return this.repository.create({
       tenantId: actor.tenantId,
       parentBranchId,
       yardId,
-      name: parseName(body.name),
-      code: parseCode(body.code),
+      name,
+      code,
       kind,
       status: parseOptionalStatus(body.status) ?? "active",
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry) ?? "letterhead_70x70_120x70",
@@ -148,7 +153,13 @@ export class BranchService {
       nextParentId,
       yardId === undefined ? current.yardId : yardId ?? undefined,
       moves ? scope : WHOLE_COMPANY_SCOPE,
+      yardId !== undefined && yardId !== null && yardId !== current.yardId,
     );
+    const company = parseBranchCompanyInput(body);
+    if (kind === "FILIAL") {
+      if (current.kind === "FILIAL") assertFilialCompanyKept(current, company);
+      else assertFilialCompanyComplete({ ...current, ...definedOnly(company) });
+    }
     const input: UpdateBranchInput = {
       tenantId: actor.tenantId,
       branchId: current.id,
@@ -160,7 +171,7 @@ export class BranchService {
       // Soft-delete = status "inactive" (o model Branch não tem is_active).
       status: parseOptionalStatus(body.status),
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry),
-      ...parseBranchCompanyInput(body),
+      ...company,
     };
     const updated = await this.repository.update(input);
     if (!updated) {
@@ -368,6 +379,7 @@ export class BranchService {
     parentBranchId: string | undefined,
     yardId: string | undefined,
     scope: EffectiveUserAccessScope,
+    requireActiveYard: boolean,
   ): Promise<void> {
     if (kind !== "UOP") {
       if (yardId !== undefined) {
@@ -394,7 +406,14 @@ export class BranchService {
     if (parent?.kind !== "SETOR" || yardBranchId === undefined || yardBranchId !== parent.parentBranchId || !parentReached) {
       throw new BranchError(422, "BRANCH_RELATION_INVALID", "uop_scope_mismatch", "UOP sector and yard must belong to the same organization scope.");
     }
+    if (requireActiveYard && (await this.repository.findYardBranchId(tenantId, yardId, true)) === undefined) {
+      throw new BranchError(422, "BRANCH_RELATION_INVALID", "uop_yard_inactive", "A unidade precisa de um pátio ativo.");
+    }
   }
+}
+
+function definedOnly<T extends object>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 }
 
 // A filial antiga do cadastro chega do leitor como linha sintética (e traz os pátios dela), só quando nada está gravado.

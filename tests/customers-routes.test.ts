@@ -13,7 +13,7 @@ test("POST /customers cria cliente e retorna 201 com objeto completo", async () 
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         name: "Cliente Exemplo",
-        document: "12345678901",
+        document: "52998224725",
         phone: "+55 41 99999-9999",
         email: "cliente@example.com",
         address: "Rua Exemplo, 123",
@@ -26,7 +26,7 @@ test("POST /customers cria cliente e retorna 201 com objeto completo", async () 
 
     assert.equal(created.status, 201);
     assert.equal(created.body.data.name, "Cliente Exemplo");
-    assert.equal(created.body.data.document, "12345678901");
+    assert.equal(created.body.data.document, "52998224725");
     assert.equal(created.body.data.phone, "+55 41 99999-9999");
     assert.equal(created.body.data.city, "Curitiba");
     assert.equal(created.body.data.isActive, true);
@@ -41,12 +41,12 @@ test("GET /customers pagina e filtra por nome via ?search", async () => {
     await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Alpha Transportes" },
+      body: { name: "Alpha Transportes", document: "20000000108", phone: "11999990000" },
     });
     await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Beta Logistica" },
+      body: { name: "Beta Logistica", document: "20000000299", phone: "11999990000" },
     });
 
     const paged = await requestJson(baseUrl, "/api/v1/customers?limit=1", {
@@ -70,7 +70,7 @@ test("GET /customers/:id retorna o cliente", async () => {
     const created = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente Detalhe" },
+      body: { name: "Cliente Detalhe", document: "20000000370", phone: "11999990000" },
     });
     const detailed = await requestJson(baseUrl, `/api/v1/customers/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -87,7 +87,7 @@ test("PATCH /customers/:id atualiza campos", async () => {
     const created = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente Editar", phone: "1140028922" },
+      body: { name: "Cliente Editar", document: "30000000116", phone: "1140028922" },
     });
     const updated = await requestJson(baseUrl, `/api/v1/customers/${created.body.data.id}`, {
       method: "PATCH",
@@ -106,7 +106,7 @@ test("PATCH /customers/:id { is_active:false } desativa e o filtro ?is_active=fa
     const created = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente Ativo" },
+      body: { name: "Cliente Ativo", document: "20000000450", phone: "11999990000" },
     });
     const deactivated = await requestJson(baseUrl, `/api/v1/customers/${created.body.data.id}`, {
       method: "PATCH",
@@ -133,7 +133,7 @@ test("[isolamento] GET /customers/:id de outra organizacao retorna 404", async (
     const created = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente Tenant A" },
+      body: { name: "Cliente Tenant A", document: "20000000531", phone: "11999990000" },
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/customers/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -149,17 +149,17 @@ test("[isolamento] a lista da organizacao B nunca contem itens da organizacao A"
     await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente A-1" },
+      body: { name: "Cliente A-1", document: "20000000612", phone: "11999990000" },
     });
     await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente A-2" },
+      body: { name: "Cliente A-2", document: "20000000701", phone: "11999990000" },
     });
     await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { name: "Cliente B-1" },
+      body: { name: "Cliente B-1", document: "20000000884", phone: "11999990000" },
     });
 
     const listA = await requestJson(baseUrl, "/api/v1/customers", {
@@ -186,6 +186,8 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; o registro perte
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         name: "Cliente Forjado",
+        document: "30000000205",
+        phone: "11999990000",
         tenant_id: seed.tenantB.id,
         tenantId: seed.tenantB.id,
       },
@@ -208,17 +210,17 @@ test("[isolamento] POST documento duplicado no mesmo tenant retorna 409; mesmo d
     const first = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente Doc A", document: "98765432100" },
+      body: { name: "Cliente Doc A", document: "98765432100", phone: "11999990000" },
     });
     const duplicateSameTenant = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Cliente Doc A2", document: "98765432100" },
+      body: { name: "Cliente Doc A2", document: "98765432100", phone: "11999990000" },
     });
     const sameDocOtherTenant = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { name: "Cliente Doc B", document: "98765432100" },
+      body: { name: "Cliente Doc B", document: "98765432100", phone: "11999990000" },
     });
 
     assert.equal(first.status, 201);

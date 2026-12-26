@@ -4,7 +4,7 @@
 // digest (replay) ou 409 (payload diferente). O worker usa FOR UPDATE SKIP LOCKED para o lease.
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
   FISCAL_DOCUMENT_TYPE,
   FISCAL_DOCUMENT_LIVE_STATUSES,
@@ -24,6 +24,7 @@ import {
   buildFiscalDocumentRecord,
   canonicalLedgerAmount,
   computePayloadDigest,
+  safeAmountCents,
   STUCK_AFTER_MS,
   toFiscalDocumentListRow,
   type FiscalDocumentListPage,
@@ -94,6 +95,7 @@ type FiscalDocumentListSummarySql = {
 
 type FiscalDocumentCountSql = {
   total: number;
+  total_amount: { toFixed(scale: number): string };
 };
 
 export function mapDocumentRow(row: DocumentRow): FiscalDocument {
@@ -272,14 +274,34 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     if (query.scopeYardIds !== null && query.scopeYardIds.length === 0) {
       return buildFiscalDocumentListPage([], query);
     }
-    return withTenantRls(this.prisma, tenantId, async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
       const yardFilter = query.scopeYardIds === null
         ? Prisma.empty
         : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
-      const statusFilter = query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
+      const statusFilter = query.status === "PROCESSING" ? Prisma.sql`AND status IN ('PROCESSING', 'DRAFT', 'UNKNOWN')` : query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
       const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
+      const issuedFilter = query.issuedFrom && query.issuedTo ? Prisma.sql`AND issued_at >= ${query.issuedFrom} AND issued_at <= ${query.issuedTo}` : Prisma.empty;
+      const searchFilter = query.q ? Prisma.sql`AND (strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0
+        OR (${query.searchPersonalName === true} AND strpos(lower(COALESCE(recipient_snapshot->>'displayName', '')), lower(${query.q})) > 0))` : Prisma.empty;
+      // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
+      const displayedStatus = Prisma.sql`(CASE WHEN status IN ('DRAFT', 'UNKNOWN') THEN 'PROCESSING' ELSE status END) COLLATE "C"`;
+      const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
+        : query.sort === "number:asc" ? Prisma.sql`number COLLATE "C" ASC NULLS LAST, id DESC`
+        : query.sort === "number:desc" ? Prisma.sql`number COLLATE "C" DESC NULLS LAST, id DESC`
+        : query.sort === "amount_cents:asc" ? Prisma.sql`total_amount ASC, id DESC`
+        : query.sort === "amount_cents:desc" ? Prisma.sql`total_amount DESC, id DESC`
+        : query.sort === "status:asc" ? Prisma.sql`${displayedStatus} ASC, id DESC`
+        : query.sort === "status:desc" ? Prisma.sql`${displayedStatus} DESC, id DESC`
+        : Prisma.sql`issued_at DESC NULLS LAST, id DESC`;
       // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
       const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
+      const unitFilter = query.branchId || query.profileId ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM impound_processes fiscal_process
+        WHERE fiscal_process.tenant_id = fiscal_documents.tenant_id AND fiscal_process.id = fiscal_documents.process_id
+          ${query.branchId ? Prisma.sql`AND fiscal_process.branch_id = ${query.branchId}::uuid` : Prisma.empty}
+          ${query.profileId ? Prisma.sql`AND fiscal_process.profile_id = ${query.profileId}::uuid` : Prisma.empty}
+      )` : Prisma.empty;
       // B-NFSE-TELA F5 — arquivadas fora do universo, ou só elas. `Prisma.raw` recebe SÓ estes dois literais, nunca texto do pedido.
       const archivedFilter = Prisma.raw(query.archived ? "AND archived_at IS NOT NULL" : "AND archived_at IS NULL"); // FISCAL_LIST_ARCHIVED
       const stuckCutoff = new Date(query.now.getTime() - STUCK_AFTER_MS);
@@ -298,16 +320,16 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             (COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at IS NOT NULL AND issued_at <= ${stuckCutoff}))::int AS stuck,
             COALESCE(SUM(total_amount), 0::numeric) AS total_amount
           FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter}
         `,
         tx.$queryRaw<[FiscalDocumentCountSql]>`
-          SELECT (COUNT(*))::int AS total FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter}
+          SELECT (COUNT(*))::int AS total, COALESCE(SUM(total_amount), 0::numeric) AS total_amount FROM fiscal_documents
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
         `,
         tx.$queryRaw<DocumentRow[]>`
           SELECT * FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter}
-          ORDER BY created_at DESC, id DESC
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
+          ORDER BY ${order}
           LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
         `,
       ]);
@@ -318,12 +340,13 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
 
       return {
         items: rows.map((row) => toFiscalDocumentListRow(mapDocumentRow(row), query.now)),
+        totalAmountCents: safeAmountCents(totalItemRow[0] ? canonicalLedgerAmount(totalItemRow[0].total_amount) : "0.00"),
         summary: {
           total: summary?.total ?? 0,
           byStatus: {
-            DRAFT: summary?.draft ?? 0,
-            PROCESSING: summary?.processing ?? 0,
-            UNKNOWN: summary?.unknown ?? 0,
+            DRAFT: 0,
+            PROCESSING: (summary?.processing ?? 0) + (summary?.draft ?? 0) + (summary?.unknown ?? 0),
+            UNKNOWN: 0,
             CONFIRMED: summary?.confirmed ?? 0,
             REJECTED: summary?.rejected ?? 0,
             CANCELLING: summary?.cancelling ?? 0,
@@ -334,7 +357,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         },
         pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {

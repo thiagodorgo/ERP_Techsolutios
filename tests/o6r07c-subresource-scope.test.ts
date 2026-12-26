@@ -105,7 +105,8 @@ test(`laço G [OS·07c-a] ${ROTA_PATIO} — só o escritório: papel de campo 40
     for (const papel of ["field_technician", "technician"]) {
       for (const tecnico of [seed.tecnicoA, seed.tecnicoB]) {
         const r = await ctx.req(`${url}/yard`, { method: "PATCH", headers: ctx.h(tecnico, papel), body });
-        assert.deepEqual([r.status, r.body?.error?.reason], [403, "work_order_yard_office_only"], papel);
+        const motivo = tecnico === seed.tecnicoA ? "work_order_yard_office_only" : "not_assigned_to_actor";
+        assert.deepEqual([r.status, r.body?.error?.reason], [403, motivo], papel);
       }
     }
     assert.deepEqual(await estado(), antes, "a recusa não grava na OS nem na linha do tempo");

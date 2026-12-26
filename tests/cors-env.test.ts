@@ -116,12 +116,12 @@ test("regressão: o gate do CORS e os gates de runtime disparam de forma INDEPEN
   }
 });
 
-test("regressão: produção + Nominatim público continua REJEITANDO", () => {
+test("regressão: produção + geocodificação sem chave continua REJEITANDO", () => {
   const result = envSchema.safeParse({
     ...PROD_BASE,
     CORS_ORIGIN: "https://app.exemplo.com",
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://nominatim.openstreetmap.org/search",
+    AWS_LOCATION_SERVER_KEY: "",
   });
   assert.equal(result.success, false);
   if (!result.success) {

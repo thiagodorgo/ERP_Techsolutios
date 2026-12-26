@@ -178,6 +178,11 @@ class LapLog {
   }
 }
 
+// entryBranchId ausente conserva os dublês anteriores; null significa entrada sem filial.
+function entryBranchForAccrual(ctx: AccrualContext): string | undefined {
+  return ctx.entryBranchId === undefined ? ctx.branchId : ctx.entryBranchId ?? undefined;
+}
+
 export class ChargeService {
   private readonly lapLogs = new Map<string, LapLog>();
 
@@ -267,7 +272,7 @@ export class ChargeService {
           tenantId: actor.tenantId,
           serviceCatalogId,
           scope: accrual.scope,
-          branchId: accrual.branchId,
+          branchId: entryBranchForAccrual(accrual),
           vehicleCategory: accrual.vehicleCategory,
           date: accrual.enteredAt ?? new Date(),
         });
@@ -311,7 +316,7 @@ export class ChargeService {
         tenantId: input.tenantId,
         serviceCatalogId: removal.serviceCatalogId,
         scope: context.scope,
-        branchId: context.branchId,
+        branchId: entryBranchForAccrual(context),
         vehicleCategory: context.vehicleCategory,
         date: input.occurredAt,
       });
@@ -333,7 +338,7 @@ export class ChargeService {
       tenantId,
       serviceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
-      branchId: ctx.branchId,
+      branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
       date: ctx.enteredAt ?? at,
     });
@@ -468,7 +473,7 @@ export class ChargeService {
       tenantId: actor.tenantId,
       serviceCatalogId,
       scope: ctx.scope,
-      branchId: ctx.branchId,
+      branchId: kind === "REMOVAL" ? entryBranchForAccrual(ctx) : ctx.branchId,
       vehicleCategory: ctx.vehicleCategory,
       // Regra do dono já aplicada no motor: o processo conserva a tarifa vigente na entrada (sem entrada, agora).
       date: ctx.enteredAt ?? new Date(),
@@ -570,6 +575,9 @@ export class ChargeService {
       });
     }
     validateRequestedEntryShape(requested.length, exemptionReason);
+    if (exemptionReason && !actor.permissions.includes("charging:create")) {
+      throw new ChargeError(403, "CHARGE_FORBIDDEN", "entry_exemption_forbidden", "A isenção da entrada exige permissão específica.");
+    }
     const requestHash = canonicalEntryRequestHash({ clientActionId, items: requested, exemptionReason: exemptionReason ?? null });
     // B-LEG-M03-03r (E-5) — sem replay fora da unidade: o recibo só é lido DENTRO de registerEntryComposition do
     // repositório, depois da trava do processo e da guarda de pátio (tx-entry).
@@ -616,7 +624,7 @@ export class ChargeService {
     if (!ctx) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     const catalogTerms = await this.resolveCatalogMeta({ tenantId: actor.tenantId, serviceCatalogId });
     if (!catalogTerms) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
-    const tariff = await this.resolveTariff({ tenantId: actor.tenantId, serviceCatalogId, scope: ctx.scope, branchId: ctx.branchId, vehicleCategory: ctx.vehicleCategory, date: ctx.enteredAt ?? new Date() });
+    const tariff = await this.resolveTariff({ tenantId: actor.tenantId, serviceCatalogId, scope: ctx.scope, branchId: parsedKind === "REMOVAL" ? entryBranchForAccrual(ctx) : ctx.branchId, vehicleCategory: ctx.vehicleCategory, date: ctx.enteredAt ?? new Date() });
     if (!tariff) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
     if (!tariff.billingMode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
     const billingMode = tariff.billingMode;
@@ -627,9 +635,15 @@ export class ChargeService {
       : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
         ? "1.00"
         : rawQuantity;
-    const unitAmountCandidate = billingMode === "AMOUNT" ? rawUnitAmount : String(tariff.unitPrice);
+    // B-J5-PERM-OPERADOR: valor digitado é de quem lança cobrança. Quem só tem os itens da entrada usa o preço da tarifa.
+    const typesAmount = billingMode === "AMOUNT" && actor.permissions.includes("charging:create");
+    if (billingMode === "AMOUNT" && !typesAmount && rawUnitAmount !== undefined && rawUnitAmount !== null && rawUnitAmount !== ""
+      && parseMoney(rawUnitAmount, "unitAmount") !== toMoneyString(tariff.unitPrice)) {
+      throw new ChargeError(403, "CHARGE_FORBIDDEN", "entry_amount_forbidden", "Informar valor diferente da tarifa exige permissão específica.");
+    }
+    const unitAmountCandidate = typesAmount ? rawUnitAmount : String(tariff.unitPrice);
     assertEntryChargeDecimal12_2(quantityCandidate, unitAmountCandidate);
-    const unitAmount = billingMode === "AMOUNT" ? parseMoney(rawUnitAmount, "unitAmount") : toMoneyString(tariff.unitPrice);
+    const unitAmount = typesAmount ? parseMoney(rawUnitAmount, "unitAmount") : toMoneyString(tariff.unitPrice);
     const informedQuantity = billingMode === "AMOUNT" || billingMode === "DAILY"
       ? "1.00"
       : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
@@ -762,7 +776,7 @@ export class ChargeService {
       tenantId,
       serviceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
-      branchId: ctx.branchId,
+      branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
       date: ctx.enteredAt,
     });
@@ -1258,7 +1272,7 @@ export class ChargeService {
         tenantId,
         serviceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
-        branchId: ctx.branchId,
+        branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
         // Vigência da entrada vigente (params.t0 = ctx.enteredAt), como no motor normal.
         date: params.t0,
@@ -1321,7 +1335,7 @@ export class ChargeService {
         tenantId,
         serviceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
-        branchId: ctx.branchId,
+        branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
         // Decisão do dono: o processo conserva a tarifa vigente na entrada; mudança futura não reprecifica
         // automaticamente o veículo que já está no pátio.
@@ -1592,7 +1606,7 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
     // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
     // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
     // B-PAGOU-PARA-DIARIA — sem a parada do pagamento: esta conta só recusa abrir a liberação com data para trás.
-    const summaryNow = summarizeAccrual(buildAccrualParams({ ...ctx, dailyPaidStopAt: undefined }, now)); // FREEZE_GUARD_IGNORES_PAID_STOP
+    const summaryNow = summarizeAccrual(buildAccrualParams({ ...ctx, dailyPaidStopAt: undefined, legacyPaidStopAt: undefined }, now)); // FREEZE_GUARD_IGNORES_PAID_STOP
     nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
     const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
     const nAccrueAtFreeze = freezeSummary.nAccrue;
@@ -1874,11 +1888,46 @@ function selectSettlementLines(
 // data para trás que deixa dia devido até o registro não quitou tudo: esses dias seguem devidos e a conta corre. Se o dono
 // decidir que vale o dia do pagamento (pagou no sábado, registrou na segunda), é aqui que muda: devolver `parsed.occurredAt`.
 // Veículo que ainda não entrou no pátio não tem diária a parar: pagar o reboque antes não isenta a estadia.
-function paidInFullStopAt(accrual: AccrualContext, ledger: readonly ProcessCharge[], state: ReleaseChargeState, registeredAt: Date): Date | undefined {
+// B-LEI-RETIRADA-QUITADO — em período sem diária que este ato encerra, a conta já parou no início dele: parar no registro
+// faria o dia da volta, cobrado por dia civil, nascer depois de tudo quitado.
+function paidInFullStopAt(accrual: AccrualContext, ledger: readonly ProcessCharge[], state: ReleaseChargeState, registeredAt: Date, suspendedFrom: Date | undefined): Date | undefined {
   if (accrual.frozenAt) return accrual.frozenAt; // PAID_STOP_AT_FREEZE
   if (!accrual.enteredAt) return undefined; // PAID_STOP_NEEDS_ENTRY
   const dueAtRegistration = computeReleaseChargeState(accrual, ledger, registeredAt).nAccrueAtFreeze;
-  return dueAtRegistration <= state.nAccrueAtFreeze ? registeredAt : undefined; // PAID_STOP_COVERS_REGISTRATION
+  if (dueAtRegistration > state.nAccrueAtFreeze) return undefined; // PAID_STOP_COVERS_REGISTRATION
+  return suspendedFrom && suspendedFrom > accrual.enteredAt && suspendedFrom < registeredAt ? suspendedFrom : registeredAt; // PAID_STOP_AT_SUSPENSION
+}
+
+// B-LEI-RETIRADA-QUITADO — início do período sem diária que a retirada do leilão encerra; undefined = nada a encerrar.
+function auctionSuspensionStart(accrual: AccrualContext, processStatus: string): Date | undefined {
+  if (processStatus !== "AUCTION_ELIGIBLE" && processStatus !== "AUCTION_PREP") return undefined;
+  return accrual.suspensions.find((suspension) => suspension.to === undefined)?.from;
+}
+
+// B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote, na MESMA transação. Chamada depois do carimbo e dos estornos.
+// A conta é refeita com o livro que o ato deixou e com o período sem diária já encerrado: se algo for devido até o REGISTRO
+// (data informada para trás, diária estornada que volta, diária por lançar), o veículo fica no leilão.
+// A retirada vale no registro, não na data informada do pagamento, e nunca antes do início do período que ela encerra.
+async function withdrawFromAuctionIfNothingDue(
+  unit: SettlementUnitContext,
+  input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
+  accrual: AccrualContext,
+  suspendedFrom: Date | undefined,
+  stoppedAt: Date | undefined,
+  registeredAt: Date,
+): Promise<void> {
+  // 1 ms depois: o banco guarda microssegundos, que se perdem na leitura.
+  const withdrawnAt = suspendedFrom && suspendedFrom >= registeredAt ? new Date(suspendedFrom.getTime() + 1) : registeredAt; // AUCTION_WITHDRAW_NOT_BEFORE_SUSPENSION
+  const after: AccrualContext = {
+    ...accrual,
+    dailyPaidStopAt: accrual.dailyPaidStopAt ?? stoppedAt,
+    suspensions: accrual.suspensions.map((suspension) =>
+      suspendedFrom && suspension.to === undefined ? { ...suspension, to: withdrawnAt } : suspension),
+  };
+  const ledger = await unit.charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
+  const state = computeReleaseChargeState(after, ledger, registeredAt);
+  if (!state.debtsSettled || state.dailyShortfall > 0) return; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
+  await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
 }
 
 // Instruções PURAS de estorno das DAILYs sobre-acumuladas. O resíduo de cada uma é calculado pelo repositório
@@ -1970,7 +2019,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
   // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
   const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
-  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt) : undefined;
+  const suspendedFrom = auctionSuspensionStart(accrual, process.status);
+  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt, suspendedFrom) : undefined;
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
@@ -1990,6 +2040,11 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     // Acerto de valor zero só para a conta se já entrou dinheiro neste processo: dispensar tudo não é pagar.
     const moneyAlreadyPaid = ledger.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, ledger) > 0); // ZERO_ACT_NEEDS_MONEY
     if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
+    // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
+    // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
+    if (moneyAlreadyPaid) {
+      await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
+    }
     return {
       kind: "reconciliation",
       processId,
@@ -2081,6 +2136,11 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     occurredAt: parsed.occurredAt,
     onlyChargeIds: selection.stampChargeIds,
   });
+  // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
+  // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
+  if (selection.coversAll) {
+    await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
+  }
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
   // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
   // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
@@ -2387,12 +2447,16 @@ async function createDefaultRemovalUnitRunner(): Promise<RemovalUnitRunner> {
 // transação RLS (charge-prisma.repository.ts). Function declaration (hoisted) — o default do construtor refere-a.
 async function createDefaultSettlementUnitRunner(postDailies: DailyPoster): Promise<SettlementUnitRunner> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória ligado à unidade (import dinâmico: evita ciclo).
+    const { getMemoryAuctionRepositoryForTests } = await import("../auction/auction.service.js");
     return createMemorySettlementUnitRunner(
       memoryRepository,
       getMemoryImpoundRepositoryForTests(),
       postDailies,
       getMemoryManualSettlementStoreForTests(),
       getMemoryYardRepositoryForTests(),
+      getMemorySettlementReversalStoreForTests(),
+      getMemoryAuctionRepositoryForTests(),
     );
   }
   const { createPrismaSettlementUnitRunner } = await import("./charge-prisma.repository.js");

@@ -57,7 +57,7 @@ export function useRelease(processId: string | undefined) {
     [activeContext, session?.accessToken],
   );
 
-  // Devolve a liberação lida; `undefined` = a leitura falhou.
+  // Devolve a liberação que passou a valer na tela; `undefined` = a leitura falhou ou uma mais nova tomou o lugar dela.
   const reload = useCallback(
     async (background = false): Promise<ReleaseDto | null | undefined> => {
       if (!processId || !activeContext || !canRead) return undefined;
@@ -68,8 +68,7 @@ export function useRelease(processId: string | undefined) {
       setError(null);
       try {
         const view = await getRelease(context, processId);
-        // Quem pediu a leitura recebe o que o servidor respondeu, mesmo que uma leitura mais nova já esteja na tela.
-        if (!gate.isLatest(ticket) || identity !== identityRef.current) return view?.data ?? null;
+        if (!gate.isLatest(ticket) || identity !== identityRef.current) return undefined;
         goodIdentity.current = identity;
         setRelease(view?.data ?? null);
         setChecks(view?.checks ?? []);
@@ -112,6 +111,15 @@ export function useRelease(processId: string | undefined) {
     [gate],
   );
 
+  // Aplica o que o SERVIDOR respondeu à gravação, com a versão nova. O que falta para autorizar só vem na leitura.
+  const applyRelease = useCallback(
+    (saved: ReleaseDto | null) => {
+      gate.invalidate();
+      setRelease((current) => (saved && current?.id === saved.id ? { ...saved, approval: current.approval, approvalUndo: current.approvalUndo } : current));
+    },
+    [gate],
+  );
+
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -131,6 +139,7 @@ export function useRelease(processId: string | undefined) {
     loaded: current,
     reload,
     applyCheck,
+    applyRelease,
   };
 }
 

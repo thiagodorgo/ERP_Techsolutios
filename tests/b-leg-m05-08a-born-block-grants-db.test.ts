@@ -108,10 +108,17 @@ if (!connectionString) {
       };
       const snapshot = async () => (await admin.$queryRawUnsafe<Array<{ n: bigint }>>("SELECT count(*) AS n FROM impound_presentations WHERE tenant_id=$1::uuid", tenantId))[0]!.n;
 
+      // O processo nasce num pátio, e o gestor alcança esse pátio: sem isso a rota responde 404 (não é o que este teste prova).
+      const branchId = randomUUID();
+      const yardId = randomUUID();
+      await admin.$executeRawUnsafe("INSERT INTO branches (id, tenant_id, name, code) VALUES ($1::uuid,$2::uuid,'Filial sintética','F-SINT')", branchId, tenantId);
+      await admin.$executeRawUnsafe("INSERT INTO yards (id, tenant_id, branch_id, name, address, timezone) VALUES ($1::uuid,$2::uuid,$3::uuid,'Pátio sintético','Rua 1','America/Sao_Paulo')", yardId, tenantId, branchId);
+      await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: managerOnly, scope_type: "YARD", yard_id: yardId, created_by: managerOnly, updated_by: managerOnly } });
+
       const processId = randomUUID();
       await admin.$executeRawUnsafe(
-        "INSERT INTO impound_processes (id, tenant_id, profile_id, vehicle_plate, origin_authority, vehicle_unidentified, status, entered_at) VALUES ($1::uuid,$2::uuid,$3::uuid,'TST1B23','Autoridade Sintética',false,'RELEASED_FOR_REPAIR',now() - interval '5 days')",
-        processId, tenantId, profileId,
+        "INSERT INTO impound_processes (id, tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, vehicle_unidentified, status, entered_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'TST1B23','Autoridade Sintética',false,'RELEASED_FOR_REPAIR',now() - interval '5 days')",
+        processId, tenantId, profileId, yardId,
       );
       await admin.$executeRawUnsafe("INSERT INTO impound_releases (tenant_id, process_id, kind, status, repair_deadline) VALUES ($1::uuid,$2::uuid,'FOR_REPAIR','AUTHORIZED', now() + interval '10 days')", tenantId, processId);
 
@@ -139,6 +146,9 @@ if (!connectionString) {
       await admin.$executeRawUnsafe("DELETE FROM impound_releases WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId } }).catch(() => undefined);
+      await admin.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
+      await admin.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM user_permission_grants WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM user_role_assignments WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id=$1::uuid)", tenantId).catch(() => undefined);

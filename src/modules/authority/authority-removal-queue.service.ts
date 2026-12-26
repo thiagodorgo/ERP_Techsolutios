@@ -1,30 +1,29 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
-import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { PrismaAuthorityRemovalQueueRepository } from "./authority-removal-queue.repository.js";
-import type {
-  AuthorityRemovalAlarmPreference,
-  AuthorityRemovalQueueActor,
-  AuthorityRemovalQueueFilter,
-  AuthorityRemovalQueuePage,
-  AuthorityRemovalReceiveResult,
+import {
+  AuthorityRemovalQueueError,
+  removalNotFound,
+  type AuthorityRemovalAlarmPreference,
+  type AuthorityRemovalDetail,
+  type AuthorityRemovalOptions,
+  type AuthorityRemovalQueueActor,
+  type AuthorityRemovalQueueFilter,
+  type AuthorityRemovalQueuePage,
+  type AuthorityRemovalTriagePatch,
 } from "./authority-removal-queue.types.js";
+import { AuthorityRemovalTriageService } from "./authority-removal-triage.service.js";
 
-type LockedRemoval = {
-  readonly id: string;
-  readonly status: string;
-  readonly yardId: string | null;
-  readonly workOrderId: string | null;
-};
-
+// Os pátios que dizem quem alcança o pedido: o dele e o do processo da OS. Trava o processo e depois, numa consulta só e em
+// ordem de id, esses pátios e os que a escrita vai usar (`alsoLock`).
 export async function resolveCallYardCandidatesInTx(
   tx: Prisma.TransactionClient,
   tenantId: string,
   callYardId: string | null,
   workOrderId: string | null,
+  alsoLock: readonly string[] = [],
 ): Promise<readonly string[]> {
   let processYardId: string | null = null;
   if (workOrderId) {
@@ -36,9 +35,10 @@ export async function resolveCallYardCandidatesInTx(
     processYardId = processes[0]?.yard_id ?? null;
   }
   const candidates = [...new Set([callYardId, processYardId].filter((value): value is string => value !== null))];
-  if (candidates.length > 0) {
+  const locked = [...new Set([...candidates, ...alsoLock])];
+  if (locked.length > 0) {
     await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${candidates}::uuid[]) FOR SHARE
+      SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${locked}::uuid[]) ORDER BY id FOR SHARE
     `;
   }
   return candidates;
@@ -53,58 +53,40 @@ function preferenceFrom(value: unknown): AuthorityRemovalAlarmPreference {
 
 export class AuthorityRemovalQueueService {
   private readonly repository: PrismaAuthorityRemovalQueueRepository;
+  private readonly writer: AuthorityRemovalTriageService;
 
-  constructor(private readonly prismaClient: PrismaClient, repository?: PrismaAuthorityRemovalQueueRepository) {
-    this.repository = repository ?? new PrismaAuthorityRemovalQueueRepository(prismaClient);
+  constructor(private readonly prismaClient: PrismaClient) {
+    this.repository = new PrismaAuthorityRemovalQueueRepository(prismaClient);
+    this.writer = new AuthorityRemovalTriageService(prismaClient);
   }
 
   list(actor: AuthorityRemovalQueueActor, filter: AuthorityRemovalQueueFilter): Promise<AuthorityRemovalQueuePage> {
     return this.repository.list(actor, filter);
   }
 
-  async receive(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalReceiveResult> {
-    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      const removals = await tx.$queryRaw<Array<{ id: string; status: string; yard_id: string | null; work_order_id: string | null }>>`
-        SELECT id, status, yard_id, work_order_id FROM authority_removal_requests
-        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid
-        FOR UPDATE
-      `;
-      const row = removals[0];
-      if (!row) return { kind: "not_found" };
-      const removal: LockedRemoval = { id: row.id, status: row.status, yardId: row.yard_id, workOrderId: row.work_order_id };
-      const candidates = await resolveCallYardCandidatesInTx(tx, actor.tenantId, removal.yardId, removal.workOrderId);
-      const users = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${actor.userId}::uuid FOR SHARE
-      `;
-      if (users.length === 0) return { kind: "not_found" };
-      const scope = await resolveActorAccessScope(
-        { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
-        actor,
-      );
-      const inScope = candidates.length === 0
-        ? scope.organizationWide
-        : candidates.some((yardId) => canAccessScopedResource(scope, { yardId }));
-      // Escopo antes do estado: fora do alcance, o chamado já recebido ou cancelado responde como inexistente.
-      if (!inScope) return { kind: "not_found" };
-      if (row.status !== "OPEN") return { kind: "already_received" };
-      const updated = await tx.$queryRaw<Array<{ received_at: Date }>>`
-        UPDATE authority_removal_requests
-        SET status = 'RECEIVED', received_at = now(), received_by = ${actor.userId}::uuid, updated_at = now()
-        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND status = 'OPEN'
-        RETURNING received_at
-      `;
-      if (updated.length === 0) return { kind: "already_received" };
-      const receivedAt = updated[0].received_at;
-      await new AuditLogRepository(tx).create({
-        tenant_id: actor.tenantId,
-        actor_user_id: actor.userId,
-        action: "authority_removal.received",
-        entity: "authority_removal_request",
-        entity_id: callId,
-        metadata: { callId, previousStatus: removal.status, receivedAt: receivedAt.toISOString() },
-      });
-      return { kind: "received", receivedAt };
-    });
+  get(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalDetail> {
+    return this.read(actor, callId, true);
+  }
+
+  async options(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalOptions> {
+    const options = await this.repository.options(actor, callId);
+    if (!options) throw removalNotFound();
+    return options;
+  }
+
+  async triage(actor: AuthorityRemovalQueueActor, callId: string, patch: AuthorityRemovalTriagePatch): Promise<AuthorityRemovalDetail> {
+    await this.withCurrentState(actor, callId, () => this.writer.triage(actor, callId, patch));
+    return this.read(actor, callId, false);
+  }
+
+  async receive(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalDetail> {
+    await this.withCurrentState(actor, callId, () => this.writer.receive(actor, callId));
+    return this.read(actor, callId, false);
+  }
+
+  async merge(actor: AuthorityRemovalQueueActor, callId: string, targetCallId: string): Promise<AuthorityRemovalDetail> {
+    await this.withCurrentState(actor, callId, () => this.writer.merge(actor, callId, targetCallId));
+    return this.read(actor, targetCallId, false);
   }
 
   async getPreference(actor: AuthorityRemovalQueueActor): Promise<AuthorityRemovalAlarmPreference> {
@@ -133,4 +115,36 @@ export class AuthorityRemovalQueueService {
       return preferenceFrom(rows[0]?.ui_preferences);
     });
   }
+
+  private async read(actor: AuthorityRemovalQueueActor, callId: string, open: boolean): Promise<AuthorityRemovalDetail> {
+    const detail = await this.repository.find(actor, callId, open);
+    if (!detail) throw removalNotFound();
+    return detail;
+  }
+
+  // Quem perdeu a corrida recebe o estado novo junto, para revisar sem recarregar a tela.
+  private async withCurrentState<T>(actor: AuthorityRemovalQueueActor, callId: string, write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (!(error instanceof AuthorityRemovalQueueError) || error.reason !== "request_changed") throw error;
+      const current = await this.repository.find(actor, callId, false);
+      throw new AuthorityRemovalQueueError(error.statusCode, error.code, error.reason, error.message, { ...error.details, current });
+    }
+  }
+}
+
+let singleton: Promise<AuthorityRemovalQueueService> | undefined;
+
+// A fila só existe no banco: em memória a resposta é 503 explícito, nunca uma lista vazia que esconde pedidos.
+export async function createDefaultAuthorityRemovalQueueService(): Promise<AuthorityRemovalQueueService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    throw new AuthorityRemovalQueueError(503, "SERVICE_UNAVAILABLE", "removal_queue_unavailable", "The removal queue requires the database.");
+  }
+  singleton ??= import("../../database/prisma.js").then(({ prisma }) => new AuthorityRemovalQueueService(prisma));
+  return singleton;
+}
+
+export function resetAuthorityRemovalQueueRuntimeForTests(): void {
+  singleton = undefined;
 }

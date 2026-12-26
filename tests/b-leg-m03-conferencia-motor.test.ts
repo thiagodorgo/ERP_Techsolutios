@@ -279,9 +279,9 @@ test("conferencia: libera quem pagou tudo no antigo", async () => {
 test("conferencia: sem resposta continua pendente", async () => {
   const unanswered = { status: "confirmed", checkedAt: new Date(), legacyBilledThrough: new Date("2026-06-14T00:00:00Z"), otherCharges: null };
   assert.equal(decideLegacyBilledPeriod({ legacyMapped: true, promotedFromArchive: false, latest: unanswered }).status, "pending");
-  assert.deepEqual(decideLegacyChargeBasis(1, unanswered), { hold: true, through: null });
-  assert.deepEqual(decideLegacyChargeBasis(1, { ...unanswered, otherCharges: "none" }), { hold: false, through: "2026-06-14" });
-  assert.deepEqual(decideLegacyChargeBasis(1, null), { hold: true, through: null });
+  assert.deepEqual(decideLegacyChargeBasis(1, unanswered), { hold: true, through: null, paidStopCandidate: null });
+  assert.deepEqual(decideLegacyChargeBasis(1, { ...unanswered, otherCharges: "none" }), { hold: false, through: "2026-06-14", paidStopCandidate: null });
+  assert.deepEqual(decideLegacyChargeBasis(1, null), { hold: true, through: null, paidStopCandidate: null });
 
   const ctx = await setup(ENTRY);
   conference(ctx, { status: "confirmed", through: "2026-06-14", otherCharges: null });

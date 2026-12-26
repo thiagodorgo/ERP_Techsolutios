@@ -64,6 +64,7 @@ export type ProviderVehicle = {
   readonly tenantId: string;
   readonly branchId?: string;
   readonly supplierId?: string;
+  readonly transporterPartyId?: string;
   // Pátio de lotação do reboque (cadastro novo exige; o legado incompleto fica null até completar).
   readonly yardId?: string;
   readonly plate: string;
@@ -102,6 +103,7 @@ export type ListProviderVehicleResult = {
 // A filial é derivada do pátio quando o corpo não a informa (nunca obrigatória no corpo).
 export type CreateProviderVehicleInput = {
   readonly tenantId: string;
+  readonly transporterPartyId?: string | null;
   readonly plate: string;
   readonly kind: ProviderVehicleKind;
   readonly supplierId: string;
@@ -129,14 +131,20 @@ export type UpdateProviderVehicleInput = Partial<
 > & {
   readonly tenantId: string;
   readonly vehicleId: string;
+  readonly transporterPartyId?: string | null;
   // Quem grava: o pátio atual e o de destino precisam estar no alcance dele, com a linha travada.
   readonly actorUserId: string;
   // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.
   readonly authorizedUntil?: Date | null;
-  // Renovação sem atropelar (ER-CRITREB-2212): só grava se a validade no banco ainda for esta (comparação no próprio
-  // UPDATE). Ausente: sem comparação.
-  readonly expectedAuthorizedUntil?: Date;
+  // Sem atropelar (ER-CRITREB-2212 / F2): só grava se a validade no banco ainda for esta (comparação no próprio
+  // UPDATE). Ausente: sem comparação. Nulo: a validade lida era "sem data" — o WHERE exige authorized_until NULL.
+  readonly expectedAuthorizedUntil?: Date | null;
 };
+
+// B-LIBERACAO-VERSAO (F2): a validade lida era de outro dia (data ou "sem data"). Nunca traz o valor do outro.
+export function authorizationChangedError(): ProviderVehicleError {
+  return new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "authorization_changed", "A validade deste reboque mudou depois que você abriu a tela. Confira a data atual e tente de novo.");
+}
 
 // Fora do alcance é respondido como inexistente (não revela que o registro existe).
 export function providerVehicleNotFoundError(): ProviderVehicleError {
@@ -149,6 +157,10 @@ export function yardNotFoundError(): ProviderVehicleError {
 
 export function supplierNotVisibleError(): ProviderVehicleError {
   return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "supplier_not_found", "Fornecedor não encontrado nesta organização.");
+}
+
+export function transporterNotFoundError(): ProviderVehicleError {
+  return new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "transporter_not_found", "Transportador não encontrado nesta organização.");
 }
 
 export class ProviderVehicleError extends Error {

@@ -316,7 +316,6 @@ if (!connectionString) {
     const tenantA = await db.tenant.create({ data: { name: `M09 filial A ${suffix}`, slug: `leg-m09-fa-${suffix}` } });
     const tenantB = await db.tenant.create({ data: { name: `M09 filial B ${suffix}`, slug: `leg-m09-fb-${suffix}` } });
     const branchA1 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A1 ${suffix}`, code: `FA1-${suffix}` } });
-    const branchA2 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A2 ${suffix}`, code: `FA2-${suffix}` } });
     const branchB = await db.branch.create({ data: { tenant_id: tenantB.id, name: `Filial B ${suffix}`, code: `FB-${suffix}` } });
     const supplierA = await db.supplier.create({ data: { tenant_id: tenantA.id, name: `Prestador A ${suffix}` } });
     const yardA = await db.yard.create({ data: { tenant_id: tenantA.id, name: `Patio A ${suffix}`, address: "Endereco sintatico" } });
@@ -367,7 +366,7 @@ if (!connectionString) {
         { us_id: 101, us_motorista: 1 },
         { us_id: 102, us_motorista: 2 },
       ],
-      sourceOrganizationMap: { "8": branchA1.id, "9": branchA2.id },
+      sourceOrganizationMap: { "8": branchA1.id, "9": branchA1.id },
     };
 
     const first = await repository.projectM09Foundation!(tenantA.id, input);
@@ -387,10 +386,10 @@ if (!connectionString) {
     });
     assert.deepEqual(vehicles.map(({ plate, branch_id }) => ({ plate, branch_id })), [
       { plate: "ABC1234", branch_id: branchA1.id },
-      { plate: "DEF5678", branch_id: branchA2.id },
+      { plate: "DEF5678", branch_id: branchA1.id },
     ]);
     assert.equal(drivers.find((driver) => driver.id === targetByOrigin.get("motoristas|1"))?.branch_id, branchA1.id);
-    assert.equal(drivers.find((driver) => driver.id === targetByOrigin.get("motoristas|2"))?.branch_id, branchA2.id);
+    assert.equal(drivers.find((driver) => driver.id === targetByOrigin.get("motoristas|2"))?.branch_id, branchA1.id);
     assert.equal(vehicles.some((vehicle) => vehicle.branch_id === branchB.id), false, "filial do tenant B nunca é projetada em A");
 
     const vehicle1Id = targetByOrigin.get("reboques|1")!;
@@ -401,6 +400,39 @@ if (!connectionString) {
     assert.deepEqual(second, first);
     assert.equal((await db.providerVehicle.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenantA.id, id: vehicle1Id } } })).branch_id, branchA1.id);
     assert.equal((await db.towDriver.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenantA.id, id: driver1Id } } })).branch_id, branchA1.id);
+  });
+
+  test("T-09i · CA-09 · projeção M09 vincula a filial na transação da primeira escrita", async () => {
+    const db = getAdmin();
+    const repository = new PrismaLegacyImportRepository(db as unknown as PrismaClient);
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 8);
+    const tenant = await db.tenant.create({ data: { name: `M09 vinculo ${suffix}`, slug: `leg-m09-v-${suffix}` } });
+    const branch = await db.branch.create({ data: { tenant_id: tenant.id, name: `Filial ${suffix}`, code: `FV-${suffix}` } });
+    const supplier = await db.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador ${suffix}` } });
+    const batch = await repository.createBatch(tenant.id, {
+      sourceSnapshot: "synthetic-m09-binding", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    });
+    await repository.putRecordMap(tenant.id, {
+      sourceSystem: "patio_legacy", sourceTable: "auto_socorro", sourceKey: "26", targetModel: "Supplier",
+      targetId: supplier.id, relationType: "1:1", importBatchId: batch.id,
+    });
+    const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
+      .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
+      .map((line) => {
+        const columns = line.split(";");
+        return { itemId: columns[0]!, description: columns[3]!, usage: columns[5]! };
+      });
+    const bound = () => db.$queryRawUnsafe<Array<{ branch_id: string }>>(
+      "SELECT branch_id::text AS branch_id FROM legacy_import_tenant_branch_bindings WHERE tenant_id = $1::uuid", tenant.id,
+    );
+    assert.deepEqual(await bound(), []);
+    const result = await repository.projectM09Foundation!(tenant.id, {
+      sourceSystem: "patio_legacy", importBatchId: batch.id, inventory,
+      reboqueRows: [{ rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" }],
+      motoristaRows: [], userRows: [], sourceOrganizationMap: { "8": branch.id },
+    });
+    assert.equal(result.providerVehicles, 1);
+    assert.deepEqual(await bound(), [{ branch_id: branch.id }]);
   });
 
   test("B-LEG-M09-01 D7: rollback de ensaio — todo prefixo falho reverte; corpo íntegro reaplica", async () => {

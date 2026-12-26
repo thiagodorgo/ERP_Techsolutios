@@ -15,7 +15,7 @@ import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoney } from "../charges/charges.adapter";
 import { useDebouncedValue } from "../notifications/useDebouncedValue";
-import { ConferenciaPeriodoModal, describeOther, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
+import { ConferenciaPeriodoModal, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { legacyBillingErrorMessage } from "./legacy-billing.service";
 import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
 import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
@@ -361,7 +361,7 @@ function ConferenciaDetalhe({
           <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
             <div className="pat-ab-detail-col">
               <h3 style={detailTitle}>O que o sistema antigo cobrou</h3>
-              <DetailProp label="Data do pagamento">{review.paidOn ? formatDay(review.paidOn) : "Não consta"}</DetailProp>
+              <DetailProp label="Data do pagamento">{describePaidOn(review, "Não consta")}</DetailProp>
               <p style={muted}>Os itens do sistema antigo ainda não foram carregados. Confira no recibo antigo.</p>
             </div>
             <div className="pat-ab-detail-col">
@@ -370,7 +370,8 @@ function ConferenciaDetalhe({
                 <p style={muted}>As diárias seguem como estão. Este veículo veio do arquivo antigo e ainda aguarda a decisão sobre a conferência.</p>
               ) : row.status === "confirmed" ? (
                 <div style={{ fontSize: "var(--text-sm)" }}>
-                  <EffectSummary effect={review.effect} />
+                  {/* A parada é a do registro atual, não a de uma resposta em edição. */}
+                  <EffectSummary effect={review.effect && { ...review.effect, ...review.currentPaidStop }} paidOn={review.paidOn} />
                 </div>
               ) : (
                 <p style={muted}>As diárias estão paradas até a conferência. Nenhum dia se perde: o que faltar é lançado depois.</p>

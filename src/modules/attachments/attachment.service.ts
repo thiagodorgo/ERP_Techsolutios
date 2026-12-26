@@ -306,7 +306,7 @@ export class AttachmentService {
   }
 
   // Download/delete só têm o id do anexo: carrega (404 se fora do tenant), resolve o descriptor pelo
-  // entity_type gravado, e então checa RBAC herdada (403) + posse (404) da entidade-alvo.
+  // entity_type gravado, confere a posse e só então a RBAC herdada.
   private async loadOwnedAttachment(
     actor: AttachmentActorContext,
     attachmentIdRaw: string,
@@ -322,9 +322,13 @@ export class AttachmentService {
       // Integridade: row gravada com um entity_type fora da allow-list vigente.
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
     }
+    if (!(await descriptor.get(actor, attachment.entityId))) throw this.attachmentNotFound(); // posse antes da chave: fora do alcance = ausente
     authorize(actor, descriptor);
-    await this.assertOwnership(actor, descriptor, attachment.entityId);
     return attachment;
+  }
+
+  private attachmentNotFound(): AttachmentError {
+    return new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
   }
 
   // B-LEG-M02-07 — metadados do documento de custódia: nome (description) + tipo (documentType, enum aditivo).
@@ -357,12 +361,20 @@ export class AttachmentService {
   // Só nome, tipo, data e remetente de ofício/mandado guardado; o conteúdo segue sob a guarda dupla. A permissão e o
   // recorte de pátio são conferidos por quem chama (leitura da ficha).
   async listExitDocuments(tenantId: string, processId: string): Promise<readonly ExitDocumentEntry[]> {
-    const rows = await this.repository.listAttachments(tenantId, CUSTODY_DOCUMENT_ENTITY_TYPE, processId);
-    return rows.flatMap((row): ExitDocumentEntry[] => {
-      const documentType = row.metadata?.documentType;
-      if (row.status !== "stored" || (documentType !== "oficio" && documentType !== "mandado")) return [];
-      return [{ id: row.id, documentType, fileName: row.fileName, uploadedAt: row.createdAt, uploadedBy: row.uploadedBy }];
-    });
+    // A MESMA régua da gravação (storedCustodyDocumentWhere/acceptedCustodyDocuments): guardado, desta passagem,
+    // vivo, do tipo ofício/mandado e ainda não usado por liberação não revogada. Nunca oferece o que a gravação recusa.
+    const documents = await this.repository.listStoredCustodyDocuments(tenantId, processId, ["oficio", "mandado"]);
+    return documents.map(({ id, documentType, uploadedAt, uploadedBy, fileName }): ExitDocumentEntry => ({ id, documentType: documentType as "oficio" | "mandado", fileName, uploadedAt, uploadedBy }));
+  }
+
+  // O ato de saída JÁ consumado referencia o documento que o sustentou; resolvê-lo não pode excluir o usado (esse
+  // próprio ato o usou). Aqui a régua é só guardado, desta passagem e do tipo ofício/mandado — sem o "não usado".
+  async resolveExitDocument(tenantId: string, processId: string, documentId: string): Promise<ExitDocumentEntry | undefined> {
+    const attachment = await this.repository.findById(tenantId, documentId);
+    if (!attachment || attachment.entityType !== CUSTODY_DOCUMENT_ENTITY_TYPE || attachment.entityId !== processId || attachment.status !== "stored") return undefined;
+    const documentType = attachment.metadata?.documentType;
+    if (documentType !== "oficio" && documentType !== "mandado") return undefined;
+    return { id: attachment.id, documentType, fileName: attachment.fileName, uploadedAt: attachment.uploadedAt, uploadedBy: attachment.uploadedBy };
   }
 
   private requireDescriptor(entityType: string): AttachmentEntityDescriptor {

@@ -29,6 +29,15 @@ export function contacts(value: unknown): Raw[] {
     return { ...raw, kind, source };
   });
 }
+// B-CADASTROS-COMPLETOS (F12) — pessoa nova só nasce com documento (ou o motivo escrito da falta) e um contato.
+export function assertNewPersonComplete(documentType: string, contactsValue: readonly Raw[], absenceReason: string | undefined): void {
+  if (documentType === "NONE" && !absenceReason) throw new PartyError(422, "PARTY_VALIDATION_ERROR", "document_absence_reason", "Informe o documento ou escreva por que ele falta.");
+  if (!contactsValue.some((entry) => entry.kind === "PHONE" || entry.kind === "EMAIL")) throw new PartyError(422, "PARTY_VALIDATION_ERROR", "party_contact_required", "Informe um telefone ou um e-mail.");
+}
+export function assertNotifiableAddress(contactsValue: readonly Raw[]): void {
+  const complete = contactsValue.some((entry) => entry.kind === "ADDRESS" && /^[0-9]{8}$/.test(String(entry.postal_code ?? entry.postalCode ?? "")) && /^[0-9]{7}$/.test(String(entry.ibge_code ?? entry.ibgeCode ?? "")));
+  if (!complete) throw new PartyError(422, "PARTY_VALIDATION_ERROR", "party_address_required", "O proprietário precisa de endereço completo com CEP.");
+}
 export function arrays(value: unknown, field: string): Raw[] { if (value === undefined) return []; if (!Array.isArray(value)) return fail(field, `${field} must be an array.`); return value.map((v, i) => { if (!v || typeof v !== "object" || Array.isArray(v)) return fail(`${field}.${i}`, `${field} item must be an object.`); return v as Raw; }); }
 export function strings(value: unknown, field: string): string[] { if (value === undefined) return []; if (!Array.isArray(value)) return fail(field, `${field} must be an array.`); return [...new Set(value.map((v, i) => required(v, `${field}.${i}`)))]; }
 export function bool(value: unknown, field: string): boolean | undefined { if (value === undefined) return undefined; if (typeof value !== "boolean") return fail(field, `${field} must be boolean.`); return value; }

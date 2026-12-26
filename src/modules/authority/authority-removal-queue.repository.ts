@@ -1,31 +1,67 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
-import { toAuthorityRemovalQueueItem, type AuthorityRemovalQueueRow } from "./authority-removal-queue.dto.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import {
+  toAuthorityRemovalDetail,
+  toAuthorityRemovalQueueItem,
+  type AuthorityRemovalDetailRow,
+  type AuthorityRemovalQueueRow,
+} from "./authority-removal-queue.dto.js";
+import type { JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
+  AuthorityRemovalDetail,
+  AuthorityRemovalOptions,
   AuthorityRemovalQueueActor,
   AuthorityRemovalQueueFilter,
   AuthorityRemovalQueuePage,
 } from "./authority-removal-queue.types.js";
 
-function buildRemovalYardAccessPredicate(
-  scope: EffectiveUserAccessScope,
-  callYardColumn: "r.yard_id",
-  processYardColumn: "ip.yard_id",
-): Prisma.Sql {
-  void callYardColumn;
-  void processYardColumn;
+// O pátio do pedido OU o do processo da OS dele. Pedido sem pátio nenhum: só quem vê a empresa inteira.
+function buildRemovalYardAccessPredicate(scope: EffectiveUserAccessScope): Prisma.Sql {
   if (scope.organizationWide) return Prisma.sql`TRUE`;
   const yardIds = [...scope.yardIds];
   if (yardIds.length === 0) return Prisma.sql`FALSE`;
-  return Prisma.sql`(r.yard_id = ANY(${yardIds}::uuid[]) OR ip.yard_id = ANY(${yardIds}::uuid[]))`;
+  return Prisma.sql`(r.yard_id = ANY(${yardIds}::uuid[]) OR ip.yard_id = ANY(${yardIds}::uuid[]))`; // TRI:m-07
 }
+
+// O pedido juntado de OUTRO órgão segue a mesma regra do pedido: o pátio dele, ou a empresa inteira. O que o próprio órgão do
+// pedido mandou depois é do mesmo pedido e aparece sempre. O que fica de fora é contado, nunca mostrado.
+function canReadJoinedEntry(scope: EffectiveUserAccessScope, credentialId: string, entry: JoinedRemovalEntry): boolean {
+  return scope.organizationWide || entry.credentialId === credentialId || (entry.yardId !== null && scope.yardIds.has(entry.yardId)); // TRI:m-12
+}
+
+const ITEM_FROM = Prisma.sql`
+  FROM authority_removal_requests r
+  LEFT JOIN impound_processes ip ON ip.tenant_id = r.tenant_id AND ip.service_order_id = r.work_order_id
+  LEFT JOIN yards y ON y.tenant_id = r.tenant_id AND y.id = COALESCE(r.yard_id, ip.yard_id)
+  LEFT JOIN yards ry ON ry.tenant_id = r.tenant_id AND ry.id = r.yard_id AND ry.active = true
+  LEFT JOIN service_catalog sc ON sc.tenant_id = r.tenant_id AND sc.id = r.service_catalog_id
+  LEFT JOIN authority_units au ON au.tenant_id = r.tenant_id AND au.id = r.authority_unit_id
+  LEFT JOIN authority_credentials c ON c.tenant_id = r.tenant_id AND c.id = r.credential_id`;
+
+const SERVICE_READY = Prisma.sql`COALESCE(sc.is_active = true AND sc.custody_profile_id IS NOT NULL, false)`;
+const VEHICLE_MODEL = Prisma.sql`COALESCE(r.vehicle_model, r.vehicle_detail->>'model')`;
+
+const ITEM_COLUMNS = Prisma.sql`
+  r.id, r.plate, r.owner_name, ${VEHICLE_MODEL} AS vehicle_model, r.vehicle_color, r.status, r.requested_at,
+  r.received_at, r.updated_at, r.new_info_at, jsonb_array_length(r.joined_entries) AS joined_count, r.authority_unit_id,
+  au.name AS authority_unit_name, c.authority_name, r.tow_type, r.occurrence_type, r.city, r.state, r.address, r.location_note,
+  r.latitude::float8 AS latitude, r.longitude::float8 AS longitude, r.vehicle_quantity, r.work_order_id,
+  COALESCE(r.yard_id, ip.yard_id) AS yard_id, y.name AS yard_name, ry.id IS NOT NULL AS yard_ready, ${SERVICE_READY} AS service_ready`;
+
+// A mesma regra de pendingFieldsOf, para o filtro e o total saírem do banco. O teste da fila compara as duas.
+const HAS_PENDING = Prisma.sql`(r.status = 'OPEN' AND r.work_order_id IS NULL AND (
+  COALESCE(r.owner_name, '') !~ '\S' OR COALESCE(r.plate, '') !~ '\S' OR COALESCE(${VEHICLE_MODEL}, '') !~ '\S'
+  OR COALESCE(r.vehicle_color, '') !~ '\S' OR ry.id IS NULL OR NOT ${SERVICE_READY}
+  OR (COALESCE(r.address, '') !~ '\S' AND COALESCE(r.location_note, '') !~ '\S' AND (r.latitude IS NULL OR r.longitude IS NULL))))`;
 
 function buildQueueFilter(filter: AuthorityRemovalQueueFilter): Prisma.Sql {
   return Prisma.sql`
-    ${filter.status ? Prisma.sql`AND r.status = ${filter.status}` : Prisma.empty}
+    ${filter.status ? Prisma.sql`AND r.status = ${filter.status}` : Prisma.sql`AND r.merged_into_id IS NULL`}
+    ${filter.pending === undefined ? Prisma.empty : filter.pending ? Prisma.sql`AND ${HAS_PENDING}` : Prisma.sql`AND NOT ${HAS_PENDING}`}
+    ${filter.receivedSince ? Prisma.sql`AND r.received_at >= ${filter.receivedSince}` : Prisma.empty}
     ${filter.authorityUnitId ? Prisma.sql`AND r.authority_unit_id = ${filter.authorityUnitId}::uuid` : Prisma.empty}
     ${filter.towType ? Prisma.sql`AND r.tow_type = ${filter.towType}` : Prisma.empty}
     ${filter.occurrenceType ? Prisma.sql`AND r.occurrence_type = ${filter.occurrenceType}` : Prisma.empty}
@@ -38,39 +74,77 @@ export class PrismaAuthorityRemovalQueueRepository {
 
   async list(actor: AuthorityRemovalQueueActor, filter: AuthorityRemovalQueueFilter): Promise<AuthorityRemovalQueuePage> {
     return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      const scope = await resolveActorAccessScope(
-        { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
-        actor,
-      );
-      const yardAccessPredicate = buildRemovalYardAccessPredicate(scope, "r.yard_id", "ip.yard_id");
-      const queueFilter = buildQueueFilter(filter);
+      const reach = await readEffectiveReachInTx(tx, actor);
       const fromAndWhere = Prisma.sql`
-        FROM authority_removal_requests r
-        LEFT JOIN impound_processes ip
-          ON ip.tenant_id = r.tenant_id AND ip.service_order_id = r.work_order_id
-        LEFT JOIN yards y
-          ON y.tenant_id = r.tenant_id AND y.id = COALESCE(r.yard_id, ip.yard_id)
+        ${ITEM_FROM}
         WHERE r.tenant_id = ${actor.tenantId}::uuid
-          AND ${yardAccessPredicate}
-          ${queueFilter}
+          AND ${buildRemovalYardAccessPredicate(reach)}
+          ${buildQueueFilter(filter)}
       `;
       const totals = await tx.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
         SELECT count(*)::bigint AS total ${fromAndWhere}
       `);
+      // Informação nova primeiro; depois os em aberto, do mais antigo ao mais novo; por fim os demais, do mais recente.
       const rows = await tx.$queryRaw<AuthorityRemovalQueueRow[]>(Prisma.sql`
-        SELECT r.id, r.plate, r.status, r.requested_at, r.received_at, r.authority_unit_id,
-               r.tow_type, r.occurrence_type, r.city, r.state, r.address, r.vehicle_quantity,
-               r.work_order_id, COALESCE(r.yard_id, ip.yard_id) AS yard_id, y.name AS yard_name
+        SELECT ${ITEM_COLUMNS}
         ${fromAndWhere}
-        ORDER BY r.requested_at DESC, r.id DESC
+        ORDER BY (r.new_info_at IS NOT NULL) DESC, (r.status = 'OPEN') DESC,
+                 CASE WHEN r.status = 'OPEN' THEN r.requested_at END ASC, r.requested_at DESC, r.id
         LIMIT ${filter.limit} OFFSET ${filter.offset}
       `);
       return {
-        items: rows.map(toAuthorityRemovalQueueItem),
+        items: rows.map((row) => toAuthorityRemovalQueueItem(row, actor)),
         total: Number(totals[0]?.total ?? 0n),
         limit: filter.limit,
         offset: filter.offset,
       };
+    });
+  }
+
+  // `open` = a pessoa abriu o pedido: se ela pode agir, a marca de informação nova sai. Não muda updated_at.
+  async find(actor: AuthorityRemovalQueueActor, callId: string, open: boolean): Promise<AuthorityRemovalDetail | undefined> {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const reach = await readEffectiveReachInTx(tx, actor);
+      const rows = await tx.$queryRaw<AuthorityRemovalDetailRow[]>(Prisma.sql`
+        SELECT ${ITEM_COLUMNS}, r.legal_basis, r.service_catalog_id, sc.name AS service_name, r.merged_into_id,
+               c.agent_name, c.registration_number, r.raw_input, r.joined_entries, r.credential_id
+        ${ITEM_FROM}
+        WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${callId}::uuid
+          AND ${buildRemovalYardAccessPredicate(reach)}
+      `);
+      const row = rows[0];
+      if (!row) return undefined;
+      const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, row.credential_id, entry));
+      const credentialIds = [...new Set(joinedEntries.map((entry) => entry.credentialId))];
+      const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
+        SELECT id, authority_name FROM authority_credentials
+        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ANY(${credentialIds}::uuid[])`;
+      if (open && actor.canReceive && row.new_info_at !== null) {
+        await tx.$executeRaw`
+          UPDATE authority_removal_requests SET new_info_at = NULL
+          WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND new_info_at = ${row.new_info_at}`;
+      }
+      return toAuthorityRemovalDetail({ ...row, joined_entries: joinedEntries }, new Map(credentials.map((item) => [item.id, item.authority_name])), actor);
+    });
+  }
+
+  async options(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalOptions | undefined> {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const reach = await readEffectiveReachInTx(tx, actor);
+      const visible = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT r.id ${ITEM_FROM}
+        WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${callId}::uuid
+          AND ${buildRemovalYardAccessPredicate(reach)}
+      `);
+      if (visible.length === 0) return undefined;
+      const yardScope = reach.organizationWide ? Prisma.sql`TRUE` : Prisma.sql`id = ANY(${[...reach.yardIds]}::uuid[])`;
+      const yards = await tx.$queryRaw<Array<{ id: string; name: string }>>(Prisma.sql`
+        SELECT id, name FROM yards
+        WHERE tenant_id = ${actor.tenantId}::uuid AND active = true AND ${yardScope} ORDER BY name, id`);
+      const services = await tx.$queryRaw<Array<{ id: string; name: string }>>`
+        SELECT id, name FROM service_catalog
+        WHERE tenant_id = ${actor.tenantId}::uuid AND is_active = true AND custody_profile_id IS NOT NULL ORDER BY name, id`;
+      return { yards, services };
     });
   }
 }

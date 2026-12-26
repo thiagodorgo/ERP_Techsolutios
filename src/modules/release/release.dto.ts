@@ -12,6 +12,7 @@ import type {
 import { maskDocument, maskName, maskText } from "../parties/party.dto.js";
 import { approvedWithoutDocument } from "./release-approval.js";
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
+import { releaseVersionToken } from "./release-version.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -102,6 +103,8 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     updatedBy: release.updatedBy ?? null,
     createdAt: release.createdAt.toISOString(),
     updatedAt: release.updatedAt.toISOString(),
+    // B-LIBERACAO-VERSAO (F1) — token de leitura para a conferência; a tela devolve em expected_version.
+    version: releaseVersionToken(release),
   };
 }
 

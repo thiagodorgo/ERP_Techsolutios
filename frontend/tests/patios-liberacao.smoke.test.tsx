@@ -52,6 +52,7 @@ function buildRelease(overrides: Partial<ReleaseDto> = {}): ReleaseDto {
     updatedBy: null,
     createdAt: "2026-07-27T10:00:00.000Z",
     updatedAt: "2026-07-27T10:00:00.000Z",
+    version: "rel-1:1",
     ...overrides,
   };
 }
@@ -196,7 +197,7 @@ test("PEND-725-1: requisitos derivados de documentos são somente leitura; requi
   assert.equal(isAutomaticallyManagedReleaseCheck(checks[2]), false);
 
   const html = renderToString(
-    <DossieLiberacao release={buildRelease()} checks={checks} canProcess busy={false} error={null} onRecipient={() => undefined} onCheck={() => undefined} />,
+    <DossieLiberacao release={buildRelease()} checks={checks} canProcess busy={false} error={null} onRecipient={async () => ({ saved: true })} onCheck={() => undefined} />,
   );
   const rows = html.split('role="listitem"').slice(1);
   assert.equal(rows.length, 3);
@@ -289,7 +290,7 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
 // ── §2.8 + white-label ───────────────────────────────────────────────────────────────────────────────────────
 test("§2.8: documento/referência do ato renderizam SÓ no comprovante — no dossiê o resumo mostra só nome + relação", () => {
   const html = renderToString(
-    <DossieLiberacao release={readyRelease()} checks={[buildCheck()]} canProcess busy={false} error={null} onRecipient={() => {}} onCheck={() => {}} />,
+    <DossieLiberacao release={readyRelease()} checks={[buildCheck()]} canProcess busy={false} error={null} onRecipient={async () => ({ saved: true })} onCheck={() => {}} />,
   );
   assert.match(html, /João da Silva/);
   assert.match(html, /Proprietário/);
@@ -446,7 +447,7 @@ test("demo 02/11 — defeito 1: requisito em gravação fica indisponível com '
     busy: false,
     savingCodes: new Set(["DOC_OWNER"]),
     error: null,
-    onRecipient: () => undefined,
+    onRecipient: async () => ({ saved: true }),
     onCheck: () => undefined,
   };
   const html = renderToString(<DossieLiberacao {...props} />);
@@ -485,7 +486,7 @@ test("demo 02/11 — defeito 1: a tela aplica o requisito como o SERVIDOR gravou
   assert.equal(requirements(checks)?.satisfied, true, "as pré-condições refletem o estado gravado logo depois");
 
   // O próximo clique pede o OPOSTO do que o servidor gravou (marcado → desmarcar), nunca o do navegador.
-  const html = renderToString(<DossieLiberacao release={release} checks={checks} canProcess busy={false} error={null} onRecipient={() => undefined} onCheck={() => undefined} />);
+  const html = renderToString(<DossieLiberacao release={release} checks={checks} canProcess busy={false} error={null} onRecipient={async () => ({ saved: true })} onCheck={() => undefined} />);
   assert.match(html.split('role="listitem"')[1], /<input[^>]*type="checkbox"[^>]*checked=""/);
 });
 

@@ -27,16 +27,17 @@ if (!connectionString) {
       const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash) VALUES (${tenant.id}::uuid,'Órgão race',${`race-org-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
       `;
+      const [workOrder] = await tx.$queryRaw<Array<{ id: string }>>`INSERT INTO work_orders (tenant_id,code,title) VALUES (${tenant.id}::uuid,${`RAC-${suffix}`},'OS race') RETURNING id`;
       const callId = randomUUID();
-      await tx.$executeRaw`INSERT INTO authority_removal_requests (id,tenant_id,credential_id,plate,status) VALUES (${callId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'RAC1A11','OPEN')`;
+      await tx.$executeRaw`INSERT INTO authority_removal_requests (id,tenant_id,credential_id,work_order_id,plate,status) VALUES (${callId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,${workOrder.id}::uuid,'RAC1A11','OPEN')`;
       return { userId: user.id, callId };
     });
     const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 4 }));
     try {
       const service = new AuthorityRemovalQueueService(role.client);
-      const actor = { tenantId: tenant.id, userId: seeded.userId };
-      const results = await Promise.all([service.receive(actor, seeded.callId), service.receive(actor, seeded.callId)]);
-      assert.deepEqual(results.map((result) => result.kind).sort(), ["already_received", "received"]);
+      const actor = { tenantId: tenant.id, userId: seeded.userId, canReceive: true, canReadPersonal: false };
+      const results = await Promise.allSettled([service.receive(actor, seeded.callId), service.receive(actor, seeded.callId)]);
+      assert.deepEqual(results.map((result) => (result.status === "fulfilled" ? result.value.status : result.reason.reason)).sort(), ["RECEIVED", "call_already_received"]);
       const [state] = await admin.$queryRawUnsafe<Array<{ status: string; received_by: string; audits: number }>>(
         `SELECT r.status,r.received_by,(SELECT count(*)::int FROM audit_logs a WHERE a.tenant_id=r.tenant_id AND a.entity_id=r.id::text) audits
            FROM authority_removal_requests r WHERE r.tenant_id=$1::uuid AND r.id=$2::uuid`, tenant.id, seeded.callId,
@@ -47,6 +48,7 @@ if (!connectionString) {
       await withTenantRls(admin, tenant.id, async (tx) => {
         await tx.auditLog.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenant.id } });
+        await tx.workOrder.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.userAccessScope.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.authorityCredential.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.user.deleteMany({ where: { tenant_id: tenant.id } });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-financeiro-carimbo-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-SEG-FINANCEIRO-CARIMBO, F1 (servidor): o carimbo de pátio do dinheiro legado em modo certo/manual, aplicar/desfazer/repetir, só a organização inteira, contra Postgres real e papel efêmero NOSUPERUSER NOBYPASSRLS."
+}

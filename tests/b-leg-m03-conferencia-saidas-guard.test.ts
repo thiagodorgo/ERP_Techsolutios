@@ -121,6 +121,7 @@ function txWith(input: { mapped: number; promoted?: number; check?: { status: st
         ? { status: input.check.status, checked_at: new Date(), legacy_billed_through: input.check.through ? new Date(`${input.check.through}T00:00:00Z`) : null, other_charges: input.check.other }
         : null,
     },
+    $queryRaw: async () => [{ paid_on: "2026-06-15" }], // quem pagou tudo no antigo também sai: a data não prende
   } as never;
 }
 const reasonIs = (reason: string) => (error: unknown): boolean =>

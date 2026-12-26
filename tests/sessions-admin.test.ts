@@ -162,6 +162,12 @@ if (!connectionString) {
         tx.user.create({ data: { tenant_id: tenantB.id, name: "Admin B", email: `admin-b-${suffix}@example.com` } }),
       );
       userIds.push(userA.id, adminA.id, adminB.id);
+      // Os administradores veem a empresa inteira: sem alcance gravado, ninguém enxerga a sessão de outra pessoa.
+      for (const [tenantId, userId] of [[tenantA.id, adminA.id], [tenantB.id, adminB.id]] as const) {
+        await withTenantRls(client, tenantId, (tx) =>
+          tx.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } }),
+        );
+      }
 
       // Duas sessões vivas para o usuário A (dois logins).
       const first = await sessionService.createSession({
@@ -253,6 +259,7 @@ if (!connectionString) {
       // Teardown FK-safe: auth_sessions → audit_logs → users → tenants.
       await client.authSession.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.auditLog.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.user.deleteMany({ where: { id: { in: userIds } } });
       await client.tenant.deleteMany({ where: { id: { in: tenantIds } } });
       await client.$disconnect();

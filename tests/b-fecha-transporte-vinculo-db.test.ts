@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+
+process.env.CORE_SAAS_PERSISTENCE = "prisma";
+process.env.LOG_LEVEL = "silent";
+process.env.JWT_SECRET ||= "dev-only-change-me";
+let h: SessaoRealHarness;
+let tenant: string;
+let otherTenant: string;
+let headers: Record<string, string>;
+let vehicleId: string;
+let supplierId: string;
+let yardId: string;
+const applicationName = buildApplicationName("transporte-vinculo");
+
+async function request(method: string, path: string, body: unknown) {
+  const response = await fetch(`${h.baseUrl}/api/v1${path}`, { method, headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json() as any };
+}
+
+before(async () => {
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL necessária para T-08");
+  h = await montarSessaoReal(withApplicationName(process.env.DATABASE_URL, applicationName));
+  const [roleInfo] = await h.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
+  assert.deepEqual(roleInfo, { rolsuper: false, rolbypassrls: false });
+  const globalRole = await ensureSharedGlobalRole(h.admin, { key: "tenant_admin" });
+  if (globalRole.created) h.createdGlobalRoleIds.push(globalRole.id);
+  tenant = (await novaOrganizacao(h, "transporte")).tenantId;
+  otherTenant = (await novaOrganizacao(h, "transporte-outra")).tenantId;
+  await h.admin.$executeRawUnsafe("UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid", [...TODOS_OS_MODULOS], tenant);
+  const user = await novoUsuario(h, tenant, "transporte", "tenant_admin");
+  const role = await h.admin.role.findFirstOrThrow({ where: { tenant_id: tenant, key: "tenant_admin" } });
+  const { PERMISSION_CATALOG } = await import("../src/modules/core-saas/permissions/catalog.js");
+  if ((await h.admin.rolePermission.count({ where: { role_id: role.id } })) === 0) {
+    for (const key of PERMISSION_CATALOG) {
+      const permission = await ensurePermission(h.admin, key);
+      await h.admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
+  }
+  await h.admin.userAccessScope.create({ data: { tenant_id: tenant, user_id: user.userId, scope_type: "ORGANIZATION", created_by: user.userId, updated_by: user.userId } });
+  headers = portador((await entrar(h, { tenantId: tenant, email: user.email, password: user.password })).accessToken);
+  const branch = await h.admin.branch.create({ data: { tenant_id: tenant, name: "Filial", code: `F${randomUUID().slice(0, 6)}` } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: tenant, branch_id: branch.id, name: "Pátio", address: "x" } });
+  const supplier = await request("POST", "/suppliers", { name: "Prestador", document: "12345678000190", phone: "11999990000", accessScopes: [{ type: "YARD", resourceId: yard.id }] });
+  assert.equal(supplier.status, 201, JSON.stringify(supplier.body));
+  supplierId = supplier.body.data.id;
+  yardId = yard.id;
+  const vehicle = await request("POST", "/provider-vehicles", { plate: `T${randomUUID().replaceAll("-", "").slice(0, 6)}`, kind: "RAMPA", supplierId: supplier.body.data.id, yardId: yard.id, authorizedUntil: "2030-01-15" });
+  assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
+  vehicleId = vehicle.body.data.id;
+});
+
+test("T-08 · CA-08: exclusão concorrente devolve 422 sem gravar vínculo", async () => {
+  const party = await h.admin.party.create({ data: { tenant_id: tenant, kind: "PERSON", display_name: "Pessoa concorrente", document_type: "NONE" } });
+  await h.admin.partyKind.create({ data: { tenant_id: tenant, party_id: party.id, kind: "AUTHORIZED_TRANSPORTER" } });
+  const { Client } = await import("pg");
+  const remover = new Client({ connectionString: process.env.DATABASE_URL });
+  await remover.connect();
+  try {
+    await remover.query("BEGIN");
+    await remover.query("DELETE FROM party_kinds WHERE tenant_id = $1 AND party_id = $2", [tenant, party.id]);
+    await remover.query("DELETE FROM parties WHERE tenant_id = $1 AND id = $2", [tenant, party.id]);
+    const pending = request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: party.id });
+    await waitForOwnBlockedStatement(h.admin, { applicationName, fragment: "provider_vehicles", label: "vínculo aguarda exclusão" });
+    await remover.query("COMMIT");
+    const result = await pending;
+    assert.equal(result.status, 422, JSON.stringify(result.body));
+    assert.equal(result.body.error.reason, "transporter_not_found");
+    assert.equal((await h.admin.providerVehicle.findUniqueOrThrow({ where: { id: vehicleId } })).transporter_party_id, null);
+  } finally {
+    await remover.query("ROLLBACK");
+    await remover.end();
+  }
+});
+
+after(async () => { if (h) await desmontarSessaoReal(h); });
+
+test("T-08 · CA-08: vínculo exige pessoa não mesclada e papel vigente da mesma organização", async () => {
+  async function party(org: string, kind: "current" | "ended" | "none" | "merged") {
+    const canonical = kind === "merged" ? await h.admin.party.create({ data: { tenant_id: org, kind: "PERSON", display_name: "Canônica", document_type: "NONE" } }) : undefined;
+    const row = await h.admin.party.create({ data: { tenant_id: org, kind: "PERSON", display_name: "Pessoa", document_type: "NONE", canonical_party_id: canonical?.id } });
+    if (kind !== "none") await h.admin.partyKind.create({ data: { tenant_id: org, party_id: row.id, kind: "AUTHORIZED_TRANSPORTER", ended_at: kind === "ended" ? new Date() : null } });
+    return row.id;
+  }
+  const valid = await party(tenant, "current");
+  const invalid = [randomUUID(), await party(otherTenant, "current"), await party(tenant, "none"), await party(tenant, "ended"), await party(tenant, "merged")];
+  const createBody = { plate: `T${randomUUID().replaceAll("-", "").slice(0, 6)}`, kind: "RAMPA", supplierId, yardId, authorizedUntil: "2030-01-15" };
+  const rejected = await request("POST", "/provider-vehicles", { ...createBody, transporterPartyId: invalid[0] });
+  assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
+  const created = await request("POST", "/provider-vehicles", { ...createBody, transporterPartyId: valid });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.data.transporterPartyId, valid);
+  const linked = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: valid });
+  assert.equal(linked.status, 200, JSON.stringify(linked.body));
+  assert.equal(linked.body.data.transporterPartyId, valid);
+  const { Client } = await import("pg");
+  const deleting = new Client({ connectionString: process.env.DATABASE_URL });
+  await deleting.connect();
+  try {
+    await deleting.query("BEGIN");
+    await deleting.query("DELETE FROM party_kinds WHERE tenant_id = $1 AND party_id = $2", [tenant, valid]);
+    await assert.rejects(deleting.query("DELETE FROM parties WHERE tenant_id = $1 AND id = $2", [tenant, valid]), (error: any) =>
+      error.code === "23503" && error.constraint === "provider_vehicles_transporter_party_fkey");
+  } finally {
+    await deleting.query("ROLLBACK");
+    await deleting.end();
+  }
+  for (const id of invalid) {
+    const response = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: id });
+    assert.equal(response.status, 422, JSON.stringify(response.body));
+    assert.equal(response.body.error.reason, "transporter_not_found");
+    assert.equal((await h.admin.providerVehicle.findUniqueOrThrow({ where: { id: vehicleId } })).transporter_party_id, valid);
+  }
+  const cleared = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: null });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.equal(cleared.body.data.transporterPartyId, null);
+});

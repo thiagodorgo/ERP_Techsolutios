@@ -267,6 +267,22 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "b-patio-filial-f2-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-PATIO-FILIAL F2: drill da migração dos códigos de pendência em base PRÓPRIA E DESCARTÁVEL (CREATE DATABASE por execução). Composição das 4: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, sob withRoleCatalogLock na base compartilhada; GRANT 2 (esquema public e a tabela do drill) na base própria, sob a mesma trava",
+      },
+    ],
+    [
+      "b-patio-filial-f2-legacy-db.test.ts",
+      {
+        count: 5,
+        reason:
+          "B-PATIO-FILIAL F2 T-09e: backfill em bases próprias e descartáveis. Composição das 5: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, sob withRoleCatalogLock na base compartilhada; GRANT 2 e OWNER TO 1 (ACL e dono de tabela da base descartável), sob a mesma trava; o outro papel vem de createEphemeralRole do arnês",
+      },
+    ],
+    [
       "b-grv-legado-idempotencia-migration-drill-db.test.ts",
       {
         count: 9,

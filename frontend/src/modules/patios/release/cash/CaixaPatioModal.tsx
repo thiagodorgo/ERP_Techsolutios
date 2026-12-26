@@ -31,7 +31,7 @@ function Fact({ label, children, strong = false }: { readonly label: string; rea
 
 /** O que a linha é, quando não é uma quitação. */
 function receiptTag(receipt: YardCashDetail["receipts"][number]): string {
-  const kind = receipt.amount.startsWith("-") ? "estorno" : receipt.origin === "other" ? "outra entrada" : "";
+  const kind = receipt.origin === "other_out" ? "outra saída" : receipt.amount.startsWith("-") ? "estorno" : receipt.origin === "other" ? "outra entrada" : "";
   return [kind, receipt.postClosure ? "depois do fechamento" : ""].filter(Boolean).join(", ");
 }
 
@@ -64,7 +64,8 @@ function Receipts({ detail, now, more, onMore, busy }: { readonly detail: YardCa
         <ul className="caixa-patio__recebimentos" tabIndex={0} aria-label="Entradas e estornos em dinheiro">
           {receipts.map((receipt, index) => {
             const tag = receiptTag(receipt);
-            const who = tag ? `${receipt.receivedBy} (${tag})` : receipt.receivedBy;
+            // Outra saída não diz de quem nem do que é (item 6 do dono): só a hora e o valor.
+            const who = receipt.receivedBy === null ? tag : tag ? `${receipt.receivedBy} (${tag})` : receipt.receivedBy;
             return (
               <li key={`${receipt.occurredAt}-${index}`}>
                 <span>{isOtherDay(receipt.occurredAt, now) ? `${cashDay(receipt.occurredAt)} ${cashTime(receipt.occurredAt)}` : cashTime(receipt.occurredAt)}</span>
@@ -242,6 +243,11 @@ export function CaixaPatioModal({
               <h3>Onde o dinheiro entra</h3>
               <dl className="quitacao__fatos">
                 <Fact label="Conta do pátio">{line.accountName ?? "Sem conta para receber"}</Fact>
+                {line.previous !== null ? (
+                  <Fact label="Fechamento anterior">
+                    {`${formatMoney(line.previous.counted)}, ${line.previous.closedBy} ${cashMoment(line.previous.closedAt, now)}`}
+                  </Fact>
+                ) : null}
               </dl>
             </section>
             <section className="quitacao__coluna">

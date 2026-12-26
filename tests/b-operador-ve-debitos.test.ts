@@ -17,8 +17,9 @@ process.env.LOG_LEVEL = "silent";
 
 const OPERATOR = "legacy_yard_operator";
 // Escritas à mão, nunca derivadas do catálogo: chave nova no perfil tem de passar por aqui.
+// `charging:entry_items` (itens da entrada): decisão do dono de 20/12, D-DONO-2012-J5PERM-E-TREM, P1 = A e P2 = A.
 const OPERATOR_ACTIONS = [
-  "auction:manage", "auction:record_result", "authority_units:read", "charging:read", "checklist_runs:complete", "checklist_runs:create",
+  "auction:manage", "auction:record_result", "authority_removals:read", "authority_removals:receive", "authority_units:read", "charging:entry_items", "charging:read", "checklist_runs:complete", "checklist_runs:create",
   "checklist_runs:read", "checklist_runs:update", "dashboard:read", "faq:read", "help_articles:read", "impound:allocate", "impound:create",
   "impound:inspect", "impound:photos_upload_repairs", "impound:read", "impound:read_dashboard", "impound:read_judicial_removals",
   "impound:read_other_destinations", "impound:transition", "impound:update", "impound:yard_checklist_create", "legacy_archive:read",

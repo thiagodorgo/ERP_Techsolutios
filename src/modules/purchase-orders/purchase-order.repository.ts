@@ -38,7 +38,7 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
   }
   async updateDraft(input: UpdatePurchaseOrderDraftInput, at: Date): Promise<PurchaseOrder | undefined> {
     const current = this.orders.get(input.id); if (!current || current.tenant_id !== input.tenantId || current.status !== "draft") return undefined;
-    const next: MemoryOrder = { ...current, ...(input.supplierId !== undefined ? { supplier_id: input.supplierId, supplier_name: input.supplierName ?? null } : {}), ...(input.vehicleId !== undefined ? { vehicle_id: input.vehicleId } : {}), ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}), ...(input.title !== undefined ? { title: input.title } : {}), ...(input.notes !== undefined ? { notes: input.notes } : {}), items: input.items ? toItems(input.items) : current.items, updated_at: at };
+    const next: MemoryOrder = { ...current, ...(input.supplierId !== undefined ? { supplier_id: input.supplierId, supplier_name: input.supplierName ?? null } : {}), ...(input.vehicleId !== undefined ? { vehicle_id: input.vehicleId } : {}), ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}), ...(input.title !== undefined ? { title: input.title } : {}), ...(input.notes !== undefined ? { notes: input.notes } : {}), items: input.items ? toItems(typeof input.items === "function" ? input.items(clone(current).items) : input.items) : current.items, updated_at: at };
     this.orders.set(next.id, next); return clone(next);
   }
   async transition(input: PurchaseOrderTransition): Promise<PurchaseOrder | undefined> {

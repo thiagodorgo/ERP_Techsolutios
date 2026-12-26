@@ -486,7 +486,7 @@ if (!baseUrl) {
     }
     assert.deepEqual(transitions, expected);
 
-    // Organização B: o mesmo caminho, sem Renajud nela. Quem recusa é o fechamento da troca de pátio, não o Renajud da outra.
+    // Organização B: o mesmo caminho, sem Renajud nela. Quem recusa é a regra de que a vaga não muda o pátio, não o Renajud da outra.
     const other = await organization();
     const [C, D] = [await yard(other), await yard(other)];
     const moving = await processIn(other, "ACTIVE_CUSTODY");
@@ -679,6 +679,7 @@ if (!baseUrl) {
     const [restricted, free] = [await processIn(org, "ACTIVE_CUSTODY"), await processIn(org, "ACTIVE_CUSTODY")];
     await renajud(org, restricted);
     const { hasActiveRenajudTx, assertPhysicalExitAllowedTx } = await import("../src/modules/impound/impound-renajud.js");
+    const { YardTransferReader } = await import("../src/modules/impound/impound-yard-transfer.js");
     const readings: Record<string, (tx: Prisma.TransactionClient, id: string) => Promise<unknown>> = {
       renajud_ativo: async (tx, id) => (await tx.$queryRaw<Array<{ answer: boolean }>>`SELECT public.renajud_ativo(${org.tenantId}::uuid, ${id}::uuid) AS answer`)[0]!.answer,
       renajud_bloqueia: async (tx, id) => (await tx.$queryRaw<Array<{ answer: boolean }>>`
@@ -686,7 +687,7 @@ if (!baseUrl) {
       hasActiveRenajudTx: (tx, id) => hasActiveRenajudTx(tx, org.tenantId, id),
       assertPhysicalExitAllowedTx: (tx, id) => assertPhysicalExitAllowedTx(tx, {
         tenantId: org.tenantId, processId: id, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED" },
-      }).then(() => false, (error: { reason?: string }) => { if (error.reason) return true; throw error; }),
+      }, new YardTransferReader(tx)).then(() => false, (error: { reason?: string }) => { if (error.reason) return true; throw error; }),
     };
     const answer = async (work: Promise<unknown>) => {
       try {

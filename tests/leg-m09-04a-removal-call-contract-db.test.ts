@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { completarEAceitar } from "./helpers/triagem-aceite.js";
 import { parseRemovalRequest } from "../src/modules/authority/authority-removal.validators.js";
 import { dropEphemeralRoleResilient, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
@@ -49,9 +50,10 @@ if (!connectionString) {
       const [request] = await selectRequests(client, ctx.tenantId);
       assert.ok(request, "1 solicitação persistida");
       assert.equal(request.status, "OPEN");
-      assert.ok(request.work_order_id, "catálogo resolvido → OS originada");
+      assert.equal(request.work_order_id, null, "a OS só nasce no aceite"); // decisoes-dono.md:3034
 
-      const os = await selectWorkOrder(client, ctx.tenantId, request.work_order_id as string);
+      const workOrderId = await completarEAceitar(client, ctx.tenantId, request.id as string);
+      const os = await selectWorkOrder(client, ctx.tenantId, workOrderId);
       assert.equal(os.status, "open", "a OS nasce OPEN");
       assert.equal(os.service_address, "Rua do Pátio, 100");
       assert.equal(os.service_city, "São Paulo");
@@ -68,10 +70,12 @@ if (!connectionString) {
         vehicleModel: "GOL",
         vehicleNote: "Sem estepe",
         quantity: 2,
+        vehicle: "GOL",
+        color: "Prata",
       });
 
       const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
-      const mapped = await new PrismaWorkOrderRepository(client).findById(ctx.tenantId, request.work_order_id as string);
+      const mapped = await new PrismaWorkOrderRepository(client).findById(ctx.tenantId, workOrderId);
       assert.ok(mapped, "a OS originada é lida pelo repositório Prisma");
       assert.equal(mapped.removalTowType, "PLATAFORMA", "A-4: mapWorkOrderRecord preserva removalTowType");
       assert.equal(mapped.occurrenceType, "ACIDENTE", "A-4: mapWorkOrderRecord preserva occurrenceType");
@@ -93,7 +97,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-03 sem catálogo o pedido é recusado e nada fica gravado", async () => {
+  test("T-03 sem catálogo o pedido entra pendente de serviço e nenhuma OS nasce", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: false });
@@ -116,8 +120,9 @@ if (!connectionString) {
         }),
         ip: "203.0.113.12",
       });
-      assert.equal(result.kind, "service_unavailable");
-      assert.deepEqual(await selectRequests(client, ctx.tenantId), [], "nenhuma solicitação gravada");
+      assert.equal(result.kind, "ok"); // decisoes-dono.md:3034
+      const rows = await selectRequests(client, ctx.tenantId);
+      assert.deepEqual(rows.map((row) => [row.plate, row.status, row.work_order_id]), [["BBB2B22", "OPEN", null]]);
       assert.equal(await countWorkOrders(client, ctx.tenantId), 0, "nenhuma OS nasce");
     } finally {
       await teardown(client, ctx.tenantId);
@@ -145,7 +150,7 @@ if (!connectionString) {
       const [request] = await selectRequests(client, ctx.tenantId);
       assert.equal(request.latitude_text, "-23.5505199", "lat Decimal(10,7) sem perda de precisão");
       assert.equal(request.longitude_text, "-46.6333094", "lng Decimal(10,7) sem perda de precisão");
-      const os = await selectWorkOrder(client, ctx.tenantId, request.work_order_id as string);
+      const os = await selectWorkOrder(client, ctx.tenantId, await completarEAceitar(client, ctx.tenantId, request.id as string));
       assert.equal(os.service_latitude_text, "-23.5505199");
       assert.equal(os.service_longitude_text, "-46.6333094");
       assert.ok(request.location_note?.includes("-23.55052, -46.63331"), "location_note colapsado segue retrocompatível");
@@ -155,7 +160,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-07 authority_unit_id vem da CREDENCIAL; corpo é ignorado e sem unidade o pedido é recusado (fail-closed)", async () => {
+  test("T-07 authority_unit_id vem da CREDENCIAL; corpo é ignorado e sem unidade o pedido entra sem pátio", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: true });
@@ -176,16 +181,16 @@ if (!connectionString) {
         ip: "203.0.113.14",
       });
       assert.equal(withUnit.kind, "ok");
-      assert.equal(withoutUnit.kind, "yard_unavailable");
+      assert.equal(withoutUnit.kind, "ok"); // decisoes-dono.md:3034
 
       const byPlate = new Map((await selectRequests(client, ctx.tenantId)).map((row) => [row.plate, row] as const));
       const fromUnit = byPlate.get("EEE5E55");
       const fromNoUnit = byPlate.get("FFF6F66");
       assert.ok(fromUnit, "a solicitação com unidade persistida");
-      assert.equal(fromNoUnit, undefined, "sem unidade não há pátio: nada é gravado, nem com a unidade do corpo");
+      assert.deepEqual([fromNoUnit?.authority_unit_id, fromNoUnit?.status], [null, "OPEN"], "sem unidade entra pendente, e nunca com a unidade do corpo");
       assert.equal(fromUnit.authority_unit_id, unitId, "a unidade gravada é a da CREDENCIAL (nunca a do corpo)");
 
-      const osUnit = await selectWorkOrder(client, ctx.tenantId, fromUnit.work_order_id as string);
+      const osUnit = await selectWorkOrder(client, ctx.tenantId, await completarEAceitar(client, ctx.tenantId, fromUnit.id as string));
       assert.equal(osUnit.authority_unit_id, unitId, "a OS herda a unidade da credencial");
     } finally {
       await teardown(client, ctx.tenantId);
@@ -445,6 +450,8 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${tenantId}::uuid`;
+    await tx.$executeRaw`DELETE FROM users WHERE tenant_id = ${tenantId}::uuid`;
   });
   await client.tenant.deleteMany({ where: { id: tenantId } });
 }

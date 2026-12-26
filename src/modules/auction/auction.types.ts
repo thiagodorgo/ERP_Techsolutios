@@ -2,6 +2,7 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import type { SamePersonRequest } from "./auction.repository.js";
 
 export type AuctionActorContext = {
   readonly tenantId: string;
@@ -224,6 +225,7 @@ export type AuctionView = {
   readonly resalePending: boolean;
   // B-GRV-LEILAO-SEGREGACAO — por que QUEM ESTÁ LENDO não pode confirmar o pagamento (só o GET calcula). Não diz quem registrou.
   readonly closeBlockedReason?: "self_confirmation_forbidden" | null;
+  readonly samePersonExceptionAvailable?: boolean;
   readonly custodySeq?: number;
   // B-LEG-M12-07 — financeira do veículo financiado (enriquecida no GET; as mutações devolvem id/name null).
   readonly financialInstitutionId?: string;
@@ -414,6 +416,7 @@ export type CloseAuctionInput = {
   readonly chargeBasis: ReleaseChargeBasis;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  readonly samePerson?: SamePersonRequest;
 };
 
 // defaultAuctionAtomic: AUCTIONED→LOTTED (inadimplência art. 42). Descongela o legado congelado (frozen_at vira período — a
@@ -676,6 +679,7 @@ export type AuthorizeAuctionPickupInput = {
   readonly actorId: string;
   readonly fields: AuctionPickupAuthorizationFields;
   readonly occurredAt: Date;
+  readonly samePerson?: SamePersonRequest;
   readonly scope?: AuctionPickupActorScope;
 };
 export type AuthorizeAuctionPickupResult = { readonly authorization: AuctionPickupAuthorizationRecord; readonly created: boolean };
@@ -684,6 +688,7 @@ export type RecordAuctionPickupInput = {
   readonly processId: string;
   readonly actorId: string;
   readonly occurredAt: Date;
+  readonly samePerson?: SamePersonRequest;
   readonly scope?: AuctionPickupActorScope;
 };
 export type RecordAuctionPickupResult = { readonly pickup: AuctionPickupRecord; readonly created: boolean };
@@ -695,6 +700,7 @@ export type ReplacePickupAuthorizationInput = {
   readonly reason: string;
   readonly fields: AuctionPickupAuthorizationFields;
   readonly occurredAt: Date;
+  readonly samePerson?: SamePersonRequest;
   readonly scope?: AuctionPickupActorScope;
 };
 export type PickupReplacementResult = {

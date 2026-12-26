@@ -1,7 +1,7 @@
 import { Router, type RequestHandler, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -26,6 +26,7 @@ type ControllerResult = {
 export const CHARGING_PERMISSIONS = {
   read: "charging:read",
   create: "charging:create",
+  entryItems: "charging:entry_items",
   settle: "charging:settle",
 } as const;
 
@@ -51,7 +52,7 @@ export function createChargeRouter(
 
   router.get(
     "/impound-processes/:processId/entry-charges",
-    requirePermission(CHARGING_PERMISSIONS.read),
+    requireAnyPermission([CHARGING_PERMISSIONS.read, CHARGING_PERMISSIONS.entryItems]), // B-J5-PERM-OPERADOR recibo
     requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getEntryComposition(request));
@@ -59,7 +60,7 @@ export function createChargeRouter(
   );
   router.post(
     "/impound-processes/:processId/entry-charges",
-    requirePermission(CHARGING_PERMISSIONS.create), // M03-03c entry create
+    requirePermission(CHARGING_PERMISSIONS.entryItems), // M03-03c entry create
     requirePermission(M03_SCREEN_PERMISSIONS.charges), // M03-03c entry screen
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.registerEntryComposition(request));
@@ -68,7 +69,7 @@ export function createChargeRouter(
 
   router.get(
     "/impound-processes/:processId/entry-charge-options",
-    requirePermission(CHARGING_PERMISSIONS.create), // M03-03e options create
+    requirePermission(CHARGING_PERMISSIONS.entryItems), // M03-03e options create
     requirePermission(M03_SCREEN_PERMISSIONS.charges), // M03-03e options screen
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.entryOptions(request));

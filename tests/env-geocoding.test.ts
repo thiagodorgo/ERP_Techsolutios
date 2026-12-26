@@ -54,11 +54,11 @@ test("B1: GEOCODING_ENABLED=false realmente desliga (não coage para true)", () 
   assert.equal(parsed.GEOCODING_ENABLED, false);
 });
 
-test("R11: produção + geocoding ligado + Nominatim público → schema REJEITA", () => {
+test("R11: produção + geocoding ligado sem chave AWS → schema REJEITA", () => {
   const result = envSchema.safeParse({
     ...PROD_BASE,
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://nominatim.openstreetmap.org/search",
+    AWS_LOCATION_SERVER_KEY: "",
   });
   assert.equal(result.success, false);
   if (!result.success) {
@@ -66,11 +66,13 @@ test("R11: produção + geocoding ligado + Nominatim público → schema REJEITA
   }
 });
 
-test("R11: produção + geocoding ligado + provedor PRÓPRIO (self-host) → schema aceita", () => {
+test("R11: produção + geocoding ligado + chave AWS → schema aceita", () => {
   const result = envSchema.safeParse({
     ...PROD_BASE,
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://geo.interno.exemplo.com/search",
+    AWS_LOCATION_SERVER_KEY: "test-key",
+    AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: 1,
+    AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: 1,
   });
   assert.equal(result.success, true);
 });
@@ -90,11 +92,32 @@ test("regressão: o parse estrito de booleanFlag vale para o geocoding E para o 
   }
 });
 
-test("R11: desenvolvimento + Nominatim público ligado → permitido (só prod é barrado)", () => {
+test("R11: desenvolvimento + geocoding ligado → permitido (só prod é barrado)", () => {
   const result = envSchema.safeParse({
     NODE_ENV: "development",
     GEOCODING_ENABLED: "true",
-    NOMINATIM_BASE_URL: "https://nominatim.openstreetmap.org/search",
+    AWS_LOCATION_SERVER_KEY: "",
   });
   assert.equal(result.success, true);
+});
+
+test("geocoding usa somente o provedor previsto por default", () => {
+  assert.equal(envSchema.parse({ NODE_ENV: "development" }).GEOCODING_PROVIDER, "amazon-location");
+  assert.equal(envSchema.safeParse({ NODE_ENV: "development", GEOCODING_PROVIDER: "other" }).success, false);
+});
+
+test("produção ligada rejeita região vazia mesmo com chave", () => {
+  const result = envSchema.safeParse({ ...PROD_BASE, GEOCODING_ENABLED: "true", AWS_LOCATION_SERVER_KEY: "test-key", AWS_LOCATION_REGION: "" });
+  assert.equal(result.success, false);
+  if (!result.success) assert.ok(result.error.issues.some((issue) => issue.path.includes("AWS_LOCATION_REGION")));
+});
+
+test("produção não liga geocodificação sem os dois tetos positivos", () => {
+  const base = { ...PROD_BASE, GEOCODING_ENABLED: "true", AWS_LOCATION_SERVER_KEY: "test-key" };
+  const noTenant = envSchema.safeParse({ ...base, AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: 0, AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: 2 });
+  const noGlobal = envSchema.safeParse({ ...base, AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: 1, AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: 0 });
+  assert.equal(noTenant.success, false);
+  assert.equal(noGlobal.success, false);
+  if (!noTenant.success) assert.ok(noTenant.error.issues.some((issue) => issue.path.includes("GEOCODING_ENABLED")));
+  if (!noGlobal.success) assert.ok(noGlobal.error.issues.some((issue) => issue.path.includes("GEOCODING_ENABLED")));
 });

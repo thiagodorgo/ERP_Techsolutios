@@ -15,7 +15,7 @@ import {
   createPrismaRemovalCatalogResolver,
   getMemoryAuthorityRemovalRepository,
 } from "./authority-removal.repository.js";
-import { createRemovalRefusalNotice, readRemovalRefusalAudience, type RemovalRefusalNotice } from "./authority-removal-refusal.notice.js";
+import { createRemovalTriageNotice, readRemovalTriageAudience, type RemovalTriageNotice } from "./authority-removal-triage.notice.js";
 import { AuthorityRemovalService } from "./authority-removal.service.js";
 import type {
   AuthorityRemovalConsumptionPort,
@@ -26,7 +26,7 @@ import type {
 // de deploy (PORTAL_TENANT_ID). anti-abuso + access log próprios (singleton do processo p/ o rate-limit persistir).
 // Secret da SESSÃO = o PRÓPRIO do authority (PORTAL_AUTHORITY_SESSION_SECRET ≠ owner ≠ ERP). Em memory o catálogo
 // de remoção NÃO é resolúvel (custody_profile_id só existe no Postgres, semeado por raw-SQL) → resolver fail-closed
-// (null ⇒ ENFILEIRA): honesto para dev; a origem real da OS se prova nos testes DB-gated + no CI.
+// (null ⇒ a triagem escolhe): honesto para dev; o caminho inteiro se prova nos testes DB-gated + no CI.
 const AUTHORITY_REMOVAL_MIN_LATENCY_MS = 200; // piso constante (normaliza timing revogada×válida)
 
 let singleton: Promise<AuthorityRemovalService> | undefined;
@@ -41,7 +41,7 @@ async function buildAccessLog(): Promise<PortalAccessLogRepository> {
 async function buildParts(): Promise<{
   consumption: AuthorityRemovalConsumptionPort;
   removals: AuthorityRemovalRepository;
-  refusalNotice?: RemovalRefusalNotice;
+  triageNotice?: RemovalTriageNotice;
 }> {
   if (env.CORE_SAAS_PERSISTENCE === "prisma") {
     const { prisma } = await import("../../database/prisma.js");
@@ -52,13 +52,13 @@ async function buildParts(): Promise<{
       createPrismaRemovalCatalogResolver(prisma),
     );
     const removals = new PrismaAuthorityRemovalRepository(prisma);
-    const refusalNotice = createRemovalRefusalNotice({
-      readAudience: readRemovalRefusalAudience(prisma),
+    const triageNotice = createRemovalTriageNotice({
+      readAudience: readRemovalTriageAudience(prisma),
       notifications: async () => (await import("../notifications/notification.service.js")).createDefaultNotificationService(),
     });
-    return { consumption, removals, refusalNotice };
+    return { consumption, removals, triageNotice };
   }
-  // memory/dev: credencial do singleton compartilhado; catálogo fail-closed (null ⇒ enfileira). removals =
+  // memory/dev: credencial do singleton compartilhado; catálogo sempre null. removals =
   // singleton compartilhado (getMemoryAuthorityRemovalRepository) — o runtime de authority-release-approval
   // (PR-19) enxerga as MESMAS solicitações originadas aqui, em paridade com o Prisma (1 tabela só).
   const credentials = getMemoryAuthorityCredentialRepository();
@@ -75,7 +75,7 @@ export function getMemoryAuthorityRemovalRepositoryForTests(): InMemoryAuthority
 
 export async function createDefaultAuthorityRemovalService(): Promise<AuthorityRemovalService> {
   singleton ??= (async () => {
-    const [{ consumption, removals, refusalNotice }, accessLog] = await Promise.all([buildParts(), buildAccessLog()]);
+    const [{ consumption, removals, triageNotice }, accessLog] = await Promise.all([buildParts(), buildAccessLog()]);
     return new AuthorityRemovalService({
       tenantId: env.PORTAL_TENANT_ID,
       consumption,
@@ -85,7 +85,7 @@ export async function createDefaultAuthorityRemovalService(): Promise<AuthorityR
       logSecret: env.PORTAL_LOG_SECRET,
       sessionSecret: env.PORTAL_AUTHORITY_SESSION_SECRET,
       minLatencyMs: AUTHORITY_REMOVAL_MIN_LATENCY_MS,
-      refusalNotice,
+      triageNotice,
     });
   })();
   return singleton;

@@ -7,6 +7,7 @@ import test, { after } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -55,6 +56,8 @@ if (!connectionString) {
         email: `replay-${tag}-${suffix}@example.com`,
       },
     });
+    // O título nasce sem pátio, e título sem pátio só se paga por quem vê a organização inteira.
+    await concederOrganizacao(admin, tenant.id, user.id);
     const account = await admin.financialAccount.create({
       data: {
         tenant_id: tenant.id,

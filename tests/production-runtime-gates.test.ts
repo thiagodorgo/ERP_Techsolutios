@@ -343,9 +343,9 @@ test("regressão: produção com PORTAL_AUTHORITY_SESSION_SECRET === JWT_SECRET 
   rejectsOn({ PORTAL_AUTHORITY_SESSION_SECRET: PROD_OK.JWT_SECRET }, "PORTAL_AUTHORITY_SESSION_SECRET");
 });
 
-test("regressão: produção + Nominatim público continua REJEITANDO", () => {
+test("regressão: produção + geocodificação sem chave continua REJEITANDO", () => {
   rejectsOn(
-    { GEOCODING_ENABLED: "true", NOMINATIM_BASE_URL: "https://nominatim.openstreetmap.org/search" },
+    { GEOCODING_ENABLED: "true", AWS_LOCATION_SERVER_KEY: "" },
     "GEOCODING_ENABLED",
   );
 });

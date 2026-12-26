@@ -26,6 +26,8 @@ export type M05ArchiveTarget = {
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
   /** Resolve a chave legada do pátio no UUID do Yard mapeado (target_model = 'Yard'), ou null. */
   resolveYardId(sourceKey: string): Promise<string | null>;
+  /** B-PATIO-FILIAL-OBRIGATORIA — filial do pátio do ERP. Alvo sem o método conta como filial desconhecida (fecha). */
+  resolveYardBranchId?(yardId: string): Promise<string | null>;
   /** Perfil ACTIVE do pátio, ou null quando não há perfil vigente. */
   findActiveYardPayoutProfile(yardId: string): Promise<YardPayoutProfile | null>;
   /**
@@ -87,7 +89,7 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
       let branchId: string | null = null;
       if (rawCompany !== null && rawCompany !== undefined && String(rawCompany).trim()) {
         const company = String(rawCompany).trim();
-        branchId = input.sourceOrganizationMap?.[company] ?? null;
+        branchId = input.sourceOrganizationMap?.[company]?.toLowerCase() ?? null;
         if (!branchId) throw new Error("legacy_import_decision_required:D-M14-05:unmapped_empresa");
       }
       const isTest = (table === "patio_split" && isTestName(row.ps_nome_pessoa))
@@ -112,8 +114,21 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         // A-03: pátio apagado no legado fica só no acervo; não decide repasse nem gera pendência de recebedor.
         if (!isDeletedYard(row.pa_apagado)) {
           const yardId = await target.resolveYardId(sourceKey);
-          const payoutProfile = yardId ? usableYardPayoutProfile(await target.findActiveYardPayoutProfile(yardId)) : null;
-          if (payoutProfile?.receiptMode === "PLATFORM_ACCOUNT") {
+          // B-PATIO-FILIAL-OBRIGATORIA: pátio cuja filial não é a do de-para não decide repasse nenhum.
+          let divergent = false;
+          if (yardId) {
+            const yardBranchId = (await target.resolveYardBranchId?.(yardId))?.toLowerCase() ?? null;
+            if (yardBranchId !== branchId) {
+              divergent = true;
+              issues.push(draft(table, sourceKeyRef, "PATIO_FILIAL_DIVERGENTE", "blocking", "Filial do pátio no ERP diferente da empresa do sistema antigo."));
+            }
+          }
+          const payoutProfile = yardId && !divergent
+            ? usableYardPayoutProfile(await target.findActiveYardPayoutProfile(yardId))
+            : null;
+          if (divergent) {
+            // Só a pendência; o original segue para o acervo abaixo.
+          } else if (payoutProfile?.receiptMode === "PLATFORM_ACCOUNT") {
             // F2b (EM-1456-C): ISS/ICMS do legado contra o perfil fiscal efetivo; divergente ou ausente não cria DRAFT.
             if (m05FiscalProfileAllowsDraft(await target.loadFiscalProfile(), yardId as string, row.pa_iss, row.pa_icms)) {
               payoutDecisions.push({ kind: "draft", sourceKey, yardId: yardId as string, profileId: payoutProfile.id });

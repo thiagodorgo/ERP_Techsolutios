@@ -1,13 +1,13 @@
 import { UserCheck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Alert, Badge, Button, Card, Checkbox, Input } from "../../../../components/ui";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessesApiContext } from "../../processes/processes.types";
-import { formatAuthorizationDay, isAutomaticallyManagedReleaseCheck } from "../release.adapter";
-import type { InvoiceRecipientRole, RecipientContactInput, RecipientContactKey, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseDto } from "../release.types";
-import { MudouNoServidor, NaoConferido, type ServerChange } from "./TransporteLiberacao";
+import { changedFieldLabels, formatAuthorizationDay, isAutomaticallyManagedReleaseCheck } from "../release.adapter";
+import type { CardSaveResult, InvoiceRecipientRole, RecipientContactInput, RecipientContactKey, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseConflict, ReleaseDto } from "../release.types";
+import { MudouNoServidor, shownVersion, type ServerChange } from "./TransporteLiberacao";
 
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
 // snapshot do perfil). §2.8: o documento é digitado no console autenticado e renderiza APENAS no comprovante art.
@@ -15,8 +15,6 @@ import { MudouNoServidor, NaoConferido, type ServerChange } from "./TransporteLi
 const summaryBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "#EFF6FF", border: "1px solid #BFDBFE", marginBottom: 12 };
 const checkRow: CSSProperties = { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "10px 0", borderTop: "1px solid #F1F5F9" };
 
-type RecipientConflictItem = ServerChange & { readonly raw: string };
-type RecipientConflict = { readonly personMoved: boolean; readonly items: readonly RecipientConflictItem[] };
 const INVOICE_LABELS: Readonly<Record<string, string>> = { OWNER: "Proprietário", ATTORNEY: "Procurador", DRIVER: "Condutor" };
 
 // B-LEG-M01-06b — contato de quem retira. Telefone e rua são exigidos na conclusão; o resto do endereço é opcional.
@@ -31,6 +29,7 @@ const CONTACT_FIELDS: readonly { readonly key: RecipientContactKey; readonly lab
   { key: "recipientPostalCode", label: "CEP", maxLength: 9 },
   { key: "releaseDateInformed", label: "Data da liberação informada", type: "date", helper: "Hoje ou antes." },
 ];
+const hasPersonalContact = (contact: RecipientContactInput): boolean => Object.keys(contact).some((key) => key !== "releaseDateInformed");
 // Escolhas e contato sem a moldura do navegador; pessoa e nota lado a lado quando cabem.
 const group: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const groupTitle: CSSProperties = { padding: 0, marginBottom: "var(--space-4)", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
@@ -49,7 +48,7 @@ export function DossieLiberacao({
   savingCodes,
   automaticCodes,
   error,
-  readCurrent,
+  onReread,
   onRecipient,
   onCheck,
 }: {
@@ -66,23 +65,23 @@ export function DossieLiberacao({
   /** Códigos que o backend confirmou como automáticos por 422; complementa o contrato puro durante a releitura. */
   readonly automaticCodes?: ReadonlySet<string>;
   readonly error: string | null;
-  /** Relê a liberação antes de gravar; `undefined` = não deu para reler, e nada é gravado. */
-  readonly readCurrent?: () => Promise<ReleaseDto | undefined>;
-  readonly onRecipient: (input: RecipientInput) => void;
+  /** Relê a liberação para mostrar o que mudou, quando a leitura depois da recusa falhou. */
+  readonly onReread?: () => Promise<ReleaseDto | null | undefined>;
+  readonly onRecipient: (input: RecipientInput) => Promise<CardSaveResult>;
   readonly onCheck: (code: string, satisfied: boolean) => void;
 }) {
-  // Rascunhos: null = segue o que está gravado. Assim, quando outra pessoa muda a liberação, a tela acompanha o servidor em
-  // vez de guardar o valor antigo e devolvê-lo na próxima gravação.
+  // Rascunhos: null = segue o que está gravado, e a atualização automática não apaga o que a pessoa digitou.
   const [draftParty, setDraftParty] = useState<string | null>(null);
   const [draftInvoice, setDraftInvoice] = useState<InvoiceRecipientRole | null>(null);
   const [typed, setTyped] = useState<RecipientContactInput>({});
-  // O que estava gravado quando a pessoa começou a mexer em cada campo.
-  const [bases, setBases] = useState<Readonly<Record<string, string>>>({});
   const [authorization, setAuthorization] = useState("");
-  const [checking, setChecking] = useState(false);
-  const checkingRef = useRef(false);
-  const [unread, setUnread] = useState(false);
-  const [conflict, setConflict] = useState<RecipientConflict | null>(null);
+  // A versão que estava na tela no primeiro toque. Fica presa enquanto houver rascunho: é ela que diz ao servidor o que esta
+  // pessoa viu, mesmo que a atualização automática já tenha trazido dado novo.
+  const [draftVersion, setDraftVersion] = useState<string | null>(null);
+  // De quem é o contato digitado: a pessoa que estava gravada quando ele começou.
+  const [contactOwner, setContactOwner] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<ReleaseConflict | null>(null);
+  const [rereading, setRereading] = useState(false);
 
   const savedPartyId = release.recipientPartyId ?? "";
   const selectedPartyId = draftParty ?? savedPartyId;
@@ -96,127 +95,129 @@ export function DossieLiberacao({
   const peopleReady = !people.loading && !people.denied && !people.error && !people.stale;
 
   const personChanged = selectedPartyId !== savedPartyId;
-  const invoiceChanged = Boolean(invoiceRecipient) && invoiceRecipient !== release.invoiceRecipientRole;
+  const invoiceChanged = draftInvoice !== null;
   // A data informada não é dado pessoal: vem sempre em claro e não é da pessoa.
   const savedContact = (key: RecipientContactKey): string =>
     key === "releaseDateInformed" ? (release.releaseDateInformed ?? "") : canReadPersonal && !personChanged ? (release[key] ?? "") : "";
   const contactValue = (key: RecipientContactKey): string => typed[key] ?? savedContact(key);
-  // Só o que a pessoa mudou. O servidor aceita envio parcial e mantém o resto como está gravado.
+  // Só o que a pessoa digitou. O servidor aceita envio parcial e mantém o resto como está gravado.
   const typedContact = Object.fromEntries(
     CONTACT_FIELDS.flatMap(({ key }) => {
       const value = typed[key]?.trim();
-      return value && value !== savedContact(key) ? [[key, value]] : [];
+      return value ? [[key, value]] : [];
     }),
   ) as RecipientContactInput;
   const contactChanged = Object.keys(typedContact).length > 0;
   const contactOnFile = Boolean(release.recipientPhone && release.recipientStreet);
 
-  // Gravou: o digitado que já voltou do servidor deixa de ser rascunho. Campo esvaziado também sai: o servidor não apaga
-  // o que está gravado, e mostrar vazio diria o contrário.
+  const hasDraft = draftParty !== null || draftInvoice !== null || Object.keys(typed).length > 0 || authorization !== "";
   useEffect(() => {
-    setTyped((current) => {
-      const pending = Object.entries(current).filter(([key, value]) => Boolean(value?.trim()) && value?.trim() !== release[key as RecipientContactKey]);
-      return pending.length === Object.keys(current).length ? current : (Object.fromEntries(pending) as RecipientContactInput);
-    });
-    setDraftParty((current) => (current === (release.recipientPartyId ?? "") ? null : current));
-    setDraftInvoice((current) => (current === release.invoiceRecipientRole ? null : current));
-  }, [release]);
+    if (!hasDraft) setDraftVersion(null);
+  }, [hasDraft, draftVersion]);
+
+  function touch(): void {
+    setDraftVersion((held) => held ?? release.version);
+    setConflict(null);
+  }
+  function dropDrafts(): void {
+    setDraftParty(null);
+    setDraftInvoice(null);
+    setTyped({});
+    setAuthorization("");
+    setDraftVersion(null);
+    setContactOwner(null);
+    setConflict(null);
+  }
 
   // Escolher outra pessoa limpa o contato: o servidor dá preferência ao que vem no envio, e o telefone da pessoa
   // anterior seria gravado como sendo da nova.
   function choosePerson(partyId: string): void {
     if (partyId === selectedPartyId) return;
-    if (draftParty === null) setBases((current) => ({ ...current, party: savedPartyId }));
-    setConflict(null);
+    touch();
     setDraftParty(partyId === savedPartyId ? null : partyId);
+    setAuthorization("");
+    setContactOwner(null);
     setTyped((current) => (current.releaseDateInformed ? { releaseDateInformed: current.releaseDateInformed } : {}));
   }
   function chooseInvoice(role: InvoiceRecipientRole): void {
-    if (draftInvoice === null) setBases((current) => ({ ...current, invoice: release.invoiceRecipientRole ?? "" }));
-    setConflict(null);
-    setDraftInvoice(role);
+    touch();
+    setDraftInvoice(role === release.invoiceRecipientRole ? null : role);
   }
   function typeContact(key: RecipientContactKey, value: string): void {
-    if (typed[key] === undefined) {
-      const first = key !== "releaseDateInformed" && !Object.keys(typed).some((other) => other !== "releaseDateInformed");
-      setBases((current) => ({ ...current, [key]: release[key] ?? "", ...(first ? { contactParty: savedPartyId } : {}) }));
-    }
-    setConflict(null);
+    touch();
+    if (key !== "releaseDateInformed") setContactOwner((held) => held ?? savedPartyId);
+    // Voltou ao que está na tela: não há o que mandar.
+    if (value === savedContact(key)) return forgetContact(key);
     setTyped((current) => ({ ...current, [key]: value }));
+  }
+  function forgetContact(key: RecipientContactKey): void {
+    const rest = Object.fromEntries(Object.entries(typed).filter(([other]) => other !== key)) as RecipientContactInput;
+    if (!hasPersonalContact(rest)) setContactOwner(null);
+    setTyped(rest);
   }
 
   const personComplete = peopleReady && Boolean(selected && invoiceRecipient && (!thirdParty || authorization.trim().length > 0));
-  // Pessoa já gravada: contato, data e nota se salvam sem escolher a pessoa de novo.
-  const samePerson = Boolean(release.recipientName) && !personChanged;
-  const canSubmitRecipient = !busy && !checking && (samePerson ? contactChanged || (invoiceChanged && peopleReady) : personComplete);
 
-  /** O que o servidor tem agora e que não é o que esta pessoa viu ao começar a mexer. */
-  function findConflict(fresh: ReleaseDto, accepted: Readonly<Record<string, string>>): RecipientConflict | null {
-    const partyNow = fresh.recipientPartyId ?? "";
-    const typedOfPerson = Object.keys(typedContact).some((key) => key !== "releaseDateInformed");
-    if (!personChanged && typedOfPerson && partyNow !== bases.contactParty) return { personMoved: true, items: [{ key: "party", label: "Quem retira", now: fresh.recipientName ?? "não informado", mine: "contato da pessoa anterior", raw: partyNow }] };
-    const items: RecipientConflictItem[] = [];
-    const compare = (key: string, label: string, raw: string, mineRaw: string, now: string, mine: string) => {
-      if (raw !== bases[key] && raw !== mineRaw && raw !== accepted[key]) items.push({ key, label, raw, now: now || "não informado", mine });
+  /** O que vai para o servidor; `null` = nada a gravar. Pessoa que já é a gravada não vai junto: reenviá-la trocaria o contato pelo do cadastro. */
+  function buildInput(savedParty: string): RecipientInput | null {
+    const changes: RecipientInput = { ...typedContact, invoiceRecipient: draftInvoice ?? undefined };
+    if (release.recipientName && (draftParty === null || draftParty === savedParty)) return contactChanged || (invoiceChanged && peopleReady) ? changes : null;
+    if (!personComplete || !selected) return null;
+    return {
+      ...changes,
+      recipientRelationship: thirdParty ? "THIRD_PARTY" : (selected.role as RecipientRelationship),
+      recipientPartyId: selected.partyId,
+      recipientAuthorization: thirdParty ? authorization : undefined,
     };
-    if (personChanged) compare("party", "Quem retira", partyNow, selectedPartyId, fresh.recipientName ?? "", selected?.snapshot.displayName ?? "");
-    if (invoiceChanged && draftInvoice) compare("invoice", "Quem recebe a nota", fresh.invoiceRecipientRole ?? "", draftInvoice, INVOICE_LABELS[fresh.invoiceRecipientRole ?? ""] ?? "", INVOICE_LABELS[draftInvoice] ?? "");
-    for (const { key, label } of CONTACT_FIELDS) {
-      const mine = typedContact[key];
-      // Com pessoa nova, o contato digitado é dela: o da anterior não entra na comparação.
-      if (!mine || (partyNow !== selectedPartyId && key !== "releaseDateInformed")) continue;
-      const raw = fresh[key] ?? "";
-      const now = key === "releaseDateInformed" ? formatAuthorizationDay(raw) : canReadPersonal ? raw : "outro valor";
-      compare(key, label.replace(" *", ""), raw, mine, raw ? now : "", key === "releaseDateInformed" ? formatAuthorizationDay(mine) : mine);
-    }
-    return items.length > 0 ? { personMoved: false, items } : null;
+  }
+  const canSubmitRecipient = !busy && buildInput(savedPartyId) !== null;
+
+  async function submitRecipient(accepted?: string): Promise<void> {
+    const input = buildInput(accepted ? (conflict?.current?.recipientPartyId ?? "") : savedPartyId);
+    if (busy || !input) return;
+    const { saved, conflict: refused } = await onRecipient({ ...input, expectedVersion: accepted ?? draftVersion ?? release.version });
+    if (saved) dropDrafts();
+    else setConflict(refused ?? null);
   }
 
-  async function submitRecipient(accepted: Readonly<Record<string, string>> = {}): Promise<void> {
-    if (!canSubmitRecipient || checkingRef.current) return;
-    let partyNow = savedPartyId;
-    if (readCurrent) {
-      checkingRef.current = true;
-      setChecking(true);
-      setUnread(false);
-      try {
-        const fresh = await readCurrent();
-        if (!fresh) {
-          setUnread(true);
-          return;
-        }
-        const found = findConflict(fresh, accepted);
-        setConflict(found);
-        if (found) return;
-        partyNow = fresh.recipientPartyId ?? "";
-      } finally {
-        checkingRef.current = false;
-        setChecking(false);
+  async function retryRead(refused: ReleaseConflict): Promise<void> {
+    setRereading(true);
+    const current = await onReread?.();
+    setRereading(false);
+    if (current) setConflict({ ...refused, current });
+  }
+
+  /** O que mudou, com o valor de agora e o que esta pessoa informou. Dado pessoal só em claro para quem pode ver. */
+  function changesIn(current: ReleaseDto, changedFields: readonly string[]): ServerChange[] {
+    const personName = eligible.find((person) => person.partyId === draftParty)?.snapshot.displayName;
+    return changedFieldLabels(changedFields).flatMap((label): ServerChange[] => {
+      if (label === "Quem retira") {
+        const now = [current.recipientName, current.recipientRelationshipLabel].filter(Boolean).join(" · ");
+        return [{ key: "party", label, now: canReadPersonal ? now : null, mine: contactOfAnother(current) ? "contato da pessoa anterior" : canReadPersonal ? personName : personName ? "outra pessoa" : undefined }];
       }
-    }
-    // Pessoa que já é a gravada não vai junto: reenviá-la faria o servidor trocar o contato pelo do cadastro.
-    if (samePerson || (partyNow !== "" && partyNow === selectedPartyId)) {
-      onRecipient({ ...typedContact, invoiceRecipient: invoiceChanged ? invoiceRecipient || undefined : undefined });
-      return;
-    }
-    onRecipient({
-      ...typedContact,
-      recipientRelationship: selected ? (thirdParty ? "THIRD_PARTY" : (selected.role as RecipientRelationship)) : undefined,
-      recipientPartyId: selected?.partyId,
-      invoiceRecipient: invoiceRecipient || undefined,
-      recipientAuthorization: thirdParty ? authorization : undefined,
+      if (label === "Quem recebe a nota") {
+        return [{ key: "invoice", label, now: INVOICE_LABELS[current.invoiceRecipientRole ?? ""] ?? "", mine: draftInvoice ? INVOICE_LABELS[draftInvoice] : undefined }];
+      }
+      const field = CONTACT_FIELDS.find((item) => item.label.replace(" *", "") === label);
+      if (!field) return [];
+      const mine = typedContact[field.key];
+      if (field.key === "releaseDateInformed") {
+        return [{ key: field.key, label, now: current.releaseDateInformed ? formatAuthorizationDay(current.releaseDateInformed) : "", mine: mine ? formatAuthorizationDay(mine) : undefined }];
+      }
+      const now = current[field.key] ?? "";
+      // Trocar a pessoa grava o contato inteiro: o que ficou em branco dos dois lados só encheria a janela.
+      return canReadPersonal && !now && !mine ? [] : [{ key: field.key, label, now: canReadPersonal ? now : null, mine }];
     });
   }
 
-  /** Fica com o que está gravado: solta só os rascunhos em conflito. */
-  function keepSaved(): void {
-    const keys = new Set(conflict?.items.map((item) => item.key));
-    const personMoved = conflict?.personMoved ?? false;
-    if (keys.has("party")) setDraftParty(null);
-    if (keys.has("invoice")) setDraftInvoice(null);
-    setTyped((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !keys.has(key) && (!personMoved || key === "releaseDateInformed"))) as RecipientContactInput);
-    setConflict(null);
+  /** O contato digitado era de quem estava gravado antes, e a liberação agora é de outra pessoa. */
+  function contactOfAnother(current: ReleaseDto): boolean {
+    return draftParty === null && hasPersonalContact(typedContact) && contactOwner !== (current.recipientPartyId ?? "");
   }
+
+  const conflictNow = conflict?.current ?? null;
+  const personMoved = conflictNow !== null && contactOfAnother(conflictNow);
+  const canOverwrite = conflictNow !== null && !personMoved && buildInput(conflictNow.recipientPartyId ?? "") !== null;
 
   return (
     <Card title="Quem retira e quem recebe a nota">
@@ -258,7 +259,7 @@ export function DossieLiberacao({
             {invoiceRoles.length === 0 ? <p>Nenhuma pessoa ativa apta a receber a nota.</p> : null}
           </fieldset>
           </div>
-          {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label> : null}
+          {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => { touch(); setAuthorization(event.target.value); }} /></label> : null}
           {selected?.role === "ATTORNEY" ? <p>Procurador: confira a referência da procuração no cadastro da pessoa antes de salvar.</p> : null}
           <fieldset style={group}>
             <legend style={groupTitle}>Contato de quem retira</legend>
@@ -274,19 +275,29 @@ export function DossieLiberacao({
                   value={contactValue(key)}
                   disabled={busy}
                   autoComplete="off"
+                  // Campo esvaziado não apaga o que está gravado: ao sair dele, volta a mostrar o que vale.
+                  onBlur={() => (typed[key] !== undefined && !typed[key]?.trim() ? forgetContact(key) : undefined)}
                   onChange={(event) => typeContact(key, key === "recipientState" ? event.target.value.toUpperCase() : event.target.value)}
                 />
               ))}
             </div>
           </fieldset>
           {selected ? <p style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Quem retira: {selected.snapshot.displayName} · {selected.snapshot.document ?? "documento não informado"}</p> : null}
-          {unread ? <NaoConferido /> : null}
           {conflict ? (
             <MudouNoServidor
-              items={conflict.items}
-              note={conflict.personMoved ? "O contato que você digitou era da pessoa anterior e não serve para esta. Nada foi gravado." : undefined}
-              onKeepSaved={keepSaved}
-              onOverwrite={conflict.personMoved ? undefined : () => void submitRecipient(Object.fromEntries(conflict.items.map((item) => [item.key, item.raw])))}
+              items={conflictNow ? changesIn(conflictNow, conflict.changedFields) : null}
+              note={
+                personMoved
+                  ? "Nada foi gravado agora. O contato que você digitou era da pessoa anterior e não serve para esta."
+                  : draftParty !== null
+                    ? "Nada foi gravado agora. Se gravar o que você informou, a pessoa e o contato passam a ser os que você escolheu, e o resto fica como está."
+                    : undefined
+              }
+              busy={busy || rereading}
+              onKeepSaved={dropDrafts}
+              onOverwrite={canOverwrite ? () => void submitRecipient(shownVersion(conflict)) : undefined}
+              onRetry={() => void retryRead(conflict)}
+              onClose={() => setConflict(null)}
             />
           ) : null}
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -296,7 +307,7 @@ export function DossieLiberacao({
               disabled={!canSubmitRecipient}
               aria-label="Salvar quem retira"
             >
-              {busy ? "Salvando…" : checking ? "Conferindo…" : "Salvar quem retira"}
+              {busy ? "Salvando…" : "Salvar quem retira"}
             </Button>
           </div>
         </div>

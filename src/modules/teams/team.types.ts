@@ -26,6 +26,7 @@ export type Team = {
   readonly name: string;
   readonly type: TeamType;
   readonly leaderUserId?: string;
+  readonly branchId?: string;
   readonly status: string;
   readonly notes?: string;
   readonly isActive: boolean;
@@ -58,6 +59,7 @@ export type CreateTeamInput = {
   readonly name: string;
   readonly type: TeamType;
   readonly leaderUserId?: string;
+  readonly branchId?: string;
   readonly status: string;
   readonly notes?: string;
   readonly isActive?: boolean;
@@ -71,6 +73,7 @@ export type UpdateTeamInput = {
   readonly name?: string;
   readonly type?: TeamType;
   readonly leaderUserId?: string;
+  readonly branchId?: string;
   readonly status?: string;
   readonly notes?: string;
   readonly isActive?: boolean;

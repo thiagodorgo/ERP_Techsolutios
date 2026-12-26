@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-lei-retirada-quitado-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEI-RETIRADA-QUITADO (CA-01/04/05/06/09): núcleo withdrawAfterFullSettlementAtomic e travas de inclusão/leitura de lote ativo sob papel efêmero NOBYPASSRLS, com duas organizações (404 cross-org)."
+}

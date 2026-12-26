@@ -257,9 +257,9 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
 });
 
 const EXPECTED_ROUTE_GATES = [
-  "GET /impound-processes/:processId/entry-charges CHARGING_PERMISSIONS.read M03_SCREEN_PERMISSIONS.charges",
-  "POST /impound-processes/:processId/entry-charges CHARGING_PERMISSIONS.create M03_SCREEN_PERMISSIONS.charges",
-  "GET /impound-processes/:processId/entry-charge-options CHARGING_PERMISSIONS.create M03_SCREEN_PERMISSIONS.charges",
+  "GET /impound-processes/:processId/entry-charges M03_SCREEN_PERMISSIONS.charges",
+  "POST /impound-processes/:processId/entry-charges CHARGING_PERMISSIONS.entryItems M03_SCREEN_PERMISSIONS.charges",
+  "GET /impound-processes/:processId/entry-charge-options CHARGING_PERMISSIONS.entryItems M03_SCREEN_PERMISSIONS.charges",
   "GET /impound-processes/:processId/charge-comments CHARGING_PERMISSIONS.read M03_SCREEN_PERMISSIONS.charges",
   "POST /impound-processes/:processId/charge-comments CHARGING_PERMISSIONS.create M03_SCREEN_PERMISSIONS.charges",
   "GET /impound-processes/:processId/charges CHARGING_PERMISSIONS.read M03_SCREEN_PERMISSIONS.charges",
@@ -280,6 +280,7 @@ const EXPECTED_ROUTE_GATES = [
 
 test("T-R-PERM portões de permissão das rotas de cobrança iguais", () => {
   const source = read("src/modules/charging/charge.routes.ts");
+  assert.match(source, /router\.get\(\s*"\/impound-processes\/:processId\/entry-charges",\s*requireAnyPermission\(\[CHARGING_PERMISSIONS\.read, CHARGING_PERMISSIONS\.entryItems\]\)/);
   const routes: string[] = [];
   for (const match of source.matchAll(/router\.(get|post|put|patch|delete)\(\s*"([^"]+)"([\s\S]*?)handleAsyncRoute/g)) {
     const gates = [...match[3]!.matchAll(/requirePermission\(([^)]+)\)|requireProjectionPermissionWhenAsOf/g)].map(
@@ -287,7 +288,7 @@ test("T-R-PERM portões de permissão das rotas de cobrança iguais", () => {
     );
     routes.push(`${match[1]!.toUpperCase()} ${match[2]} ${gates.join(" ")}`);
   }
-  assert.deepEqual(routes, EXPECTED_ROUTE_GATES, "as mesmas chamadas de permissão, na mesma ordem (nenhuma chave nova)");
+  assert.deepEqual(routes, EXPECTED_ROUTE_GATES, "portões de permissão esperados, na mesma ordem");
 });
 
 test("T-R3-CT-01 registerEntryComposition do serviço não lê recibo antes da unidade", async () => {

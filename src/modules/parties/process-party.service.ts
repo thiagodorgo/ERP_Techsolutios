@@ -3,7 +3,7 @@ import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryPartyService, getMemoryPartyRepositoryForTests, type PartyService } from "./party.service.js";
 import type { PartyRepository } from "./party.repository.js";
-import { arrays, contacts, document, optional, required, uuid } from "./party.validators.js";
+import { arrays, assertNotifiableAddress, contacts, document, optional, required, uuid } from "./party.validators.js";
 import { InMemoryProcessPartyRoleRepository, type ProcessPartyRoleRepository } from "./process-party.repository.js";
 import { REGISTERABLE_PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
 import { PartyError, type Party, type PartyActor } from "./party.types.js";
@@ -134,6 +134,8 @@ export class ProcessPartyService {
       // A igualdade é de TIPO DE DOCUMENTO (retrato), não despacho por `type` de ação: comparar pelo campo do
       // retrato evita o falso positivo do censo 07c (analisarTipos trata todo `X.type` como discriminador de lote).
       const existing = doc.key ? (await this.partyService.list(actor, { document: doc.key })).find((p) => p.documentType === snapshot.documentType) : undefined;
+      // F12: o proprietário é quem será notificado; só quem NASCE aqui precisa do endereço (pessoa já cadastrada segue).
+      if (!existing && role === "OWNER") assertNotifiableAddress(contacts(body.contacts));
       party = existing ?? (await this.partyService.create(actor, { ...body, kind: body.kind ?? "PERSON" }));
     }
     const active = await this.roles.findActiveByParty(actor.tenantId, normalizedId, party.id);

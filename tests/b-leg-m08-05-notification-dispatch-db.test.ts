@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { waitForProcessLock } from "./helpers/m0805-td16-barrier.js";
 
 import express from "express";
 
@@ -789,18 +790,14 @@ if (!connectionString) {
         });
 
       // Barreira: consulta repetida (nunca o relógio como prova), com teto de 30 s.
-      const deadline = Date.now() + 30_000;
-      let waiting: { pid: number; query: string } | undefined;
-      while (!waiting) {
-        const rows = await q<{ pid: number; query: string }>(
+      const waiting = await waitForProcessLock(
+        () => q<{ pid: number; query: string }>(
           `SELECT pid::int AS pid, query FROM pg_stat_activity WHERE application_name = 'm0805-create' AND $1::int = ANY(pg_blocking_pids(pid))`,
           t0Pid,
-        );
-        waiting = rows[0];
-        if (waiting) break;
-        if (settled) assert.fail(`o create terminou sem esperar a transação que segura o processo: ${JSON.stringify(await outcome, null, 0).slice(0, 300)}`);
-        if (Date.now() > deadline) assert.fail("barreira não apareceu em 30 s");
-      }
+        ),
+        async () => settled ? JSON.stringify(await outcome, null, 0).slice(0, 300) : undefined,
+        Date.now() + 30_000,
+      );
       assert.match(waiting.query, /FOR UPDATE/i, `o comando em espera é a trava do processo, veio: ${waiting.query.slice(0, 200)}`);
       assert.match(waiting.query, /impound_processes/i);
       assert.doesNotMatch(waiting.query, /INSERT/i, "o create não chegou ao INSERT antes da trava");
@@ -819,8 +816,7 @@ if (!connectionString) {
       release();
       await t0?.catch(() => undefined);
       await outcome;
-      await createClient.$disconnect();
-      await t0Client.$disconnect();
+      await Promise.all([createClient.$disconnect(), t0Client.$disconnect()]);
     }
   });
 

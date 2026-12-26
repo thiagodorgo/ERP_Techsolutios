@@ -187,8 +187,12 @@ if (!connectionString) {
   }
 
   const patch = (actor: Actor, yardId: string, body: Json) => call(actor, "PATCH", `/api/v1/yards/${yardId}`, body);
-  const create = (actor: Actor, branchId: string, body: Json) =>
-    call(actor, "POST", "/api/v1/yards", { branch_id: branchId, name: `Novo ${randomUUID().slice(0, 6)}`, address: "Rua 2", timezone: "America/Sao_Paulo", ...body });
+  const create = async (actor: Actor, branchId: string, body: Json) => {
+    const group = await admin.yardGroup.create({ data: { tenant_id: actor.tenantId, name: `Grupo ${randomUUID()}` } });
+    // O restrito só cria pátio em grupo que ele já alcança: o grupo recebe os pátios que a filial já tem.
+    await admin.yard.updateMany({ where: { tenant_id: actor.tenantId, branch_id: branchId }, data: { yard_group_id: group.id } });
+    return call(actor, "POST", "/api/v1/yards", { branch_id: branchId, yard_group_id: group.id, name: `Novo ${randomUUID().slice(0, 6)}`, address: "Rua 2", timezone: "America/Sao_Paulo", ...body });
+  };
 
   async function accountOf(yardId: string): Promise<string | null> {
     const rows = (await admin.$queryRawUnsafe(`SELECT financial_account_id::text AS id FROM yards WHERE id = $1::uuid`, yardId)) as Array<{ id: string | null }>;

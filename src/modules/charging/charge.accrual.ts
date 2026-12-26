@@ -105,7 +105,7 @@ export function localWallClock(instant: Date, timeZone: string): LocalWallClock 
 }
 
 // Data local "YYYY-MM-DD" de um instante no fuso.
-function localDateStr(instant: Date, timeZone: string): string {
+export function localDateStr(instant: Date, timeZone: string): string {
   const w = localWallClock(instant, timeZone);
   return `${pad4(w.year)}-${pad2(w.month)}-${pad2(w.day)}`;
 }
@@ -347,7 +347,15 @@ export type AccrualParamsSource = {
   readonly legacyBilledThrough?: string | null;
   // B-PAGOU-PARA-DIARIA — quitou tudo: nenhuma diária nasce depois deste instante.
   readonly dailyPaidStopAt?: Date;
+  // F2 — quem pagou tudo no sistema antigo. Campo separado: estornar uma quitação do ERP apaga só a de cima.
+  readonly legacyPaidStopAt?: Date;
 };
+
+/** Último instante do dia civil no fuso do pátio. */
+export function endOfLocalDay(day: string, timeZone: string): Date {
+  const [year, month, date] = addDaysToDateStr(day, 1).split("-").map(Number);
+  return new Date(zonedWallToUtc({ year, month, day: date, hour: 0, minute: 0, second: 0 }, timeZone).getTime() - 1);
+}
 
 // B-LEG-M03-03a (R-6/A-06) — CONSTRUTOR ÚNICO dos parâmetros do motor: todo ponto que chama o motor monta
 // AccrualParams por aqui (guarda de fonte: tests/charging-accrual-params-guard.test.ts).
@@ -355,7 +363,9 @@ export function buildAccrualParams(ctx: AccrualParamsSource, asOf: Date): Accrua
   if (!ctx.enteredAt) {
     throw new Error("buildAccrualParams: context without enteredAt (t0)");
   }
-  const paidStop = ctx.dailyPaidStopAt;
+  const erpStop = ctx.dailyPaidStopAt;
+  const legacyStop = ctx.legacyPaidStopAt; // LEGACY_PAID_STOP_ALONE
+  const paidStop = erpStop && legacyStop ? new Date(Math.min(erpStop.getTime(), legacyStop.getTime())) : erpStop ?? legacyStop;
   const effectiveAsOf = paidStop && paidStop.getTime() < asOf.getTime() ? paidStop : asOf; // PAID_STOP_CAPS_AS_OF
   return {
     t0: ctx.enteredAt,

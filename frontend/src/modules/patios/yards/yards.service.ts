@@ -1,13 +1,16 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptYardAreaResponse,
   adaptYardAreasResponse,
   adaptYardOccupancyResponse,
+  describeYardSaveError,
   adaptYardResponse,
   adaptYardsResponse,
   adaptYardSpotResponse,
   adaptYardSpotsResponse,
+  adaptYardGroupsResponse,
+  adaptYardGroupResponse,
   adaptYardPriceSheet,
   adaptYardPriceSheetItem,
   adaptYardPriceSheetItems,
@@ -18,6 +21,7 @@ import type {
   YardAreaItem,
   YardAreaUpdatePayload,
   YardCreatePayload,
+  YardGroup,
   YardItem,
   YardOccupancy,
   YardPriceSheet,
@@ -69,6 +73,47 @@ export async function createYard(context: YardsApiContext, payload: YardCreatePa
 export async function updateYard(context: YardsApiContext, yardId: string, patch: YardUpdatePayload): Promise<YardItem | null> {
   const response = await apiRequest<unknown>(`/yards/${yardId}`, { ...context, method: "PATCH", body: patch });
   return adaptYardResponse(response);
+}
+
+// B-CADASTROS-COMPLETOS (F4) — grupos de pátios: lista, cria (POST) e renomeia (PATCH). Sem apagar (desativação lógica).
+export async function listYardGroups(context: YardsApiContext): Promise<YardGroup[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<unknown>("/yard-groups", context);
+  return adaptYardGroupsResponse(response);
+}
+
+export async function createYardGroup(context: YardsApiContext, name: string): Promise<YardGroup | null> {
+  const response = await apiRequest<unknown>("/yard-groups", { ...context, method: "POST", body: { name } });
+  return adaptYardGroupResponse(response);
+}
+
+export async function renameYardGroup(context: YardsApiContext, groupId: string, name: string): Promise<YardGroup | null> {
+  const response = await apiRequest<unknown>(`/yard-groups/${groupId}`, { ...context, method: "PATCH", body: { name } });
+  return adaptYardGroupResponse(response);
+}
+
+// B-CADASTROS-COMPLETOS (F4) — lote "Sem grupo": UM PATCH por pátio, cada uma com o grupo escolhido. Falha
+// individual não derruba o resto: volta como lista de falhas (com a frase PT-BR), para a tela manter os
+// selecionados que não avançaram e seguir com os demais.
+export type YardGroupAssignFailure = { readonly yardId: string; readonly message: string };
+export type YardGroupAssignResult = { readonly okIds: readonly string[]; readonly failures: readonly YardGroupAssignFailure[] };
+
+export async function assignYardGroupToMany(context: YardsApiContext, yardIds: readonly string[], groupId: string): Promise<YardGroupAssignResult> {
+  const okIds: string[] = [];
+  const failures: YardGroupAssignFailure[] = [];
+  for (const yardId of yardIds) {
+    try {
+      await updateYard(context, yardId, { yardGroupId: groupId });
+      okIds.push(yardId);
+    } catch (error) {
+      const translated = error instanceof ApiError ? describeYardSaveError(error.status, error.reason) : undefined;
+      failures.push({
+        yardId,
+        message: translated ?? (error instanceof Error ? error.message : "Não foi possível mover o pátio de grupo."),
+      });
+    }
+  }
+  return { okIds, failures };
 }
 
 // Áreas (Quadra→Corredor→Fileira). Mock → vazio (D-007). Erro real propaga (a página trata).

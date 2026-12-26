@@ -260,7 +260,7 @@ async function openCash(h: Harness, c: Counter, openingAmount: string): Promise<
 type Receipt = {
   amount: string;
   occurredAt: string;
-  receivedBy: string;
+  receivedBy: string | null;
   origin: string;
   postClosure: boolean;
 };
@@ -345,7 +345,8 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
   assert.equal(foraDoEscopo.status, 404);
   assert.equal(reasonOf(foraDoEscopo), "cash_session_not_found");
 
-  // Caixa ABERTO de OUTRA conta do mesmo pátio (o do Financeiro) → 404 no detalhe e no fechamento.
+  // Caixa ABERTO de OUTRA conta do mesmo pátio (o do Financeiro) agora é visível e fechável: o recorte do caixa
+  // passou a ser o pátio, não a conta (B-PAGINA-DO-CAIXA F1, CA-04 — reverte a prova do #1150).
   const accountB = await h.admin.financialAccount.create({
     data: { tenant_id: c.tenantId, name: "Caixa B" },
   });
@@ -360,16 +361,14 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
     },
   });
   const detalheB = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${sB.id}`, { headers: c.headers });
-  assert.equal(detalheB.status, 404);
-  assert.equal(reasonOf(detalheB), "cash_session_not_found");
+  assert.equal(detalheB.status, 200, `detalhe de conta anterior: ${JSON.stringify(detalheB.body)}`);
   const closeB = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${sB.id}/close`, {
     method: "POST",
     headers: c.headers,
     body: { counted_amount: "10.00" },
   });
-  assert.equal(closeB.status, 404);
-  assert.equal(reasonOf(closeB), "cash_session_not_found");
-  assert.equal((await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: sB.id } })).status, "open");
+  assert.equal(closeB.status, 200, `fechamento de conta anterior: ${JSON.stringify(closeB.body)}`);
+  assert.equal((await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: sB.id } })).status, "closed");
   // Aberto DEPOIS do caixa do balcão, e mesmo assim o quadro mostra o da conta do pátio.
   const quadroComDois = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers });
   assert.equal(boardOf(quadroComDois)[0]?.current?.id, s1);
@@ -510,7 +509,7 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   assert.deepEqual([aberto?.received, aberto?.expected], ["300.00", "530.00"]);
   const vivo = detailOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}`, { headers: c.headers }));
   assert.equal(vivo.differenceJustification, null);
-  assert.deepEqual([vivo.received, vivo.expected, vivo.receiptTotal], ["300.00", "530.00", 2]);
+  assert.deepEqual([vivo.received, vivo.expected, vivo.receiptTotal], ["300.00", "530.00", 3]);
 
   // Esperado congelado no fechamento = 100 abertura + 300 + 150 entradas − 20 saída = 530.
   const fechamento = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}/close`, {
@@ -571,8 +570,11 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   assert.equal(pos.amount, "-300.00");
   assert.equal(pos.receivedBy, "Recebedor Um");
 
-  // A despesa de 20 NÃO aparece como recebimento.
-  assert.equal(porValor("20.00"), undefined);
+  // A despesa de 20 (outra saída em dinheiro) aparece uma a uma, sem nome nem origem.
+  const saida = d.receipts.find((r) => r.amount === "-20.00");
+  assert.ok(saida, "outra saída ausente da lista");
+  assert.equal(saida.origin, "other_out");
+  assert.equal(saida.receivedBy, null);
 
   // Paginação vale só para a lista: as somas cobrem o conjunto inteiro.
   const paginado = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}?limit=2&offset=0`, {
@@ -582,7 +584,7 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   const dp = detailOf(paginado);
   assert.equal(dp.receipts.length, 2);
   assert.equal(dp.expected, "530.00");
-  assert.equal(dp.receiptTotal, 3);
+  assert.equal(dp.receiptTotal, 4);
 });
 
 test("caixa: estorno com o caixa aberto desconta do recebido e as parcelas fecham", opcoes(120_000), async () => {
@@ -899,7 +901,7 @@ after(async () => {
           await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
         }
         await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'origin'`);
-      });
+      }, { maxWait: 30_000, timeout: 200_000 });
     }
     await cleanupIdentityFixture(h.admin, h.tenantIds);
   } finally {
@@ -907,4 +909,4 @@ after(async () => {
     await h.admin.$disconnect();
     cached = null;
   }
-}, { timeout: 60_000 });
+}, { timeout: 240_000 });

@@ -7,6 +7,7 @@ import test from "node:test";
 import express from "express";
 
 import { createProcessPartyRouter } from "../../src/modules/parties/process-party.routes.js";
+import { contatosDoProprietario } from "../helpers/pessoa-completa.js";
 
 // B-LEG-M08-03 — o backend é a autoridade: sem impound:update não registra papel; sem parties:read_personal
 // a resposta já sai mascarada do servidor (a tela só esconde).
@@ -34,7 +35,7 @@ test("rotas de pessoas do processo: permissão no backend e máscara no servidor
   await parties.register(
     { tenantId: tenant.id, userId: admin.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:update", "parties:read", "parties:create", "parties:read_personal"] } as never,
     custodyProcess.id,
-    { role: "OWNER", display_name: "Pessoa Sintética Alfa", document_type: "CPF", document: "52998224725" },
+    { contacts: contatosDoProprietario(), role: "OWNER", display_name: "Pessoa Sintética Alfa", document_type: "CPF", document: "52998224725" },
   );
   getMemoryProcessPartyRoleRepositoryForTests().seedUserNameForTests(tenant.id, admin.id, "Admin Sintético");
   const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");

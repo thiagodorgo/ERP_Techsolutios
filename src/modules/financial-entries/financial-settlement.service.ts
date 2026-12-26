@@ -1,6 +1,8 @@
 import { env } from "../../config/env.js";
 import { allowedTitleDirections, canActOnTitle } from "../financial-titles/financial-title.access.js";
 import { optionalString } from "../financial-titles/financial-title.validators.js";
+import type { FinancialYardAccess } from "./financial-entry.repository.js";
+import { financialYardSlice } from "./financial-yard-scope.js";
 import { InMemoryFinancialSettlementRepository, type FinancialSettlementRepository } from "./financial-settlement.repository.js";
 import {
   FINANCIAL_SETTLEMENT_VIEW_DIRECTIONS,
@@ -60,11 +62,11 @@ export function buildFinancialSettlementListInput(
 }
 
 export class FinancialSettlementService {
-  constructor(private readonly repository: FinancialSettlementRepository) {}
+  constructor(private readonly repository: FinancialSettlementRepository, private readonly yardAccess?: FinancialYardAccess) {}
 
   // Só leitura: nenhuma escrita de dinheiro passa por aqui (a baixa segue no POST /financial-titles/:id/pay).
   async list(actor: FinancialSettlementActorContext, query: RawRecord): Promise<ListFinancialSettlementResult> {
-    const input = buildFinancialSettlementListInput(actor, query);
+    const input = { ...buildFinancialSettlementListInput(actor, query), ...financialYardSlice(await this.yardAccess?.resolveScope(actor)) };
     // R8 — linhas e totais saem do MESMO predicado: o aggregate recebe a entrada INTEIRA, com o recorte
     // de lado. Aplicar o recorte só nas linhas mudaria o total (M9).
     const [page, aggregate] = await Promise.all([
@@ -91,8 +93,12 @@ export async function createDefaultFinancialSettlementService(): Promise<Financi
     return createMemoryFinancialSettlementService();
   }
   defaultServicePromise ??= (async () => {
-    const { createPrismaFinancialSettlementRepository } = await import("./financial-settlement-prisma.repository.js");
-    return new FinancialSettlementService(await createPrismaFinancialSettlementRepository());
+    const [{ createPrismaFinancialSettlementRepository }, { RlsPrismaFinancialYardAccess }, { prisma }] = await Promise.all([
+      import("./financial-settlement-prisma.repository.js"),
+      import("./financial-entry-prisma.repository.js"),
+      import("../../database/prisma.js"),
+    ]);
+    return new FinancialSettlementService(await createPrismaFinancialSettlementRepository(), new RlsPrismaFinancialYardAccess(prisma));
   })();
   return defaultServicePromise;
 }

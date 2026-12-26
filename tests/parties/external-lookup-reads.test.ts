@@ -6,6 +6,7 @@ import test from "node:test";
 
 import express, { type Request } from "express";
 
+import { DEFAULT_ROLES, resolvePermissionsForRoles } from "../../src/modules/core-saas/permissions/catalog.js";
 import { ExternalLookupController } from "../../src/modules/parties/external-lookup/external-lookup.controller.js";
 import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
@@ -16,8 +17,8 @@ import type { PartyServiceResolver } from "../../src/modules/parties/party.contr
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M08-10C · §6.1 do plano (com as Emendas 1 e 2) — leituras L1 e L3 pela ROTA REAL (router, controller e
-// tratador de erro reais; serviço real sobre o repositório em memória; provedor dublê), L2 pelo serviço e pelo
-// controller (F3a: a ROTA de L2 está PARADA até a resposta P2 do dono, §E1.3), e os testes de serviço
+// tratador de erro reais; serviço real sobre o repositório em memória; provedor dublê), L2 pela rota,
+// serviço e controller, e os testes de serviço
 // T-U1/T-U2/T-K4m/T-S1/T-Q1. Relógio sempre injetado. Dados só sintéticos (CPF por função com dígito
 // verificador, e-mail em example.invalid, placa de teste).
 // -----------------------------------------------------------------------------------------------
@@ -109,7 +110,7 @@ async function http(service: ExternalLookupService, partyResolver?: PartyService
   };
 }
 
-/** L2 pelo controller real (F3a: sem rota). */
+/** Requisição para os casos que exercitam o controller diretamente. */
 function l2Request(actor: Actor, processId: string, query: Record<string, string> = {}) {
   return { tenantContext: actor, params: { processId }, query } as unknown as Request;
 }
@@ -489,19 +490,63 @@ test("T-Q1 · unsettledToday em L1 e L3 com uma reserva deixada RESERVED; no dia
   assert.equal([...s.repository.reservations.values()].filter((r) => r.status === "RESERVED").length, 1, "e continua RESERVED");
 });
 
-test("T-L2c · L2 pela rota: 200 para quem tem parties:external_lookup, 403 para os demais papéis, 404 outra organização (M12)", async () => {
-  // D-DONO-0512-M08-10C-P2-SO-QUEM-CONSULTA: opção (a) — mesma permissão da ação, parties:external_lookup.
+test("T-L2c · matriz de permissões efetivas do catálogo pela rota e isolamento de organização", async () => {
   const s = setup({ now: () => new Date("2026-12-04T15:00:00.000Z") });
-  await s.service.configureDailyLimit(s.actor, s.userId, 2);
-  const server = await http(s.service);
+  let reads = 0;
+  let contexts = 0;
+  const spy = Object.assign(Object.create(s.repository) as ExternalLookupRepository, {
+    listCallsByProcess: (...args: Parameters<ExternalLookupRepository["listCallsByProcess"]>) => { reads++; return s.repository.listCallsByProcess(...args); },
+    getContext: (...args: Parameters<ExternalLookupRepository["getContext"]>) => { contexts++; return s.repository.getContext(...args); },
+  });
+  const service = new ExternalLookupService(spy, scripted([]).provider, organizationWide);
+  const server = await http(service);
   try {
-    const l2 = async (role: string) => (await server.get(`/impound-processes/${s.processId}/external-owner-lookups`, s.tenantId, s.userId, role)).status;
-    // Quem tem parties:external_lookup → 200
-    assert.deepEqual([await l2("operator"), await l2("tenant_admin"), await l2("manager")], [200, 200, 200]);
-    // Quem não tem → 403
-    assert.deepEqual([await l2("auditor"), await l2("finance"), await l2("inventory"), await l2("field_technician"), await l2("support")], [403, 403, 403, 403, 403]);
-    // Outra organização → 404
-    const other = (await server.get(`/impound-processes/${s.processId}/external-owner-lookups`, randomUUID(), s.userId, "operator")).status;
-    assert.equal(other, 404);
+    const path = `/impound-processes/${s.processId}/external-owner-lookups`;
+    for (const role of DEFAULT_ROLES) {
+      const permitted = resolvePermissionsForRoles([role]).includes("parties:external_lookup");
+      const before = { reads, contexts };
+      const response = await server.get(path, s.tenantId, s.userId, role);
+      assert.equal(response.status, permitted ? 200 : 403, role);
+      assert.equal(contexts - before.contexts, permitted ? 1 : 0, `${role}: gate de objeto`);
+      assert.equal(reads - before.reads, permitted ? 1 : 0, `${role}: leitura`);
+    }
+    const before = reads;
+    const other = await server.get(path, randomUUID(), s.userId, "operator");
+    assert.equal(other.status, 404);
+    assert.equal(reads, before);
   } finally { await server.close(); }
+});
+
+test("T-L2d · rota reduz escopo antes de ler e expõe somente a allowlist", async () => {
+  const now = new Date("2026-12-04T15:00:00.000Z");
+  const s = setup({ now: () => now, queue: [found(owner(CPF_X))] });
+  const yard = randomUUID();
+  s.repository.seedProcess({ tenantId: s.tenantId, processId: s.processId, plate: PLATE, yardId: yard, authorityId: randomUUID() });
+  await s.service.configureDailyLimit(s.actor, s.userId, 2);
+  await s.service.lookupOwner(s.actor, s.processId);
+  let reads = 0;
+  const spy = Object.assign(Object.create(s.repository) as ExternalLookupRepository, {
+    listCallsByProcess: (...args: Parameters<ExternalLookupRepository["listCallsByProcess"]>) => { reads++; return s.repository.listCallsByProcess(...args); },
+  });
+  const provider = scripted([]).provider;
+  const outside = await http(new ExternalLookupService(spy, provider, { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: randomUUID() }] }));
+  try {
+    const response = await outside.get(`/impound-processes/${s.processId}/external-owner-lookups`, s.tenantId, s.userId);
+    assert.equal(response.status, 403);
+    assert.equal(response.body.error.reason, "scope_forbidden");
+    assert.equal(reads, 0);
+  } finally { await outside.close(); }
+  const inside = await http(new ExternalLookupService(spy, provider, { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yard }] }));
+  try {
+    const response = await inside.get(`/impound-processes/${s.processId}/external-owner-lookups`, s.tenantId, s.userId);
+    assert.equal(response.status, 200);
+    assert.equal(reads, 1);
+    assert.deepEqual(Object.keys(response.body.data).sort(), ["items", "nextCursor"]);
+    assert.equal(response.body.data.items.length, 1);
+    const item = response.body.data.items[0];
+    assert.deepEqual(Object.keys(item).sort(), L2_ITEM_KEYS);
+    assert.deepEqual(Object.keys(item.performedBy).sort(), ["name", "userId"]);
+    const body = JSON.stringify(response.body);
+    for (const secret of [PRIVATE, UNIT_COST, "BRL", s.tenantId, CPF_X, OWNER_NAME, PHONE, EMAIL]) assert.equal(body.includes(secret), false, secret);
+  } finally { await inside.close(); }
 });

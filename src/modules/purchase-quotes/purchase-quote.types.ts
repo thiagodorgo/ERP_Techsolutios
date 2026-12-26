@@ -65,6 +65,9 @@ export type PurchaseQuoteItemInput = {
   readonly unitValue: string;
 };
 
+/** Item enviado por quem não vê o valor: `unitValue` nulo = não informado; `id` casa com o item já gravado. */
+export type PurchaseQuoteHiddenValueItemInput = Omit<PurchaseQuoteItemInput, "unitValue"> & { readonly id: string | null; readonly unitValue: string | null };
+
 export type CreatePurchaseQuoteInput = {
   readonly tenantId: string;
   readonly supplierId: string;
@@ -86,7 +89,8 @@ export type UpdatePurchaseQuoteDraftInput = {
   readonly yardId?: string | null;
   readonly title?: string;
   readonly notes?: string | null;
-  readonly items?: readonly PurchaseQuoteItemInput[];
+  /** Lista pronta, ou calculada sobre os itens gravados, lidos já sob a trava do rascunho. */
+  readonly items?: readonly PurchaseQuoteItemInput[] | ((stored: readonly PurchaseQuoteItem[]) => readonly PurchaseQuoteItemInput[]);
 };
 
 // Filtro do quadro comparativo: veículo, número da peça, fornecedor e estado. O recorte por pátio vem do alcance do

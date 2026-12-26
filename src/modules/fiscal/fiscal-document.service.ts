@@ -22,6 +22,7 @@ import {
   InMemoryFiscalDocumentRepository,
   isoBusinessDateUtc,
   type FiscalDocumentListPage,
+  type FiscalDocumentListSort,
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
@@ -84,7 +85,7 @@ export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOp
 // A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
 // `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
 // nunca transportada ao banco.
-type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean };
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; branchId?: string; profileId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date; q?: string; sort?: FiscalDocumentListSort };
 
 function invalidListQuery(): FiscalDocumentError {
   return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
@@ -123,17 +124,43 @@ function parseOptionalListArchived(value: unknown): boolean | undefined {
 
 function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentListQuery {
   const raw = (rawQuery ?? {}) as Record<string, unknown>;
+  if (raw.q !== undefined && (typeof raw.q !== "string" || raw.q.length > 100)) throw invalidListQuery();
+  if (raw.sort !== undefined && (typeof raw.sort !== "string" || !/^(issued_at|number|amount_cents|status):(asc|desc)$/.test(raw.sort))) throw invalidListQuery();
+  const q = typeof raw.q === "string" ? raw.q.trim() : "";
+  const sort = raw.sort as FiscalDocumentListSort | undefined;
+  if ((raw.yard_id !== undefined && raw.yardId !== undefined) ||
+      (raw.page_size !== undefined && raw.pageSize !== undefined)) throw invalidListQuery();
   const status = parseOptionalListStatus(raw.status);
-  const yardId = parseOptionalListUuid(raw.yardId);
+  const yardId = parseOptionalListUuid(raw.yard_id ?? raw.yardId);
+  const branchId = parseOptionalListUuid(raw.branch_id);
+  const profileId = parseOptionalListUuid(raw.jurisdiction_profile_id);
   const processId = parseOptionalListUuid(raw.processId);
   const archived = parseOptionalListArchived(raw.archived);
+  const from = raw.issued_from;
+  const to = raw.issued_to;
+  if ((from === undefined) !== (to === undefined)) throw invalidListQuery();
+  let issuedFrom: Date | undefined;
+  let issuedTo: Date | undefined;
+  if (from !== undefined || to !== undefined) {
+    if (typeof from !== "string" || typeof to !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(from) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(to)) throw invalidListQuery();
+    issuedFrom = new Date(from);
+    issuedTo = new Date(to);
+    const canonical = (value: string) => value.replace(/(?:\.(\d{1,3}))?Z$/, (_, fraction: string | undefined) => `.${(fraction ?? "").padEnd(3, "0")}Z`);
+    if (!Number.isFinite(issuedFrom.getTime()) || !Number.isFinite(issuedTo.getTime()) ||
+      issuedFrom.toISOString() !== canonical(from) || issuedTo.toISOString() !== canonical(to) || issuedFrom > issuedTo) throw invalidListQuery();
+  }
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
-    pageSize: parseListIntegerParam(raw.pageSize, 50, 1, 100),
+    pageSize: parseListIntegerParam(raw.page_size ?? raw.pageSize, 12, 1, 100),
+    ...(q ? { q } : {}),
+    ...(sort ? { sort } : {}),
     ...(status ? { status } : {}),
     ...(yardId ? { yardId } : {}),
+    ...(branchId ? { branchId } : {}),
+    ...(profileId ? { profileId } : {}),
     ...(processId ? { processId } : {}),
     ...(archived ? { archived } : {}),
+    ...(issuedFrom && issuedTo ? { issuedFrom, issuedTo } : {}),
   };
 }
 
@@ -212,7 +239,19 @@ export class FiscalDocumentService {
     const query = parseFiscalDocumentListQuery(rawQuery);
     const scope = await this.yardAuthorizer.resolveAccessScope(actor);
     const scopeYardIds = scope.organizationWide ? null : [...scope.yardIds];
-    return this.documents.listPaginated(actor.tenantId, { ...query, scopeYardIds, now: new Date() });
+    return this.documents.listPaginated(actor.tenantId, { ...query, searchPersonalName: actor.permissions.includes("parties:read_personal"), scopeYardIds, now: new Date() });
+  }
+
+  async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
+    const query = parseFiscalDocumentListQuery(rawQuery);
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const result = await this.documents.listPaginated(actor.tenantId, {
+      ...query, searchPersonalName: actor.permissions.includes("parties:read_personal"), page: 1, pageSize: 100, scopeYardIds: scope.organizationWide ? null : [...scope.yardIds], now: new Date(),
+    });
+    if (result.pagination.totalItems > 100) {
+      throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
+    }
+    return result;
   }
 
   async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {

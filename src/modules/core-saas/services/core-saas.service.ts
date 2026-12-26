@@ -14,6 +14,11 @@ import {
 import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
 import {
   CoreSaasError,
+  FINANCIAL_ADJUSTMENT_ACTIONS,
+  financialAuditActorLabel,
+  isFinancialCancellation,
+  type FinancialAuditQuery,
+  type FinancialAuditPage,
   type AuditEvent,
   type AuthenticatedActor,
   type CreateTenantInput,
@@ -759,6 +764,25 @@ export class CoreSaasRegistry {
     assertTenantId(tenantId);
 
     return this.store.listAuditEventsByTenant(tenantId);
+  }
+
+  getFinancialAuditEvents(tenantId: string, query: FinancialAuditQuery): FinancialAuditPage {
+    assertTenantId(tenantId);
+    const rows = this.store.listAuditEventsByTenant(tenantId).filter((event) =>
+      (FINANCIAL_ADJUSTMENT_ACTIONS.some((action) => action === event.action) || isFinancialCancellation(event)) &&
+      query.visibleActorIds.includes(event.actor_user_id) &&
+      (!query.action || event.action === query.action) &&
+      (!query.actorId || event.actor_user_id === query.actorId) &&
+      (!query.from || event.timestamp >= query.from) &&
+      (!query.to || event.timestamp <= query.to),
+    ).sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime() || b.id.localeCompare(a.id));
+    return {
+      total: rows.length,
+      events: rows.slice(query.offset, query.offset + query.limit).map((event) => {
+        const user = this.store.findUserById(event.actor_user_id);
+        return { ...event, actorLabel: financialAuditActorLabel(event.actor_user_id, user?.tenantId === tenantId ? user.name : undefined) };
+      }),
+    };
   }
 
   recordAudit(input: Omit<AuditEvent, "id" | "timestamp">): AuditEvent {

@@ -312,6 +312,8 @@ if (!connectionString) {
     // judicial) depois de ambas: desfaz das mais recentes para trás.
     await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261224160144_judicial_exit_order_document")}\nCOMMIT;`);
     await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261224090000_process_exit_authorization")}\nCOMMIT;`);
+    // A 20261229113000 (exceção do gestor no leilão) aponta para a autorização de retirada: sai antes dela.
+    await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261229113000_auction_same_person_exceptions")}\nCOMMIT;`);
     await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261222093000_auction_pickup")}\nCOMMIT;`);
     assert.deepEqual(await catalog(db), CHEIO, "o catalogo do B-LEG-M01-01a");
   });

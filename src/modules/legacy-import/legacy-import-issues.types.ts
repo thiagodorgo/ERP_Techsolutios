@@ -45,6 +45,10 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "AUC_LEILAO_DE_OUTRA_ORGANIZACAO",
   // B-LEG-M05-05 F2 — perfil de repasse ausente entra por último (ordem da migração 20261218010000).
   "M05_E07",
+  // B-CADASTROS-COMPLETOS (F12) — linha do sistema antigo sem o mínimo para nascer (migração 20261225233000).
+  "hold_missing_criteria",
+  // B-PATIO-FILIAL-OBRIGATORIA F2 — filial do pátio divergente entra por último (migração 20261226040100_add_patio_filial_issue_codes).
+  "PATIO_FILIAL_DIVERGENTE",
 ] as const;
 export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
 

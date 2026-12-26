@@ -14,7 +14,6 @@ import { configureAttachmentScannerForTests, resetAttachmentScannerForTests } fr
 import { getMemoryAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
 import { resetAuthorityCredentialRuntimeForTests } from "../src/modules/authority/authority-credential.service.js";
 import { resetAuthorityUnitRuntimeForTests } from "../src/modules/authority/authority-unit.service.js";
-import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { AuthorityRepairPhotoController } from "../src/modules/authority/authority-repair-photo.controller.js";
 import { AuthorityRepairPhotoService, type AuthorityRepairPhotoDeps } from "../src/modules/authority/authority-repair-photo.service.js";
 import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js";
@@ -70,17 +69,13 @@ type CredentialDto = { id: string; username: string; status: string; canUploadPh
 async function createCredential(
   baseUrl: string, adminHeaders: Record<string, string>, body: Record<string, unknown>,
 ): Promise<{ status: number; data?: CredentialDto; error?: { code: string; reason: string; message?: string } }> {
-  const tenantId = adminHeaders["x-tenant-id"]!;
-  const unit = await getMemoryAuthorityUnitRepository().create({
-    tenantId,
-    kind: "ORGAO",
-    name: `Unidade ${String(body.username)}`,
-    parentUnitId: null,
-    defaultYardId: randomUUID(),
-    createdBy: adminHeaders["x-user-id"] ?? null,
-  });
   const response = await fetch(`${baseUrl}/api/v1/authority-credentials`, {
-    method: "POST", headers: adminHeaders, body: JSON.stringify({ authority_name: "Órgão Central", authority_unit_id: unit.id, ...body }),
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      authority_name: "Órgão Central", authority_unit_name: `Unidade ${String(body.username)}`, yard_id: randomUUID(),
+      agent_phone: "11988887777", agent_email: "agente@example.com", ...body,
+    }),
   });
   const json = (await response.json()) as { data?: CredentialDto; error?: { code: string; reason: string; message?: string } };
   return { status: response.status, data: json.data, error: json.error };

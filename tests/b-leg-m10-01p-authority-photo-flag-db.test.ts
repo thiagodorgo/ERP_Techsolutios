@@ -102,17 +102,15 @@ if (!connectionString) {
         data: { tenant_id: tenantId, key: "tenant_admin", name: "Papel tenant_admin", scope: "tenant" },
       }));
 
-    const permission = await h.admin.permission.upsert({
-      where: { key: "authority_credentials:manage" },
-      update: {},
-      create: { key: "authority_credentials:manage", description: "Permissão authority_credentials:manage" },
-    });
-
-    await h.admin.rolePermission.upsert({
-      where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
-      update: {},
-      create: { role_id: role.id, permission_id: permission.id },
-    });
+    // B-CRED-AUTORIDADE-LINK: o cadastro cria a unidade escrita, e isso pede também authority_units:create.
+    for (const key of ["authority_credentials:manage", "authority_units:create"]) {
+      const permission = await h.admin.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });
+      await h.admin.rolePermission.upsert({
+        where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
+        update: {},
+        create: { role_id: role.id, permission_id: permission.id },
+      });
+    }
 
     const user = await h.admin.user.create({
       data: {
@@ -125,6 +123,9 @@ if (!connectionString) {
 
     await h.admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: role.id } });
 
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+    });
     const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: ["tenant_admin"] });
 
     return { userId: user.id, headers: { authorization: `Bearer ${token}` } };
@@ -137,14 +138,11 @@ if (!connectionString) {
     await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
   }
 
-  async function unidadeComPatio(h: SessaoRealHarness, tenantId: string, tag: string): Promise<string> {
+  async function patioDaUnidade(h: SessaoRealHarness, tenantId: string, tag: string): Promise<string> {
     const yard = await h.admin.yard.create({
       data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` },
     });
-    const unit = await h.admin.authorityUnit.create({
-      data: { tenant_id: tenantId, kind: "ORGAO", name: `Unidade ${tag}`, default_yard_id: yard.id },
-    });
-    return unit.id;
+    return yard.id;
   }
 
   function contribChaves(metadata: unknown): string[] {
@@ -253,7 +251,7 @@ if (!connectionString) {
 
     await habilitarPatios(h, org.tenantId);
     await habilitarPatios(h, orgNeg.tenantId);
-    const authorityUnitId = await unidadeComPatio(h, org.tenantId, "p8db");
+    const yardId = await patioDaUnidade(h, org.tenantId, "p8db");
 
     const negado = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
@@ -271,7 +269,7 @@ if (!connectionString) {
     const criado = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
       headers: gestor.headers,
-      body: { authority_name: "Órgão Central", username: "orgao.auditado", authority_unit_id: authorityUnitId, can_upload_photos: false },
+      body: { authority_name: "Órgão Central", username: "orgao.auditado", authority_unit_name: "Unidade Um", yard_id: yardId, agent_phone: "11988887777", agent_email: "agente@example.com", can_upload_photos: false },
     });
     assert.equal(criado.status, 201);
     const dto = criado.body.data as { id: string; canUploadPhotos: boolean; status: string };
@@ -282,15 +280,16 @@ if (!connectionString) {
     });
     assert.equal(trilhas.length, 1, "uma única trilha created na organização");
     const metadata = trilhas[0]!.metadata as Record<string, unknown>;
-    assert.deepEqual(contribChaves(metadata), ["canUploadPhotos", "passwordGenerated", "status"], "só a allowlist do criado + envelope");
+    assert.deepEqual(contribChaves(metadata), ["accessStatus", "canUploadPhotos", "delivery", "status"], "só a allowlist do criado + envelope");
     assert.equal(metadata.canUploadPhotos, false, "canUploadPhotos entra na auditoria com o valor efetivo");
     assert.equal(metadata.status, "ACTIVE");
-    // `passwordGenerated` casa com o sensitiveKeyPattern (`password`) de audit-log.service.ts e sai redigido
-    // como [REDACTED] — a CHAVE presente prova a intenção; a senha gerada em si nunca entra na auditoria.
-    assert.equal(metadata.passwordGenerated, "[REDACTED]", "passwordGenerated redigido pelo sanitizador");
+    // B-CRED-AUTORIDADE-LINK: não há mais senha gerada; a trilha diz a situação do acesso e do envio.
+    assert.equal(metadata.accessStatus, "AWAITING_SEND");
+    assert.equal(metadata.delivery, "unavailable");
     const json = JSON.stringify(metadata).toLowerCase();
     assert.ok(!json.includes("orgao.auditado"), "o username não vaza na auditoria");
     assert.ok(!json.includes("órgão central"), "o authority_name não vaza na auditoria");
+    assert.ok(!json.includes("agente@example.com") && !json.includes("98888"), "o contato do agente não vaza na auditoria");
     assert.ok(!json.includes("scrypt"), "nenhum hash de senha vaza na auditoria");
   });
 
@@ -300,12 +299,12 @@ if (!connectionString) {
     const gestor = await gestorDeCredenciais(h, org.tenantId);
 
     await habilitarPatios(h, org.tenantId);
-    const authorityUnitId = await unidadeComPatio(h, org.tenantId, "p8bdb");
+    const yardId = await patioDaUnidade(h, org.tenantId, "p8bdb");
 
     const criado = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
       headers: gestor.headers,
-      body: { authority_name: "Órgão Central", username: "orgao.alterna", authority_unit_id: authorityUnitId },
+      body: { authority_name: "Órgão Central", username: "orgao.alterna", authority_unit_name: "Unidade Um", yard_id: yardId, agent_phone: "11988887777", agent_email: "agente@example.com" },
     });
     assert.equal(criado.status, 201);
     const id = (criado.body.data as { id: string }).id;

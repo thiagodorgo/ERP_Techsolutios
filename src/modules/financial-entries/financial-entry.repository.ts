@@ -96,6 +96,17 @@ export type FinancialAccountRef = {
 export const LEGACY_WITHOUT_YARD = "" as const;
 
 /**
+ * B-SEG-FINANCEIRO-PATIO (§4.1) — o alcance do ator sobre as CONTAS, resolvido numa consulta só (C-10). `reachable`
+ * são as contas que servem a algum pátio dele; `consolidated` são as cujos vínculos E lançamentos ativos são todos de pátios dele (saldo de abertura
+ * visível por inteiro). Para quem vê a organização, os dois conjuntos equivalem a todas as contas.
+ */
+export type AccountReach = {
+  readonly organizationWide: boolean;
+  readonly reachable: ReadonlySet<string>;
+  readonly consolidated: ReadonlySet<string>;
+};
+
+/**
  * B-J4 (F1) — o que o serviço precisa saber de pátio. Só as fábricas de memória ficam sem esta porta (a memória não
  * tem pátio nem concessão persistida); a de produção sempre a injeta.
  */
@@ -106,6 +117,8 @@ export interface FinancialYardAccess {
   linkedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;
   /** Vinculados à conta ∪ carimbados nos lançamentos ativos dela (LEGACY_WITHOUT_YARD quando há lançamento sem pátio). */
   involvedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;
+  /** O alcance do ator sobre todas as contas do tenant (uma consulta só), para contas e resumo (§4.4-2, §4.5-1). */
+  accountReach(actor: { readonly tenantId: string; readonly userId: string }): Promise<AccountReach>;
 }
 
 export interface AccountReader {

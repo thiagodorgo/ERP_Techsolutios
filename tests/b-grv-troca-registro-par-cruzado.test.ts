@@ -12,6 +12,7 @@ import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from 
 import { resetPartyRuntimeForTests } from "../src/modules/parties/party.service.js";
 import { resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { contatosDoProprietario } from "./helpers/pessoa-completa.js";
 
 // B-GRV-TELA-TROCA-DE-REGISTRO (F1c) — os pares cruzados que o servidor sabe reconhecer: o registro é do processo A e o
 // endereço do pedido é do B. A tela já não monta esse pedido; aqui se prova que, se ele chegar, é recusado e nada muda.
@@ -68,7 +69,7 @@ test("T-07 o servidor recusa papel, resposta e vaga de outro processo e nada mud
   await t.test("encerrar no B o papel de uma pessoa do A: 404, e o papel continua ativo", async () => {
     await withApi(async (call, tenantId) => {
       const [a, b] = [await openProcess(tenantId), await openProcess(tenantId)];
-      const created = await call("POST", `/impound-processes/${a}/parties`, { role: "OWNER", display_name: "Pessoa Sintética Alfa" });
+      const created = await call("POST", `/impound-processes/${a}/parties`, { role: "OWNER", display_name: "Pessoa Sintética Alfa", document_type: "CPF", document: "52998224725", contacts: contatosDoProprietario() });
       assert.equal(created.status, 201, JSON.stringify(created.body));
       const before = await call("GET", `/impound-processes/${a}/parties`);
       const roleId = before.body.data[0].id as string;

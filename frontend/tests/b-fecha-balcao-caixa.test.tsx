@@ -41,7 +41,7 @@ const NOW = new Date().toISOString();
 const YESTERDAY = new Date(Date.now() - 30 * 3_600_000).toISOString();
 
 const current = (over: Record<string, unknown> = {}) => ({ id: CASH_ID, openedAt: NOW, openedBy: "Ana", received: "300.00", expected: "350.00", ...over });
-const line = (over: Record<string, unknown> = {}) => ({ yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta do Norte", problem: null, current: null, ...over });
+const line = (over: Record<string, unknown> = {}) => ({ yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta do Norte", problem: null, current: null, previous: null, others: [], ...over });
 const receipt = (over: Record<string, unknown> = {}) => ({ amount: "200.00", occurredAt: NOW, receivedBy: "Ana", origin: "settlement", postClosure: false, ...over });
 const detail = (over: Record<string, unknown> = {}) => ({
   opening: "50.00", received: "300.00", otherInflow: "20.00", otherOutflow: "20.00", expected: "350.00", counted: null, difference: null, differenceJustification: null as string | null,
@@ -165,6 +165,12 @@ test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => 
     boards = [ok([line({ problem: "yard_account_inactive", current: current({ openedAt: YESTERDAY }) })])];
     view = await mountPage();
     assert.match(plain(card(view.container, /Pátio Norte/)!), /Aberto desde \d{2}\/\d{2}\. Feche e abra um novo\./, "conta desativada não impede fechar o caixa aberto");
+    await view.unmount();
+
+    // CA-13: pátio desativado com caixa ainda aberto segue no quadro para fechar; o problema não quebra o contrato.
+    boards = [ok([line({ problem: "yard_disabled", current: current({ openedAt: YESTERDAY }) })])];
+    view = await mountPage();
+    assert.match(plain(card(view.container, /Pátio Norte/)!), /Aberto desde \d{2}\/\d{2}\. Feche e abra um novo\./, "pátio desativado não impede fechar o caixa aberto");
     await view.unmount();
   });
 
@@ -447,7 +453,14 @@ test("tela do caixa: queda de rede rele antes de falar", async (t) => {
 
   await t.test("contrato: campo ausente é erro, nunca zero; o valor digitado não passa por arredondamento", () => {
     for (const key of Object.keys(detail())) assert.throws(() => adaptYardCashDetail({ data: { ...detail(), [key]: undefined } }), key);
-    for (const key of Object.keys(line())) assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), [key]: undefined }] }), key);
+    for (const key of Object.keys(line()).filter((key) => key !== "previous" && key !== "others")) assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), [key]: undefined }] }), key);
+    const legacy = adaptYardCashBoard({ data: [{ yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta do Norte", problem: null, current: null }] });
+    assert.equal(legacy[0]?.previous, null);
+    assert.deepEqual(legacy[0]?.others, []);
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), previous: undefined }] }));
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), others: undefined }] }));
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), previous: 42 }] }));
+    assert.throws(() => adaptYardCashBoard({ data: [{ ...line(), others: null }] }));
     const typed = { "0": "0.00", "1.500": "1500.00", "1.500,5": "1500.50", "1500,55": "1500.55", "10.5": "10.50", "R$ 2,00": "2.00", "007": "7.00" };
     for (const [raw, expected] of Object.entries(typed)) assert.equal(parseDrawerAmount(raw), expected, raw);
     for (const raw of ["", "abc", "-1", "1,234", "1.50,00", "12345678901", "1e3"]) assert.equal(parseDrawerAmount(raw), null, raw);

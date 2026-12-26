@@ -17,6 +17,7 @@ import { InMemoryLetterCadastrosRepository } from "../src/modules/letter-cadastr
 import { PrismaLetterCadastrosRepository } from "../src/modules/letter-cadastros/letter-cadastros-prisma.repository.js";
 import { createLetterCadastrosRouter } from "../src/modules/letter-cadastros/letter-cadastros.routes.js";
 import { LetterCadastrosService } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 const actor = randomUUID();
 const branch = randomUUID();
@@ -158,7 +159,7 @@ test("T-05C-11b geometria do timbre persiste pela rota com Postgres: default, GE
     const h = routeHeaders(seeded.tenant.id, seeded.user.id, "tenant_admin");
     const service = new BranchService(new RlsPrismaBranchRepository(db));
     await withBranchServer(service, async (baseUrl) => {
-      const created = await requestJson(baseUrl, "/api/v1/branches", h, "POST", { name: "Filial timbre", code: `TIM-${randomUUID().slice(0, 8)}` });
+      const created = await requestJson(baseUrl, "/api/v1/branches", h, "POST", { ...FILIAL_COMPLETA, name: "Filial timbre", code: `TIM-${randomUUID().slice(0, 8)}` });
       assert.equal(created.status, 201);
       const item = (created.body as { data: { id: string; letterheadGeometry: string } }).data;
       assert.equal(item.letterheadGeometry, "letterhead_70x70_120x70");

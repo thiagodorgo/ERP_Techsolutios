@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
@@ -37,8 +38,8 @@ async function cenario() {
     return { tenantId: ORG, userId, roles: roles.length ? roles : ["manager"], permissions: ["branches:read"] } as never;
   };
   const orgWide = pessoa([{ scope_type: "ORGANIZATION" }]);
-  const X = (await semear.create(orgWide, { name: "Filial X", code: "X" })).id;
-  const Y = (await semear.create(orgWide, { name: "Filial Y", code: "Y" })).id;
+  const X = (await semear.create(orgWide, { ...FILIAL_COMPLETA, name: "Filial X", code: "X" })).id;
+  const Y = (await semear.create(orgWide, { ...FILIAL_COMPLETA, name: "Filial Y", code: "Y" })).id;
   const S = (await semear.create(orgWide, { name: "Setor S", code: "S", kind: "SETOR", parent_branch_id: X })).id;
   const T = (await semear.create(orgWide, { name: "Setor T", code: "T", kind: "SETOR", parent_branch_id: Y })).id;
   const patioX = randomUUID();

@@ -281,7 +281,7 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
       await t.test("T-VAL-01 · familia liberacao e termo", async () => {
         for (const [path, method, body] of [
           [`/impound-processes/${processId}/release`, "GET"],
-          [`/impound-processes/${processId}/release/transport`, "POST", {}],
+          [`/impound-processes/${processId}/release/transport`, "POST", { expected_version: `${randomUUID()}:1` }],
         ] as const) {
           const hidden = await request(yardOnly.token, path, method, body);
           const visible = await request(summed.token, path, method, body);

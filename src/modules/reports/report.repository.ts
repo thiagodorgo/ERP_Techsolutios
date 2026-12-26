@@ -1,7 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { queryCashFlowProjection } from "./report.cash-flow.repository.js";
+import { projectionFromMemory } from "./report.cash-flow.js";
+import type { CashFlowProjectionQuery, CashFlowProjectionRepositoryResult, ProjectionData } from "./report.types.js";
 import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } from "../charging/charge.stock.js";
+import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
 import { moneyFromDecimalStrings, registerQueriedFinancialSpec } from "./report.export.js";
@@ -20,6 +24,7 @@ import type {
 } from "./report.types.js";
 
 export interface ReportRepository {
+  getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult>;
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult>;
   listStock(input: StockReportQuery): Promise<StockRepositoryResult>;
   listScopes(tenantId: string, scope: { organizationWide: boolean; branchIds: readonly string[]; yardIds: readonly string[]; authorityIds: readonly string[] }): Promise<ReportScopeOptions>;
@@ -28,6 +33,8 @@ export interface ReportRepository {
 
 export class PrismaReportRepository implements ReportRepository {
   constructor(private readonly client: PrismaClient) {}
+
+  getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult> { return queryCashFlowProjection(this.client, input); }
 
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult> {
     registerQueriedFinancialSpec(input.spec);
@@ -94,7 +101,7 @@ export class PrismaReportRepository implements ReportRepository {
       const rows = await tx.$queryRaw<StockDbRow[]>`
         SELECT ip.id AS process_id, ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model,
                ip.vehicle_type_id, vt.name AS vehicle_type_name,
-               ip.yard_id, y.name AS yard_name, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+               ip.yard_id, y.name AS yard_name, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
                COALESCE(ip.branch_id, y.branch_id) AS branch_id, b.name AS branch_name,
                ip.entered_at, ip.frozen_at,
                ip.regime_daily_model, ip.regime_daily_cap,
@@ -106,6 +113,7 @@ export class PrismaReportRepository implements ReportRepository {
         FROM impound_processes ip
         LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+        LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
         LEFT JOIN branches b ON b.tenant_id = ip.tenant_id AND b.id = COALESCE(ip.branch_id, y.branch_id)
         LEFT JOIN LATERAL (
           SELECT jsonb_agg(jsonb_build_object(
@@ -196,6 +204,13 @@ export class PrismaReportRepository implements ReportRepository {
 }
 
 export class InMemoryReportRepository implements ReportRepository {
+  private projectionData = new Map<string, ProjectionData>();
+  lastProjectionQuery: CashFlowProjectionQuery | undefined;
+  setProjectionData(tenantId: string, data: ProjectionData): void { this.projectionData.set(tenantId, data); }
+  async getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult> {
+    this.lastProjectionQuery = input;
+    return projectionFromMemory(input, this.projectionData.get(input.tenantId) ?? { yards: [], accounts: [], entries: [], titles: [] });
+  }
   private rows: { tenantId: string; row: FinancialReportRow }[] = [];
   readonly audits: { tenantId: string; actorUserId: string; metadata: Prisma.InputJsonObject }[] = [];
   lastQuery: FinancialReportQuery | undefined;
@@ -262,7 +277,7 @@ export class InMemoryReportRepository implements ReportRepository {
   }
   async listScopes(_tenantId: string, scope: { organizationWide: boolean }): Promise<ReportScopeOptions> { return { organizationWide: scope.organizationWide, branches: [], yards: [], authorities: [] }; }
   async recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> { this.audits.push({ tenantId, actorUserId, metadata }); }
-  reset(): void { this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
+  reset(): void { this.projectionData.clear(); this.lastProjectionQuery = undefined; this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
 }
 
 function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput {
@@ -287,8 +302,10 @@ function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhere
 
 export function buildFinancialScopePredicate(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput | undefined {
   const explicit: Prisma.FinancialTitleWhereInput[] = [];
-  if (input.branchId) explicit.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } } }] });
-  if (input.yardId) explicit.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, id: input.yardId } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, yard_id: input.yardId } } } }] });
+  // B-SEG-FINANCEIRO-PATIO (§4.4-3 / EB-2) — os filtros de pátio e de filial passam ao pátio do TÍTULO
+  // (nunca mais a conta nem o processo; o braço pela conta sai).
+  if (input.branchId) explicit.push({ yard: { tenant_id: input.tenantId, branch_id: input.branchId } });
+  if (input.yardId) explicit.push({ yard_id: input.yardId });
   if (input.teamId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: input.teamId } } } });
   if (input.authorityId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, profile_id: input.authorityId } } } });
   const allowed = allowedFinancialScopePredicate(input);
@@ -298,9 +315,12 @@ export function buildFinancialScopePredicate(input: FinancialReportQuery): Prism
 
 function allowedFinancialScopePredicate(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput | undefined {
   if (!input.allowedBranchIds && !input.allowedYardIds && !input.allowedTeamIds && !input.allowedAuthorityIds) return undefined;
+  // B-SEG-FINANCEIRO-PATIO (§4.4-3 / EB-2) — quem tem pátio (direto ou pela filial, somada em pátios pelo leitor
+  // canônico) é recortado SÓ pelo pátio do título: equipe e autoridade não ampliam dinheiro. Quem só tem equipe ou
+  // autoridade cai nas cláusulas abaixo e segue como hoje.
+  if (input.allowedYardIds?.length) return { yard_id: { in: [...input.allowedYardIds] } }; // so o patio decide
   const scopeOr: Prisma.FinancialTitleWhereInput[] = [];
-  if (input.allowedBranchIds?.length) scopeOr.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } }] });
-  if (input.allowedYardIds?.length) scopeOr.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, id: { in: [...input.allowedYardIds] } } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, yard_id: { in: [...input.allowedYardIds] } } } } }] });
+  if (input.allowedBranchIds?.length) scopeOr.push({ yard: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } }); // filial pelo patio do titulo
   if (input.allowedTeamIds?.length) scopeOr.push({ OR: [{ work_order: { team_id: { in: [...input.allowedTeamIds] } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: { in: [...input.allowedTeamIds] } } } } }] });
   if (input.allowedAuthorityIds?.length) {
     const processScope = { tenant_id: input.tenantId, profile_id: { in: [...input.allowedAuthorityIds] } };
@@ -367,8 +387,10 @@ function memoryRowInScope(row: FinancialReportRow, input: FinancialReportQuery):
   if (input.teamId && row.teamId !== input.teamId) return false;
   if (input.authorityId && row.authorityId !== input.authorityId) return false;
   if (!input.allowedBranchIds && !input.allowedYardIds && !input.allowedTeamIds && !input.allowedAuthorityIds) return true;
+  // B-SEG-FINANCEIRO-PATIO (§4.4-3 / EB-2) — quem tem pátio é recortado só pelo pátio do título; sem pátio,
+  // equipe/auxiliaridade seguem como hoje (espelho do predicado Prisma).
+  if (input.allowedYardIds?.length) return row.yardId !== null && row.yardId !== undefined && input.allowedYardIds.includes(row.yardId); // so o patio decide
   return (row.branchId !== null && row.branchId !== undefined && (input.allowedBranchIds ?? []).includes(row.branchId))
-    || (row.yardId !== null && row.yardId !== undefined && (input.allowedYardIds ?? []).includes(row.yardId))
     || (row.teamId !== null && row.teamId !== undefined && (input.allowedTeamIds ?? []).includes(row.teamId))
     || (row.authorityId !== null && row.authorityId !== undefined && (input.allowedAuthorityIds ?? []).includes(row.authorityId));
 }

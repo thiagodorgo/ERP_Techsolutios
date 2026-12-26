@@ -61,6 +61,44 @@ export type AuditEvent = {
   readonly metadata?: Readonly<Record<string, unknown>>;
 };
 
+export type FinancialAuditQuery = {
+  /** Autores que quem lê enxerga; obrigatório para ninguém chamar sem recorte. */
+  readonly visibleActorIds: readonly string[];
+  readonly action?: string;
+  readonly actorId?: string;
+  readonly from?: Date;
+  readonly to?: Date;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type FinancialAuditPage = {
+  readonly events: ReadonlyArray<AuditEvent & { readonly actorLabel: string }>;
+  readonly total: number;
+};
+
+export const FINANCIAL_ADJUSTMENT_ACTIONS = [
+  "charging.settlement_reversed",
+  "cheque.cancelled",
+  "cheque.deleted",
+  "financial_account.deleted",
+  "financial_entry.deleted",
+  "financial_entry.reversed",
+  "financial_title.deleted",
+  "work_order.financial_item_deleted",
+] as const;
+
+export function isFinancialCancellation(event: AuditEvent): boolean {
+  return event.action === "financial_title.status_changed" && event.metadata?.status === "cancelled";
+}
+
+export function financialAuditActorLabel(actorId: string, name?: string): string {
+  if (!actorId || actorId === "system") return "Sistema";
+  const label = name?.trim();
+  if (!label || !/^[\p{L}\p{M} .'’-]+$/u.test(label)) return "Usuário";
+  return label;
+}
+
 export type AuthenticatedActor = {
   readonly tenantId: string;
   readonly userId: string;

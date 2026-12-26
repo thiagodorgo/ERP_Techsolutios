@@ -126,8 +126,8 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
   await t.test("as decisões que seguram o balcão e o vazamento, uma a uma", () => {
     const esperado: Readonly<Record<string, string>> = {
       "POST /auth/users/x/invite": "SEPARA",
-      "POST /auth/users/x/reset-password": "FECHADA",
-      "POST /auth/users/x/reset-second-factor": "FECHADA",
+      "POST /auth/users/x/reset-password": "SEPARA",
+      "POST /auth/users/x/reset-second-factor": "SEPARA",
       "GET /work-orders/vehicle-options": "DA_ORGANIZACAO",
       "GET /work-orders/x": "SEPARA",
       "GET /financial-cash-sessions/current": "SEPARA",
@@ -173,11 +173,18 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   const CRUA = /\b(resolveActorAccessScope|resolveUserAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository|UserAccessScopeRepository|listByUserForTenant)\b/;
   assert.deepEqual(quemUsa(PREDICADOS), [
     "src/modules/auth/routes/auth.routes.ts", // convite
+    "src/modules/auth/services/identity-link.service.ts", // resets, alcance efetivo na transação
+    "src/modules/auth/services/session-admin.service.ts", // sessões, alcance efetivo na transação
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
+    "src/modules/core-saas/routes/audit.routes.ts", // auditoria, alcance efetivo em lote
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
   ]);
+  for (const arquivo of ["src/modules/auth/services/identity-link.service.ts", "src/modules/auth/services/session-admin.service.ts"]) {
+    assert.match(semComentario(arquivo), /\breadWriterAndTargetReach\(/, `${arquivo} usa alcance efetivo na transação`);
+  }
+  assert.match(semComentario("src/modules/core-saas/routes/audit.routes.ts"), /\bresolveUsersReach\(/, "auditoria usa alcance efetivo em lote");
   for (const rota of ["src/modules/auth/routes/auth.routes.ts", "src/modules/core-saas/routes/users.routes.ts"]) {
     assert.match(semComentario(rota), /\bresolveUserTargetReach\(/, `${rota} decide pela conta única`);
     assert.doesNotMatch(semComentario(rota), /\b(resolveActorAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository)\b/, `${rota} não lê a crua`);

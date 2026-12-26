@@ -1,10 +1,11 @@
+import type { RemovalRawInput } from "./authority-removal.validators.js";
+
 // Ω5P PR-18b — AuthorityRemovalRequest: registro da SOLICITAÇÃO de remoção originada pela AUTORIDADE credenciada no
 // authority-portal (CTB art.269; Res. CONTRAN 1025/2026 art.9º-I identificação da autoridade + art.14 Termo). NÃO é
 // a custódia (I1 = ImpoundProcess, aberto SÓ na CONCLUSÃO da OS pelo operador de campo): é o PEDIDO — que ORIGINA
-// uma WorkOrder(open) quando o catálogo de remoção do tenant resolve (D-Ω5P-AUTH-06), ou fica ENFILEIRADA
-// (work_order_id NULL) para o console despachar. A autoria vem SEMPRE do credential_id da SESSÃO (nunca do corpo —
+// uma WorkOrder(open) quando a triagem o ACEITA; até lá fica em aberto, sem OS (work_order_id NULL). A autoria vem SEMPRE do credential_id da SESSÃO (nunca do corpo —
 // anti-spoof do órgão); o nome do órgão NÃO entra na OS (white-label neutra). §2.8: a resposta é genérica
-// ({received:true}) para {originada, enfileirada, duplicada} — sem oráculo. Idempotência/anti-spam = índice PARCIAL
+// ({received:true, joined}) — sem oráculo do pedido de outro órgão. Idempotência/anti-spam = índice PARCIAL
 // único (tenant, plate) WHERE status='OPEN': no máx. 1 solicitação ABERTA por placa.
 
 // B-LEG-M09-04b — status alargado para 4 (RECEIVED entra no ciclo da fila). A fila de chamados de remoção
@@ -15,7 +16,7 @@ export type AuthorityRemovalStatus = (typeof AUTHORITY_REMOVAL_STATUSES)[number]
 // Contexto de CONSUMO resolvido sob RLS (D-Ω5P-AUTH-07): a credencial da sessão + o catálogo de remoção do tenant.
 // status re-checado ANTES de qualquer escrita (uma credencial revogada com JWE ainda válida NÃO origina remoção).
 // removalServiceCatalogId (D-Ω5P-AUTH-06, fail-closed): o id do ÚNICO service_catalog ATIVO com custody_profile_id
-// IS NOT NULL — `null` quando há 0 ou ≥2 (o pedido é RECUSADO à vista; NUNCA se chuta um catálogo).
+// IS NOT NULL — `null` quando há 0 ou ≥2 (a triagem escolhe; NUNCA se chuta um catálogo).
 export type AuthorityConsumptionContext = {
   readonly status: string; // ACTIVE | SUSPENDED | REVOKED (o serviço exige ACTIVE)
   readonly authorityName: string; // nome do ÓRGÃO — NUNCA entra na OS (só existe para trilha/labels internas)
@@ -31,52 +32,74 @@ export interface AuthorityRemovalConsumptionPort {
   findConsumptionContext(tenantId: string, credentialId: string): Promise<AuthorityConsumptionContext | undefined>;
 }
 
-// Entrada da escrita ATÔMICA (1 tx sob RLS): INSERT da solicitação (OPEN) + (catálogo resolvido → origina a
-// WorkOrder na MESMA tx + UPDATE work_order_id). plate SEMPRE normalizada (chave anti-spam). credentialId SEMPRE
-// da sessão. removalServiceCatalogId null ⇒ fila-pura (sem OS).
+// Entrada da escrita ATÔMICA (1 tx sob RLS): grava o pedido (OPEN) ou junta o conteúdo ao pedido vivo da mesma placa.
+// NÃO cria OS: a OS nasce no aceite da triagem. credentialId SEMPRE da sessão. Tudo o que faltar ou não couber no
+// formato vem ausente, com o texto original em rawInput: o pedido do policial nunca é recusado por falta de dado.
 export type CreateAuthorityRemovalInput = {
   readonly tenantId: string;
   readonly credentialId: string; // da SESSÃO JWE verificada — nunca do corpo (anti-spoof do órgão)
-  readonly plate: string; // normalizada (maiúsculas/alfanumérica)
-  readonly legalBasis?: string; // fundamento legal (art.14 do Termo); texto curto sanitizado
-  readonly locationNote?: string; // local do bem (art.14); texto curto sanitizado (§2.8: sem PII do proprietário)
-  // B-LEG-M09-04a — contrato completo E-204: tudo opcional exceto plate. Campos sanitizados pelo validador.
-  readonly address?: string; // endereço (location.address | location string | freeText), ≤ 500
-  readonly latitude?: number; // Decimal(10,7) — coordenada numérica (não mais colapsada em texto)
+  readonly plate?: string; // normalizada (maiúsculas/alfanumérica)
+  readonly ownerName?: string;
+  readonly legalBasis?: string; // fundamento legal (art.14 do Termo)
+  readonly locationNote?: string; // local do bem (art.14)
+  readonly address?: string;
+  readonly latitude?: number;
   readonly longitude?: number;
-  readonly towType?: string; // ≤ 30 sanitizado → request.tow_type + work_orders.removal_tow_type
-  readonly occurrenceType?: string; // ≤ 30 sanitizado → request.occurrence_type + work_orders.occurrence_type
-  readonly city?: string; // ≤ 80 → request.city + work_orders.service_city
-  readonly state?: string; // 2 maiúsculas ^[A-Z]{2}$ → request.state + work_orders.service_state
-  readonly vehicleQuantity?: number; // 1..20 → request.vehicle_quantity + work_orders.service_details.quantity
+  readonly towType?: string;
+  readonly occurrenceType?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly vehicleQuantity?: number;
   readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string } | null;
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
+  readonly clientActionId?: string; // o mesmo envio repetido pelo portal tem um efeito só
+  readonly rawInput?: RemovalRawInput;
   readonly authorityUnitId?: string | null; // coluna authority_unit_id (server-side, da credencial)
-  // B-LEG-M09-04b E4-1 — pátio informado na ABERTURA (coluna yard_id). Se vier, é validado server-side
-  // (mesmo tenant + active); inválido ⇒ rejected:"invalid_yard" (sem INSERT nem OS). Ausente ⇒
-  // o padrão ativo da unidade; sem ele ⇒ rejected:"yard_unavailable".
+  // Pátio informado na abertura. Inexistente, desativado ou de outra organização: vale o padrão ativo da unidade; sem ele,
+  // o pedido entra sem pátio e a triagem escolhe.
   readonly yardId?: string | null;
   readonly sessionRef?: string; // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
-  readonly removalServiceCatalogId: string | null; // resolvido server-side; null ⇒ rejected:"service_unavailable" (nada gravado)
+  readonly removalServiceCatalogId: string | null; // resolvido server-side; null ⇒ a triagem escolhe o serviço
   readonly requestedAt: Date;
 };
 
-// Desfecho INTERNO da escrita (a resposta pública é SEMPRE genérica). created:false = já havia uma solicitação
-// ABERTA para a placa (duplicata, 23505 engolido — nada extra criado). originated = a OS foi aberta (catálogo
-// resolvido); workOrderId só para leitura de teste (NUNCA vai à resposta pública — §2.8).
-export type CreateAuthorityRemovalResult = {
-  readonly created: boolean;
-  readonly originated: boolean;
-  readonly workOrderId?: string;
-  // Recusado: nada foi escrito, e o órgão é avisado na hora.
-  readonly rejected?: AuthorityRemovalRejection;
+// Um conteúdo que chegou depois para o mesmo veículo. Fica no pedido principal; nada é descartado.
+export type JoinedRemovalEntry = {
+  readonly id: string;
+  readonly receivedAt: string;
+  readonly credentialId: string;
+  readonly authorityUnitId: string | null;
+  readonly yardId: string | null;
+  readonly clientActionId: string | null;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly truncated: readonly string[];
+  readonly hash: string;
+  readonly joined: boolean; // o que foi respondido ao órgão nesse envio
 };
 
-// invalid_yard (B-LEG-M09-04b E4-1) = pátio do pedido de outra organização ou desativado; yard_unavailable (J1154-G1) = a
-// unidade da credencial não tem pátio ativo; service_unavailable = a organização não tem um único serviço ativo ligado à custódia.
-export type AuthorityRemovalRejection = "invalid_yard" | "yard_unavailable" | "service_unavailable";
+// Desfecho da escrita. `requestId` é a linha DA CREDENCIAL; `principalId`, a que o operador trata (a mesma, salvo quando
+// outro órgão já tinha pedido o veículo). `joined` só é verdadeiro quando o pedido anterior é da mesma credencial.
+export type CreateAuthorityRemovalResult = {
+  readonly requestId: string;
+  readonly principalId: string;
+  readonly created: boolean; // nasceu um pedido novo para a triagem
+  readonly changed: boolean; // houve gravação (falso no reenvio idêntico)
+  readonly joined: boolean;
+  readonly yardIds: readonly string[]; // pátios do principal e do conteúdo que chegou, para o aviso
+  readonly contentYardId: string | null; // pátio do conteúdo que chegou agora: só quem o alcança lê o que chegou
+};
 
-// Porta de ESCRITA (memory×prisma). NÃO lança por corrida: a partial-unique é a barreira final (23505 →
-// created:false). A origem da OS (quando há catálogo) é atômica com o INSERT — 1 só tx.
+// Porta de ESCRITA (memory×prisma). Só devolve depois de gravar; falha técnica repetida LANÇA (5xx), nunca vira sucesso.
 export interface AuthorityRemovalRepository {
   createRemoval(input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult>;
+}
+
+export const TERMINAL_WORK_ORDER_STATUSES = ["completed", "cancelled", "rejected"] as const;
+
+// Pedido VIVO da placa: aberto sem OS, ou aberto/aceito com a OS em andamento. É a ele que o conteúdo novo se junta.
+export function isActiveRemoval(row: { readonly status: string; readonly workOrderId: string | null; readonly workOrderStatus: string | null }): boolean {
+  if (row.workOrderId === null) return row.status === "OPEN";
+  const running = !(TERMINAL_WORK_ORDER_STATUSES as readonly string[]).includes(row.workOrderStatus ?? "");
+  return running && (row.status === "OPEN" || row.status === "RECEIVED"); // TRI:m-05b
 }

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+const equipeCompleta = () => ({ leader_user_id: randomUUID(), branch_id: randomUUID() });
+
 test("teams service cria, lista, busca com membros, atualiza, desativa e isola tenants", async () => {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const { createMemoryTeamService, resetTeamRuntimeForTests } = await import("../src/modules/teams/index.js");
@@ -12,8 +14,8 @@ test("teams service cria, lista, busca com membros, atualiza, desativa e isola t
   const managerB = actor(tenantB, randomUUID(), ["manager"], ["teams:read", "teams:create"]);
 
   try {
-    const first = await service.create(managerA, { name: "Equipe Alfa", leader_user_id: "usr_leader_a" });
-    const second = await service.create(managerA, { name: "Equipe Bravo" });
+    const first = await service.create(managerA, { ...equipeCompleta(), name: "Equipe Alfa", leader_user_id: "usr_leader_a" });
+    const second = await service.create(managerA, { ...equipeCompleta(), name: "Equipe Bravo" });
 
     assert.equal(first.isActive, true);
     assert.equal(first.status, "active");
@@ -45,9 +47,9 @@ test("teams service cria, lista, busca com membros, atualiza, desativa e isola t
     assert.equal(inactive.total, 1);
     assert.equal(inactive.items[0].id, second.id);
 
-    await assert.rejects(() => service.create(managerA, { name: "Equipe Alfa" }), /already exists/);
+    await assert.rejects(() => service.create(managerA, { ...equipeCompleta(), name: "Equipe Alfa" }), /already exists/);
 
-    const sameNameOtherTenant = await service.create(managerB, { name: "Equipe Alfa" });
+    const sameNameOtherTenant = await service.create(managerB, { ...equipeCompleta(), name: "Equipe Alfa" });
     assert.equal(sameNameOtherTenant.tenantId, tenantB);
 
     await assert.rejects(() => service.get(managerB, first.id), /Team was not found/);
@@ -79,13 +81,13 @@ test("teams service gerencia membros: adiciona, bloqueia duplicado e remove", as
   const manager = actor(randomUUID(), randomUUID(), ["manager"], ["teams:create", "teams:read", "teams:update"]);
 
   try {
-    const team = await service.create(manager, { name: "Equipe Guincho" });
+    const team = await service.create(manager, { ...equipeCompleta(), name: "Equipe Guincho" });
     const member = await service.addMember(manager, team.id, { userId: "usr_membro_1", roleInTeam: "operador" });
     assert.equal(member.userId, "usr_membro_1");
     assert.equal(member.roleInTeam, "operador");
 
     await assert.rejects(
-      () => service.addMember(manager, team.id, { userId: "usr_membro_1" }),
+      () => service.addMember(manager, team.id, { userId: "usr_membro_1", roleInTeam: "operador" }),
       /already a member/,
     );
 
@@ -102,7 +104,7 @@ test("teams service gerencia membros: adiciona, bloqueia duplicado e remove", as
     );
 
     await assert.rejects(
-      () => service.addMember(manager, randomUUID(), { userId: "usr_x" }),
+      () => service.addMember(manager, randomUUID(), { userId: "usr_x", roleInTeam: "operador" }),
       /Team was not found/,
     );
   } finally {
@@ -117,8 +119,8 @@ test("teams service aceita type administrativo/operacional e recusa outro (B-LEG
   const manager = actor(randomUUID(), randomUUID(), ["manager"], ["teams:create", "teams:read", "teams:update"]);
 
   try {
-    const admin = await service.create(manager, { name: "Departamento A", type: "administrative" });
-    const operational = await service.create(manager, { name: "Equipe Operacional" });
+    const admin = await service.create(manager, { ...equipeCompleta(), name: "Departamento A", type: "administrative" });
+    const operational = await service.create(manager, { ...equipeCompleta(), name: "Equipe Operacional" });
 
     assert.equal(admin.type, "administrative");
     assert.equal(operational.type, "operational");

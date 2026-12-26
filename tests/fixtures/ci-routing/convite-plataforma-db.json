@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/convite-plataforma-db.test.ts",
+  "destination": "postgres",
+  "reason": "A rota valida organização, papel e senha pendente e substitui convite e auditoria no PostgreSQL sob papel sem superusuário e sem bypass de RLS."
+}

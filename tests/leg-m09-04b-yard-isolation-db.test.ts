@@ -22,11 +22,11 @@ if (!connectionString) {
     const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 4 }));
     try {
       const service = new AuthorityRemovalQueueService(role.client);
-      const actorY1 = { tenantId: a.tenantId, userId: a.userY1 };
-      const actorY2 = { tenantId: a.tenantId, userId: a.userY2 };
-      const actorY3 = { tenantId: a.tenantId, userId: a.userY3 };
-      const actorTeam = { tenantId: a.tenantId, userId: a.userTeam };
-      const actorOrg = { tenantId: a.tenantId, userId: a.userOrg };
+      const actorY1 = { tenantId: a.tenantId, userId: a.userY1, canReceive: true, canReadPersonal: false };
+      const actorY2 = { tenantId: a.tenantId, userId: a.userY2, canReceive: true, canReadPersonal: false };
+      const actorY3 = { tenantId: a.tenantId, userId: a.userY3, canReceive: true, canReadPersonal: false };
+      const actorTeam = { tenantId: a.tenantId, userId: a.userTeam, canReceive: true, canReadPersonal: false };
+      const actorOrg = { tenantId: a.tenantId, userId: a.userOrg, canReceive: true, canReadPersonal: false };
 
       const pageY1 = await service.list(actorY1, { status: "OPEN", limit: 20, offset: 0 });
       const pageY2 = await service.list(actorY2, { status: "OPEN", limit: 20, offset: 0 });
@@ -39,11 +39,11 @@ if (!connectionString) {
       assert.equal((await service.list(actorTeam, { status: "OPEN", limit: 20, offset: 0 })).total, 0);
       assert.equal((await service.list(actorOrg, { status: "OPEN", limit: 20, offset: 0 })).total, 3);
 
-      assert.deepEqual(await service.receive(actorTeam, a.call1), { kind: "not_found" });
-      assert.equal((await service.receive(actorY1, a.call1)).kind, "received");
-      assert.equal((await service.receive(actorY2, a.call2)).kind, "received");
-      assert.deepEqual(await service.receive(actorY3, a.noYardCall), { kind: "not_found" });
-      assert.deepEqual(await service.receive(actorOrg, b.call1), { kind: "not_found" });
+      await assert.rejects(service.receive(actorTeam, a.call1), { statusCode: 404, reason: "authority_removal_not_found" });
+      assert.equal((await service.receive(actorY1, a.call1)).status, "RECEIVED");
+      assert.equal((await service.receive(actorY2, a.call2)).status, "RECEIVED");
+      await assert.rejects(service.receive(actorY3, a.noYardCall), { statusCode: 404, reason: "authority_removal_not_found" });
+      await assert.rejects(service.receive(actorOrg, b.call1), { statusCode: 404, reason: "authority_removal_not_found" });
 
       const [foreign] = await admin.$queryRawUnsafe<Array<{ status: string; received_at: Date | null; received_by: string | null }>>(
         "SELECT status,received_at,received_by FROM authority_removal_requests WHERE tenant_id=$1::uuid AND id=$2::uuid",
@@ -78,15 +78,15 @@ if (!connectionString) {
     );
     try {
       const service = new AuthorityRemovalQueueService(role.client);
-      const actorY1 = { tenantId: a.tenantId, userId: a.userY1 };
-      const actorY2 = { tenantId: a.tenantId, userId: a.userY2 };
+      const actorY1 = { tenantId: a.tenantId, userId: a.userY1, canReceive: true, canReadPersonal: false };
+      const actorY2 = { tenantId: a.tenantId, userId: a.userY2, canReceive: true, canReadPersonal: false };
       for (const id of [received, cancelled]) {
         const before = await snapshot(id);
-        assert.deepEqual(await service.receive(actorY1, id), { kind: "not_found" }, "pátio alheio: mesmo resultado do id inexistente");
+        await assert.rejects(service.receive(actorY1, id), { statusCode: 404, reason: "authority_removal_not_found" }, "pátio alheio: mesmo resultado do id inexistente");
         assert.deepEqual(await snapshot(id), before, "linha e auditoria intactas");
       }
-      assert.deepEqual(await service.receive(actorY1, randomUUID()), { kind: "not_found" });
-      assert.deepEqual(await service.receive(actorY2, received), { kind: "already_received" }, "dentro do alcance o conflito continua visível");
+      await assert.rejects(service.receive(actorY1, randomUUID()), { statusCode: 404, reason: "authority_removal_not_found" });
+      await assert.rejects(service.receive(actorY2, received), { statusCode: 409, reason: "call_already_received" }, "dentro do alcance o conflito continua visível");
     } finally {
       await role.drop();
       await cleanup(admin, a.tenantId);

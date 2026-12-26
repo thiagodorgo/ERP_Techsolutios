@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-pagina-do-caixa-db.test.ts",
+  "destination": "postgres",
+  "reason": "Fatia F1 (B-PAGINA-DO-CAIXA): movimento do dia com as cinco formas, escopo de pátio e veículo que change de pátio, outra saída anônima, troca de conta do pátio, exclusão e vizinho da mesma conta, e o estado do pátio desativado — tudo contra Postgres real, com papel efêmero NOSUPERUSER NOBYPASSRLS."
+}

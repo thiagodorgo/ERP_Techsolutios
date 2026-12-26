@@ -29,6 +29,10 @@ import {
   type TitleRow,
 } from "../src/modules/financial-summary/index.js";
 
+import { InMemoryFinancialSummaryRepository } from "../src/modules/financial-summary/financial-summary.repository.js";
+import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/financial-entry.service.js";
+import { accountReachFromYards } from "../src/modules/financial-entries/financial-yard-scope.js";
+
 const NOW = new Date("2026-07-15T12:00:00-03:00"); // referência fixa (competência corrente 2026-07)
 
 function title(overrides: Partial<TitleRow> = {}): TitleRow {
@@ -313,3 +317,23 @@ test("A16 (serviço, memória): cheque pendente VINCULADO aparece em cheques.lin
   assert.equal(s.cheques.linkedPendingCount, 1);
   assert.equal(s.cheques.linkedPendingAmount, 250);
 });
+
+for (const caso of ["sem pátio", "outro pátio"] as const) {
+  test(`B-1 memória: caixa exclui conta com lançamento ${caso}`, async () => {
+    resetAll();
+    const ctx = actor();
+    const [y1, y2] = [randomUUID(), randomUUID()];
+    const account = await createMemoryFinancialAccountService().create(ctx, { name: "Conta", opening_balance: 100 });
+    const entries = getMemoryFinancialEntryRepositoryForTests();
+    for (const [yardId, amount] of [[y1, 50], [caso === "sem pátio" ? undefined : y2, 1000]] as const) {
+      await entries.create({ tenantId: ctx.tenantId, accountId: account.id, yardId, direction: "in", amount, currency: "BRL", paymentMethod: "pix", occurredAt: NOW, competencia: "2026-07" });
+    }
+    const rows = entries.snapshotTenantForUow(ctx.tenantId).filter((row) => row.deletedAt == null).map((row) => ({ account_id: row.accountId, yard_id: row.yardId ?? null }));
+    const reach = accountReachFromYards([{ account_id: account.id, yard_id: y1 }], rows, new Set([y1]));
+    const repository = new InMemoryFinancialSummaryRepository();
+    const restricted = await repository.getSummary({ tenantId: ctx.tenantId, now: NOW, yardIds: [y1], reach });
+    assert.deepEqual([restricted.cash.totalBalance, restricted.cash.accountCount, restricted.cash.consolidated], [0, 0, false]);
+    const org = await repository.getSummary({ tenantId: ctx.tenantId, now: NOW });
+    assert.deepEqual([org.cash.totalBalance, org.cash.accountCount, "consolidated" in org.cash], [1150, 1, false]);
+  });
+}

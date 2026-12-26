@@ -54,10 +54,10 @@ import { createPlatformRouter } from "./modules/platform/index.js";
 import { createServiceCatalogRouter } from "./modules/service-catalog/index.js";
 import { createPriceTableRouter } from "./modules/price-tables/index.js";
 import { createTariffRouter } from "./modules/tariffs/index.js";
-import { createYardRouter } from "./modules/yard/index.js";
+import { createYardGroupRouter, createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
-import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import { createAuthorityCredentialRouter, createAuthorityRemovalQueueRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
 import type { AuthorityMobileAuthService } from "./modules/authority/index.js";
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
@@ -84,6 +84,7 @@ import { createFinancialEntryRouter, createFinancialSettlementBatchRouter, creat
 import { createFinancialPeriodCloseRouter } from "./modules/financial-period-closes/index.js";
 import { createFinancialCashSessionRouter, createYardCashSessionRouter } from "./modules/financial-cash-sessions/index.js";
 import { createChequeRouter } from "./modules/cheques/index.js";
+import { createFinancialYardStampRouter } from "./modules/financial-yard-stamps/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
 import { createFiscalRouter } from "./modules/fiscal/index.js";
@@ -268,6 +269,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob yard:read/create/update; a ocupação
   // (allocate/vacate/move) é serviço interno em PR-01 (superfície HTTP dirigida pela autoridade = PR-06).
   app.use("/api/v1", attachAuthenticatedActor(), createYardRouter());
+  // B-CADASTROS-COMPLETOS (F3) — grupo de pátios (sem rota de apagar), mesma família yard de permissões.
+  app.use("/api/v1", attachAuthenticatedActor(), createYardGroupRouter());
   // Ω5P PR-02 — Perfis normativos (parametrização nacional: prazos legais, diária, teto, checklist de liberação).
   // Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob jurisdiction:read/create/
   // update + GET /jurisdiction-defaults (foundation dos defaults federais que charging PR-07/auction PR-09 leem).
@@ -313,6 +316,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-LEG-M09-02 — unidades da autoridade (órgão/delegacia/UOP/setor): router PRÓPRIO, montado aqui e não dentro do router de
   // credenciais, para que os censos de pilha o percorram no nível 2. Permissões authority_units:* (já existentes).
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityUnitRouter());
+  // Pedidos de remoção enviados pelos órgãos: a fila, a triagem, o aceite e a junção (permissões authority_removals:*).
+  app.use("/api/v1", attachAuthenticatedActor(), createAuthorityRemovalQueueRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLetterCadastrosRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createServiceQuoteRouter());
   // Ω3F-4a — Itens do Orçamento (/service-quotes/:id/items) em router próprio: o path não colide
@@ -340,6 +345,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // /financial-accounts/:id/balance não colidem com os routers de título/conta (3 segmentos). Vem DEPOIS.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialEntryRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialSettlementBatchRouter());
+  // B-SEG-FINANCEIRO-CARIMBO (F1) — carimbo do pátio do dinheiro legado. Rotas só da organização inteira.
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialYardStampRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialCashSessionRouter());
   // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão (/yard-cash-sessions/*): abrir/fechar delegam ao B-J4 (E4).
   app.use("/api/v1", attachAuthenticatedActor(), createYardCashSessionRouter());

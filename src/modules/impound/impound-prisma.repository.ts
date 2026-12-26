@@ -36,6 +36,24 @@ import {
   type ExitDebt,
 } from "./impound-exit-authorization.js";
 import { assertPhysicalExitAllowedTx, isPhysicalExit, rethrowPhysicalExit } from "./impound-renajud.js";
+import {
+  assertYardTransferDestination,
+  assertYardTransferOrigin,
+  transferDebtSnapshot,
+  OPEN_REMOVAL_CALL_STATUSES,
+  yardTransferClosed,
+  yardTransferInTransit,
+  yardTransferLotActive,
+  type YardTransferReader,
+  type CancelYardTransferInput,
+  type ReceivedYardTransfer,
+  type ReceiveYardTransferInput,
+  type StartYardTransferInput,
+  type YardTransfer,
+  type YardTransferDestination,
+  type YardTransferInTransitQuery,
+  type YardTransferView,
+} from "./impound-yard-transfer.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { entryDraftContentMatches, entryDraftRevision, hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
@@ -210,6 +228,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
+    if (input.simplePreentry) {
+      if (!input.yardId) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+      const [yard, profile] = await Promise.all([
+        this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: input.yardId }, select: { id: true } }),
+        this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId }, select: { id: true } }),
+      ]);
+      if (!yard || !profile) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
     let created;
     try {
@@ -409,6 +435,15 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // OS→custódia pelo índice PARCIAL único (23505 → 409 duplicate_service_order) — a tx inteira reverte.
   async openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess> {
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
+    // B-CADASTROS-COMPLETOS F2 — o processo só nasce com pátio: recusa ANTES de qualquer gravação
+    // (identidade, processo e evento), na porta do repositório Prisma. Vinha DEPOIS da leitura do perfil
+    // (que é só leitura) para preservar o 400 invalid_profile_reference de perfil inexistente. A filial vem
+    // do pátio (yards.branch_id), nunca do input.
+    if (!input.yardId) {
+      throw new ImpoundError(422, "IMPOUND_INVALID", "removal_yard_required", "Escolha o pátio.");
+    }
+    const yard = await this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: input.yardId }, select: { branch_id: true } });
+    const branchId = yard?.branch_id ?? null;
     // Ω-VID PR-05 — resolve/cria a identidade AGREGADORA (SISTEMA) na MESMA tx, ANTES do processo, p/ gravar
     // identity_id no create. Fail-closed por construção: se o INSERT do processo colidir no índice PARCIAL único
     // (duplicate_service_order), a tx inteira reverte — inclusive esta identidade → nenhum órfão. O PROCESSO segue
@@ -434,12 +469,17 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           status: "IN_REMOVAL",
           origin_authority: input.originAuthority,
           vehicle_plate: input.vehiclePlate ?? null,
+          vehicle_model: input.vehicleModel ?? null,
+          vehicle_color: input.vehicleColor ?? null,
+          owner_name: input.ownerName ?? null, // TRI:m-12
           vehicle_chassis: input.vehicleChassis ?? null,
           vehicle_renavam: input.vehicleRenavam ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
           driver_name: input.driverName ?? null,
           service_order_id: input.serviceOrderId,
           identity_id: identityId,
+          yard_id: input.yardId,
+          branch_id: branchId,
           created_by: input.actorId ?? null,
           updated_by: input.actorId ?? null,
         },
@@ -534,7 +574,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
     if (exitProcessIds !== undefined) conditions.push({ id: { in: exitProcessIds } });
     if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
-    if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } });
+    if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED", withdrawn_at: null } } });
     if (input.restrictionType === "ANY") {
       conditions.push({ legal_restrictions: { some: {
         tenant_id: input.tenantId, valid_from: { lte: new Date() }, valid_to: null,
@@ -672,7 +712,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
     const where: Prisma.ImpoundProcessWhereInput = input.withoutActiveAuctionLot === true
-      ? { AND: [buildWhere(input), { auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } }] }
+      ? { AND: [buildWhere(input), { auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED", withdrawn_at: null } } }] }
       : buildWhere(input);
     const groups = await this.client.impoundProcess.groupBy({ by: ["vehicle_type_id"], where, _count: { _all: true } });
     const ids = groups.map((group) => group.vehicle_type_id).filter((id): id is string => id !== null);
@@ -685,7 +725,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const map = new Map<string, { id: string; name: string }>();
     if (processIds.length === 0) return map;
     const lots = await this.client.auctionLot.findMany({
-      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED" },
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED", withdrawn_at: null },
       select: { process_id: true, event: { select: { id: true, name: true } } },
     });
     for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name });
@@ -1128,7 +1168,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (locked.status !== input.expectedFrom) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }); // renajud transition prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }, this.transfers); // renajud transition prisma
     if (locked.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await this.client.impoundProcess.update({
       where: { id: input.processId },
@@ -1956,6 +1996,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async assignSpotAtomic(input: AssignSpotAtomicInput): Promise<ImpoundProcess> {
     const yard = await this.yardRepository();
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
+    // Em trajeto o veículo já ocupa a reserva do destino: sem isto a recusa diria "já tem vaga". Quem decide é a conferência sob a trava, abaixo.
+    await this.transfers.assertNoOpen(input.tenantId, input.processId);
     // (1) aloca a vaga: lock FOR UPDATE + FREE + FK dura em current_process_id (processo inexistente → rejeita AQUI).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId }).catch(rethrowPhysicalExit); // renajud assign prisma
     // (2) lock do processo + yard_id.
@@ -1966,8 +2008,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     // Quem anulava segurava o processo: a vaga não pode nascer ocupada por um anulado.
     if (locked.status === "CANCELLED") throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_voided", "O processo foi anulado e não ocupa vaga.");
     if (locked.status === "TRANSFERRED_OUT") throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_left_yard", "O veículo já saiu do pátio e não ocupa vaga."); // EXITED_TAKES_NO_SPOT
+    await this.transfers.assertNoOpen(input.tenantId, input.processId);
     // O gatilho já recusou dentro do módulo de pátio; esta chamada vale se um dia a vaga deixar de ser escrita antes.
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId } });
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId } }, this.transfers);
     this.assertYardKept(locked, yardId);
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: compact({ yard_id: yardId, updated_by: input.actorId }) });
     // (3) append SPOT_ASSIGNED — falha aqui rola back a alocação (mesma tx; sem vaga órfã).
@@ -1987,6 +2030,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    await this.transfers.assertNoOpen(input.tenantId, input.processId);
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "SPOT_MOVED",
       payload: { from: input.spotId, to: null },
@@ -2006,8 +2050,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    await this.transfers.assertNoOpen(input.tenantId, input.processId);
     // O gatilho já recusou dentro do módulo de pátio; esta chamada vale se um dia a vaga deixar de ser escrita antes.
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId: toYardId } });
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId: toYardId } }, this.transfers);
     this.assertYardKept(locked, toYardId);
     if (crossYard) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: compact({ yard_id: toYardId, updated_by: input.actorId }) });
@@ -2042,7 +2087,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       foundation: input.foundation, activated_at: input.occurredAt, created_by: input.actorId,
     } });
     const nextStatus = locked.status === "AUCTION_CLOSED" ? locked.status : "JUDICIAL_HOLD";
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: nextStatus } }); // renajud hold prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: nextStatus } }, this.transfers); // renajud hold prisma
     if (nextStatus !== locked.status) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: nextStatus } });
     }
@@ -2074,7 +2119,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       released_at: input.occurredAt, released_by: input.actorId,
       release_reason: input.reason, release_document_reference: input.documentReference,
     } });
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: active.origin_status as ImpoundStatus } }); // renajud unhold prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: active.origin_status as ImpoundStatus } }, this.transfers); // renajud unhold prisma
     if (locked.status !== active.origin_status) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: active.origin_status } });
     }
@@ -2159,7 +2204,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (facts.hasAuctionLot) throw duplicateVoidEffectError("auction");
     if (facts.hasInspectionEvidence) throw duplicateVoidEffectError("evidence");
     // Antes de qualquer gravação: com Renajud ativo, a recusa é a do cadastro, com a frase dela.
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "CANCELLED" } });
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "CANCELLED" } }, this.transfers);
     if (facts.hasActiveRestriction) throw duplicateVoidEffectError("restriction");
   }
 
@@ -2265,7 +2310,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async finishVoidProcess(input: VoidProcessInput, spots: VoidSpots, voidAction: ImpoundVoidAction): Promise<ImpoundVoidResult> {
     const before = await this.lockProcess(input.tenantId, input.processId);
     if (!before) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: before.status as ImpoundStatus, yardId: before.yard_id }, to: { status: "CANCELLED" } }); // renajud void prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: before.status as ImpoundStatus, yardId: before.yard_id }, to: { status: "CANCELLED" } }, this.transfers); // renajud void prisma
     await this.settleSpotOfVoided(input, spots);
     const locked = (await this.lockProcess(input.tenantId, input.processId)) ?? before; // a vaga moveu a cadeia
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: {
@@ -2392,10 +2437,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return this.finishReentryProcess(input, prepared);
   }
 
-  // B-LEG-M01-01a ? sa?da para outro destino numa ?NICA tx (garantida pelo wrapper RLS): lock no processo,
+  // B-LEG-M01-01a — saída para outro destino numa ÚNICA tx (garantida pelo wrapper RLS): lock no processo,
   // revalida a origem, grava o ProcessExit (append-only), encadeia STATUS_CHANGE, muda o status, congela as
-  // di?rias e libera a vaga ocupada. P?tio da MESMA organiza??o tamb?m cria a passagem ligada
-  // (origin_process_id) e ocupa a vaga de destino ? tudo na mesma tx (A2/A4).
+  // diárias e libera a vaga ocupada (A2/A4). Pátio da mesma organização não passa por aqui: é `startYardTransfer`.
   //
   // B-SAIDA-SEM-AUTORIZACAO — tudo é conferido aqui, sob a trava: alcance, origem, bloqueio, conferência do antigo, Renajud,
   // documento, segunda pessoa e dívida. Ordem das travas: vaga, processo, pátio, pessoa (a da troca de vaga e a da cobrança).
@@ -2405,44 +2449,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) throw exitNotFound();
     if (JSON.stringify(await this.occupiedSpotIds(input, false)) !== JSON.stringify(lockedSpots)) throw exitRetryError(); // EXIT_SPOT_FIRST
-    const scopeUnderLock = await this.readExitScopeForShare(input, locked.yard_id);
+    const scopeUnderLock = await this.readExitScopeForShare(input, [locked.yard_id]);
     if (!canAccessRequiredYard(scopeUnderLock, locked.yard_id)) throw exitNotFound(); // EXIT_SCOPE_UNDER_LOCK
     assertOtherDestinationExitOrigin(locked.status as ImpoundStatus);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_OTHER_DESTINATION
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "TRANSFERRED_OUT" } }); // renajud exits prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "TRANSFERRED_OUT" } }, this.transfers); // renajud exits prisma
     const authorization = await this.confirmExitAuthorization(input);
 
     const exitId = randomUUID();
     const { debt, towIncreaseCents } = await this.settleExitDebt(input, exitId);
-
-    let destinationYardId: string | undefined;
-    let destinationSpotId: string | undefined;
-    if (input.destinationType === "SAME_TENANT_YARD") {
-      if (!input.destinationYardId || !input.destinationSpotId) {
-        throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
-      }
-      const yards = await this.client.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.destinationYardId}::uuid
-      `;
-      if (!yards[0]) {
-        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_yard_not_found", "O patio de destino nao foi encontrado.");
-      }
-      const spotScope = await this.findSpotAccessScope(input.tenantId, input.destinationSpotId);
-      if (!spotScope) {
-        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_spot_not_found", "A vaga de destino nao foi encontrada.");
-      }
-      if (spotScope.yardId !== input.destinationYardId) {
-        throw new ImpoundError(
-          400,
-          "IMPOUND_INVALID",
-          "destination_spot_yard_mismatch",
-          "destinationSpotId must belong to destinationYardId.",
-        );
-      }
-      destinationYardId = input.destinationYardId;
-      destinationSpotId = input.destinationSpotId;
-    }
 
     const exitRow = await this.client.processExit.create({
       data: {
@@ -2453,7 +2469,6 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         destination_type: input.destinationType,
         destination_ref: input.destinationRef ?? null,
         destination_label: IMPOUND_EXIT_DESTINATION_LABELS[input.destinationType],
-        destination_yard_id: destinationYardId ?? null,
         exit_at: input.exitAt,
         recorded_at: input.recordedAt,
         reason: input.reason,
@@ -2486,11 +2501,6 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
     await vacateAuctionPickupSpots(this.client, input);
 
-    let linkedProcess: ImpoundProcess | undefined;
-    if (input.destinationType === "SAME_TENANT_YARD") {
-      linkedProcess = await this.createLinkedProcess(input);
-    }
-
     const exit: ProcessExit = {
       id: exitRow.id,
       tenantId: exitRow.tenant_id,
@@ -2514,7 +2524,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       createdAt: exitRow.created_at,
     };
 
-    return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
+    return { process: appended.process, exit };
   }
 
   private async occupiedSpotIds(input: { readonly tenantId: string; readonly processId: string }, lock: boolean): Promise<readonly string[]> {
@@ -2529,10 +2539,11 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // Relido sob a trava: a concessão pode ter mudado entre o portão da rota e a gravação (mesma ordem da liberação).
   private async readExitScopeForShare(
     input: Pick<OtherDestinationExitInput, "tenantId" | "actorId">,
-    yardId: string | null,
+    yardIds: ReadonlyArray<string | null>,
   ): Promise<EffectiveUserAccessScope> {
-    if (yardId) {
-      await this.client.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${yardId}::uuid FOR SHARE`;
+    const ids = yardIds.filter((id): id is string => id !== null);
+    if (ids.length > 0) {
+      await this.client.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ANY(${ids}::uuid[]) ORDER BY id FOR SHARE`;
     }
     const users = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.actorId}::uuid FOR SHARE
@@ -2544,8 +2555,259 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     );
   }
 
+  // Troca de pátio com recebimento. A passagem continua a mesma: situação, entrada, congelamento e parada de diária não
+  // mudam, e o veículo segue sob custódia do pátio de saída até a chegada. Ordem das travas: chamado do órgão, vagas,
+  // processo, troca, pátios, pessoa.
+  async checkYardTransferDestination(input: YardTransferDestination): Promise<void> {
+    await this.transfers.assertNoOpen(input.tenantId, input.processId);
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: input.tenantId, id: input.processId },
+      select: { yard_id: true },
+    });
+    await this.confirmTransferDestination(input, process?.yard_id ?? null);
+  }
+
+  async startYardTransfer(input: StartYardTransferInput): Promise<YardTransfer> {
+    const where = { tenant_id: input.tenantId, process_id: input.processId };
+    const spots = await this.client.$queryRaw<Array<{ id: string; current_process_id: string | null }>>`
+      SELECT id, current_process_id FROM yard_spots
+      WHERE tenant_id = ${input.tenantId}::uuid
+        AND (current_process_id = ${input.processId}::uuid OR id = ${input.destinationSpotId}::uuid)
+      ORDER BY id FOR UPDATE`;
+    const occupied = spots.filter((spot) => spot.current_process_id === input.processId).map((spot) => spot.id);
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw exitNotFound();
+    await this.transfers.assertNoOpen(input.tenantId, input.processId); // TRANSFER_ONE_OPEN
+    if (JSON.stringify(await this.occupiedSpotIds(input, false)) !== JSON.stringify(occupied)) throw exitRetryError();
+    const scope = await this.readExitScopeForShare(input, [locked.yard_id, input.destinationYardId]);
+    if (!canAccessRequiredYard(scope, locked.yard_id)) throw exitNotFound(); // TRANSFER_START_SCOPE
+    const fromYardId = locked.yard_id;
+    const status = locked.status as ImpoundStatus;
+    assertYardTransferOrigin(status);
+    if (!fromYardId) throw exitNotFound();
+    await this.assertNoActiveExitHold(input.tenantId, input.processId);
+    await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId);
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status, yardId: fromYardId }, to: { yardId: input.destinationYardId } }, this.transfers);
+    const authorization = await this.confirmExitAuthorization(input);
+    await this.confirmTransferDestination(input, fromYardId);
+
+    const debt = await this.settleTransferDebt(input);
+    const yard = await this.yardRepository();
+    for (const spotId of occupied) {
+      await yard.vacate({ tenantId: input.tenantId, spotId, actorId: input.actorId, expectedProcessId: input.processId });
+    }
+    await yard.allocate({ tenantId: input.tenantId, spotId: input.destinationSpotId, processId: input.processId, actorId: input.actorId }).catch(rethrowPhysicalExit);
+
+    let row;
+    try {
+      row = await this.client.yardTransfer.create({
+        data: {
+          ...where,
+          from_yard_id: fromYardId,
+          to_yard_id: input.destinationYardId,
+          from_spot_id: occupied[0] ?? null,
+          to_spot_id: input.destinationSpotId,
+          authorization_document_id: authorization.documentId,
+          authorization_document_kind: authorization.kind,
+          authorization_reference: authorization.reference,
+          authorization_issuer_name: authorization.issuerName ?? null,
+          authorization_issuer_body: authorization.issuerBody ?? null,
+          same_person_reason: authorization.samePersonReason ?? null,
+          reason: input.reason,
+          debt_open_amount: debt.openAmount,
+          debt_snapshot: transferDebtSnapshot(debt, input.recordedAt) as Prisma.InputJsonValue,
+          created_by: input.actorId,
+          created_at: input.recordedAt,
+        },
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw yardTransferInTransit(); // o índice parcial é a última barreira
+      throw error;
+    }
+    await this.appendYardTransferEvent(input, "started", { from: fromYardId, to: input.destinationYardId }, input.recordedAt);
+    return mapYardTransfer(row);
+  }
+
+  async receiveYardTransfer(input: ReceiveYardTransferInput): Promise<ReceivedYardTransfer> {
+    const serviceOrderId = await this.serviceOrderOf(input);
+    // O chamado do órgão que ainda está em aberto acompanha o veículo: é travado antes de tudo, como na troca da OS.
+    const calls = serviceOrderId
+      ? await this.client.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM authority_removal_requests
+          WHERE tenant_id = ${input.tenantId}::uuid AND work_order_id = ${serviceOrderId}::uuid
+            AND status IN (${Prisma.join([...OPEN_REMOVAL_CALL_STATUSES])})
+          ORDER BY id FOR UPDATE`
+      : [];
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw exitNotFound();
+    if ((await this.serviceOrderOf(input)) !== serviceOrderId) throw exitRetryError();
+    const transfer = await this.lockYardTransfer(input);
+    const scope = await this.readExitScopeForShare(input, [transfer.toYardId]);
+    if (!canAccessRequiredYard(scope, transfer.toYardId)) throw exitNotFound(); // TRANSFER_RECEIVE_SCOPE
+    if (transfer.status !== "IN_TRANSIT") throw yardTransferClosed();
+
+    const closed = await this.client.yardTransfer.update({
+      where: { tenant_id_id: { tenant_id: input.tenantId, id: transfer.id } },
+      data: {
+        status: "RECEIVED",
+        closed_at: input.occurredAt,
+        closed_by: input.actorId,
+        plate_confirmed: true,
+        divergence_note: input.divergenceNote ?? null,
+      },
+    });
+    // Restrição que chegou durante o trajeto segura a chegada; o cancelamento continua aberto.
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId: transfer.toYardId } }, this.transfers);
+    await this.client.impoundProcess
+      .update({ where: { id: input.processId }, data: { yard_id: transfer.toYardId, updated_by: input.actorId } })
+      .catch(rethrowPhysicalExit);
+    const removalCallIds = calls.map((call) => call.id);
+    if (removalCallIds.length > 0) {
+      await this.client.authorityRemovalRequest.updateMany({
+        where: { tenant_id: input.tenantId, id: { in: removalCallIds } },
+        data: { yard_id: transfer.toYardId },
+      });
+    }
+    await this.appendYardTransferEvent(input, "received", { from: transfer.fromYardId, to: transfer.toYardId }, input.occurredAt);
+    return { transfer: mapYardTransfer(closed), removalCallIds };
+  }
+
+  async cancelYardTransfer(input: CancelYardTransferInput): Promise<YardTransfer> {
+    await this.occupiedSpotIds(input, true); // vaga antes do processo
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw exitNotFound();
+    const transfer = await this.lockYardTransfer(input);
+    const scope = await this.readExitScopeForShare(input, [transfer.fromYardId]);
+    if (!canAccessRequiredYard(scope, transfer.fromYardId)) throw exitNotFound(); // TRANSFER_CANCEL_SCOPE
+    if (transfer.status !== "IN_TRANSIT") throw yardTransferClosed();
+    if ((await this.occupiedSpotIds(input, false)).includes(transfer.toSpotId)) {
+      const yard = await this.yardRepository();
+      await yard.vacate({ tenantId: input.tenantId, spotId: transfer.toSpotId, actorId: input.actorId, expectedProcessId: input.processId });
+    }
+    const closed = await this.client.yardTransfer.update({
+      where: { tenant_id_id: { tenant_id: input.tenantId, id: transfer.id } },
+      data: { status: "CANCELLED", closed_at: input.occurredAt, closed_by: input.actorId, cancel_reason: input.reason },
+    });
+    await this.appendYardTransferEvent(input, "cancelled", { from: transfer.fromYardId, to: transfer.toYardId }, input.occurredAt);
+    return mapYardTransfer(closed);
+  }
+
+  async findYardTransfer(tenantId: string, processId: string, transferId: string): Promise<YardTransfer | undefined> {
+    const row = await this.client.yardTransfer.findFirst({ where: { tenant_id: tenantId, process_id: processId, id: transferId } });
+    return row ? mapYardTransfer(row) : undefined;
+  }
+
+  async listYardTransfersInTransit(query: YardTransferInTransitQuery): Promise<readonly YardTransferView[]> {
+    const yardIds = query.yardIds ? [...query.yardIds] : undefined;
+    const rows = await this.client.yardTransfer.findMany({
+      where: {
+        tenant_id: query.tenantId,
+        status: "IN_TRANSIT",
+        ...(query.processId ? { process_id: query.processId } : {}),
+        ...(yardIds ? { OR: [{ from_yard_id: { in: yardIds } }, { to_yard_id: { in: yardIds } }] } : {}),
+      },
+      select: {
+        id: true, process_id: true, from_yard_id: true, to_yard_id: true, to_spot_id: true, created_by: true, created_at: true,
+        process: { select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true } },
+        from_yard: { select: { name: true } },
+        to_yard: { select: { name: true } },
+        to_spot: { select: { code: true } },
+        creator: { select: { name: true } },
+      },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      processId: row.process_id,
+      vehiclePlate: row.process.vehicle_plate ?? undefined,
+      vehicleBrand: row.process.vehicle_brand ?? undefined,
+      vehicleModel: row.process.vehicle_model ?? undefined,
+      fromYardId: row.from_yard_id,
+      fromYardName: row.from_yard.name,
+      toYardId: row.to_yard_id,
+      toYardName: row.to_yard.name,
+      toSpotId: row.to_spot_id,
+      toSpotCode: row.to_spot.code,
+      authorizedBy: row.created_by,
+      authorizedByName: row.creator.name,
+      startedAt: row.created_at,
+    }));
+  }
+
+  private get transfers(): Pick<YardTransferReader, "assertNoOpen"> {
+    return { assertNoOpen: (tenantId, processId) => this.assertNoOpenYardTransfer(tenantId, processId) };
+  }
+
+  /** Mesma recusa de `YardTransferReader.assertNoOpen`; o chamador já travou o processo. */
+  private async assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void> {
+    const open = await this.client.yardTransfer.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, status: "IN_TRANSIT" },
+      select: { id: true },
+    });
+    if (open) throw yardTransferInTransit(); // TRANSFER_OPEN_BLOCKS
+  }
+
+  private async confirmTransferDestination(input: YardTransferDestination, fromYardId: string | null): Promise<void> {
+    const yard = await this.client.yard.findFirst({
+      where: { tenant_id: input.tenantId, id: input.destinationYardId },
+      select: { active: true },
+    });
+    const spot = await this.client.yardSpot.findFirst({
+      where: { tenant_id: input.tenantId, id: input.destinationSpotId },
+      select: { status: true, current_process_id: true, area: { select: { yard_id: true } } },
+    });
+    assertYardTransferDestination({
+      fromYardId,
+      destinationYardId: input.destinationYardId,
+      yard,
+      spot: spot && { yardId: spot.area.yard_id, free: spot.status === "FREE" && !spot.current_process_id },
+    });
+    const activeLots = await this.client.auctionLot.count({
+      where: {
+        tenant_id: input.tenantId, process_id: input.processId, status: "PLANNED", withdrawn_at: null,
+        event: { status: { not: "CANCELLED" } },
+      },
+    });
+    if (activeLots > 0) throw yardTransferLotActive(); // TRANSFER_LOT
+  }
+
+  private async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: input.tenantId, id: input.processId },
+      select: { service_order_id: true },
+    });
+    return process?.service_order_id ?? null;
+  }
+
+  // O processo já está travado; a linha da troca também, para a chegada e o cancelamento não fecharem a mesma.
+  private async lockYardTransfer(input: { readonly tenantId: string; readonly processId: string; readonly transferId: string }): Promise<YardTransfer> {
+    await this.client.$queryRaw`
+      SELECT id FROM yard_transfers
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND id = ${input.transferId}::uuid
+      FOR UPDATE`;
+    const transfer = await this.findYardTransfer(input.tenantId, input.processId, input.transferId);
+    if (!transfer) throw exitNotFound();
+    return transfer;
+  }
+
+  private async appendYardTransferEvent(
+    input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
+    phase: "started" | "received" | "cancelled",
+    yards: { readonly from: string; readonly to: string },
+    occurredAt: Date,
+  ): Promise<void> {
+    const head = await this.lockProcess(input.tenantId, input.processId); // as diárias também gravam na trilha
+    if (!head) throw exitNotFound();
+    await this.insertEventTx(input.tenantId, input.processId, head.custody_seq_head, head.custody_hash_head, {
+      type: "YARD_TRANSFER",
+      payload: { phase, ...yards },
+      occurredAt,
+      actorId: input.actorId,
+    });
+  }
+
   // Documento, boletim e segunda pessoa pela régua da autorização da liberação (custody-document-proof), sob a mesma trava.
-  private async confirmExitAuthorization(input: OtherDestinationExitInput): Promise<ExitAuthorization> {
+  private async confirmExitAuthorization(input: Pick<OtherDestinationExitInput, "tenantId" | "processId" | "actorId" | "authorization">): Promise<ExitAuthorization> {
     const { authorization } = input;
     const proof = {
       tenantId: input.tenantId,
@@ -2598,6 +2860,19 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
   }
 
+  // Troca não é saída: só fecha as diárias, apura o saldo e confere o valor exibido.
+  // O guincho já foi prestado e nunca é reconciliado por esta operação.
+  private async settleTransferDebt(input: StartYardTransferInput): Promise<ExitDebt> {
+    const { closeDailiesInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
+    const closing = await closeDailiesInReleaseTransaction({
+      tenantId: input.tenantId, processId: input.processId, actorId: input.actorId, occurredAt: input.recordedAt,
+    }, this.client);
+    if (closing.errors > 0) throw exitChargesMissing();
+    const debt = await this.readOpenDebtTx(input);
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
+    return debt;
+  }
+
   private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
     const [{ publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
       import("../charging/charge.service.js"),
@@ -2640,7 +2915,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked || !(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(locked.status)) return; // REFUSED_DEBT_ONLY_IN_YARD
     const { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
     await closeDailiesInReleaseTransaction(input, this.client);
-    await reconcileRemovalToExitInReleaseTransaction({ ...input, releaseId: randomUUID() }, this.client);
+    if (input.includeRemoval) await reconcileRemovalToExitInReleaseTransaction({ ...input, releaseId: randomUUID() }, this.client);
   }
 
   // B-LEG-M01-01b — saída judicial numa ÚNICA tx (wrapper RLS): lock no processo (predicado tenant), revalida a
@@ -2681,7 +2956,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     });
 
     // O ato acima já está gravado nesta transação: é ele, e não o nome da situação, que abre a exceção do Renajud.
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "RELEASED_BY_COURT" } }); // renajud judicial prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "RELEASED_BY_COURT" } }, this.transfers); // renajud judicial prisma
     await this.client.impoundProcess.update({
       where: { id: input.processId },
       data: { status: "RELEASED_BY_COURT", ...(locked.frozen_at ? {} : { frozen_at: input.recordedAt }) }, // T35: congela na hora do registro
@@ -2765,91 +3040,6 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { process: appended.process, exit, termDocumentId: termRow.document_id };
   }
 
-  // Cria a passagem ligada (SAME_TENANT_YARD) copiando o perfil/regime/ve?culo da origem, com status IN_REMOVAL,
-  // vinculo origin_process_id e abertura + ocupacao da vaga destino na MESMA tx.
-  private async createLinkedProcess(input: OtherDestinationExitInput): Promise<ImpoundProcess> {
-    const row = await this.client.impoundProcess.findUnique({ where: { id: input.processId } });
-    if (!row) {
-      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    }
-    let created;
-    try {
-      created = await this.client.impoundProcess.create({
-        data: {
-          tenant_id: input.tenantId,
-          vehicle_plate: row.vehicle_plate,
-          vehicle_chassis: row.vehicle_chassis,
-          vehicle_renavam: row.vehicle_renavam,
-          vehicle_brand: row.vehicle_brand,
-          vehicle_model: row.vehicle_model,
-          vehicle_color: row.vehicle_color,
-          vehicle_year: row.vehicle_year,
-          vehicle_category: row.vehicle_category,
-          vehicle_type_id: row.vehicle_type_id,
-          removal_document_number: row.removal_document_number,
-          seal_number: row.seal_number,
-          engine_number: row.engine_number,
-          removal_called_time: row.removal_called_time,
-          removal_arrival_time: row.removal_arrival_time,
-          removal_distance_km: row.removal_distance_km,
-          removal_origin_city: row.removal_origin_city,
-          removal_destination_city: row.removal_destination_city,
-          driver_name: row.driver_name,
-          owner_name: row.owner_name,
-          owner_postal_code: row.owner_postal_code,
-          owner_street: row.owner_street,
-          owner_number: row.owner_number,
-          owner_complement: row.owner_complement,
-          owner_neighborhood: row.owner_neighborhood,
-          owner_city: row.owner_city,
-          owner_state: row.owner_state,
-          owner_ibge: row.owner_ibge,
-          vehicle_unidentified: row.vehicle_unidentified,
-          unidentified_reason: row.unidentified_reason,
-          yard_id: input.destinationYardId,
-          profile_id: row.profile_id,
-          branch_id: row.branch_id,
-          uop_id: row.uop_id,
-          regime_scope: row.regime_scope,
-          regime_owner_notif_days: row.regime_owner_notif_days,
-          regime_notice_edict_day: row.regime_notice_edict_day,
-          regime_auction_eligible_day: row.regime_auction_eligible_day,
-          regime_auction_edict_business_days: row.regime_auction_edict_business_days,
-          regime_daily_model: row.regime_daily_model,
-          regime_daily_cap: row.regime_daily_cap,
-          regime_release_requirements: row.regime_release_requirements as Prisma.InputJsonValue,
-          regime_daily_service_catalog_id: row.regime_daily_service_catalog_id,
-          regime_daily_date_midnight_rule: row.regime_daily_date_midnight_rule,
-          regime_daily_date_overnight_rule: row.regime_daily_date_overnight_rule,
-          regime_daily_free_allowance: row.regime_daily_free_allowance,
-          regime_daily_quantity_cap: row.regime_daily_quantity_cap,
-          status: "IN_REMOVAL",
-          origin_authority: row.origin_authority,
-          origin_agent_name: row.origin_agent_name,
-          authority_case_number: row.authority_case_number,
-          incident_report_number: row.incident_report_number,
-          legal_basis: row.legal_basis,
-          service_order_id: null,
-          identity_id: row.identity_id,
-          financial_institution_id: row.financial_institution_id,
-          origin_process_id: row.id,
-          created_by: input.actorId ?? null,
-          updated_by: input.actorId ?? null,
-        },
-      });
-    } catch (error) {
-      throw translateImpoundError(error);
-    }
-    const opening = await this.insertEventTx(input.tenantId, created.id, 0, null, {
-      type: "STATUS_CHANGE",
-      payload: { from: null, to: "IN_REMOVAL", reason: null },
-      occurredAt: input.recordedAt,
-      actorId: input.actorId,
-    });
-    const yard = await this.yardRepository();
-    await yard.allocate({ tenantId: input.tenantId, spotId: input.destinationSpotId!, processId: created.id, actorId: input.actorId });
-    return opening.process;
-  }
   async readChainSnapshot(tenantId: string, processId: string): Promise<ChainSnapshot | undefined> {
     const process = await this.findProcessById(tenantId, processId);
     if (!process) return undefined;
@@ -3067,6 +3257,37 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
       },
       { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
     );
+  }
+
+  checkYardTransferDestination(input: YardTransferDestination): Promise<void> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).checkYardTransferDestination(input));
+  }
+
+  startYardTransfer(input: StartYardTransferInput): Promise<YardTransfer> {
+    // Pode lançar muitas diárias de uma vez: mesmo prazo da correção da entrada.
+    return this.prismaClient.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, input.tenantId);
+        return new PrismaImpoundRepository(tx).startYardTransfer(input);
+      },
+      { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
+    );
+  }
+
+  receiveYardTransfer(input: ReceiveYardTransferInput): Promise<ReceivedYardTransfer> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).receiveYardTransfer(input));
+  }
+
+  cancelYardTransfer(input: CancelYardTransferInput): Promise<YardTransfer> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).cancelYardTransfer(input));
+  }
+
+  findYardTransfer(tenantId: string, processId: string, transferId: string): Promise<YardTransfer | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findYardTransfer(tenantId, processId, transferId));
+  }
+
+  listYardTransfersInTransit(query: YardTransferInTransitQuery): Promise<readonly YardTransferView[]> {
+    return withTenantRls(this.prismaClient, query.tenantId, (tx) => new PrismaImpoundRepository(tx).listYardTransfersInTransit(query));
   }
 
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
@@ -3901,6 +4122,36 @@ function releaseRequirementsFromJson(value: Prisma.JsonValue): NonNullable<Impou
     if (code && label) out.push({ code, label, required: item.required !== false });
   }
   return out;
+}
+
+function mapYardTransfer(row: Prisma.YardTransferGetPayload<object>): YardTransfer {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    processId: row.process_id,
+    fromYardId: row.from_yard_id,
+    toYardId: row.to_yard_id,
+    fromSpotId: row.from_spot_id ?? undefined,
+    toSpotId: row.to_spot_id,
+    status: row.status as YardTransfer["status"],
+    authorization: {
+      documentId: row.authorization_document_id,
+      kind: row.authorization_document_kind as ExitAuthorization["kind"],
+      reference: row.authorization_reference,
+      issuerName: row.authorization_issuer_name ?? undefined,
+      issuerBody: row.authorization_issuer_body ?? undefined,
+      samePersonReason: row.same_person_reason ?? undefined,
+    },
+    reason: row.reason ?? undefined,
+    debtOpenAmount: row.debt_open_amount?.toFixed(2),
+    debtSnapshot: (row.debt_snapshot ?? null) as YardTransfer["debtSnapshot"],
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    closedAt: row.closed_at ?? undefined,
+    closedBy: row.closed_by ?? undefined,
+    divergenceNote: row.divergence_note ?? undefined,
+    cancelReason: row.cancel_reason ?? undefined,
+  };
 }
 
 function translateImpoundError(error: unknown): unknown {

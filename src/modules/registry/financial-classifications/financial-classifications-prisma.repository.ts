@@ -317,12 +317,20 @@ function titleDirectionsFilter(query: { readonly directions: readonly FinancialT
   return Prisma.sql`financial_titles.direction = ANY(${[...query.directions]}::text[])`;
 }
 
+// B-SEG-FINANCEIRO-PATIO (§4.4-1) — o recorte por pátio do título entra nas DUAS bases (uso de centro/origem e
+// sugestão). Ausente = organização inteira (não filtra); conjunto vazio = ANY('{}') = nenhuma linha (falha
+// fechado), espelhando o recorte por lado do VOLTA-823.
+function titleYardsFilter(query: { readonly yardIds?: readonly string[] }): readonly Prisma.Sql[] {
+  return query.yardIds === undefined ? [] : [Prisma.sql`financial_titles.yard_id = ANY(${[...query.yardIds]}::uuid[])`];
+}
+
 function openTitleBase(query: ClassificationUsageQuery, keyColumn: Prisma.Sql): Prisma.Sql {
   const filters = [
     Prisma.sql`financial_titles.tenant_id = ${query.tenantId}::uuid`,
     Prisma.sql`deleted_at IS NULL`,
     Prisma.sql`status = ANY(${[...USAGE_OPEN_STATUSES]}::text[])`,
     titleDirectionsFilter(query),
+    ...titleYardsFilter(query), // recorte uso
   ];
   return Prisma.sql`
     SELECT ${keyColumn} AS classification_id, competencia, created_at, ((amount - paid_amount) * 100)::bigint AS open_cents
@@ -349,6 +357,7 @@ function samePartyFilters(query: ClassificationSuggestionQuery): Prisma.Sql[] {
     Prisma.sql`financial_titles.party_type = ${query.partyType}`,
     Prisma.sql`financial_titles.party_id = ${query.partyId}::uuid`,
     titleDirectionsFilter(query),
+    ...titleYardsFilter(query), // recorte uso
   ];
 }
 

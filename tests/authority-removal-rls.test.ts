@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { completarEAceitar } from "./helpers/triagem-aceite.js";
 import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -34,10 +35,11 @@ if (!connectionString) {
       const requests = await selectRequests(client, ctx.tenantId);
       assert.equal(requests.length, 1);
       assert.equal(requests[0].status, "OPEN");
-      assert.ok(requests[0].work_order_id, "catálogo resolvido → OS originada (work_order_id setado)");
+      assert.equal(requests[0].work_order_id, null, "a OS só nasce no aceite"); // decisoes-dono.md:3034
+      const workOrderId = await completarEAceitar(client, ctx.tenantId, requests[0].id as string);
 
       // A OS nasce OPEN (SoD) — NUNCA completed; vinculada ao catálogo de remoção; ator SISTEMA (created_by NULL).
-      const os = await selectWorkOrder(client, ctx.tenantId, requests[0].work_order_id as string);
+      const os = await selectWorkOrder(client, ctx.tenantId, workOrderId);
       assert.equal(os.status, "open", "SoD: a OS nasce OPEN");
       assert.equal(os.completed_at, null, "nunca auto-completed");
       assert.equal(os.service_catalog_id, ctx.catalogId, "vinculada ao catálogo de remoção");
@@ -47,7 +49,7 @@ if (!connectionString) {
       assert.equal((await selectProcesses(client, ctx.tenantId)).length, 0, "custódia NÃO abre na solicitação (só na conclusão)");
 
       // Operador CONCLUI a OS → o sweep (origem-agnóstico) abre a custódia.
-      await completeWorkOrder(client, ctx.tenantId, requests[0].work_order_id as string, new Date("2026-07-30T10:00:00.000Z"));
+      await completeWorkOrder(client, ctx.tenantId, workOrderId, new Date("2026-07-30T10:00:00.000Z"));
       const opened = await reconcile(ctx.tenantId);
       assert.equal(opened, 1, "completar a OS de remoção → 1 custódia aberta pelo sweep");
       const processes = await selectProcesses(client, ctx.tenantId);
@@ -59,7 +61,7 @@ if (!connectionString) {
     }
   });
 
-  test("anti-spam partial-unique (23505): 2ª solicitação OPEN da MESMA placa → 1 solicitação/1 OS; ambas genéricas", async () => {
+  test("anti-spam partial-unique (23505): 2ª solicitação OPEN da MESMA placa → 1 solicitação, com o conteúdo juntado", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: true });
@@ -72,14 +74,14 @@ if (!connectionString) {
       assert.equal(first.kind, "ok");
       assert.equal(second.kind, "ok", "resposta genérica também na duplicata (anti-oráculo)");
       assert.equal((await selectRequests(client, ctx.tenantId)).length, 1, "partial-unique WHERE OPEN: 1 solicitação por placa");
-      assert.equal((await countWorkOrders(client, ctx.tenantId)), 1, "a 2ª tx aborta (23505) → nenhuma OS extra");
+      assert.equal((await countWorkOrders(client, ctx.tenantId)), 0, "nenhuma OS antes do aceite");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();
     }
   });
 
-  test("fail-closed SQL real: 0 catálogo → RECUSADO; ≥2 catálogos → RECUSADO (NUNCA chuta); nada é gravado", async () => {
+  test("fail-closed SQL real: 0 ou ≥2 catálogos → o pedido entra sem serviço (NUNCA chuta), e nenhuma OS nasce", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     // (a) 0 catálogo de custódia
     const sa = uniq();
@@ -93,16 +95,16 @@ if (!connectionString) {
     try {
       const none = buildService(ctxNone.tenantId);
       const rNone = await none.service.requestRemoval({ authorization: `Bearer ${await none.sessionFor(credNone)}`, body: { plate: "AAA1A11" }, ip: "203.0.113.7" });
-      assert.equal(rNone.kind, "service_unavailable");
+      assert.equal(rNone.kind, "ok"); // decisoes-dono.md:3034
       const reqNone = await selectRequests(client, ctxNone.tenantId);
-      assert.equal(reqNone.length, 0, "0 catálogo → nada gravado");
+      assert.deepEqual(reqNone.map((row) => row.status), ["OPEN"]);
       assert.equal(await countWorkOrders(client, ctxNone.tenantId), 0);
 
       const two = buildService(ctxTwo.tenantId);
       const rTwo = await two.service.requestRemoval({ authorization: `Bearer ${await two.sessionFor(credTwo)}`, body: { plate: "BBB2B22" }, ip: "203.0.113.8" });
-      assert.equal(rTwo.kind, "service_unavailable");
+      assert.equal(rTwo.kind, "ok");
       const reqTwo = await selectRequests(client, ctxTwo.tenantId);
-      assert.equal(reqTwo.length, 0, "≥2 catálogos → nada gravado (NUNCA chuta um catálogo)");
+      assert.deepEqual(reqTwo.map((row) => row.status), ["OPEN"]);
       assert.equal(await countWorkOrders(client, ctxTwo.tenantId), 0);
     } finally {
       await teardown(client, ctxNone.tenantId);
@@ -297,6 +299,8 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${tenantId}::uuid`;
+    await tx.$executeRaw`DELETE FROM users WHERE tenant_id = ${tenantId}::uuid`;
   });
   await client.tenant.deleteMany({ where: { id: tenantId } });
 }

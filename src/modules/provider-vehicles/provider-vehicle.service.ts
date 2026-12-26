@@ -12,14 +12,16 @@ import type {
   UpdateProviderVehicleInput,
 } from "./provider-vehicle.types.js";
 import { authorizationDayOf } from "./provider-vehicle-authorization-day.js";
-import { ProviderVehicleError, addBusinessDays, authorizationUntilOf } from "./provider-vehicle.types.js";
+import { ProviderVehicleError, addBusinessDays, authorizationChangedError, authorizationUntilOf } from "./provider-vehicle.types.js";
 import {
   assertAuthorizationUntilInRange,
   authorizationOutOfRangeError,
   hasAuthorizedUntilField,
+  hasExpectedAuthorizedUntilField,
   optionalString,
   parseAuthorizationFilter,
   parseAuthorizedUntilChange,
+  parseExpectedAuthorizedUntil,
   parseKind,
   parseLimit,
   parseOffset,
@@ -89,6 +91,7 @@ export class ProviderVehicleService {
     return this.repository.create({
       tenantId: actor.tenantId,
       plate,
+      transporterPartyId: parseTransporterChange(body),
       kind,
       supplierId: supplierId as string,
       yardId: yardId as string,
@@ -114,6 +117,11 @@ export class ProviderVehicleService {
     if (renew && hasAuthorizedUntilField(body)) {
       throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with authorizedUntil.");
     }
+    // B-LIBERACAO-VERSAO (F2): a validade lida não combina com renovação (esta já tem a própria comparação no UPDATE).
+    const presentExpectedUntil = hasExpectedAuthorizedUntilField(body);
+    if (renew && presentExpectedUntil) {
+      throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with expectedAuthorizedUntil.");
+    }
     const existing = await this.get(actor, parseRequiredUuid(vehicleId, "vehicleId"));
     // Fornecedor e pátio já informados não podem ser retirados (nulo/vazio era ignorado com 200). O antigo que nunca
     // teve segue editável.
@@ -131,7 +139,7 @@ export class ProviderVehicleService {
 
     // Renovar: lê a validade atual e só grava se ela ainda for essa (comparação no próprio UPDATE).
     let authorizedUntil: Date | null | undefined;
-    let expectedAuthorizedUntil: Date | undefined;
+    let expectedAuthorizedUntil: Date | null | undefined;
     if (renew) {
       const current = existing;
       if (!current.isActive) {
@@ -153,11 +161,20 @@ export class ProviderVehicleService {
       expectedAuthorizedUntil = current.authorizedUntil;
     } else {
       authorizedUntil = parseAuthorizedUntilChange(body);
+      // B-LIBERACAO-VERSAO (F2) — comparação POR DIA (nunca por instante): a validade lida era de outro dia, ou
+      // "sem data" contra data, → 409 sem gravar; a data do outro fica. Igual, passa a ATUAL (exata) ao UPDATE.
+      if (presentExpectedUntil) {
+        const dayKey = (value: Date | null | undefined): string | null => (value ? authorizationDayOf(value) : null);
+        const expectedDay = parseExpectedAuthorizedUntil(body);
+        if (dayKey(existing.authorizedUntil) !== dayKey(expectedDay)) throw authorizationChangedError();
+        expectedAuthorizedUntil = existing.authorizedUntil ?? null;
+      }
     }
 
     const input: UpdateProviderVehicleInput = {
       tenantId: actor.tenantId,
       vehicleId: existing.id,
+      transporterPartyId: parseTransporterChange(body),
       plate: body.plate !== undefined ? parsePlate(body.plate) : undefined,
       kind: body.kind !== undefined ? parseKind(body.kind) : undefined,
       supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
@@ -180,6 +197,8 @@ export class ProviderVehicleService {
     if (!updated && renew) {
       throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "renewal_stale", "A validade deste reboque mudou enquanto você renovava. Confira a data atual e tente de novo.");
     }
+    // F2: o UPDATE não casou com a validade lida (mudou entre a conferência e a gravação) → 409, nunca 404.
+    if (!updated && presentExpectedUntil) throw authorizationChangedError();
     if (!updated) {
       throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
     }
@@ -191,6 +210,13 @@ export class ProviderVehicleService {
 function isCleared(body: RawRecord, snake: string, camel: string): boolean {
   if (body[snake] === undefined && body[camel] === undefined) return false;
   return !optionalString(body[snake] ?? body[camel]);
+}
+
+function parseTransporterChange(body: RawRecord): string | null | undefined {
+  const value = body.transporterPartyId !== undefined ? body.transporterPartyId : body.transporter_party_id;
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return parseRequiredUuid(value, "transporterPartyId");
 }
 
 export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {

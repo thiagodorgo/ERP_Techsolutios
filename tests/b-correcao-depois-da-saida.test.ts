@@ -193,13 +193,14 @@ test("recibo pago depois da correcao avisa que a entrada mudou e o valor nao", a
 // e cada uma exige, sob a trava, uma origem aberta. Escrita nova aqui: se ela parte de passagem encerrada, esvazie
 // billing_entry_locked_at e billing_entered_at na MESMA transação, acerte as diárias a partir da data presa e prove no banco.
 const REOPENING_WRITES: Readonly<Record<string, number>> = {
-  "src/modules/auction/auction-prisma.repository.ts → ACTIVE_CUSTODY": 3, // LOTTED (retomado e deserto); ELIGIBLE/PREP (quitado)
+  "src/modules/auction/auction-prisma.repository.ts → ACTIVE_CUSTODY": 2, // LOTTED (retomado e deserto)
   "src/modules/auction/auction-prisma.repository.ts → AUCTIONED": 1, // LOTTED
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_ELIGIBLE": 1, // ACTIVE_CUSTODY
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_PREP": 1, // AUCTION_ELIGIBLE
   "src/modules/auction/auction-prisma.repository.ts → DIRECT_RECYCLING": 2, // AUCTION_ELIGIBLE; ACTIVE_CUSTODY
   "src/modules/auction/auction-prisma.repository.ts → LOTTED": 2, // AUCTION_PREP; AUCTIONED (inadimplência)
   "src/modules/auction/auction-prisma.repository.ts → decision.to": 1, // AUCTION_CLOSED → TRANSFERRED_OUT (retirada)
+  "src/modules/auction/auction-settled-withdrawal-prisma.ts → ACTIVE_CUSTODY": 1, // ELIGIBLE/PREP (quitado)
   "src/modules/impound/impound-prisma.repository.ts → active.origin_status": 1, // JUDICIAL_HOLD → a origem, aberta
   "src/modules/impound/impound-prisma.repository.ts → input.to": 1, // máquina de estados (tabela abaixo)
   "src/modules/impound/impound-prisma.repository.ts → nextStatus": 1, // origem bloqueável (aberta) → JUDICIAL_HOLD

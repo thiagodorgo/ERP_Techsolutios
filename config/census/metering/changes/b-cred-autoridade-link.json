@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-cred-autoridade-link",
+  "reason": "Registra a tabela de links de credencial com tenant_id obrigatorio e RLS forcado no censo de medicao.",
+  "decisionRef": "B-CRED-AUTORIDADE-LINK",
+  "operations": [
+    { "kind": "include", "table": "authority_credential_access_links" }
+  ]
+}

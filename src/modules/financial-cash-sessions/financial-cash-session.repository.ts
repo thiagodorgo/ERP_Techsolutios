@@ -1,4 +1,13 @@
-import type { CashSessionFlows, CounterBoardRow, CounterReceiptRow, FinancialCashSession } from "./financial-cash-session.types.js";
+import type {
+  CashSessionFlows,
+  CashHistoryPerson,
+  CashToReviewTotals,
+  ClosedCashSessionPage,
+  CounterBoardRow,
+  CounterReceiptRow,
+  FinancialCashSession,
+  YardCashMovementPage,
+} from "./financial-cash-session.types.js";
 
 export interface CashSessionTransaction {
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
@@ -43,6 +52,40 @@ export interface CashSessionTransaction {
   findReceiptRows(tenantId: string, cashSessionId: string, limit: number, offset: number): Promise<CounterReceiptRow[]>;
   /** Balcão: as somas de cada caixa, numa leitura só. Caixa sem movimento não volta no mapa. */
   sumSessionFlows(tenantId: string, cashSessionIds: readonly string[]): Promise<ReadonlyMap<string, CashSessionFlows>>;
+  /** B-PAGINA-DO-CAIXA F1 — quitação de balcão menos estorno, por forma de pagamento, do dia inteiro dos pátios vistos. */
+  sumDayByMethod(
+    tenantId: string,
+    yardIds: readonly string[] | null,
+    start: Date,
+    end: Date,
+  ): Promise<ReadonlyMap<string, bigint>>;
+  /** B-PAGINA-DO-CAIXA F1 — as linhas do movimento do dia, paginadas; `total` conta o filtro. `yardIds: null` = organização inteira. */
+  findDayRows(
+    tenantId: string,
+    yardIds: readonly string[] | null,
+    start: Date,
+    end: Date,
+    filter: { readonly method?: string; readonly search?: string },
+    limit: number,
+    offset: number,
+  ): Promise<YardCashMovementPage>;
+  /** B-PAGINA-DO-CAIXA F1 — caixas fechados do pátio (histórico), paginados. `yardIds: null` = organização inteira. */
+  findClosedSessions(
+    tenantId: string,
+    yardIds: readonly string[] | null,
+    filter: { readonly from?: Date; readonly to?: Date; readonly yardId?: string; readonly personId?: string; readonly onlyToReview?: boolean },
+    limit: number,
+    offset: number,
+  ): Promise<ClosedCashSessionPage>;
+  /** B-PAGINA-DO-CAIXA F1 — nomes de quem abriu ou fechou no período dos pátios vistos. `yardIds: null` = organização inteira. */
+  findHistoryPeople(
+    tenantId: string,
+    yardIds: readonly string[] | null,
+    from: Date,
+    to: Date,
+  ): Promise<readonly CashHistoryPerson[]>;
+  /** B-PAGINA-DO-CAIXA F1 — diferenças a conferir dos últimos 30 dias (contagem, faltou, sobrou). `yardIds: null` = organização inteira. */
+  sumToReview(tenantId: string, yardIds: readonly string[] | null, since: Date): Promise<CashToReviewTotals>;
 }
 
 export interface FinancialCashSessionUow {

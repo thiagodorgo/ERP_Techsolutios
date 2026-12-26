@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-lei-retirada-quitado-porta-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEI-RETIRADA-QUITADO: quitação no balcão pelo serviço de cobrança e saída do leilão na mesma transação, sob papel efêmero NOBYPASSRLS, com o CHECK do período sem diária do banco."
+}

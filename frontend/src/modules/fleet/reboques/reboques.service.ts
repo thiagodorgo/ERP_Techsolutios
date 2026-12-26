@@ -57,11 +57,12 @@ export async function createReboque(context: ReboquesApiContext, payload: Reboqu
   return adaptReboqueResponse(response);
 }
 
-export async function updateReboque(context: ReboquesApiContext, id: string, patch: ReboqueUpdatePayload): Promise<ReboqueItem | null> {
+export async function updateReboque(context: ReboquesApiContext, id: string, payload: ReboqueUpdatePayload): Promise<ReboqueItem | null> {
+  const { expectedAuthorizedUntil, ...patch } = payload;
   const response = await apiRequest<unknown>(`/provider-vehicles/${id}`, {
     ...context,
     method: "PATCH",
-    body: patch,
+    body: expectedAuthorizedUntil === undefined ? patch : { ...patch, expected_authorized_until: expectedAuthorizedUntil },
   });
   return adaptReboqueResponse(response);
 }

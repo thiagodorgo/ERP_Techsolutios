@@ -7,6 +7,7 @@ datasource db {
 }
 
 model Tenant {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   legal_party_id                            String?                               @db.Uuid
   name                                      String
@@ -59,6 +60,7 @@ model Tenant {
   price_tables                  PriceTable[]
   tariffs                       Tariff[]
   yards                         Yard[]
+  yard_groups                   YardGroup[]
   yard_areas                    YardArea[]
   yard_spots                    YardSpot[]
   yard_price_sheets             YardPriceSheet[]
@@ -71,6 +73,7 @@ model Tenant {
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
+  yard_transfers                YardTransfer[]
   impound_holds                ImpoundHold[]
   auction_pickup_authorizations AuctionPickupAuthorization[]
   auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
@@ -141,6 +144,7 @@ model Tenant {
   third_party_vehicle_identity_merge_events ThirdPartyVehicleIdentityMergeEvent[]
   impound_process_checklist_links           ImpoundProcessChecklistLink[]
   authority_credentials                     AuthorityCredential[]
+  authority_credential_access_links           AuthorityCredentialAccessLink[]
   authority_mobile_sessions                 AuthorityMobileSession[]
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
@@ -157,6 +161,8 @@ model Tenant {
   financial_entries                         FinancialEntry[]
   financial_settlement_batches              FinancialSettlementBatch[]
   financial_cash_sessions                   FinancialCashSession[]
+  financial_yard_stamp_batches              FinancialYardStampBatch[]
+  financial_yard_stamp_items                FinancialYardStampItem[]
   cheques                                   Cheque[]
   tags                                      Tag[]
   vehicle_types                             VehicleType[]
@@ -268,6 +274,19 @@ model Tenant {
   fiscal_document_actions        FiscalDocumentAction[]
   fiscal_document_events         FiscalDocumentEvent[]
 @@map("tenants")
+  legacyImportBranchBinding LegacyImportTenantBranchBinding?
+}
+
+model LegacyImportTenantBranchBinding {
+  tenant_id  String   @id @db.Uuid
+  branch_id  String   @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  branch Branch @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@map("legacy_import_tenant_branch_bindings")
 }
 
 model Branch {
@@ -333,6 +352,9 @@ model Branch {
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
+  legacyImportBranchBindings LegacyImportTenantBranchBinding[]
+  teams Team[] @relation("TeamBranch")
+
   @@unique([tenant_id, id])
   @@unique([tenant_id, code])
   @@index([tenant_id])
@@ -464,6 +486,7 @@ model GeographicCode {
 }
 
 model User {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                        String                     @db.Uuid
   branch_id                        String?                    @db.Uuid
@@ -526,6 +549,8 @@ model User {
   charge_comments_authored         ProcessChargeComment[]
   charge_entry_receipts_actor      ChargeEntryReceipt[]
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
+  yard_transfers_created           YardTransfer[]          @relation("YardTransferCreatedBy")
+  yard_transfers_closed            YardTransfer[]          @relation("YardTransferClosedBy")
   late_entry_grants_requested      ImpoundLateEntryGrant[] @relation("ImpoundLateEntryRequester")
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
@@ -557,6 +582,7 @@ model User {
   release_internal_approval_undos_undone   ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoUndoer")
   impound_reentries                 ImpoundReentry[]
   authority_removal_received        AuthorityRemovalRequest[] @relation("AuthorityRemovalReceivedBy")
+  authority_removal_triaged         AuthorityRemovalRequest[] @relation("AuthorityRemovalTriagedBy")
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -2175,6 +2201,7 @@ model Attachment {
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
   authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
+  authorized_yard_transfers YardTransfer[]
   judicial_order_exits ProcessExit[]   @relation("ProcessExitOrderDocument")
 
   @@unique([tenant_id, id])
@@ -2404,6 +2431,7 @@ model ServiceCatalog {
   work_orders                           WorkOrder[]           @relation("WorkOrderServiceCatalog")
   tariffs                               Tariff[]              @relation("TariffService")
   custody_profile                       JurisdictionProfile?  @relation("ServiceCatalogCustodyProfile", fields: [tenant_id, custody_profile_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_removal_requests            AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestService")
   daily_jurisdiction_profiles           JurisdictionProfile[] @relation("JurisdictionProfileDailyService") // Ω5P PR-07 — serviço-tarifa "diária" de perfis
   impound_process_regime_daily_services ImpoundProcess[]      @relation("ImpoundProcessRegimeDailyService")
 
@@ -3260,6 +3288,56 @@ model FinancialSettlementBatch {
   @@map("financial_settlement_batches")
 }
 
+// B-SEG-FINANCEIRO-CARIMBO (F1) — LOTE da marcação de pátio do dinheiro que já existia sem pátio.
+// mode/status são validados na aplicação (os CHECKs vivem só no SQL da migration 20261225200000,
+// padrão da casa). former_account_confirmations guarda a decisão da pessoa do §3.2 (conta antiga),
+// sem criar vínculo novo. RLS ENABLE+FORCE só no SQL da migration.
+model FinancialYardStampBatch {
+  id                           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String    @db.Uuid
+  mode                         String // certain|manual (app-level)
+  status                       String    @default("draft") // draft|applied|undone (app-level)
+  created_by                   String?   @db.Uuid
+  applied_by                   String?   @db.Uuid
+  applied_at                   DateTime? @db.Timestamptz(6)
+  undone_by                    String?   @db.Uuid
+  undone_at                    DateTime? @db.Timestamptz(6)
+  undo_reason                  String?
+  former_account_confirmations Json      @default("[]") @db.JsonB
+  created_at                   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  items                        FinancialYardStampItem[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status, created_at])
+  @@map("financial_yard_stamp_batches")
+}
+
+// B-SEG-FINANCEIRO-CARIMBO (F1) — UMA linha de lote por registro da família. family_id é a raiz da
+// família (title_id para famílias de título; cheque_id para cheque sem título; entry_id para avulso).
+// proposed_yard_id NULL = "geral da empresa". O índice parcial "um registro só applied uma vez" vive
+// só no SQL da migration (padrão da casa para unique parcial).
+model FinancialYardStampItem {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  batch_id         String    @db.Uuid
+  family_id        String    @db.Uuid
+  type             String // title|cheque|entry (app-level)
+  record_id        String    @db.Uuid
+  proposed_yard_id String?   @db.Uuid // NULL = "geral da empresa"
+  origin           String // manual_settlement|work_order_title|title_propagation|reversal|cheque_settlement
+  proof            Json      @default("{}") @db.JsonB // só ids (nunca valor, nome ou texto livre)
+  status           String    @default("proposed") // proposed|excluded|applied|changed|undone|kept
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  batch            FinancialYardStampBatch @relation(fields: [tenant_id, batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, batch_id])
+  @@map("financial_yard_stamp_items")
+}
+
 // B-J4 — caixa do dia: um aberto por pátio e conta. Só dinheiro físico entra nele.
 model FinancialCashSession {
   id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -3843,6 +3921,7 @@ model Team {
   name           String
   type           String       @default("operational")
   leader_user_id String?      @db.Uuid
+  branch_id      String?      @db.Uuid
   status         String       @default("active")
   notes          String?
   is_active      Boolean      @default(true)
@@ -3851,6 +3930,7 @@ model Team {
   created_at     DateTime     @default(now()) @db.Timestamptz(6)
   updated_at     DateTime     @default(now()) @updatedAt @db.Timestamptz(6)
   leader         User?        @relation("TeamLeader", fields: [tenant_id, leader_user_id], references: [tenant_id, id], onDelete: Restrict)
+  branch         Branch?      @relation("TeamBranch", fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   tenant         Tenant       @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   members        TeamMember[]
   work_orders    WorkOrder[]  @relation("WorkOrderTeam")
@@ -4589,6 +4669,7 @@ model Yard {
   tenant_id            String            @db.Uuid
   branch_id            String?           @db.Uuid
   party_id             String?           @db.Uuid
+  yard_group_id        String?           @db.Uuid
   name                 String
   address              String
   // B-LEG-M01-10 — dados fiscais, bancarios, contato, responsavel e coordenadas (aditivos e opcionais).
@@ -4630,6 +4711,7 @@ model Yard {
   tenant               Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch               Branch?           @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   party                Party?            @relation("YardLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  yard_group           YardGroup?        @relation(fields: [tenant_id, yard_group_id], references: [tenant_id, id], onDelete: Restrict)
   uop_branches         Branch[]          @relation("BranchUopYard")
   police_station       Poi?              @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
   financial_account    FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
@@ -4643,6 +4725,8 @@ model Yard {
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
   process_exits        ProcessExit[]    @relation("ProcessExitDestinationYard")
+  yard_transfers_from  YardTransfer[]  @relation("YardTransferFromYard")
+  yard_transfers_to    YardTransfer[]  @relation("YardTransferToYard")
   payment_ledgers      ImpoundPaymentLedger[]
   user_access_scopes UserAccessScope[]
   supplier_access_scopes SupplierAccessScope[]
@@ -4665,8 +4749,30 @@ model Yard {
   @@index([tenant_id, active])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, party_id])
+  @@index([tenant_id, yard_group_id])
     fiscal_documents     FiscalDocument[]
 @@map("yards")
+}
+
+// B-CADASTROS-COMPLETOS (F3) — grupo de pátios (cadastro NOVO). Nome único por organização entre os grupos
+// ATIVOS (índice parcial no banco); sem rota de apagar — desativação lógica (active=false). Pátio lê o grupo
+// FOR SHARE; desativar faz FOR UPDATE + contagem de pátios ativos em SEGUNDO comando (TOCTOU fechado no banco).
+model YardGroup {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String    @db.Uuid
+  name       String
+  active     Boolean   @default(true)
+  created_by String?   @db.Uuid
+  updated_by String?   @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yards      Yard[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id])
+  @@index([tenant_id, name])
+  @@map("yard_groups")
 }
 
 // B-LEG-M01-10 — Planilha de custos do patio (paridade com patios_planilha do velho): uma planilha por
@@ -4882,6 +4988,8 @@ model YardSpot {
   // first → impound_processes(tenant_id,id) RESTRICT (I9: processo com vaga não some). Aditiva NOT VALID+VALIDATE
   // na migração (current_process_id está NULL na base viva — a alocação só ganha wire HTTP neste PR).
   current_process    ImpoundProcess? @relation("YardSpotCurrentProcess", fields: [tenant_id, current_process_id], references: [tenant_id, id], onDelete: Restrict)
+  yard_transfers_from YardTransfer[] @relation("YardTransferFromSpot")
+  yard_transfers_to   YardTransfer[] @relation("YardTransferToSpot")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, area_id, code])
@@ -5049,6 +5157,7 @@ model Party {
   legal_tenants       Tenant[]             @relation("TenantLegalParty")
   legal_branches      Branch[]             @relation("BranchLegalParty")
   legal_yards         Yard[]               @relation("YardLegalParty")
+  transporter_vehicles ProviderVehicle[]   @relation("ProviderVehicleTransporter")
   release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
   auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerParty")
   auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorParty")
@@ -5374,6 +5483,7 @@ model ExternalLookupCall {
 }
 
 model ImpoundProcess {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
   vehicle_plate          String?
@@ -5507,6 +5617,7 @@ model ImpoundProcess {
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
+  yard_transfers         YardTransfer[]
   holds                  ImpoundHold[]
   auction_pickup_authorizations AuctionPickupAuthorization[] // B-LEG-M06-05a
   auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
@@ -5660,10 +5771,55 @@ model ProcessExit {
   @@map("process_exits")
 }
 
+model YardTransfer {
+  id                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                   String    @db.Uuid
+  process_id                  String    @db.Uuid
+  from_yard_id                String    @db.Uuid
+  to_yard_id                  String    @db.Uuid
+  from_spot_id                String?   @db.Uuid
+  to_spot_id                  String    @db.Uuid
+  status                      String    @default("IN_TRANSIT")
+  authorization_document_id   String    @db.Uuid
+  authorization_document_kind String
+  authorization_reference     String
+  authorization_issuer_name   String?
+  authorization_issuer_body   String?
+  same_person_reason          String?
+  reason                      String?
+  debt_open_amount            Decimal?  @db.Decimal(12, 2)
+  debt_snapshot               Json?
+  created_by                  String    @db.Uuid
+  created_at                  DateTime  @default(now()) @db.Timestamptz(6)
+  closed_at                   DateTime? @db.Timestamptz(6)
+  closed_by                   String?   @db.Uuid
+  plate_confirmed             Boolean?
+  divergence_note             String?
+  cancel_reason               String?
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_tenant_fk")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_process_fk")
+  from_yard Yard @relation("YardTransferFromYard", fields: [tenant_id, from_yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_from_yard_fk")
+  to_yard Yard @relation("YardTransferToYard", fields: [tenant_id, to_yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_to_yard_fk")
+  from_spot YardSpot? @relation("YardTransferFromSpot", fields: [tenant_id, from_spot_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_from_spot_fk")
+  to_spot YardSpot @relation("YardTransferToSpot", fields: [tenant_id, to_spot_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_to_spot_fk")
+  authorization_document Attachment @relation(fields: [tenant_id, authorization_document_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_document_fk")
+  creator User @relation("YardTransferCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_created_by_fk")
+  closer User? @relation("YardTransferClosedBy", fields: [tenant_id, closed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_closed_by_fk")
+
+  @@unique([tenant_id, id])
+  // O índice único de troca aberta é parcial e está na migração.
+  @@index([tenant_id, authorization_document_id], map: "yard_transfers_tenant_document_idx")
+  @@index([tenant_id, status], map: "yard_transfers_tenant_status_idx")
+  @@index([tenant_id, process_id, closed_at], map: "yard_transfers_tenant_process_closed_idx")
+  @@map("yard_transfers")
+}
+
 // B-LEG-M06-05a — retirada física pelo arrematante. Autorização imutável em cadeia de versões (raiz única por
 // processo, uma sucessora por versão; a vigente é a ponta sem sucessora), revogação com motivo e outro aprovador, e
 // a saída física (uma por processo, ligada ao ProcessExit). Append-only (trigger), tenant-first, FORCE RLS.
 model AuctionPickupAuthorization {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                        String   @db.Uuid
   process_id                       String   @db.Uuid
@@ -5703,6 +5859,28 @@ model AuctionPickupAuthorization {
   @@unique([tenant_id, id, supersedes_id], map: "auction_pickup_authorizations_tenant_id_supersedes_key")
   @@index([tenant_id, process_id])
   @@map("auction_pickup_authorizations")
+}
+
+// B-GRV-LEILAO-SEGREGACAO F4: índices parciais de ato e autorização vivem somente na migração.
+model AuctionSamePersonException {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  process_id       String    @db.Uuid
+  sold_round       Int
+  act              String
+  reason           String
+  actor_id         String    @db.Uuid
+  authorization_id String?   @db.Uuid
+  occurred_at      DateTime  @db.Timestamptz(6)
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant        Tenant                      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process       ImpoundProcess              @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_same_person_exceptions_process_fkey")
+  actor         User                        @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_same_person_exceptions_actor_fkey")
+  authorization AuctionPickupAuthorization? @relation(fields: [tenant_id, authorization_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_same_person_exceptions_authorization_fkey")
+
+  @@unique([tenant_id, id])
+  @@map("auction_same_person_exceptions")
 }
 
 model AuctionPickupAuthorizationRevocation {
@@ -5985,6 +6163,9 @@ model AuthorityCredential {
   // login, que só expõe authority_name); authority_unit_id liga a unidade da autoridade por id (FK composta).
   registration_number String?
   functional_card     String?
+  agent_phone         String?
+  agent_email         String?
+  access_status       String                     @default("AWAITING_SEND")
   agent_name          String?
   authority_unit_id   String?                   @db.Uuid
   // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A): existentes ficam true (migração); novas nascem
@@ -5999,6 +6180,7 @@ model AuthorityCredential {
   updated_at         DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   authority_unit     AuthorityUnit?             @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
+  access_links       AuthorityCredentialAccessLink[]
   removal_requests   AuthorityRemovalRequest[]
   release_approvals  ImpoundRelease[]           @relation("ReleaseAuthorityApprover") // Ω5P PR-19 — proveniência do ATO (authority_credential_id)
   release_decisions  ReleaseAuthorityDecision[] // Ω5P PR-19 — decisões APPROVED|REJECTED registradas por esta credencial
@@ -6011,6 +6193,24 @@ model AuthorityCredential {
   @@map("authority_credentials")
 }
 
+model AuthorityCredentialAccessLink {
+  id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String              @db.Uuid
+  credential_id String              @db.Uuid
+  token_hash    String
+  expires_at    DateTime            @db.Timestamptz(6)
+  sent_at       DateTime?           @db.Timestamptz(6)
+  used_at       DateTime?           @db.Timestamptz(6)
+  revoked_at    DateTime?           @db.Timestamptz(6)
+  created_by    String?             @db.Uuid
+  created_at    DateTime            @default(now()) @db.Timestamptz(6)
+  tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "authority_credential_access_links_credential_fk")
+
+  @@unique([token_hash])
+  @@index([tenant_id, credential_id], map: "authority_credential_access_links_tenant_credential_idx")
+  @@map("authority_credential_access_links")
+}
 // B-APP-AUTORIDADE-a (M-06/M-02) — AuthorityMobileSession: SESSÃO PERSISTENTE do PWA MÓVEL da AUTORIDADE. O jti
 // cunhado no login vive numa LINHA (revoked_at NULL) e o logout a carimba — a revogação é o ÚNICO grampo de
 // invalidação server-side (o token JWE sozinho NÃO prova vida, D-APP-AUTH). TABELA MUTÁVEL (revoke) — SEM trigger
@@ -6048,7 +6248,18 @@ model AuthorityRemovalRequest {
   tenant_id     String              @db.Uuid
   credential_id String              @db.Uuid
   work_order_id String?             @db.Uuid // NULL = ENFILEIRADA (0/≥2 catálogos → fail-closed); setado quando origina a OS
-  plate         String // normalizada (maiúsculas/alfanumérica) — chave da partial-unique anti-spam
+  plate         String? // normalizada (maiúsculas/alfanumérica) — chave da partial-unique; NULL = o órgão não informou, a triagem completa
+  owner_name    String? // proprietário, completado na triagem; nunca sai pelo portal nem entra na OS
+  vehicle_model String?
+  vehicle_color String?
+  service_catalog_id String? @db.Uuid // serviço ligado à custódia; NULL = a triagem escolhe
+  raw_input      Json? // o que o órgão escreveu, campo a campo, sem mudar
+  joined_entries Json     @default("[]") // o que chegou depois para a mesma placa
+  merged_into_id String?  @db.Uuid // pedido juntado: aponta para o principal (CHECK: só com CANCELLED)
+  client_action_id String? // reenvio do mesmo formulário (único parcial por credencial, só no banco)
+  triaged_by     String?   @db.Uuid
+  triaged_at     DateTime? @db.Timestamptz(6)
+  new_info_at    DateTime? @db.Timestamptz(6) // chegou informação nova e ninguém abriu ainda
   legal_basis   String? // fundamento legal (art.14); texto curto sanitizado
   location_note String? // local do bem (art.14); texto curto sanitizado (§2.8: sem PII do proprietário)
   tow_type         String? // B-LEG-M09-04a — tipo de reboque (tow_type); sanitizado, ≤ 30
@@ -6075,11 +6286,17 @@ model AuthorityRemovalRequest {
   authority_unit AuthorityUnit?     @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   received_by_user User?            @relation("AuthorityRemovalReceivedBy", fields: [tenant_id, received_by], references: [tenant_id, id], onDelete: Restrict)
   yard            Yard?             @relation("AuthorityRemovalRequestYard", fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  service_catalog ServiceCatalog?   @relation("AuthorityRemovalRequestService", fields: [tenant_id, service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
+  triaged_by_user User?             @relation("AuthorityRemovalTriagedBy", fields: [tenant_id, triaged_by], references: [tenant_id, id], onDelete: Restrict)
+  merged_into     AuthorityRemovalRequest?  @relation("AuthorityRemovalMergedInto", fields: [tenant_id, merged_into_id], references: [tenant_id, id], onDelete: Restrict)
+  merged_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalMergedInto")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status])
   @@index([tenant_id, status, requested_at])
   @@index([tenant_id, yard_id])
+  @@index([tenant_id, merged_into_id])
+  @@index([tenant_id, plate])
   @@index([tenant_id, credential_id])
   @@index([tenant_id, work_order_id])
   @@map("authority_removal_requests")
@@ -6748,6 +6965,10 @@ model ImpoundRelease {
   released_at            DateTime? @db.Timestamptz(6)      // saída/comprovante (art. 24) — carimbado na consumação
   repair_deadline        DateTime? @db.Timestamptz(6)     // art. 23 §1º <=60d — só FOR_REPAIR (PR-10b); NULL em PR-10a
   settled_total          Decimal?  @db.Decimal(12, 2)      // snapshot do total quitado (Decimal(12,2) — invariante)
+  // B-LIBERACAO-VERSAO (F1) — versão de conteúdo: 1 a cada gravação ACEITA de campo digitado; field_versions carimba
+  // por campo enviado a versão e o autor (nunca o valor). Nunca exposto na resposta nem no audit.
+  content_version        Int       @default(1)
+  field_versions         Json      @default("{}")
   created_by             String?   @db.Uuid
   updated_by             String?   @db.Uuid
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
@@ -7121,7 +7342,8 @@ model AuctionLot {
   dispatch_items              AuctionLotDispatchItem[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, event_id, process_id])
+  // B-LEI-RETIRADA-QUITADO — vira índice comum (o retirado pode voltar ao MESMO leilão).
+  @@index([tenant_id, event_id, process_id])
   @@index([tenant_id, process_id])
   @@map("auction_lots")
 }
@@ -8622,6 +8844,7 @@ model ProviderVehicle {
   tenant_id        String    @db.Uuid
   branch_id        String?   @db.Uuid
   supplier_id      String?   @db.Uuid
+  transporter_party_id String? @db.Uuid
   yard_id          String?   @db.Uuid
   plate            String // normalizada (maiúsculas/alfanumérica) — CHECK de formato na migração
   kind             String // PLATAFORMA_HIDRAULICA | RAMPA | LANCA | ASA_DELTA | MUNK | LANCA_CAMINHAO | PLATAFORMA_CAMINHAO | CARRO_MOTOS_SOS
@@ -8637,6 +8860,7 @@ model ProviderVehicle {
   tenant      Tenant      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch      Branch?     @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier    Supplier?   @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
+  transporter_party Party? @relation("ProviderVehicleTransporter", fields: [tenant_id, transporter_party_id], references: [tenant_id, id], onDelete: Restrict, map: "provider_vehicles_transporter_party_fkey")
   yard        Yard?       @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   tow_drivers TowDriver[]
   carrier_releases ImpoundRelease[] // B-LEG-M01-06a — lado reverso da FK composta do retrato do transportador
@@ -8645,6 +8869,7 @@ model ProviderVehicle {
   @@index([tenant_id, plate])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, supplier_id])
+  @@index([tenant_id, transporter_party_id])
   @@index([tenant_id, yard_id])
   @@index([tenant_id, kind, is_active])
   @@map("provider_vehicles")

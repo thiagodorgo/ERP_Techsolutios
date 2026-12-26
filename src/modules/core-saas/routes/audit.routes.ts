@@ -1,6 +1,8 @@
 import { Router, type Request } from "express";
 
 import type { AuditEvent } from "../types/core-saas.types.js";
+import { resolveUsersReach } from "../access-scope/user-target-reach.js";
+import { canReadUserTarget, isSamePerson } from "../access-scope/user-access-scope.js";
 import { requirePermission, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import { handleAsyncRoute } from "./http.js";
@@ -37,7 +39,15 @@ type AuditQuery = {
   readonly offset: number;
 };
 
-export function createAuditRouter(service: ICoreSaasService): Router {
+type AuditActor = { readonly tenantId: string; readonly userId: string };
+type ReadableActors = (actor: AuditActor, ids: readonly string[]) => Promise<ReadonlySet<string>>;
+
+const readableActors: ReadableActors = async (actor, ids) => {
+  const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: ids });
+  return new Set(ids.filter((id) => canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(actor.userId, id))));
+};
+
+export function createAuditRouter(service: ICoreSaasService, resolveReadableActors: ReadableActors = readableActors): Router {
   const router = Router();
 
   router.get(
@@ -47,8 +57,25 @@ export function createAuditRouter(service: ICoreSaasService): Router {
       const actor = requireTenantContext(request);
       const query = parseAuditQuery(request);
 
+      const eventClass = readOptionalString(request.query.eventClass);
+      if (eventClass && eventClass !== "financial_adjustment") {
+        throw unprocessable("eventClass", "Unknown event class.");
+      }
+
       const all = await service.getAuditEventsForTenant(actor.tenantId);
+      const visible = await resolveReadableActors(actor, [...new Set(all.map((event) => event.actor_user_id))]);
+
+      if (eventClass === "financial_adjustment") {
+        // O recorte por pessoa entra antes de contar e paginar: o total é o de quem lê. usuario-alvo=auditoria-financeira
+        const page = await service.getFinancialAuditEvents(actor.tenantId, { ...query, visibleActorIds: [...visible] });
+        const nextOffset = page.total > query.offset + query.limit ? query.offset + query.limit : undefined;
+        response.status(200).json({ data: page.events.map(toFinancialAuditEventView), total: page.total,
+          ...(nextOffset === undefined ? {} : { nextOffset }) });
+        return;
+      }
+
       const filtered = all
+        .filter((event) => visible.has(event.actor_user_id)) // usuario-alvo=auditoria-lista
         .filter((event) => matchesFilters(event, query))
         .sort((left, right) => sortMs(right.timestamp) - sortMs(left.timestamp));
 
@@ -63,6 +90,25 @@ export function createAuditRouter(service: ICoreSaasService): Router {
   );
 
   return router;
+}
+
+function toFinancialAuditEventView(event: AuditEvent & { readonly actorLabel: string }) {
+  const kind = ["financial_entry.reversed", "charging.settlement_reversed"].includes(event.action) ? "reversal"
+    : ["financial_title.status_changed", "cheque.cancelled"].includes(event.action) ? "cancellation" : "deletion";
+  const descriptions: Readonly<Record<string, string>> = {
+    "charging.settlement_reversed": "Estorno de quitação do veículo",
+    "cheque.cancelled": "Cancelamento de cheque",
+    "cheque.deleted": "Exclusão de cheque",
+    "financial_account.deleted": "Exclusão de conta financeira",
+    "financial_entry.deleted": "Exclusão de lançamento financeiro",
+    "financial_entry.reversed": "Estorno de lançamento financeiro",
+    "financial_title.deleted": "Exclusão de título financeiro",
+    "financial_title.status_changed": "Cancelamento de título financeiro",
+    "work_order.financial_item_deleted": "Exclusão de item financeiro da OS",
+  };
+  const description = descriptions[event.action] ?? "Ajuste financeiro";
+  return { id: event.id, kind, action: event.action, actorId: event.actor_user_id,
+    actorLabel: event.actorLabel, occurredAt: event.timestamp, description };
 }
 
 // §2.8: allowlist estrita. metadata (ipAddress/userAgent) NUNCA sai. tenant_id aqui é o do PRÓPRIO ator

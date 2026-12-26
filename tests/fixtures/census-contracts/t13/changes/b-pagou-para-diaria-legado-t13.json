@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-pagou-para-diaria-legado-t13",
+  "reason": "B-PAGOU-PARA-DIARIA (F2): a consulta da data de pagamento do sistema antigo saiu da revisão da conferência (readReviewTx) para uma função única, usada também pelo motor de diárias e pelo registro. Só leitura. A chave que sai (legacy-billed-period-check-prisma.repository.ts, readReviewTx, impound_processes) nunca esteve neste contrato: ela é retirada de NOVAS_APOS_CONVERSAO, em tests/san3-05-acessos-de-plataforma-guard.test.ts.",
+  "decisionRef": "D-DONO-2512-T13-PAGOU-DIARIA",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyPaidOnTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Mesma consulta, mesmo corpo: recebe o tx de quem já definiu o contexto da organização (withTenantRls na revisão e no registro; a transação do repositório de cobranças no motor), filtra tenant_id em impound_processes, no mapa, no vínculo e no registro antigo, e lê só a data de pagamento. Provado em tests/b-pagou-para-diaria-legado-db.test.ts (T-08, sob papel NOSUPERUSER NOBYPASSRLS e com o dono do banco)."
+    }
+  ]
+}

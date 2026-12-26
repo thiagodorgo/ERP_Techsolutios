@@ -32,7 +32,7 @@ test("T-07: a escolha visual usa o ID da pessoa ativa e a ação some sem releas
   doc.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
   let captured: RecipientInput | null = null;
-  const props = { processId: "process-1", context: { tenantId: "org-1" }, release: { id: "release-1", recipientName: null } as ReleaseDto, checks: [], busy: false, error: null, onRecipient: (input: RecipientInput) => { captured = input; }, onCheck: () => undefined };
+  const props = { processId: "process-1", context: { tenantId: "org-1" }, release: { id: "release-1", version: "release-1:1", recipientName: null } as ReleaseDto, checks: [], busy: false, error: null, onRecipient: async (input: RecipientInput) => { captured = input; return { saved: true }; }, onCheck: () => undefined };
   await React.act(async () => root.render(React.createElement(DossieLiberacao, { ...props, canProcess: true })));
   for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   const inputs = elements(host, (element) => element.localName === "input");
@@ -66,7 +66,7 @@ test("T-07: terceiro da lista exige autorização antes de salvar", async () => 
   doc.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
   let captured: RecipientInput | null = null;
-  await React.act(async () => root.render(React.createElement(DossieLiberacao, { processId: "process-1", context: { tenantId: "org-1" }, release: { id: "release-1", recipientName: null } as ReleaseDto, checks: [], canProcess: true, busy: false, error: null, onRecipient: (input) => { captured = input; }, onCheck: () => undefined })));
+  await React.act(async () => root.render(React.createElement(DossieLiberacao, { processId: "process-1", context: { tenantId: "org-1" }, release: { id: "release-1", version: "release-1:1", recipientName: null } as ReleaseDto, checks: [], canProcess: true, busy: false, error: null, onRecipient: async (input) => { captured = input; return { saved: true }; }, onCheck: () => undefined })));
   for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   const radios = elements(host, (element) => element.localName === "input");
   await React.act(async () => { (propsOf(radios[1]).onChange as () => void)(); });
@@ -96,7 +96,7 @@ test("T-07: resposta antiga não permite salvar retirada após falha de atualiza
   doc.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
   let calls = 0;
-  const props = { processId: "process-1", release: { id: "release-1", recipientName: null } as ReleaseDto, checks: [], canProcess: true, busy: false, error: null, onRecipient: () => { calls += 1; }, onCheck: () => undefined };
+  const props = { processId: "process-1", release: { id: "release-1", version: "release-1:1", recipientName: null } as ReleaseDto, checks: [], canProcess: true, busy: false, error: null, onRecipient: async () => { calls += 1; return { saved: true }; }, onCheck: () => undefined };
   await React.act(async () => root.render(React.createElement(DossieLiberacao, { ...props, context: { tenantId: "org-1", token: "initial" } })));
   for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   let radios = elements(host, (element) => element.localName === "input");

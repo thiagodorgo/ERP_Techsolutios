@@ -506,6 +506,8 @@ export type SystemRemovalWorkOrderInput = {
   readonly authorityUnitId?: string | null;
   readonly yardId: string | null;
   readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string };
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
   readonly vehicleQuantity?: number;
 };
 

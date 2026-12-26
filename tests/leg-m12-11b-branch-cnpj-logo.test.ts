@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { JPEG_BYTES, PDF_BYTES, PNG_BYTES, SVG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 // B-LEG-M12-11b — logo da organização (filial) e campos CNPJ/e-mail da empresa.
 // Cobre: CNPJ com dígito verificador NO SERVIDOR (autoridade final), e-mail da empresa, busca por
@@ -54,13 +55,14 @@ function logoUpload(buffer: Buffer, fileName: string, mimeType: string) {
 test("B-LEG-M12-11b: CNPJ mascarado entra como 14 dígitos; e-mail da empresa faz round-trip", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Matriz", code: "MTZ", cnpj: CNPJ_VALIDO_A, companyEmail: "contato@filial.example" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Matriz", code: "MTZ", cnpj: CNPJ_VALIDO_A, companyEmail: "contato@filial.example" });
   assert.equal(branch.cnpj, "11222333000181");
   assert.equal(branch.companyEmail, "contato@filial.example");
   const updated = await s.svc.update(ctx, branch.id, { cnpj: CNPJ_VALIDO_B });
   assert.equal(updated.cnpj, "12345678000195");
-  const cleared = await s.svc.update(ctx, branch.id, { cnpj: null, companyEmail: null });
-  assert.equal(cleared.cnpj, null);
+  await assert.rejects(() => s.svc.update(ctx, branch.id, { cnpj: null }), (e: unknown) => (e as { reason?: string }).reason === "branch_company_document_required");
+  const cleared = await s.svc.update(ctx, branch.id, { companyEmail: null });
+  assert.equal(cleared.cnpj, "12345678000195");
   assert.equal(cleared.companyEmail, null);
 });
 
@@ -69,12 +71,12 @@ test("B-LEG-M12-11b: CNPJ inválido recusa NO SERVIDOR (DV errado, curto, repeti
   const ctx = actor();
   for (const invalid of [CNPJ_DV_ERRADO, "1122233300018", CNPJ_REPETIDO, "112223330001AB"]) {
     await assert.rejects(
-      () => s.svc.create(ctx, { name: "Inválida", code: "INV", cnpj: invalid }),
+      () => s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Inválida", code: "INV", cnpj: invalid }),
       (error: unknown) => error instanceof s.BranchError && error.statusCode === 400 && error.reason === "invalid_field",
       `cnpj ${invalid} deveria ser recusado`,
     );
   }
-  const branch = await s.svc.create(ctx, { name: "Ok", code: "OK1", cnpj: CNPJ_VALIDO_A });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Ok", code: "OK1", cnpj: CNPJ_VALIDO_A });
   await assert.rejects(
     () => s.svc.update(ctx, branch.id, { cnpj: CNPJ_DV_ERRADO }),
     (error: unknown) => error instanceof s.BranchError && error.statusCode === 400,
@@ -85,7 +87,7 @@ test("B-LEG-M12-11b: e-mail da empresa inválido → 400", async () => {
   const s = await setupServices();
   const ctx = actor();
   await assert.rejects(
-    () => s.svc.create(ctx, { name: "E-mail", code: "EML", companyEmail: "não-é-email" }),
+    () => s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "E-mail", code: "EML", companyEmail: "não-é-email" }),
     (error: unknown) => error instanceof s.BranchError && error.statusCode === 400 && error.reason === "invalid_field",
   );
 });
@@ -93,8 +95,8 @@ test("B-LEG-M12-11b: e-mail da empresa inválido → 400", async () => {
 test("B-LEG-M12-11b: busca do servidor casa CNPJ mascarado (só dígitos, mínimo 2)", async () => {
   const s = await setupServices();
   const ctx = actor();
-  await s.svc.create(ctx, { name: "Matriz", code: "MTZ", cnpj: CNPJ_VALIDO_A });
-  await s.svc.create(ctx, { name: "Filial", code: "FIL", cnpj: CNPJ_VALIDO_B });
+  await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Matriz", code: "MTZ", cnpj: CNPJ_VALIDO_A });
+  await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Filial", code: "FIL", cnpj: CNPJ_VALIDO_B });
   const byMaskedCnpj = await s.svc.list(ctx, { search: "345.678" });
   assert.equal(byMaskedCnpj.total, 1);
   assert.equal(byMaskedCnpj.items[0]?.code, "FIL");
@@ -105,7 +107,7 @@ test("B-LEG-M12-11b: busca do servidor casa CNPJ mascarado (só dígitos, mínim
 test("B-LEG-M12-11b: PATCH público NÃO aceita forjar logoAttachmentId (campo interno das rotas de logo)", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Sem logo", code: "SLG" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Sem logo", code: "SLG" });
   const updated = await s.svc.update(ctx, branch.id, { logoAttachmentId: randomUUID() } as never);
   assert.equal(updated.logoAttachmentId, null);
 });
@@ -113,7 +115,7 @@ test("B-LEG-M12-11b: PATCH público NÃO aceita forjar logoAttachmentId (campo i
 test("B-LEG-M12-11b: upload de logo PNG vincula o anexo; download devolve os bytes; substituição faz soft-delete do anterior", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Com logo", code: "CLG" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Com logo", code: "CLG" });
   const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "logo.png", "image/png"));
   assert.equal(first.attachment.entityType, "branch");
   assert.equal(first.attachment.entityId, branch.id);
@@ -134,7 +136,7 @@ test("B-LEG-M12-11b: upload de logo PNG vincula o anexo; download devolve os byt
 test("B-LEG-M12-11b: falha ao vincular substituição preserva os bytes antigos e remove o novo órfão", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Logo preservado", code: "LGP" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Logo preservado", code: "LGP" });
   const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "anterior.png", "image/png"));
   const repository = (s.svc as unknown as { repository: { update: (...args: never[]) => Promise<unknown> } }).repository;
   const originalUpdate = repository.update.bind(repository);
@@ -162,7 +164,7 @@ test("B-LEG-M12-11b: falha ao vincular substituição preserva os bytes antigos 
 test("B-LEG-M12-11b: retorno nulo ao vincular substituição preserva logo antigo e não deixa anexo órfão", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Logo preservado nulo", code: "LGN" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Logo preservado nulo", code: "LGN" });
   const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "anterior.png", "image/png"));
   const repository = (s.svc as unknown as { repository: { update: (...args: never[]) => Promise<unknown> } }).repository;
   const originalUpdate = repository.update.bind(repository);
@@ -186,7 +188,7 @@ test("B-LEG-M12-11b: retorno nulo ao vincular substituição preserva logo antig
 test("B-LEG-M12-11b: falha ao limpar vínculo na remoção preserva logo e bytes antigos", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Remoção atômica", code: "RMA" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Remoção atômica", code: "RMA" });
   const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "anterior.png", "image/png"));
   const repository = (s.svc as unknown as { repository: { update: (...args: never[]) => Promise<unknown> } }).repository;
   const originalUpdate = repository.update.bind(repository);
@@ -212,7 +214,7 @@ test("B-LEG-M12-11b: falha ao limpar vínculo na remoção preserva logo e bytes
 test("B-LEG-M12-11b: logo acima de 1 MB → 413; PDF → 415; SVG com script → 415 logo_unsafe_svg", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Limites", code: "LMT" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Limites", code: "LMT" });
   const oversized = Buffer.concat([PNG_BYTES, Buffer.alloc(1024 * 1024 + 1 - PNG_BYTES.length)]);
   await assert.rejects(
     () => s.svc.uploadLogo(ctx, branch.id, logoUpload(oversized, "grande.png", "image/png")),
@@ -233,7 +235,7 @@ test("B-LEG-M12-11b: logo acima de 1 MB → 413; PDF → 415; SVG com script →
 test("B-LEG-M12-11b: bytes que mentem o tipo (HTML declarado como PNG) morrem no gate único", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Mentirosa", code: "MTS" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Mentirosa", code: "MTS" });
   await assert.rejects(
     () => s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "logo.png", "text/html")),
     (error: unknown) => typeof error === "object" && error !== null && (error as { statusCode?: number }).statusCode === 415,
@@ -243,7 +245,7 @@ test("B-LEG-M12-11b: bytes que mentem o tipo (HTML declarado como PNG) morrem no
 test("B-LEG-M12-11b: remoção de logo limpa o vínculo; sem logo, download e remoção → 404", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Remove", code: "RMV" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Remove", code: "RMV" });
   await assert.rejects(
     () => s.svc.getLogoDownload(ctx, branch.id),
     (error: unknown) => error instanceof s.BranchError && error.statusCode === 404 && error.reason === "logo_not_found",
@@ -262,7 +264,7 @@ test("B-LEG-M12-11b: remoção de logo limpa o vínculo; sem logo, download e re
 test("B-LEG-M12-11b: isolamento — logo de filial de outro tenant → 404; sem branches:update → 403", async () => {
   const s = await setupServices();
   const owner = actor();
-  const branch = await s.svc.create(owner, { name: "Do dono", code: "DON" });
+  const branch = await s.svc.create(owner, { ...FILIAL_COMPLETA, name: "Do dono", code: "DON" });
   await assert.rejects(
     () => s.svc.uploadLogo(actor(), branch.id, logoUpload(PNG_BYTES, "logo.png", "image/png")),
     (error: unknown) => error instanceof s.BranchError && error.statusCode === 404,
@@ -287,7 +289,7 @@ test("B-LEG-M12-11b: contrato HTTP do logo — upload 200, prévia 200 (bytes), 
     const created = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Matriz", code: "MTZ", cnpj: CNPJ_VALIDO_A, companyEmail: "contato@filial.example" },
+      body: { ...FILIAL_COMPLETA, name: "Matriz", code: "MTZ", cnpj: CNPJ_VALIDO_A, companyEmail: "contato@filial.example" },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.cnpj, "11222333000181");
@@ -338,7 +340,7 @@ test("B-LEG-M12-11b: contrato HTTP do logo — upload 200, prévia 200 (bytes), 
 test("B-LEG-M12-11b: contrato HTTP — PATCH com CNPJ inválido → 400; lista expõe cnpj/companyEmail/logoAttachmentId", async () => {
   await withBranchApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
-    const created = await requestJson(baseUrl, "/api/v1/branches", { method: "POST", headers, body: { name: "Filial", code: "FIL" } });
+    const created = await requestJson(baseUrl, "/api/v1/branches", { method: "POST", headers, body: { ...FILIAL_COMPLETA, name: "Filial", code: "FIL" } });
     const branchId = created.body.data.id as string;
     const invalid = await requestJson(baseUrl, `/api/v1/branches/${branchId}`, { method: "PATCH", headers, body: { cnpj: CNPJ_DV_ERRADO } });
     assert.equal(invalid.status, 400);

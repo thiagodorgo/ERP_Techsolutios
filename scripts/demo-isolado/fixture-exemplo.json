@@ -3,15 +3,15 @@
   "admin": { "nome": "Administração Exemplo", "email": "admin@exemplo.invalid" },
   "plataforma": { "email": "plataforma@exemplo.invalid" },
   "usuarios": [
-    { "chave": "gestor", "nome": "Gestora Exemplo", "email": "gestor@exemplo.invalid", "papel": "manager" },
-    { "chave": "despacho", "nome": "Despacho Exemplo", "email": "despacho@exemplo.invalid", "papel": "field_dispatcher" },
-    { "chave": "tecnica", "nome": "Técnica Exemplo", "email": "tecnica@exemplo.invalid", "papel": "field_technician" },
-    { "chave": "financeiro", "nome": "Financeiro Exemplo", "email": "financeiro@exemplo.invalid", "papel": "finance" },
-    { "chave": "auditor", "nome": "Auditoria Exemplo", "email": "auditor@exemplo.invalid", "papel": "auditor" }
+    { "chave": "gestor", "nome": "Gestora Exemplo", "email": "gestor@exemplo.invalid", "papel": "manager", "cpf": "52998224725" },
+    { "chave": "despacho", "nome": "Despacho Exemplo", "email": "despacho@exemplo.invalid", "papel": "field_dispatcher", "cpf": "11144477735" },
+    { "chave": "tecnica", "nome": "Técnica Exemplo", "email": "tecnica@exemplo.invalid", "papel": "field_technician", "cpf": "12345678909" },
+    { "chave": "financeiro", "nome": "Financeiro Exemplo", "email": "financeiro@exemplo.invalid", "papel": "finance", "cpf": "39053344705" },
+    { "chave": "auditor", "nome": "Auditoria Exemplo", "email": "auditor@exemplo.invalid", "papel": "auditor", "cpf": "98765432100" }
   ],
-  "clientes": [{ "nome": "Cliente Exemplo Ltda", "telefone": "(11) 3000-0000", "cidade": "Cidade Exemplo", "uf": "SP" }],
+  "clientes": [{ "nome": "Cliente Exemplo Ltda", "documento": "12.345.678/0001-95", "telefone": "(11) 3000-0000", "cidade": "Cidade Exemplo", "uf": "SP" }],
   "viaturas": [{ "placa": "EXM1A01", "modelo": "Viatura Exemplo", "tipo": "tow_truck", "ano": 2024 }],
-  "equipes": [{ "nome": "Equipe Exemplo", "membros": ["tecnica"] }],
+  "equipes": [{ "nome": "Equipe Exemplo", "filial": "Filial Exemplo", "membros": ["tecnica"] }],
   "servicos": [{ "nome": "Remoção Exemplo", "tipo": "reboque", "exige_destino": true, "preco_base": "350.00", "duracao_estimada_min": 60 }],
   "tabelas": [
     {
@@ -33,7 +33,7 @@
       ]
     }
   ],
-  "filiais": [{ "nome": "Filial Exemplo", "codigo": "EXM-FILIAL-01" }],
+  "filiais": [{ "nome": "Filial Exemplo", "codigo": "EXM-FILIAL-01", "cnpj": "11222333000181", "cep": "01000000", "rua": "Rua Exemplo", "cidade": "Cidade Exemplo", "uf": "SP" }],
   "patios": [
     {
       "nome": "Pátio Exemplo",

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/yard-transfers-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-TP-16: ensaio da migração de trocas em banco descartável."
+}

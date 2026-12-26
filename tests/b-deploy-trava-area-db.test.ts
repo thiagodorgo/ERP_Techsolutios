@@ -249,8 +249,8 @@ if (!connectionString) {
 
   test("T-23 cada área trancada recusa quem é restrito e aceita a empresa inteira", async (t) => {
     const fechadas = areas.YARD_AREAS.filter((linha) => linha.class === "FECHADA");
-    // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA e restam 148.
-    assert.ok(fechadas.length >= 148, `rotas trancadas: ${fechadas.length}`);
+    // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA, depois senhas, sessões e trilha (6) e a elegibilidade do leilão (1): restam 141.
+    assert.ok(fechadas.length >= 141, `rotas trancadas: ${fechadas.length}`);
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
@@ -303,18 +303,18 @@ if (!connectionString) {
       for (const [metodo, caminho] of [
         ["GET", "/FINANCIAL-SUMMARY"],
         ["GET", "/financial-summary/"],
-        ["GET", "/Sessions/"],
-        ["POST", `/AUTH/users/${amplo.userId}/RESET-PASSWORD/`],
+        ["GET", "/FINANCIAL-TITLES/NEXT-DOCUMENT/"],
+        ["POST", `/AUCTION-EVENTS/${b.evento}/CANCEL/`],
       ] as const) {
         assert.deepEqual((await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined)).corpo, RECUSA, caminho);
       }
       assert.equal((await chamar(quem, "HEAD", "/financial-summary")).status, 403);
       for (const [metodo, caminho] of [
-        ["GET", "/sess%69ons"],
-        ["GET", "//sessions"],
+        ["GET", "/financial-summ%61ry"],
+        ["GET", "//financial-summary"],
         ["GET", "/%66inancial-summary"],
-        ["POST", `/auth//users/${amplo.userId}/reset-password`],
-        ["POST", `/auth/us%65rs/${amplo.userId}/reset-password`],
+        ["POST", `/auction-events//${b.evento}/cancel`],
+        ["POST", `/auction-%65vents/${b.evento}/cancel`],
       ] as const) {
         const resposta = await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined);
         assert.ok(resposta.status === 403 || resposta.status === 404, `${metodo} ${caminho}: ${resposta.status}`);
@@ -334,7 +334,7 @@ if (!connectionString) {
       };
       global.prisma = { $transaction: async () => { throw new Error("banco fora"); } };
       try {
-        const pedido = { method: "GET", baseUrl: "/api/v1", path: "/sessions", actor: { tenantId: org, userId: amplo.userId } };
+        const pedido = { method: "GET", baseUrl: "/api/v1", path: "/financial-summary", actor: { tenantId: org, userId: amplo.userId } };
         await createYardAreaGate()(pedido as never, resposta as never, () => { passou = true; });
       } finally {
         global.prisma = original;
@@ -396,6 +396,13 @@ if (!connectionString) {
     await admin.$executeRawUnsafe(`INSERT INTO operator_profiles (tenant_id, user_id) VALUES ($1::uuid, $2::uuid)`, org, tecnico.userId);
 
     const passo = async (quem: Pessoa, metodo: string, caminho: string, corpo?: Json | FormData): Promise<Json> => {
+      const versioned = metodo === "POST" && /^(\/impound-processes\/[^/]+\/release)\/(?:recipient|transport|consume)$/.exec(caminho);
+      if (versioned) {
+        const current = await chamar(quem, "GET", versioned[1]!);
+        const version = current.corpo.data?.version;
+        if (current.status !== 200 || typeof version !== "string") throw new Error(`Falha lendo versão: ${current.status}`);
+        corpo = { ...(corpo as Json), expected_version: version };
+      }
       const resposta = await chamar(quem, metodo, caminho, corpo);
       assert.notEqual(motivo(resposta), MOTIVO, `${metodo} ${caminho} trancou o balcão`);
       assert.ok(resposta.status >= 200 && resposta.status < 300, `${metodo} ${caminho}: ${resposta.status} ${resposta.texto}`);
@@ -534,7 +541,7 @@ if (!connectionString) {
     )) as Json[])[0]!;
 
     // Editar e liberar tela já separam por pátio (B-USUARIOS-POR-PATIO): a pessoa de B responde como a inexistente. As
-    // duas redefinições seguem trancadas pela área (criar e dar acesso, ver abaixo). Liberar tela pede o perfil de administrador, que "sem pátio" não tem.
+    // duas redefinições também (B-SEG-USUARIO-ALVO). Liberar tela pede o perfil de administrador, que "sem pátio" não tem.
     await t.test("as seis ações são recusadas ao restrito, e pessoas, senhas, sessões e auditoria ficam iguais", async () => {
       const antesContas = await contas();
       const antes = await retrato();
@@ -553,7 +560,7 @@ if (!connectionString) {
             // quem não tem pátio nem posição para dar perfil é recusado antes. Nada é gravado (contagens abaixo). O 422 de dar
             // acesso sem pátio, com login existente, está em b-usuarios-criar-com-patio-db (T-16).
             assert.deepEqual([resposta.status, motivo(resposta)], nome === "sem pátio" ? [403, "role_not_assignable"] : [404, "login_not_found_in_group"], `${nome} · ${acao}`);
-          } else assert.deepEqual([resposta.status, resposta.corpo], [403, RECUSA], `${nome} · ${acao}`);
+          } else assert.deepEqual([resposta.status, motivo(resposta)], [404, "user_not_found"], `${nome} · ${acao}`);
         }
       }
       const depoisContas = await contas();
@@ -609,7 +616,7 @@ if (!connectionString) {
       }
       // Somado e com pátio gravado: o alcance gravado é que vale.
       await admin.userAccessScope.create({ data: { tenant_id: org, user_id: somado.userId, scope_type: "YARD", yard_id: a.patio, created_by: somado.userId, updated_by: somado.userId } });
-      assert.deepEqual((await chamar(somado, "GET", "/sessions")).corpo, RECUSA);
+      assert.deepEqual((await chamar(somado, "GET", "/financial-summary")).corpo, RECUSA);
 
       // Filial antiga só no cadastro, sem alcance gravado: não restringe o administrador, e segue restringindo os outros.
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: a.filial } });
@@ -618,12 +625,12 @@ if (!connectionString) {
       await admin.user.update({ where: { id: comum.userId }, data: { branch_id: a.filial } });
       assert.equal(await inteira(comum.userId), false, "quem não é administrador segue na filial");
       // A mesma filial, agora gravada no alcance: restringe.
-      assert.deepEqual((await chamar(restritos["só da filial A"]!, "GET", "/sessions")).corpo, RECUSA, "filial gravada");
+      assert.deepEqual((await chamar(restritos["só da filial A"]!, "GET", "/financial-summary")).corpo, RECUSA, "filial gravada");
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: null } });
 
       // O token ainda diz administrador; o banco, não.
       await admin.userRoleAssignment.deleteMany({ where: { tenant_id: org, user_id: segundo.userId } });
-      assert.deepEqual((await chamar(segundo, "GET", "/sessions")).corpo, RECUSA);
+      assert.deepEqual((await chamar(segundo, "GET", "/financial-summary")).corpo, RECUSA);
     });
 
     await t.test("administrador de OUTRA organização, com a mesma identidade nas duas, não conta como administrador nesta", async () => {

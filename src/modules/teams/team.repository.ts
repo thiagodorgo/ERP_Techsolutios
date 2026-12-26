@@ -28,6 +28,7 @@ type StoredTeam = {
   name: string;
   type: TeamType;
   leaderUserId?: string;
+  branchId?: string;
   status: string;
   notes?: string;
   isActive: boolean;
@@ -53,6 +54,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       name: input.name,
       type: input.type ?? "operational",
       leaderUserId: input.leaderUserId,
+      branchId: input.branchId,
       status: input.status || "active",
       notes: input.notes,
       isActive: input.isActive ?? true,
@@ -98,6 +100,7 @@ export class InMemoryTeamRepository implements TeamRepository {
         name: input.name,
         type: input.type,
         leaderUserId: input.leaderUserId,
+        branchId: input.branchId,
         status: input.status,
         notes: input.notes,
         isActive: input.isActive,
@@ -158,6 +161,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       name: stored.name,
       type: stored.type,
       leaderUserId: stored.leaderUserId,
+      branchId: stored.branchId,
       status: stored.status,
       notes: stored.notes,
       isActive: stored.isActive,

@@ -1,8 +1,9 @@
-import type { FinancialAccount, ListFinancialAccountResult } from "./financial-account.types.js";
+import type { FinancialAccount, FinancialAccountView, ListFinancialAccountView } from "./financial-account.types.js";
 
-// §2.8 — a resposta OMITE tenant_id (resolvido pelo ator). openingBalance sai como number.
+// §2.8 — a resposta OMITE tenant_id (resolvido pelo ator). openingBalance sai como number, ou null quando o
+// ator não vê a conta inteira (B-SEG-FINANCEIRO-PATIO, §4.5-1).
 // createdBy/updatedBy são UUID interno (padrão dos vizinhos). Sem token/path/bucket/base64.
-export function toFinancialAccountDto(account: FinancialAccount) {
+export function toFinancialAccountDto(account: FinancialAccount | FinancialAccountView) {
   return {
     id: account.id,
     name: account.name,
@@ -23,7 +24,7 @@ export function toFinancialAccountDto(account: FinancialAccount) {
   };
 }
 
-export function toFinancialAccountListDto(result: ListFinancialAccountResult) {
+export function toFinancialAccountListDto(result: ListFinancialAccountView) {
   return {
     items: result.items.map((account) => ({
       id: account.id,

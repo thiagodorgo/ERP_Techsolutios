@@ -4,6 +4,7 @@ import {
   AuthorityPortalController,
   AuthorityPortalQueueController,
   AuthorityReportController,
+  type AuthorityAccessLinkRedeemServiceResolver,
   type AuthorityEdictPrintResult,
   type AuthorityPortalQueueServiceResolver,
   type AuthorityPortalServiceResolver,
@@ -11,6 +12,7 @@ import {
   type AuthorityRemovalServiceResolver,
   type AuthorityRemovalTrackingServiceResolver,
 } from "./authority-portal.controller.js";
+import { createDefaultAuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
 import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
@@ -49,9 +51,10 @@ export function createAuthorityPortalRouter(
   // B-LEG-M13-05a — 7º resolvedor, também no FIM (chamadas posicionais existentes seguem válidas).
   resolveReportService: AuthorityReportServiceResolver = createDefaultAuthorityReportService,
   resolveTrackingService: AuthorityRemovalTrackingServiceResolver = createDefaultAuthorityRemovalTrackingService,
+  resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver = createDefaultAuthorityAccessLinkRedeemService,
 ): Router {
   const router = Router();
-  const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService);
+  const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService, resolveRedeemService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
   const custodyDocumentController = new AuthorityCustodyDocumentController(resolveCustodyDocumentService);
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
@@ -71,6 +74,11 @@ export function createAuthorityPortalRouter(
   router.post(
     "/login",
     handle((request) => controller.login(request)),
+  );
+  // B-CRED-AUTORIDADE-LINK — pública e antes do portão do aviso: quem cria a senha ainda não tem sessão.
+  router.post(
+    "/access-link/redeem",
+    handle((request) => controller.redeemAccessLink(request)),
   );
 
   // B-GRAVE-LOC-GATE-AUTORIDADE — o aviso de localização vem DEPOIS do login e ANTES de qualquer rota de negócio.

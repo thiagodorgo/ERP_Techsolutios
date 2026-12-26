@@ -7,6 +7,7 @@ import test from "node:test";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -102,7 +103,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
   branchRepo.registerYardForTests(ORG_A, yardA, yardBranch.id);
   const entryBranch = await branchService.create(manager(ORG_A), { name: "Setor divergente", code: "SETOR", kind: "SETOR", parent_branch_id: yardBranch.id });
   const uop = await branchService.create(manager(ORG_A), { name: "UOP divergente", code: "UOP", kind: "UOP", parent_branch_id: entryBranch.id, yard_id: yardA });
-  const foreignBranch = await branchService.create(manager(ORG_B), { name: "Filial vizinha", code: "VIZINHA" });
+  const foreignBranch = await branchService.create(manager(ORG_B), { ...FILIAL_COMPLETA, name: "Filial vizinha", code: "VIZINHA" });
   branchRepo.registerYardForTests(ORG_B, yardB, foreignBranch.id);
   branchRepo.registerYardForTests(ORG_A, yardWithoutBranch);
 

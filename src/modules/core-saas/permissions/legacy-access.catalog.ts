@@ -276,6 +276,7 @@ const UNIT_MANAGEMENT = [
   "charging:online_payment",
   "charging:project",
   "charging:reverse_settlement",
+  "charging:entry_items", // B-J5-PERM-OPERADOR gestores de unidade
   "charging:settle",
   "financial_accounts:read",
   "financial_accounts:create",
@@ -360,7 +361,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     name: "Operador de pátio",
     kind: "principal",
     // Vê o que o veículo deve (cobranças e extrato); não recebe, não lança e não vê recibo. Fora de YARD_WORK de propósito.
-    permissions: [...YARD_WORK, "charging:read", "screen:impound_charges"],
+    permissions: [...YARD_WORK, "charging:read", "screen:impound_charges", "charging:entry_items"], // B-J5-PERM-OPERADOR
   },
   {
     key: "legacy_release_operator",
@@ -370,6 +371,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       ...YARD_WORK,
       "auction:pickup",
       "charging:read",
+      "charging:entry_items", // B-J5-PERM-OPERADOR Liberação
       "charging:online_payment",
       "charging:settle",
       "impound_payments:read",
@@ -392,6 +394,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "auction:send_lot",
       "charging:read",
       "charging:create",
+      "charging:entry_items", // B-J5-PERM-OPERADOR Supervisor
       "charging:online_payment",
       "charging:project",
       "charging:reverse_settlement",

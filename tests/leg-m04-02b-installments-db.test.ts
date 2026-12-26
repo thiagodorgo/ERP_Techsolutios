@@ -163,7 +163,7 @@ if (!connectionString) {
          $fn$`,
       );
       await h.client.$executeRawUnsafe(
-        `CREATE TRIGGER m04_02b_fail_third BEFORE INSERT ON financial_titles FOR EACH ROW EXECUTE FUNCTION m04_02b_fail_third_installment()`,
+        `CREATE TRIGGER m04_02b_fail_third BEFORE INSERT ON financial_titles FOR EACH ROW WHEN (NEW.tenant_id = '${s.tenantId}'::uuid) EXECUTE FUNCTION m04_02b_fail_third_installment()`,
       );
       try {
         await assert.rejects(
@@ -171,7 +171,7 @@ if (!connectionString) {
             h.titleService.createInstallments(s.actor, {
               direction: "receivable",
               party_type: "customer",
-              party: { name: `Cliente injetado ${s.mark}` },
+              party: { name: `Cliente injetado ${s.mark}`, document: "52998224725", phone: "11999990000" },
               document: "909",
               issue_date: "2027-01-10",
               total_amount: "1000.00",

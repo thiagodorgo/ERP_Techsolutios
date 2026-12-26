@@ -1248,6 +1248,13 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
           if (!(error instanceof WorkOrderError) || error.reason !== "yard_not_available") throw error;
           newYardRefusal = error;
         }
+        // OS-PATIO-F3:trava-chamado — mesma ordem da fila (chamado antes do recurso da OS): trava o chamado ABERTO da OS
+        // antes da OS, para a troca de pátio levá-lo junto sem impasse com a fila de chamados, que também trava o chamado primeiro.
+        await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM authority_removal_requests
+           WHERE tenant_id = ${tenantId}::uuid AND work_order_id = ${workOrderId}::uuid
+             AND status IN ('OPEN', 'RECEIVED')
+             FOR UPDATE`;
         const locked = await tx.$queryRaw<Array<{ code: string; status: string; yard_id: string | null; yard_name: string | null }>>`
           SELECT w.code, w.status::text AS status, w.yard_id::text AS yard_id, y.name AS yard_name
             FROM work_orders w
@@ -1282,13 +1289,25 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
               where: { tenant_id: tenantId, id: workOrderId },
               data: { yard_id: toYardId, updated_by: actorUserId }, // OS-PATIO-F3:grava
             });
+            // OS-PATIO-F3:chamado — o chamado aberto da OS vai junto (mesma organização). Encerrado não muda; sem chamado, nada.
+            // No MESMO tx: se a gravação do chamado falhar, a troca inteira desfaz. Só identificadores nossos (ids) no rastro.
+            const removalCallIds = (
+              await tx.authorityRemovalRequest.findMany({
+                where: { tenant_id: tenantId, work_order_id: workOrderId, status: { in: ["OPEN", "RECEIVED"] } },
+                select: { id: true },
+              })
+            ).map((row) => row.id);
+            await tx.authorityRemovalRequest.updateMany({
+              where: { tenant_id: tenantId, work_order_id: workOrderId, status: { in: ["OPEN", "RECEIVED"] } },
+              data: { yard_id: toYardId, updated_at: new Date() },
+            });
             await repository.createEvent({
               tenantId,
               workOrderId,
               eventType: "work_order_yard_changed",
               actorUserId,
               message: fromYardId ? "Pátio responsável trocado." : "Pátio responsável informado.",
-              metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}) },
+              metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}), ...(removalCallIds.length ? { removalCallIds } : {}) },
             });
             // Importado aqui: o repositório de auditoria abre o cliente do banco ao carregar, e este arquivo também carrega em memória.
             const { AuditLogRepository } = await import("../core-saas/repositories/audit-log.repository.js");
@@ -1301,7 +1320,7 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
               resourceId: workOrderId,
               outcome: "success",
               severity: "info",
-              metadata: { fromYardId, toYardId }, // OS-PATIO-F3:auditoria (o texto do motivo fica só no evento)
+              metadata: { fromYardId, toYardId, ...(removalCallIds.length ? { removalCallIds } : {}) }, // OS-PATIO-F3:auditoria (o texto do motivo fica só no evento)
             });
             return read();
           },

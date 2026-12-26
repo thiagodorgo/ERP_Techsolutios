@@ -5,6 +5,7 @@ import test from "node:test";
 import type { EffectiveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import type { FinancialYardAccess } from "../src/modules/financial-entries/financial-entry.repository.js";
 import {
+  accountReachFromYards,
   canReachAccount,
   canSeeFinancialRow,
   financialYardSlice,
@@ -37,6 +38,18 @@ test("a regra única: pátio gravado, sem pátio, sem concessão, filial e organ
 
   assert.deepEqual([[P1, P2], [P2], []].map((yards) => canReachAccount(scope([P1]), yards)), [true, false, false]);
   assert.equal(canReachAccount(org, []), true);
+});
+
+test("alcance da conta considera vínculos e todos os lançamentos ativos", () => {
+  const links = [{ account_id: "a", yard_id: P1 }, { account_id: "b", yard_id: P1 }, { account_id: "b", yard_id: P2 }];
+  const entradas = [{ account_id: "a", yard_id: P2 }];
+  let reach = accountReachFromYards(links, entradas, new Set([P1]));
+  assert.deepEqual([...reach.reachable].sort(), ["a", "b"]);
+  assert.deepEqual([...reach.consolidated], []);
+  reach = accountReachFromYards(links, entradas, new Set([P1, P2]));
+  assert.deepEqual([...reach.consolidated].sort(), ["a", "b"]);
+  reach = accountReachFromYards(links, [{ account_id: "a", yard_id: null }], new Set([P1, P2]));
+  assert.deepEqual([...reach.consolidated], ["b"]);
 });
 
 test("lista vazia não casa nada nos repositórios", async () => {

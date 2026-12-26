@@ -23,6 +23,7 @@ export type PresentationListQuery = {
   readonly tenantId: string;
   readonly state?: PresentationState;
   readonly notified?: boolean;
+  readonly overdue?: boolean;
   readonly limit: number;
   readonly offset: number;
   readonly now: Date;
@@ -34,6 +35,13 @@ export type PresentationNotificationProvider = (
   processId: string,
 ) => Promise<readonly ProcessNotification[]>;
 
+export type CloseOpenForReleaseInput = {
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly presentedAt: Date;
+  readonly actorId?: string;
+};
+
 export interface PresentationRepository {
   list(input: PresentationListQuery): Promise<PresentationListResult>;
   findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined>;
@@ -43,6 +51,8 @@ export interface PresentationRepository {
   void(input: VoidPresentationInput): Promise<ImpoundPresentation>;
   // B-GRV-VARREDURA-DIARIA-500 — página por cursor (ordem por `id`, só `id > afterId`).
   listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]>;
+  // B-SAIDA-SEM-AUTORIZACAO (avisos) — volta do reparo fecha a obrigação aberta da liberação; 0 linhas não lança erro.
+  closeOpenForRelease(input: CloseOpenForReleaseInput): Promise<void>;
   reset?(): void;
 }
 
@@ -81,6 +91,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       if (row.tenantId !== input.tenantId) continue;
       const state = derivePresentationState(row, input.now);
       if (input.state && state !== input.state) continue;
+      if (input.overdue !== undefined && isPresentationOverdue(row, input.now) !== input.overdue) continue;
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
       if (!canAccessScopedResource(scope, { yardId: process.yardId })) continue;
@@ -90,6 +101,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       items.push({
         presentation: row,
         state,
+        overdue: isPresentationOverdue(row, input.now),
         plate: process.vehiclePlate,
         brand: process.vehicleBrand,
         model: process.vehicleModel,
@@ -232,6 +244,21 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       .slice(0, limit);
   }
 
+  async closeOpenForRelease(input: CloseOpenForReleaseInput): Promise<void> {
+    const index = this.rows.findIndex(
+      (row) => row.tenantId === input.tenantId && row.releaseId === input.releaseId && !row.presentedAt && !row.voidedAt,
+    );
+    if (index < 0) return;
+    const current = this.rows[index];
+    this.rows[index] = {
+      ...current,
+      presentedAt: input.presentedAt,
+      presentedBy: input.actorId,
+      updatedBy: input.actorId,
+      updatedAt: new Date(),
+    };
+  }
+
   registerForRepairReleaseForTests(release: ReleaseSubject): void {
     this.releases.push(release);
   }
@@ -256,6 +283,10 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     this.releases.length = 0;
     this.versions.length = 0;
   }
+}
+
+export function isPresentationOverdue(row: ImpoundPresentation, now: Date): boolean {
+  return !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < now.getTime();
 }
 
 export function derivePresentationState(row: ImpoundPresentation, now: Date): PresentationState {

@@ -46,6 +46,17 @@ export type YardItem = {
   readonly longitude: number | null;
   /** B-PATIO-FILIAL-OBRIGATORIA — filial do pátio (só para o formulário; nunca renderizado como texto). */
   readonly branchId?: string | null;
+  /** B-CADASTROS-COMPLETOS (F3/F4) — grupo do pátio (só para o formulário e o filtro; nunca renderizado como texto). */
+  readonly yardGroupId?: string | null;
+};
+
+// B-CADASTROS-COMPLETOS (F3/F4) — grupo de pátios (cadastro auxiliar; janela própria de criar/renomear).
+export type YardGroup = {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 };
 
 export type YardAreaItem = {
@@ -129,6 +140,8 @@ export type YardCreatePayload = {
   readonly confirmSharedAccount?: true;
   /** B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (obrigatória na criação). */
   readonly branchId: string;
+  /** B-CADASTROS-COMPLETOS (F4) — todo pátio nasce num grupo ATIVO da organização (obrigatório ao criar). */
+  readonly yardGroupId: string;
   readonly name: string;
   readonly address: string;
   readonly timezone?: string;
@@ -165,6 +178,8 @@ export type YardUpdatePayload = {
   readonly confirmSharedAccount?: true;
   /** B-PATIO-FILIAL-OBRIGATORIA — só troca (nunca `null`); omitir mantém a filial. */
   readonly branchId?: string;
+  /** B-CADASTROS-COMPLETOS (F4) — mover o pátio de grupo (omitir mantém). */
+  readonly yardGroupId?: string;
   readonly name?: string;
   readonly address?: string;
   readonly timezone?: string;
@@ -197,7 +212,7 @@ export type YardUpdatePayload = {
   readonly longitude?: number | null;
 };
 
-export type YardField = "branchId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude" | "financialAccountId";
+export type YardField = "branchId" | "yardGroupId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude" | "financialAccountId";
 
 // B-LEG-M01-10 (A2) — rascunho cru do formulário de edição (strings + active). É a matéria-prima do diff
 // "mande só os campos alterados", que evita limpar o que a tela não carregou.
@@ -235,6 +250,8 @@ export type YardFormDraft = {
   readonly financialAccountId?: string;
   /** B-PATIO-FILIAL-OBRIGATORIA — filial escolhida no formulário; só vai no PATCH quando muda. */
   readonly branchId?: string;
+  /** B-CADASTROS-COMPLETOS (F4) — grupo escolhido no formulário; só vai no PATCH quando muda. */
+  readonly yardGroupId?: string;
 };
 
 export type YardFieldError = {

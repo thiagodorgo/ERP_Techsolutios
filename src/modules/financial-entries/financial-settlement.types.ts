@@ -53,6 +53,9 @@ export type ListFinancialSettlementInput = {
   // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: vale nas linhas E no total (M9). O serviço
   // sempre o resolve (a vista já fixa o lado); ausente = sem recorte, e só a mutação o remove.
   readonly directions?: readonly string[];
+  // B-SEG-FINANCEIRO-PATIO (§4.4-1) — a linha aparece quando o lançamento E o título são visíveis.
+  // Ausente = organização inteira; lista vazia falha fechado (nada casa). Vale em linhas E no total.
+  readonly yardIds?: readonly string[];
   // Filtros do TÍTULO (a linha é um lançamento, mas o recorte é o do título dele).
   readonly partyId?: string;
   readonly partyName?: string;

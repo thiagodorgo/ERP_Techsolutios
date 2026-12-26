@@ -43,12 +43,19 @@ export function createAuthorityCredentialRouter(
       sendResult(response, await controller.create(request));
     }),
   );
+  router.post(
+    "/authority-credentials/:credentialId/access-link",
+    requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.sendAccessLink(request));
+    }),
+  );
   // Verbos dedicados (3 segmentos — não colidem com /authority-credentials nem entre si).
   router.post(
     "/authority-credentials/:credentialId/rotate-password",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
-    handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.rotatePassword(request));
+    handleAsyncRoute(async (request) => {
+      await controller.rotatePassword(request);
     }),
   );
   router.post(

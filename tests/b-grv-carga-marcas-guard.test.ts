@@ -15,6 +15,7 @@ import { compileM01StatusMap, decideM01VehicleRow, M01_STATUS_CSV_HEADER, parseM
 import { planLegacyBranches } from "../src/modules/legacy-import/importers/branches.js";
 import { planLegacyDepartmentTeams } from "../src/modules/legacy-import/importers/departments.js";
 import { planLegacyGeography } from "../src/modules/legacy-import/importers/geographic.js";
+import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.import.js";
 import { archiveLegacyM05, type M05ArchiveTarget } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
 import {
@@ -32,8 +33,13 @@ const MARK_COLUMN = /_apagad?o$/i;
 const IMPORTERS_DIR = "src/modules/legacy-import/importers";
 /** Palavra igual ao nome da tabela, com outro sentido no arquivo. */
 const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m08.import.ts"] };
-/** `collectM01ExcludedSignals` lê estas tabelas só para levantar dinheiro de excluído, tratando a marca; não importa linha. */
-const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = { contas: ["m01-projection.ts"], veiculos_itens: ["m01-projection.ts"] };
+/** Leituras pontuais de sinais; não criam registros das tabelas lidas. F6 prova marcas e preço no teste próprio. */
+const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
+  contas: ["m01-projection.ts", "m03-conference-evidence.ts"],
+  veiculos_itens: ["m01-projection.ts", "m03-conference-evidence.ts", "m06.import.ts"],
+  itens_planilha: ["m03-conference-evidence.ts"],
+  itens_planilha_setor: ["m03-conference-evidence.ts"],
+};
 
 const schema = (): readonly string[] => readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")
   .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";")).filter(([, column]) => MARK_COLUMN.test(column!))
@@ -78,6 +84,7 @@ const PROOFS: Readonly<Record<string, (mark: string | null) => boolean | Promise
   "cidades.cid_apagado@geographic": (mark) => geography({ cidades: [{ cid_id: "1", cid_nome: "Cidade", cid_uf: "XX", cid_cod: "", cid_apagado: mark }] }),
   "delegacias.de_apagado@m09": (mark) => active(unit({ delegaciaRows: [{ de_id: "1", de_nome: "Delegacia", de_setor: "1", de_apagado: mark }] })),
   "departamentos.dt_apagado@departments": (mark) => active(planLegacyDepartmentTeams([{ dt_id: "1", dt_descricao: "Setor", dt_apagado: mark }]).teams),
+  "leilao_nome.le_apagado@m06": (mark) => auctionEvent(mark),
   "motoristas.mt_apagado@m08": m08("motoristas", "mt_apagado"),
   "motoristas.mt_apagado@m09": (mark) => active(planLegacyTowDrivers([{ mt_id: "1", mt_auto_socorro: "2", mt_apagado: mark }]).drivers),
   "patios.pa_apagado@m05": (mark) => payout(mark),
@@ -164,6 +171,19 @@ async function edict(mark: string | null): Promise<boolean> {
   repository.setHistorico("t", [{ drv: null, ownerName: null, plate: "ABC1234", chassis: null, brand: null, model: null, color: null, dueAt, deletionMark: mark }]);
   const { rows } = await repository.list({ tenantId: "t", kind: "COMPLEMENTARY_EDICT", from: new Date("2026-11-01T00:00:00.000Z"), toExclusive: new Date("2026-12-01T00:00:00.000Z") } as Parameters<InMemoryNotificationEdictRepository["list"]>[0]);
   return rows.length > 0;
+}
+
+async function auctionEvent(mark: string | null): Promise<boolean> {
+  const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8").trimEnd().split(/\r?\n/).slice(1)
+    .map((line) => line.split(";")).filter(([table]) => ["leilao_nome", "leilao_classificacao", "leilao_veiculos", "classificacao_veiculos"].includes(table!))
+    .map(([table, column]) => ({ itemId: `${table}.${column}`, description: "", usage: "" }));
+  const row = Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith("leilao_nome.")).map(({ itemId }) => [itemId.slice("leilao_nome.".length), null]));
+  let projected = 0;
+  await archiveLegacyM06({
+    sourceSystem: "patio_legacy", importBatchId: "lote", inventory, sourceOrganizationMap: { "1": "filial" },
+    rows: { leilao_nome: [{ ...row, le_id: "1", le_empresa: "1", le_nome: "Leilão", le_data: "2026-01-02", le_apagado: mark }] },
+  }, { archive: async () => true, hold: async () => undefined, hasMap: async () => true, projectEvent: async () => { projected += 1; } });
+  return projected === 1;
 }
 
 async function payout(mark: string | null): Promise<boolean> {

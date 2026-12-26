@@ -268,29 +268,35 @@ if (!databaseUrl) {
     }
   });
 
-  test("T-06 o chamado do órgão leva o pátio para a OS e, sem pátio, é recusado", async () => {
+  // decisoes-dono.md:3034 — sem pátio o pedido entra pendente; a OS nasce no aceite, com o pátio do chamado.
+  test("T-06 o chamado do órgão leva o pátio para a OS e, sem pátio, entra pendente", async () => {
     const m = await mundo();
     const { PrismaAuthorityRemovalRepository } = await import("../src/modules/authority/authority-removal.repository.js");
     const repositorio = new PrismaAuthorityRemovalRepository(m.h.client);
+    // D-DONO-2412-PEDIDO-DO-POLICIAL-NUNCA-REJEITADO: o pedido entra mesmo sem pátio; o serviço válido é da triagem.
+    const perfil = await m.h.admin.jurisdictionProfile.create({ data: { tenant_id: m.org, name: "Perfil sintético de remoção", scope: "PUBLIC_AGREEMENT" } });
+    const servico = await m.h.admin.serviceCatalog.create({ data: { tenant_id: m.org, name: "Remoção para triagem", service_type: "reboque", custody_profile_id: perfil.id } });
     const pedir = async (plate: string, dados: { yardId?: string; authorityUnitId?: string }) => {
       const r = await repositorio.createRemoval({
-        tenantId: m.org, credentialId: m.credencial, plate, removalServiceCatalogId: m.catalogo, requestedAt: new Date(), ...dados,
+        tenantId: m.org, credentialId: m.credencial, plate, removalServiceCatalogId: servico.id, requestedAt: new Date(), ...dados,
       });
-      const [chamado] = await m.h.admin.$queryRaw<Array<{ status: string; os: string | null }>>`
-        SELECT status, work_order_id::text AS os FROM authority_removal_requests WHERE tenant_id = ${m.org}::uuid AND plate = ${plate}`;
+      const [chamado] = await m.h.admin.$queryRaw<Array<{ id: string; status: string; os: string | null; patio: string | null }>>`
+        SELECT id::text, status, work_order_id::text AS os, yard_id::text AS patio FROM authority_removal_requests WHERE tenant_id = ${m.org}::uuid AND plate = ${plate}`;
       return { r, chamado };
     };
+    const { completarEAceitar } = await import("./helpers/triagem-aceite.js");
+    const aceitar = (id: string) => completarEAceitar(m.h.admin, m.org, id);
     const comPatio = await pedir("AAA1A11", { yardId: m.p2, authorityUnitId: m.unidade1 });
-    assert.equal(await patioGravado(m, comPatio.chamado!.os!), m.p2, "o pátio do chamado vence o da unidade");
+    assert.equal(await patioGravado(m, await aceitar(comPatio.chamado!.id)), m.p2, "o pátio do chamado vence o da unidade");
     const daUnidade = await pedir("BBB1B11", { authorityUnitId: m.unidade1 });
-    assert.equal(await patioGravado(m, daUnidade.chamado!.os!), m.p1);
+    assert.equal(await patioGravado(m, await aceitar(daUnidade.chamado!.id)), m.p1);
 
     const antes = await contar(m);
     for (const [plate, authorityUnitId] of [["CCC1C11", m.unidadeSemPatio], ["DDD1D11", m.unidadeInativa], ["EEE1E11", undefined]] as const) {
       const { r, chamado } = await pedir(plate, { authorityUnitId });
-      assert.deepEqual([r, chamado], [{ created: false, originated: false, rejected: "yard_unavailable" }, undefined], plate);
+      assert.deepEqual([r.created, chamado?.status, chamado?.os, chamado?.patio], [true, "OPEN", null, null], plate);
     }
-    assert.equal(await contar(m), antes, "nem chamado nem OS sem pátio");
+    assert.equal(await contar(m), antes, "nenhuma OS sem pátio");
   });
 
   test("T-07 app sem pátio vira conflito e o reenvio com pátio entra", async () => {

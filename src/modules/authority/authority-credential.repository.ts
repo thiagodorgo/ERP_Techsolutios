@@ -2,13 +2,27 @@ import { randomUUID } from "node:crypto";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { AppendPortalAccessLogInput, PortalAccessLogRepository } from "../portal-shared/index.js";
 import {
   AuthorityCredentialError,
+  type AuthorityAccessStatus,
   type AuthorityCredential,
   type AuthorityCredentialStatus,
 } from "./authority-credential.types.js";
+import {
+  normalizeUnitText,
+  planUnitText,
+  unitCreateForbidden,
+  unitUpdateForbidden,
+  unitYardConflict,
+  yardNotAvailable,
+  yardNotFound,
+  type UnitTextPlan,
+} from "./authority-unit-text.js";
+import { getMemoryAuthorityUnitRepository, type InMemoryAuthorityUnitRepository } from "./authority-unit.repository.js";
+import type { AuthorityUnit, AuthorityUnitKind } from "./authority-unit.types.js";
 
 // Ω5P PR-18a — repositório da AuthorityCredential (memory×prisma pelo mesmo env-gate das demais fatias). A tabela é
 // MUTÁVEL (rotação/lockout) — SEM trigger append-only (as escritas de provisionamento são auditadas pelo Ω4C; a
@@ -29,7 +43,43 @@ export type CreateAuthorityCredentialInput = {
   // B-LEG-M10-01p — "pode lançar foto". OPCIONAL aqui porque outros testes chamam create direto sem o campo; o
   // SERVIÇO sempre computa o boolean (fail-closed `?? false`). Repositórios defaultam false quando ausente.
   readonly canUploadPhotos?: boolean;
+  readonly agentPhone?: string | null;
+  readonly agentEmail?: string | null;
+  // Ausente = PASSWORD_SET: quem chama `create` direto traz o hash de uma senha conhecida. O cadastro do console usa
+  // `provisionWithUnitText`, que grava AWAITING_SEND sempre.
+  readonly accessStatus?: AuthorityAccessStatus;
 };
+
+// B-CRED-AUTORIDADE-LINK — cadastro do console: órgão e unidade em texto, com o pátio escolhido.
+export type ProvisionWithUnitTextInput = {
+  readonly tenantId: string;
+  readonly authorityName: string;
+  readonly unitName: string;
+  readonly yardId: string;
+  readonly username: string; // já normalizado
+  readonly passwordHash: string; // de um segredo descartado: a senha nasce no resgate do link
+  readonly createdBy: string;
+  readonly registrationNumber: string | null;
+  readonly functionalCard: string | null;
+  readonly agentName: string | null;
+  readonly agentPhone: string;
+  readonly agentEmail: string;
+  readonly canUploadPhotos: boolean;
+  // O que o ator pode fazer com a unidade; aplicado sob a trava, quando já se sabe se é preciso criar ou completar.
+  readonly mayCreateUnit: boolean;
+  readonly mayUpdateUnit: boolean;
+};
+
+export type ProvisionWithUnitTextResult = {
+  readonly credential: AuthorityCredential;
+  readonly createdUnits: readonly AuthorityUnit[]; // órgão e unidade que nasceram neste cadastro
+  readonly yardFilledUnitId: string | null; // unidade que existia sem pátio e recebeu o escolhido
+};
+
+function assertMayApplyPlan(plan: UnitTextPlan, input: ProvisionWithUnitTextInput): void {
+  if (plan.mustCreateUnit && !input.mayCreateUnit) throw unitCreateForbidden();
+  if (plan.mustFillYard && !input.mayUpdateUnit) throw unitUpdateForbidden();
+}
 
 // B-LEG-M09-02 — filtros da lista do CONSOLE (status + unidade). Ausente = sem filtro (lista tudo do tenant).
 export type AuthorityCredentialListFilter = {
@@ -92,6 +142,8 @@ export interface AuthorityCredentialLoginPort {
 
 export interface AuthorityCredentialRepository extends AuthorityCredentialLoginPort {
   create(input: CreateAuthorityCredentialInput): Promise<AuthorityCredential>;
+  // Acha ou cria a unidade digitada e grava a credencial, tudo numa unidade de escrita só.
+  provisionWithUnitText(input: ProvisionWithUnitTextInput): Promise<ProvisionWithUnitTextResult>;
   findById(tenantId: string, id: string): Promise<AuthorityCredential | undefined>;
   list(tenantId: string, filter?: AuthorityCredentialListFilter): Promise<readonly AuthorityCredential[]>;
   // B-LEG-M09-02 — edição dos campos do agente/vínculo de unidade (PATCH parcial; undefined = não muda).
@@ -108,9 +160,7 @@ export interface AuthorityCredentialRepository extends AuthorityCredentialLoginP
   // Setter ABSOLUTO do estado de falha (last-write-wins) — provisionamento/seed administrativo e testes; NÃO é o
   // caminho contendível do login (esse usa registerFailedLogin, incremento atômico).
   applyFailedLogin(tenantId: string, id: string, failedLoginCount: number, lockedUntil: Date | null): Promise<void>;
-  // Rotação de senha: troca o hash E zera o lockout (senha nova = conta destravada). undefined se não existir.
-  rotatePassword(tenantId: string, id: string, passwordHash: string): Promise<AuthorityCredential | undefined>;
-  // Suspender/revogar: muda o status. undefined se não existir.
+  // Suspender/revogar: muda o status. Revogar revoga junto os links de acesso em aberto. undefined se não existir.
   updateStatus(tenantId: string, id: string, status: AuthorityCredentialStatus): Promise<AuthorityCredential | undefined>;
   // B-LEG-M10-01p — set absoluto da permissão de lançar foto (POST dedicado). undefined se não existir.
   updateCanUploadPhotos(tenantId: string, id: string, canUploadPhotos: boolean): Promise<AuthorityCredential | undefined>;
@@ -131,6 +181,9 @@ type Row = {
   functionalCard: string | null;
   agentName: string | null;
   authorityUnitId: string | null;
+  agentPhone: string | null;
+  agentEmail: string | null;
+  accessStatus: AuthorityAccessStatus;
   canUploadPhotos: boolean;
   createdBy: string | null;
   locationNoticeVersion: string | null;
@@ -143,8 +196,30 @@ function toEntity(row: Row): AuthorityCredential {
   return { ...row };
 }
 
+export type InMemoryAccessLinkRow = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly credentialId: string;
+  readonly tokenHash: string;
+  readonly expiresAt: Date;
+  sentAt: Date | null;
+  usedAt: Date | null;
+  revokedAt: Date | null;
+};
+
+export type InMemoryAuthorityCredentialOptions = {
+  readonly units?: InMemoryAuthorityUnitRepository;
+  // Em memória não há cadastro de pátio: sem este leitor, todo pátio vale como ativo.
+  readonly yardState?: (tenantId: string, yardId: string) => "active" | "inactive" | undefined;
+};
+
 export class InMemoryAuthorityCredentialRepository implements AuthorityCredentialRepository {
   private readonly rows: Row[] = [];
+  // Os links moram junto da credencial para a revogação e o resgate serem uma escrita só, como na transação do Prisma.
+  readonly accessLinks: InMemoryAccessLinkRow[] = [];
+  private provisioning: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly options: InMemoryAuthorityCredentialOptions = {}) {}
   // Sink do PortalAccessLog injetado pelo serviço (bindAccessLog). O append do aceite só acontece APÓS o update
   // bem-sucedido da linha — paridade com a transação do Prisma (onde INSERT+UPDATE revertem juntos num eventual error).
   private accessLogSink: PortalAccessLogRepository | undefined = undefined;
@@ -153,7 +228,7 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     // Espelha o UNIQUE(tenant_id, username) — a 2ª credencial com o mesmo username no tenant é 409.
     const clash = this.rows.some((row) => row.tenantId === input.tenantId && row.username === input.username);
     if (clash) {
-      throw new AuthorityCredentialError(409, "AUTHORITY_USERNAME_CONFLICT", "duplicate_username", "A credential with this username already exists.");
+      throw duplicateUsername();
     }
     const now = new Date();
     const row: Row = {
@@ -170,6 +245,9 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
       functionalCard: input.functionalCard ?? null,
       agentName: input.agentName ?? null,
       authorityUnitId: input.authorityUnitId ?? null,
+      agentPhone: input.agentPhone ?? null,
+      agentEmail: input.agentEmail ?? null,
+      accessStatus: input.accessStatus ?? "PASSWORD_SET",
       // Fail-closed para chamadores diretos (testes de outras fatias): ausente → false. O serviço SEMPRE
       // passa o boolean já calculado (default `?? false` lá, âncora MP-5), então este ternário só é exercido
       // por chamadas diretas ao repositório.
@@ -182,6 +260,36 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     };
     this.rows.push(row);
     return toEntity(row);
+  }
+
+  // Um cadastro por vez: espelha a trava consultiva do Prisma.
+  provisionWithUnitText(input: ProvisionWithUnitTextInput): Promise<ProvisionWithUnitTextResult> {
+    const result = this.provisioning.then(() => this.provisionNow(input));
+    this.provisioning = result.catch(() => undefined);
+    return result;
+  }
+
+  private async provisionNow(input: ProvisionWithUnitTextInput): Promise<ProvisionWithUnitTextResult> {
+    const units = this.options.units ?? getMemoryAuthorityUnitRepository();
+    const yard = this.options.yardState ? this.options.yardState(input.tenantId, input.yardId) : "active";
+    if (!yard) throw yardNotFound();
+    if (yard === "inactive") throw yardNotAvailable();
+    const plan = planUnitText(await units.list(input.tenantId), input);
+    assertMayApplyPlan(plan, input);
+    // Sem transação para desfazer, a repetição do usuário é conferida antes de criar a unidade.
+    if (await this.findByUsername(input.tenantId, input.username)) throw duplicateUsername();
+
+    const createdUnits: AuthorityUnit[] = [];
+    const createUnit = async (kind: AuthorityUnitKind, name: string, parentUnitId: string | null): Promise<AuthorityUnit> => {
+      const unit = await units.create({ tenantId: input.tenantId, kind, name, parentUnitId, defaultYardId: input.yardId, createdBy: input.createdBy });
+      createdUnits.push(unit);
+      return unit;
+    };
+    const agency = plan.agency ?? (await createUnit("ORGAO", input.authorityName, null));
+    const unit = plan.unit ?? (await createUnit("UOP", input.unitName, agency.id));
+    if (plan.mustFillYard) await units.update(input.tenantId, unit.id, { defaultYardId: input.yardId, updatedBy: input.createdBy });
+    const credential = await this.create({ ...input, authorityUnitId: unit.id, accessStatus: "AWAITING_SEND" });
+    return { credential, createdUnits, yardFilledUnitId: plan.mustFillYard ? unit.id : null };
   }
 
   async findByUsername(tenantId: string, username: string): Promise<AuthorityCredential | undefined> {
@@ -258,20 +366,31 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     row.updatedAt = new Date();
   }
 
-  async rotatePassword(tenantId: string, id: string, passwordHash: string): Promise<AuthorityCredential | undefined> {
+  // Escrita do acesso por link (só `InMemoryAuthorityAccessLinkRepository` chama): situação e, no resgate, a senha.
+  applyAccess(tenantId: string, id: string, accessStatus: AuthorityAccessStatus, passwordHash?: string): AuthorityCredential | undefined {
     const row = this.rows.find((r) => r.tenantId === tenantId && r.id === id);
     if (!row) return undefined;
-    row.passwordHash = passwordHash;
-    row.failedLoginCount = 0;
-    row.lockedUntil = null;
+    row.accessStatus = accessStatus;
+    if (passwordHash !== undefined) {
+      row.passwordHash = passwordHash;
+      row.failedLoginCount = 0;
+      row.lockedUntil = null;
+    }
     row.updatedAt = new Date();
     return toEntity(row);
+  }
+
+  revokeOpenLinks(tenantId: string, credentialId: string): void {
+    for (const link of this.accessLinks) {
+      if (link.tenantId === tenantId && link.credentialId === credentialId && !link.usedAt && !link.revokedAt) link.revokedAt = new Date();
+    }
   }
 
   async updateStatus(tenantId: string, id: string, status: AuthorityCredentialStatus): Promise<AuthorityCredential | undefined> {
     const row = this.rows.find((r) => r.tenantId === tenantId && r.id === id);
     if (!row) return undefined;
     row.status = status;
+    if (status === "REVOKED") this.revokeOpenLinks(tenantId, id);
     row.updatedAt = new Date();
     return toEntity(row);
   }
@@ -302,6 +421,7 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
   }
   reset(): void {
     this.rows.length = 0;
+    this.accessLinks.length = 0;
   }
 }
 
@@ -314,7 +434,7 @@ export function getMemoryAuthorityCredentialRepository(): InMemoryAuthorityCrede
 }
 
 // ── Prisma (produção) ───────────────────────────────────────────────────────────────────────────────────────────
-type PrismaRow = {
+export type AuthorityCredentialPrismaRow = {
   id: string;
   tenant_id: string;
   authority_name: string;
@@ -328,6 +448,9 @@ type PrismaRow = {
   functional_card: string | null;
   agent_name: string | null;
   authority_unit_id: string | null;
+  agent_phone: string | null;
+  agent_email: string | null;
+  access_status: string;
   can_upload_photos: boolean;
   created_by: string | null;
   location_notice_version: string | null;
@@ -336,7 +459,9 @@ type PrismaRow = {
   updated_at: Date;
 };
 
-function fromPrisma(row: PrismaRow): AuthorityCredential {
+type PrismaRow = AuthorityCredentialPrismaRow;
+
+export function authorityCredentialFromPrisma(row: PrismaRow): AuthorityCredential {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -351,11 +476,50 @@ function fromPrisma(row: PrismaRow): AuthorityCredential {
     functionalCard: row.functional_card,
     agentName: row.agent_name,
     authorityUnitId: row.authority_unit_id,
+    agentPhone: row.agent_phone,
+    agentEmail: row.agent_email,
+    accessStatus: row.access_status as AuthorityAccessStatus,
     // B-LEG-M10-01p — mapeamento real Da coluna (EMX-3): sem isto a produção FALHA FECHADA e perde acesso às fotos.
     canUploadPhotos: row.can_upload_photos,
     createdBy: row.created_by,
     locationNoticeVersion: row.location_notice_version,
     locationNoticeAcceptedAt: row.location_notice_accepted_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+const fromPrisma = authorityCredentialFromPrisma;
+
+function duplicateUsername(): AuthorityCredentialError {
+  return new AuthorityCredentialError(409, "AUTHORITY_USERNAME_CONFLICT", "duplicate_username", "A credential with this username already exists.");
+}
+
+type UnitPrismaRow = {
+  id: string;
+  tenant_id: string;
+  kind: string;
+  name: string;
+  parent_unit_id: string | null;
+  default_yard_id: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function unitFromPrisma(row: UnitPrismaRow): AuthorityUnit {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    kind: row.kind as AuthorityUnitKind,
+    name: row.name,
+    parentUnitId: row.parent_unit_id,
+    defaultYardId: row.default_yard_id,
+    isActive: row.is_active,
+    createdBy: row.created_by,
+    updatedBy: row.updated_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -379,18 +543,90 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
         const rows = await tx.$queryRaw<PrismaRow[]>`
           INSERT INTO authority_credentials
             (tenant_id, authority_name, username, password_hash, created_by,
-             registration_number, functional_card, agent_name, authority_unit_id, can_upload_photos)
+             registration_number, functional_card, agent_name, authority_unit_id, can_upload_photos,
+             agent_phone, agent_email, access_status)
           VALUES (${input.tenantId}::uuid, ${input.authorityName}, ${input.username}, ${input.passwordHash}, ${input.createdBy}::uuid,
              ${input.registrationNumber ?? null}, ${input.functionalCard ?? null}, ${input.agentName ?? null}, ${input.authorityUnitId ?? null}::uuid,
-             ${canUploadPhotos})
+             ${canUploadPhotos}, ${input.agentPhone ?? null}, ${input.agentEmail ?? null}, ${input.accessStatus ?? "PASSWORD_SET"})
           RETURNING *
         `;
         return fromPrisma(rows[0]);
       });
     } catch (error) {
-      if (isUsernameUniqueViolation(error)) {
-        throw new AuthorityCredentialError(409, "AUTHORITY_USERNAME_CONFLICT", "duplicate_username", "A credential with this username already exists.");
-      }
+      if (isUsernameUniqueViolation(error)) throw duplicateUsername();
+      throw error;
+    }
+  }
+
+  // B-CRED-AUTORIDADE-LINK (P-CRED-1 = R1) — as consultas ficam no próprio callback: a guarda T13 só reconhece ali o
+  // contexto da organização.
+  async provisionWithUnitText(input: ProvisionWithUnitTextInput): Promise<ProvisionWithUnitTextResult> {
+    // A trava é por ÓRGÃO, e não por órgão+unidade: duas unidades novas do mesmo órgão novo criariam o órgão duas vezes.
+    const lockKey = `authority-unit-text:${input.tenantId}:${normalizeUnitText(input.authorityName)}`;
+    try {
+      return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+        await acquireNamedLockExclusive(tx, lockKey);
+        const yard = await tx.$queryRaw<Array<{ active: boolean }>>`
+          SELECT active FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid FOR SHARE
+        `;
+        if (!yard[0]) throw yardNotFound();
+        if (!yard[0].active) throw yardNotAvailable();
+        const units = await tx.$queryRaw<UnitPrismaRow[]>`
+          SELECT * FROM authority_units WHERE tenant_id = ${input.tenantId}::uuid
+        `;
+        const plan = planUnitText(units.map(unitFromPrisma), input);
+        assertMayApplyPlan(plan, input);
+
+        const createdUnits: AuthorityUnit[] = [];
+        let agencyId = plan.agency?.id;
+        if (!agencyId) {
+          // O órgão também nasce com pátio: é a regra de criação de unidade (B-ORGAO-NASCE-COM-PATIO).
+          const rows = await tx.$queryRaw<UnitPrismaRow[]>`
+            INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id, is_active, created_by, updated_by)
+            VALUES (${input.tenantId}::uuid, 'ORGAO', ${input.authorityName}::text, NULL, ${input.yardId}::uuid, true, ${input.createdBy}::uuid, ${input.createdBy}::uuid)
+            RETURNING *
+          `;
+          createdUnits.push(unitFromPrisma(rows[0]!));
+          agencyId = rows[0]!.id;
+        }
+        let unitId = plan.unit?.id;
+        if (!unitId) {
+          const rows = await tx.$queryRaw<UnitPrismaRow[]>`
+            INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id, is_active, created_by, updated_by)
+            VALUES (${input.tenantId}::uuid, 'UOP', ${input.unitName}::text, ${agencyId}::uuid, ${input.yardId}::uuid, true, ${input.createdBy}::uuid, ${input.createdBy}::uuid)
+            RETURNING *
+          `;
+          createdUnits.push(unitFromPrisma(rows[0]!));
+          unitId = rows[0]!.id;
+        } else {
+          if (plan.mustFillYard) {
+            await tx.$executeRaw`
+              UPDATE authority_units SET default_yard_id = ${input.yardId}::uuid, updated_by = ${input.createdBy}::uuid, updated_at = now()
+              WHERE tenant_id = ${input.tenantId}::uuid AND id = ${unitId}::uuid AND default_yard_id IS NULL
+            `;
+          }
+          // A edição de unidade não usa a trava deste cadastro: a unidade achada é presa e reconferida.
+          const held = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM authority_units
+            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${unitId}::uuid AND is_active AND default_yard_id = ${input.yardId}::uuid
+            FOR SHARE
+          `;
+          if (!held[0]) throw unitYardConflict();
+        }
+        const rows = await tx.$queryRaw<PrismaRow[]>`
+          INSERT INTO authority_credentials
+            (tenant_id, authority_name, username, password_hash, created_by,
+             registration_number, functional_card, agent_name, authority_unit_id, can_upload_photos,
+             agent_phone, agent_email, access_status)
+          VALUES (${input.tenantId}::uuid, ${input.authorityName}, ${input.username}, ${input.passwordHash}, ${input.createdBy}::uuid,
+             ${input.registrationNumber}, ${input.functionalCard}, ${input.agentName}, ${unitId}::uuid, ${input.canUploadPhotos},
+             ${input.agentPhone}, ${input.agentEmail}, 'AWAITING_SEND')
+          RETURNING *
+        `;
+        return { credential: fromPrisma(rows[0]!), createdUnits, yardFilledUnitId: plan.mustFillYard ? unitId : null };
+      });
+    } catch (error) {
+      if (isUsernameUniqueViolation(error)) throw duplicateUsername();
       throw error;
     }
   }
@@ -510,18 +746,6 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
     );
   }
 
-  async rotatePassword(tenantId: string, id: string, passwordHash: string): Promise<AuthorityCredential | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<PrismaRow[]>`
-        UPDATE authority_credentials
-        SET password_hash = ${passwordHash}, failed_login_count = 0, locked_until = NULL, updated_at = now()
-        WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
-        RETURNING *
-      `;
-      return rows[0] ? fromPrisma(rows[0]) : undefined;
-    });
-  }
-
   async updateStatus(tenantId: string, id: string, status: AuthorityCredentialStatus): Promise<AuthorityCredential | undefined> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<PrismaRow[]>`
@@ -530,6 +754,12 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
         WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
         RETURNING *
       `;
+      if (rows[0] && status === "REVOKED") {
+        await tx.$executeRaw`
+          UPDATE authority_credential_access_links SET revoked_at = now()
+          WHERE tenant_id = ${tenantId}::uuid AND credential_id = ${id}::uuid AND used_at IS NULL AND revoked_at IS NULL
+        `;
+      }
       return rows[0] ? fromPrisma(rows[0]) : undefined;
     });
   }

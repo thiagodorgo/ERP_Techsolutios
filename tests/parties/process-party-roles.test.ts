@@ -12,6 +12,7 @@ import { toProcessPartyDto } from "../../src/modules/parties/process-party.dto.j
 import { createMemoryProcessPartyService, getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../../src/modules/parties/process-party.service.js";
 import { getMemoryPartyRepositoryForTests } from "../../src/modules/parties/party.service.js";
 import type { PartyActor } from "../../src/modules/parties/party.types.js";
+import { contatoEmail, contatosDoProprietario } from "../helpers/pessoa-completa.js";
 
 // B-LEG-M08-03 — pessoas do processo: papéis com retrato imutável, máscara no servidor e isolamento.
 // Fixtures 100% sintéticas (CPF 52998224725 é o exemplo público de dígito verificador, sem dado real).
@@ -152,6 +153,7 @@ test("RN-PP-039: pagador com o mesmo documento reutiliza a pessoa e NUNCA altera
     const owner = await service.register(a, processId, ownerBody);
     const ownerSnapshot = JSON.stringify(owner.role.snapshot);
     const payer = await service.register(a, processId, {
+      contacts: [contatoEmail()],
       role: "PAYER",
       display_name: "Pagador Sintética Beta",
       document_type: "CPF",
@@ -176,12 +178,12 @@ test("procurador exige procuração; documento de estrangeiro é aceito sem vali
     const service = createMemoryProcessPartyService();
     const a = actor(tenantId);
     await expectReason(
-      service.register(a, processId, { role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "52998224725" }),
+      service.register(a, processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "52998224725" }),
       "procuracao_required",
     );
-    const attorney = await service.register(a, processId, { role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "11144477735", procuracao_reference: "PROC-2026-0001" });
+    const attorney = await service.register(a, processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "11144477735", procuracao_reference: "PROC-2026-0001" });
     assert.equal(attorney.role.snapshot.procuracaoReference, "PROC-2026-0001");
-    const foreign = await service.register(a, processId, { role: "OWNER", display_name: "Estrangeiro Sintético", document_type: "FOREIGN", document: "1234", document_country: "A confirmar" });
+    const foreign = await service.register(a, processId, { contacts: contatosDoProprietario(), role: "OWNER", display_name: "Estrangeiro Sintético", document_type: "FOREIGN", document: "1234", document_country: "A confirmar" });
     assert.equal(foreign.party.documentType, "FOREIGN");
     assert.equal(foreign.role.snapshot.documentKey, "1234");
   } finally { reset(); }
@@ -213,7 +215,7 @@ test("máscara do retrato vale também para procuração e autorização; DTO n�
     const processId = await makeProcess(tenantId);
     const service = createMemoryProcessPartyService();
     const a = actor(tenantId);
-    const attorney = await service.register(a, processId, { role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "NONE", procuracao_reference: "PROC-2026-0002" });
+    const attorney = await service.register(a, processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "NONE", document_absence_reason: "Documento não apresentado", procuracao_reference: "PROC-2026-0002" });
     const masked = toProcessPartyDto(attorney, false);
     assert.equal(masked.snapshot.procuracaoReference, `${"*".repeat("PROC-2026-0002".length - 3)}002`);
     assert.equal(masked.snapshot.displayName, "P. S.");

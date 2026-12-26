@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -9,6 +9,7 @@ import { isMockMode, readFrontendEnv } from "../config/env";
 import {
   PASSWORD_CHANGE_MESSAGES,
   PASSWORD_CHANGED_NOTICE,
+  PASSWORD_CREATED_NOTICE,
   PASSWORD_RECOVERY_DELIVERY_OFF_NOTICE,
   PASSWORD_RECOVERY_REQUEST_ERROR_MESSAGE,
   PASSWORD_RECOVERY_SENT_NOTICE,
@@ -37,7 +38,7 @@ function isPasswordChangeSession(session: AuthSession | null): boolean {
 /** O aviso que a troca de senha deixa no estado da navegação (nunca na URL). */
 function readLoginNotice(state: unknown): LoginNotice | null {
   const notice = state && typeof state === "object" ? (state as { aviso?: unknown }).aviso : undefined;
-  return notice === "senha-alterada" || notice === "sessao-expirada" ? notice : null;
+  return notice === "senha-alterada" || notice === "senha-criada" || notice === "sessao-expirada" ? notice : null;
 }
 
 export function LoginPage() {
@@ -52,6 +53,11 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<LoginNotice | null>(() => readLoginNotice(location.state));
+
+  // B-SENHA-CONVITE (F4): o aviso já foi lido; sai do histórico para recarregar a página não o repetir.
+  useEffect(() => {
+    if (readLoginNotice(location.state)) navigate(location.pathname, { replace: true, state: null });
+  }, [location.pathname, location.state, navigate]);
   const [challenge, setChallenge] = useState<SecondFactorChallenge | null>(() => takeSecondFactorChallenge());
   const [enrollment, setEnrollment] = useState<SecondFactorEnrollment | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
@@ -234,6 +240,12 @@ export function LoginPage() {
             <div role="status" data-aviso="senha-alterada" className="ps-login__faixa ps-login__faixa--ok">
               <CircleCheck size={16} aria-hidden="true" />
               <p>{PASSWORD_CHANGED_NOTICE}</p>
+            </div>
+          ) : null}
+          {!recovering && notice === "senha-criada" ? (
+            <div role="status" data-aviso="senha-criada" className="ps-login__faixa ps-login__faixa--ok">
+              <CircleCheck size={16} aria-hidden="true" />
+              <p>{PASSWORD_CREATED_NOTICE}</p>
             </div>
           ) : null}
           {!recovering && notice === "sessao-expirada" ? (

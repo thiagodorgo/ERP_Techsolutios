@@ -137,7 +137,10 @@ Future<SyncAction> _stored(SyncQueueRepository queue, String id) async =>
     )).singleWhere((action) => action.clientActionId == id);
 
 BootstrapSession _session({
-  Set<String> permissions = const {'charging:create', 'screen:impound_charges'},
+  Set<String> permissions = const {
+    'charging:entry_items',
+    'screen:impound_charges',
+  },
   bool patios = true,
 }) => BootstrapSession(
   activeTenant: const TenantContext(
@@ -163,7 +166,9 @@ void main() {
     expect(MobileGates.itensCobrancaEntrada.permite(_session()), isTrue);
     expect(
       MobileGates.itensCobrancaEntrada.permite(
-        _session(permissions: const {'charging:create'}),
+        _session(
+          permissions: const {'charging:create', 'screen:impound_charges'},
+        ),
       ),
       isFalse,
     );

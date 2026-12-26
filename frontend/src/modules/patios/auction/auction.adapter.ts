@@ -614,6 +614,8 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
     vehicleTypeName: processRestricted || !process ? null : readString(process, ["vehicle_type_name", "vehicleTypeName"]) ?? null,
     enteredAt: process ? readString(process, ["entered_at", "enteredAt"]) ?? null : null,
     restrictionAlerts,
+    withdrawnAt: readString(item, ["withdrawn_at", "withdrawnAt"]) ?? null,
+    withdrawReason: readString(item, ["withdraw_reason", "withdrawReason"]) ?? null,
   };
 }
 

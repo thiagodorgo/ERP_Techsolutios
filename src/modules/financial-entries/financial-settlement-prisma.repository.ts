@@ -132,7 +132,14 @@ function buildSettlementFilters(input: ListFinancialSettlementInput): Prisma.Sql
   }
   if (input.occurredCivilFrom !== undefined) filters.push(Prisma.sql`${OCCURRED_CIVIL_DATE} >= ${input.occurredCivilFrom}::date`);
   if (input.occurredCivilTo !== undefined) filters.push(Prisma.sql`${OCCURRED_CIVIL_DATE} <= ${input.occurredCivilTo}::date`);
+  // B-SEG-FINANCEIRO-PATIO (§4.4-1) — a linha aparece quando o lançamento E o título são do alcance. O mesmo
+  // predicado serve às linhas e à soma; lista vazia falha fechado (= ANY('{}')).
+  if (input.yardIds !== undefined) filters.push(yardFilterOf("e", input.yardIds), yardFilterOf("t", input.yardIds)); // recorte recebidos
   return filters;
+}
+
+function yardFilterOf(alias: string, yardIds: readonly string[]): Prisma.Sql {
+  return Prisma.sql`${Prisma.raw(alias)}.yard_id = ANY(${[...yardIds]}::uuid[])`;
 }
 
 // Busca NORMALIZADA (sem acento, sem maiúsculas) com o MESMO mapa de acentos do lado TS (uma verdade só).

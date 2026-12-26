@@ -5,6 +5,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
+import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -33,6 +34,7 @@ import {
   chargeEventType,
   dailyUncoveredPeriodSeqs,
   SETTLEMENT_DAILY_REVERSAL_TEXT,
+  legacyAccrualFields,
   legacyHoldUnderLockError,
   removalAlreadyChargedError,
   withReceiptEntryNotice,
@@ -886,6 +888,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_cap: string;
         daily_service_catalog_id: string | null;
         branch_id: string | null;
+        entry_branch_id: string | null;
         vehicle_category: string | null;
         regime_daily_date_midnight_rule: boolean;
         regime_daily_date_overnight_rule: boolean;
@@ -894,15 +897,16 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_paid_stop_at: Date | null;
       }>
     >`
-      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
-             y.branch_id, ip.vehicle_category,
+             y.branch_id, entry_y.branch_id AS entry_branch_id, ip.vehicle_category,
              ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
              ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap, ip.status, ip.daily_paid_stop_at
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+      LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
       WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
     `;
     const row = rows[0];
@@ -914,10 +918,11 @@ export class PrismaChargeRepository implements ChargeRepository {
       ORDER BY started_at ASC
     `;
     const legacyBasis = await readLegacyChargeBasisTx(this.client as Prisma.TransactionClient, tenantId, processId);
+    const ledger = legacyBasis?.paidStopCandidate ? await this.listCharges({ tenantId, processId }) : []; // só quem pagou tudo no antigo
     return {
       tenantId,
       processId,
-      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      ...legacyAccrualFields(legacyBasis, ledger, row.timezone),
       processStatus: row.status,
       enteredAt: row.entered_at ?? undefined,
       frozenAt: row.frozen_at ?? undefined,
@@ -932,6 +937,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       dailyFreeAllowance: toTermNumber(row.regime_daily_free_allowance),
       dailyItemCap: toTermNumber(row.regime_daily_quantity_cap),
       branchId: row.branch_id ?? undefined,
+      entryBranchId: row.entry_branch_id,
       vehicleCategory: row.vehicle_category ?? undefined,
       suspensions: suspensionRows.map(toAccrualSuspension),
     };
@@ -1626,10 +1632,15 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
-        ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), (tenant, processId, catalogIds) =>
-          loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds)),
+        ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), async (tenant, processId, catalogIds) =>
+          loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds, await new YardTransferReader(tx).entryTimezone(tenant, processId))),
         retainReceiptLogo: (tenant, attachmentId) =>
           new PrismaAttachmentRepository(tx).markRetainedForManualSettlementReceipt(tenant, attachmentId),
+        // B-LEI-RETIRADA-QUITADO — mesmo tx da quitação; NUNCA uma segunda transação (como postDueDailies).
+        withdrawFromAuctionAfterFullSettlement: async ({ tenantId, processId, actorId, occurredAt }) => {
+          const { PrismaAuctionSettledWithdrawal } = await import("../auction/auction-settled-withdrawal-prisma.js");
+          return new PrismaAuctionSettledWithdrawal(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId, occurredAt });
+        },
       });
     });
   }
@@ -1676,6 +1687,8 @@ export async function loadSettlementReceiptSourcesInTx(
   tenantId: string,
   processId: string,
   catalogIds: readonly string[],
+  // Fuso do pátio de ENTRADA (`YardTransferReader.entryTimezone`). O timbre continua sendo o do pátio atual.
+  entryTimezone: string | null,
 ): Promise<SettlementReceiptSources> {
   const process = await tx.impoundProcess.findFirst({
     where: { tenant_id: tenantId, id: processId },
@@ -1700,7 +1713,7 @@ export async function loadSettlementReceiptSourcesInTx(
     throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
   }
   const yard = process.yard_id
-    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { timezone: true, branch_id: true } })
+    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { branch_id: true } })
     : null;
   const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
   const parties = new PrismaProcessPartyRoleRepository(tx);
@@ -1732,7 +1745,7 @@ export async function loadSettlementReceiptSourcesInTx(
       vehicleChassis: process.vehicle_chassis,
       vehicleRenavam: process.vehicle_renavam,
     },
-    yardTimezone: yard?.timezone ?? null,
+    yardTimezone: entryTimezone,
     branch: branch
       ? {
           branchId: branch.id,

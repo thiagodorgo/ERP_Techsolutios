@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { YardTransferView } from "./impound-yard-transfer.js";
 import type { DailyCap, DailyModel, ProfileScope, ReleaseRequirement } from "../jurisdiction/jurisdiction.types.js";
 
 export type ImpoundActorContext = {
@@ -429,6 +430,7 @@ export type ExitAuthorization = {
 };
 
 export type RefusedExitDebtInput = {
+  readonly includeRemoval: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly actorId: string;
@@ -440,8 +442,6 @@ export type OtherDestinationExitInput = {
   readonly processId: string;
   readonly destinationType: ImpoundExitDestinationType;
   readonly destinationRef?: string;
-  readonly destinationYardId?: string;
-  readonly destinationSpotId?: string;
   readonly exitAt: Date;
   readonly reason: string;
   readonly authorization: ExitAuthorization;
@@ -474,7 +474,6 @@ export type JudicialExitInput = {
 export type ImpoundProcessExitResult = {
   readonly process: ImpoundProcess;
   readonly exit: ProcessExit;
-  readonly linkedProcess?: ImpoundProcess;
   // B-LEG-M01-01b — termo de liberação judicial emitido na saída (mecanismo versionado M01-07).
   readonly termDocumentId?: string;
 };
@@ -511,6 +510,7 @@ export type ExitDocumentEntry = {
 export type ImpoundOpenAction = { readonly openActionId: string; readonly openRequestHash: string };
 
 export type CreateImpoundProcessInput = {
+  readonly simplePreentry?: boolean;
   readonly id?: string;
   readonly tenantId: string;
   readonly vehiclePlate?: string;
@@ -764,6 +764,8 @@ export type ImpoundProcessDetail = {
   readonly exitDocuments?: readonly ExitDocumentEntry[];
   /** Ato de saída, só para quem já o vê. */
   readonly exitAct?: ImpoundProcessExitSummary & { readonly document?: ExitDocumentEntry };
+  /** Troca de pátio em andamento: o veículo está em trajeto. */
+  readonly yardTransfer?: YardTransferView;
 };
 
 // Cabeçalho textual usado em impressos do processo. branchId permanece interno para vincular o
@@ -934,6 +936,9 @@ export type OpenFromRemovalInput = {
   readonly unidentifiedReason: string;
   readonly completedAt: Date;
   readonly actorId?: string;
+  // B-CADASTROS-COMPLETOS F2 — pátio da OS de origem (a varredura o traz; a abertura direta exige). A filial
+  // (branch) NÃO é campo de entrada: é lida de yards.branch_id dentro da abertura atômica no Postgres.
+  readonly yardId?: string;
   // Ω-VID PR-05 — hints do veículo vindos de WorkOrder.service_details (todos OPCIONAIS — não quebram os ~15
   // test-callers). SEMEIAM a identidade AGREGADORA (ThirdPartyVehicleIdentity) na MESMA tx da abertura; o
   // PROCESSO segue vehicle_unidentified=true (a identidade dele é confirmada pela vistoria — D-Ω5P-REC-10).
@@ -945,6 +950,8 @@ export type OpenFromRemovalInput = {
   readonly vehicleRenavam?: string;
   readonly removalDocumentNumber?: string;
   readonly driverName?: string;
+  // Proprietário completado na triagem do pedido do órgão; vem do pedido, nunca de service_details.
+  readonly ownerName?: string;
 };
 
 export type LateEntryGrant = {

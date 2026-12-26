@@ -84,7 +84,7 @@ export function legacyHorizon(ctx: AccrualContext & { readonly enteredAt: Date }
   // Muito além de qualquer teto (180), franquia e suspensão conhecidas.
   const suspendedMs = ctx.suspensions.reduce((sum, item) => sum + Math.max(0, (item.to ?? now).getTime() - item.from.getTime()), 0);
   const farAhead = new Date(Math.max(now.getTime(), ctx.enteredAt.getTime()) + suspendedMs + (400 + Math.ceil(ctx.dailyFreeAllowance ?? 0)) * DAY_MS);
-  return computeDuePeriods(buildAccrualParams({ ...ctx, enteredAt: ctx.enteredAt, legacyBilledThrough: through }, farAhead))
+  return computeDuePeriods(buildAccrualParams({ ...ctx, enteredAt: ctx.enteredAt, legacyBilledThrough: through, legacyPaidStopAt: undefined }, farAhead)) // LEGACY_HORIZON_IGNORES_SAVED_STOP
     .map((period) => period.refDate);
 }
 
@@ -107,6 +107,15 @@ export function parseDay(value: unknown): string {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(text) ? Date.parse(`${text}T00:00:00.000Z`) : Number.NaN;
   if (Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== text) throw invalid("invalid_date", "Informe uma data válida, no formato AAAA-MM-DD.");
   return text;
+}
+
+/** `other_charges` da revisão: a resposta que a pessoa está avaliando. Ausente = ainda não respondeu. */
+export function parseReviewOtherCharges(value: unknown): "none" | "posted" | null {
+  if (value === undefined) return null;
+  if (value !== "none" && value !== "posted") {
+    throw new ReleaseError(400, "RELEASE_LEGACY_CHECK_INVALID", "invalid_other_charges", "Informe se ficou alguma cobrança em aberto no sistema antigo: none ou posted.");
+  }
+  return value;
 }
 
 export function brDay(day: string): string {

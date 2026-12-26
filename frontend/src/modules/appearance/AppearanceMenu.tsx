@@ -3,6 +3,8 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useAuth } from "../../providers/AuthProvider";
+import { useTenantContext } from "../../providers/TenantProvider";
+import { announceAccountChanged, saveColorScheme } from "../account/account.service";
 import { appearanceScreensFor, type AppearanceScope, type AppearanceScreen } from "./appearance.registry";
 import { defaultAppearanceFor } from "./appearance.storage";
 import {
@@ -196,9 +198,13 @@ const themeItemStyle: CSSProperties = { ...itemStyle, minHeight: 44 };
 export function ThemeColorChoices({ userId }: { readonly userId: string | null }) {
   const color = useSyncExternalStore(subscribeThemeColor, readAppliedThemeColor, () => DEFAULT_THEME_COLOR);
   const groupRef = useRef<HTMLDivElement>(null);
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
 
   function choose(next: ThemeColor) {
     chooseThemeColor(userId, next);
+    // B-CONFIGURACOES-USUARIO — a cor é da conta: sem gravar lá, a próxima entrada traria a anterior de volta.
+    if (session) void saveColorScheme({ token: session.accessToken, tenantId: activeContext?.tenantId }, next).then(announceAccountChanged, () => undefined);
   }
 
   function onItemKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -237,7 +243,7 @@ export function ThemeColorChoices({ userId }: { readonly userId: string | null }
           </button>
         );
       })}
-      <div style={noteStyle}>Vale só para você, neste navegador. Por enquanto, a cor aparece na tela de entrada.</div>
+      <div style={noteStyle}>Vale só para você. A mesma escolha está em Minhas configurações.</div>
     </div>
   );
 }

@@ -37,6 +37,16 @@ const ALLOWED_PACKAGES = new Set(["@prisma/client", "node:crypto", "node:util"])
 // Chamada solta (não método: `regex.exec(` é leitura) ou de módulo de rede/processo.
 const FORBIDDEN_CALL = /(?<![.\w])(fetch|XMLHttpRequest|axios|got|undici|spawn|exec|execFile)\s*\(|\b(?:http|https|net|dgram|child_process)\.\w+\s*\(/;
 
+// O nome literal do plano contém "nfe" dentro de "conference". Só esse trecho dos dois caminhos
+// é normalizado; os imports desses arquivos continuam no grafo e sujeitos a todas as demais guardas.
+function forbiddenModulePath(file: string): boolean {
+  const names = new Set([
+    "src/modules/legacy-import/importers/m03-conference-evidence.ts",
+    "src/modules/legacy-import/importers/m03-conference-evidence.import.ts",
+  ]);
+  return FORBIDDEN_MODULE.test(names.has(file) ? file.replace("conference", "conf") : file);
+}
+
 type Edge = { readonly from: string; readonly specifier: string; readonly typeOnly: boolean };
 
 function importsOf(file: string): Edge[] {
@@ -79,7 +89,7 @@ function runtimeGraph(): { files: Set<string>; packages: Set<string>; typeOnly: 
 test("B-LEG-M14-05 C2/C4 varredura: o grafo de execução do importador não alcança gateway, cobrança, fiscal, notificação nem job", () => {
   const graph = runtimeGraph();
   assert.ok(graph.files.size >= ENTRY_POINTS.length, "o grafo inclui os pontos de entrada");
-  const forbiddenFiles = [...graph.files].filter((file) => FORBIDDEN_MODULE.test(file));
+  const forbiddenFiles = [...graph.files].filter(forbiddenModulePath);
   assert.deepEqual(forbiddenFiles, [], "módulo proibido no caminho de carga");
   const unexpectedPackages = [...graph.packages].filter((name) => !ALLOWED_PACKAGES.has(name)).sort();
   assert.deepEqual(unexpectedPackages, [], "pacote fora da lista fechada no caminho de carga");
@@ -90,6 +100,10 @@ test("B-LEG-M14-05 C2/C4 varredura: o grafo de execução do importador não alc
 });
 
 test("B-LEG-M14-05 C2/C4 varredura (controle): a régua acusa um import proibido e um pacote fora da lista", () => {
+  assert.equal(forbiddenModulePath("src/modules/legacy-import/importers/m03-conference-evidence.ts"), false);
+  assert.equal(forbiddenModulePath("src/modules/legacy-import/importers/m03-conference-evidence.import.ts"), false);
+  assert.equal(forbiddenModulePath("src/modules/nfe/adapter.ts"), true);
+  assert.equal(forbiddenModulePath("src/modules/legacy-import/importers/m03-conference-evidence-nfe.ts"), true);
   assert.ok(FORBIDDEN_MODULE.test("src/modules/billing/payment-gateway.port.ts"));
   assert.ok(FORBIDDEN_MODULE.test("src/modules/notifications/notification.service.ts"));
   assert.ok(FORBIDDEN_MODULE.test("src/jobs/daily-fee.job.ts"));
@@ -124,7 +138,7 @@ test("B-LEG-M14-05 C2 comportamento: carga e replay das 27 tabelas não chamam a
   }
   assert.equal(networkCalls, 0, "nenhuma chamada de rede");
   const allowed = new Set([
-    "createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranchIds", "countOpenBlockingIssues",
+    "createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranches", "readLegacyImportBranchBinding", "countOpenBlockingIssues",
   ]);
   assert.deepEqual([...new Set(calls)].filter((name) => !allowed.has(name)), [], "só chamadas de carga");
   assert.ok(calls.includes("commitTable"));
@@ -161,9 +175,13 @@ class RecordingRepository implements LegacyImportRepository {
     this.batch = { ...this.batch!, checkpoint: { nextTableIndex: input.nextTableIndex, lastTable: input.table }, state: "running" };
     return { batch: this.batch, records: [] };
   }
-  async listTenantBranchIds(): Promise<readonly string[]> {
-    this.calls.push("listTenantBranchIds");
+  async listTenantBranches(): Promise<readonly { id: string; kind: string; status: string }[]> {
+    this.calls.push("listTenantBranches");
     return [];
+  }
+  async readLegacyImportBranchBinding(): Promise<string | null> {
+    this.calls.push("readLegacyImportBranchBinding");
+    return null;
   }
   async countOpenBlockingIssues(): Promise<number> {
     this.calls.push("countOpenBlockingIssues");

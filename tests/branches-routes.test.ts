@@ -5,13 +5,14 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 test("B-LEG-M12-04: contrato HTTP cria UOP, filtra pelo patio e nao expoe tenant", async () => {
   await withBranchApi(async ({ baseUrl, seed, registerYard }) => {
     const company = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Empresa Centro", code: "FIL-1", kind: "FILIAL" },
+      body: { ...FILIAL_COMPLETA, name: "Empresa Centro", code: "FIL-1", kind: "FILIAL" },
     });
     const sector = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
@@ -44,7 +45,7 @@ test("B-LEG-M12-04: rota recusa UOP de outro tenant e escrita sem permissao", as
     const company = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Empresa A", code: "FIL-A", kind: "FILIAL" },
+      body: { ...FILIAL_COMPLETA, name: "Empresa A", code: "FIL-A", kind: "FILIAL" },
     });
     const sector = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
@@ -61,7 +62,7 @@ test("B-LEG-M12-04: rota recusa UOP de outro tenant e escrita sem permissao", as
     const forbidden = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { name: "Sem poder", code: "NOPE", kind: "FILIAL" },
+      body: { ...FILIAL_COMPLETA, name: "Sem poder", code: "NOPE", kind: "FILIAL" },
     });
 
     assert.equal(crossTenant.status, 422);

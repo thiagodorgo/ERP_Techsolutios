@@ -63,7 +63,18 @@ export function filterBranches(items: readonly BranchItem[], filters: { search: 
   });
 }
 
-export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL"): BranchFieldError[] {
+// Critérios da filial (espelho do servidor): CNPJ e endereço com CEP, rua, cidade e UF.
+export const BRANCH_ADDRESS_MESSAGE = "Informe o endereço com CEP, rua, cidade e UF.";
+
+export function branchMissingFields(item: Pick<BranchItem, "cnpj" | "postalCode" | "street" | "city" | "state">): string[] {
+  const missing: string[] = [];
+  if (!item.cnpj) missing.push("CNPJ");
+  if (!item.postalCode || !item.street || !item.city || !item.state) missing.push("endereço");
+  return missing;
+}
+
+/** `requireAddress`/`requireCnpj: false` só na edição de filial antiga que nunca teve o dado. */
+export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL", requireAddress = true, requireCnpj = true): BranchFieldError[] {
   const errors: BranchFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -84,8 +95,13 @@ export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "F
   // B-LEG-M12-11b — CNPJ obrigatório no formulário (tela 3 da maquete, item t3-01) com dígito
   // verificador conferido já na UI; o servidor revalida e é a autoridade final.
   const cnpj = (input.cnpj ?? "").trim();
-  if (!cnpj) errors.push({ field: "cnpj", message: "CNPJ é obrigatório." });
-  else if (!isValidCnpj(cnpj)) errors.push({ field: "cnpj", message: "CNPJ inválido — confira os dígitos." });
+  if (!cnpj) {
+    if (requireCnpj) errors.push({ field: "cnpj", message: "CNPJ é obrigatório." });
+  } else if (!isValidCnpj(cnpj)) errors.push({ field: "cnpj", message: "CNPJ inválido — confira os dígitos." });
+
+  if (requireAddress && [input.postalCode, input.street, input.city, input.state].some((value) => !(value ?? "").trim())) {
+    errors.push({ field: "postalCode", message: BRANCH_ADDRESS_MESSAGE });
+  }
 
   const companyEmail = (input.companyEmail ?? "").trim();
   if (companyEmail && !EMAIL_PATTERN.test(companyEmail)) {

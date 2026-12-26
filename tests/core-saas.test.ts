@@ -124,6 +124,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "users:grant_organization_view",
   // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a mesma regra na tela Estoque em custódia.
   "screen:reports.stock",
+  "authority_removals:read", // triagem: só o administrador da organização
+  "authority_removals:receive",
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -163,6 +165,8 @@ test("mantem catalogo de permissoes integro", () => {
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",
     "users:grant_organization_view",
+    "authority_removals:read",
+    "authority_removals:receive",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

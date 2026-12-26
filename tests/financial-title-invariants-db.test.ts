@@ -53,7 +53,7 @@ if (!connectionString) {
     await withHarness("m04-party-atomic", async (h, s) => {
       const partyName = `Cliente rápido ${s.titleId}`;
       const result = await h.titleService.updateWithParty(s.actor, s.titleId, {
-        party: { name: partyName },
+        party: { name: partyName, document: "52998224725", phone: "11999990000" },
       });
 
       assert.equal(result.party.type, "customer");
@@ -76,7 +76,7 @@ if (!connectionString) {
       await assert.rejects(
         h.titleService.updateWithParty(s.actor, s.titleId, {
           amount: 50,
-          party: { name: `Cliente revertido ${s.titleId}` },
+          party: { name: `Cliente revertido ${s.titleId}`, document: "52998224725", phone: "11999990000" },
         }),
         (error: unknown) => domain(error, 422, "amount_below_paid"),
       );

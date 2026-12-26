@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-anexo-posse-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a rota em PostgreSQL com papel sem bypass e escopos de pátio persistidos."
+}

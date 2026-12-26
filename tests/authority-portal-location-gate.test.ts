@@ -334,7 +334,7 @@ test("T-LG-05: censo das 19 rotas de negócio = 403 sem aceite vigente · régua
   const id = await seedCredential(repo, { username: "censo.notice", password: "senha-ok-1234" });
 
   const router = createAuthorityPortalRouter(() => Promise.resolve(service));
-  const excluded = new Set(["/challenge", "/login", "/location-notice", "/location-notice/accept"]);
+  const excluded = new Set(["/challenge", "/login", "/access-link/redeem", "/location-notice", "/location-notice/accept"]);
   const business = (
     router as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> }
   ).stack.flatMap((layer) => {

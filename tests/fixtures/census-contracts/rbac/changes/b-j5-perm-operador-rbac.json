@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "b-j5-perm-operador-rbac",
+  "reason": "Concessão da chave específica dos itens de entrada aos papéis autorizados; a leitura do operador permanece.",
+  "decisionRef": "D-DONO-2012-J5PERM-E-TREM",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "charging:entry_items",
+      "after": "charging:create"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "charging:entry_items",
+      "after": "charging:create"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "charging:entry_items",
+      "after": "charging:create"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "charging:entry_items",
+      "after": "charging:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "charging:entry_items",
+      "after": "charging:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "charging:entry_items",
+      "after": "charging:online_payment"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "charging:entry_items",
+      "after": "charging:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "charging:entry_items",
+      "after": "release:process"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "charging:entry_items",
+      "after": "charging:read"
+    }
+  ]
+}

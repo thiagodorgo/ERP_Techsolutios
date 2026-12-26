@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-sweep-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A varredura e a atomicidade da abertura são exercitadas no PostgreSQL com papel sem bypass de RLS."
+}

@@ -7,6 +7,7 @@ import { addressKey, nameKey, phoneKey, suggestDuplicatePairs } from "../../src/
 import { PartyMergeService, getMemoryPartyMergeRepositoryForTests, resetPartyMergeRuntimeForTests } from "../../src/modules/parties/merge/party-merge.service.js";
 import { createMemoryPartyService, getMemoryPartyRepositoryForTests, resetPartyRuntimeForTests } from "../../src/modules/parties/party.service.js";
 import type { Party } from "../../src/modules/parties/party.types.js";
+import { contatoEmail } from "../helpers/pessoa-completa.js";
 
 const CPF_A = "52998224725";
 const CPF_B = "11144477735";
@@ -28,7 +29,7 @@ function fresh() {
 }
 
 function person(name: string, contacts: unknown[], document?: string) {
-  return { kind: "PERSON", display_name: name, document_type: document ? "CPF" : "NONE", ...(document ? { document } : {}), contacts, kinds: [] };
+  return { kind: "PERSON", display_name: name, document_type: document ? "CPF" : "NONE", ...(document ? { document } : { document_absence_reason: "Documento não apresentado" }), contacts: contacts.length ? contacts : [contatoEmail()], kinds: [] };
 }
 
 test("normalização: nome sem acento e espaços, fone sem DDI, CEP+número", () => {

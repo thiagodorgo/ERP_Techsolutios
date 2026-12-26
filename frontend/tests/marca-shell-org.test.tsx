@@ -13,7 +13,8 @@ import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/m
 //   T-S5  "Sair": um único botão com esse nome; o clique limpa a organização, sai e vai para /login, nessa ordem;
 //   T-S6  as guardas do shell: sem sessão vai para /login; sem organização vai para /select-context;
 //   T-S8  sem ficção: o nome vem da sessão (sem nome, o perfil); o cabeçalho mostra só a marca Pátio Sul;
-//   T-S10 o menu de aparência continua no shell, sem escopo de plataforma, agora no bloco de quem entrou, no alto;
+//   T-S10 o menu de aparência continua no shell, sem escopo de plataforma, no alto, na linha da busca (no cartão de quem
+//         entrou ficou só a engrenagem, D-DONO-2212-CONFIGURACOES-DO-USUARIO);
 //   T-S11 a busca abre a paleta de comandos;
 //   T-S12 o sino só aparece com `notifications:read` e leva a /notifications.
 process.env.VITE_USE_MOCKS = "false";
@@ -269,14 +270,14 @@ test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeça
   }
 });
 
-test("T-S10 o menu de aparência continua no shell, sem escopo de plataforma, no bloco de quem entrou, no alto", async () => {
+test("T-S10 o menu de aparência continua no shell, sem escopo de plataforma, na linha da busca, no alto", async () => {
   seed({ roles: ["Administrador"] });
   const view = await mount("/dashboard");
   try {
     const triggers = elements(view.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Aparência das telas");
     assert.equal(triggers.length, 1, "um gatilho de aparência");
     const user = triggers[0].closest("div");
-    assert.ok(user && (user.getAttribute("class") ?? "").includes("ps-sb__usuario"), "o gatilho fica no bloco de quem entrou");
+    assert.ok(user && (user.getAttribute("class") ?? "").includes("ps-sb__linha"), "o gatilho fica na linha da busca, fora do cartão");
     // No alto: o gatilho vem antes do nav na ordem do documento.
     const order = elements(view.container, (el) => el === triggers[0] || el.localName === "nav").map((el) => el.localName);
     assert.deepEqual(order, ["button", "nav"], "o gatilho fica acima do menu");

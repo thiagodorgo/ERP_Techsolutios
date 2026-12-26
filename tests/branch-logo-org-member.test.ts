@@ -7,6 +7,7 @@ import test from "node:test";
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -60,7 +61,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
   for (let index = 0; index < tenants.length; index += 1) {
     const tenant = tenants[index]!;
     const actor = { tenantId: tenant.id, userId: users.get(`${tenant.id}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
-    const branch = await service.create(actor, { name: `Filial ${index}`, code: `F${index}` });
+    const branch = await service.create(actor, { ...FILIAL_COMPLETA, name: `Filial ${index}`, code: `F${index}` });
     const bytes = Buffer.concat([PNG_BYTES, Buffer.from([index])]);
     const uploaded = await service.uploadLogo(actor, branch.id, { entityType: "", entityId: "", file: uploadFile(bytes, `logo-${index}.png`, "image/png") } as never);
     const yardId = randomUUID();
@@ -144,7 +145,7 @@ test("T-logo-04: sem autenticação, sem papel e filial sem logo", async () => {
     const { createMemoryBranchService } = await import("../src/modules/branches/branch.service.js");
     const service = createMemoryBranchService();
     const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
-    const branch = await service.create(actor, { name: "Sem imagem", code: "SEM" });
+    const branch = await service.create(actor, { ...FILIAL_COMPLETA, name: "Sem imagem", code: "SEM" });
     const noLogo = await image(f, `/branches/${branch.id}/logo`, headers(f, 0, "manager"));
     assert.equal(noLogo.status, 404);
     assert.equal(JSON.parse(noLogo.bytes.toString("utf8")).error.reason, "logo_not_found");
@@ -162,7 +163,7 @@ test("T-logo-05: só o anexo marcado como logo daquela filial entrega bytes", as
     const attachments = await import("../src/modules/attachments/attachment.service.js");
     const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
     const service = branches.createMemoryBranchService();
-    const otherBranch = await service.create(actor, { name: "Outra filial", code: "OUT" });
+    const otherBranch = await service.create(actor, { ...FILIAL_COMPLETA, name: "Outra filial", code: "OUT" });
     const otherBytes = Buffer.concat([PNG_BYTES, Buffer.from([99])]);
     const uploaded = await service.uploadLogo(actor, otherBranch.id, {
       entityType: "", entityId: "", file: uploadFile(otherBytes, "outro.png", "image/png"),

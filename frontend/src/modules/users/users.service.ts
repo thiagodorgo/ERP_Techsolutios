@@ -134,6 +134,11 @@ export async function resetUserPassword(context: UsersApiContext, userId: string
   return result;
 }
 
+// B-SENHA-CONVITE (F4) — POST /auth/users/:userId/invite (perm users.manage). Sem corpo; 202 = o e-mail saiu.
+export async function resendInvitation(context: UsersApiContext, userId: string): Promise<void> {
+  await apiRequest<unknown>(`/auth/users/${encodeURIComponent(userId)}/invite`, { ...context, method: "POST" });
+}
+
 // B-GRAVE-M11-2FA-RESET — POST /auth/users/:userId/reset-second-factor (perm users.manage). Corpo
 // VAZIO: o servidor revoga o autenticador, os códigos de recuperação não usados, os desafios abertos
 // e as sessões do alvo, e devolve só contagens. Resposta sem `user_id` → erro (falha fechada).

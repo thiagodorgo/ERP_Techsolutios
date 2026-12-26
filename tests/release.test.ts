@@ -23,6 +23,7 @@ import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from ".
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { contatoEmail } from "./helpers/pessoa-completa.js";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -543,7 +544,7 @@ test("erro na retirada (terceiro sem autorização) não grava retirada nem pape
 
   const stranger = await createMemoryPartyService().create(
     { tenantId, userId: who.userId, roles: ["tenant_admin"], permissions: ["parties:create", "parties:read"] } as never,
-    { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "11144477735" },
+    { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "11144477735", contacts: [contatoEmail()] },
   );
 
   await expectReason(

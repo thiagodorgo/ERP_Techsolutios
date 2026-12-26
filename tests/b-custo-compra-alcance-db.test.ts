@@ -112,6 +112,39 @@ if (!connectionString) {
     { rota: "/purchase-orders", preco: PEDIDO },
     { rota: "/purchase-quotes", preco: COTACAO },
   ]) {
+    test(`N4 ${caso.rota}: alteração de valor oculto é recusada sem gravar`, async () => {
+      const criado = (await ok(amplo, "POST", caso.rota, {
+        supplier_id: fornecedorId, yard_id: patioId, title: "Rascunho",
+        items: [{ description: "Peça", quantity: "1", unit_value: caso.preco }],
+      })).corpo.data;
+      const resposta = await chamar(restrito, "PATCH", `${caso.rota}/${criado.id}`, {
+        title: "Não deve gravar",
+        items: [{ id: criado.items[0].id, description: "Peça", quantity: "2", unit_value: "0" }],
+      });
+      assert.equal(resposta.status, 403, resposta.texto);
+      assert.ok(resposta.texto.includes("hidden_unit_value_forbidden"), resposta.texto);
+      assert.ok(!resposta.texto.includes(caso.preco), "a recusa não expõe o valor oculto");
+      const depois = (await ok(amplo, "GET", `${caso.rota}/${criado.id}`)).corpo.data;
+      assert.equal(depois.items.length, 1, "a recusa preserva a lista de itens");
+      assert.equal(depois.id, criado.id);
+      assert.equal(depois.yardId, criado.yardId);
+      assert.equal(depois.status, "draft");
+      assert.equal(depois.title, "Rascunho");
+      assert.equal(depois.items[0].description, criado.items[0].description);
+      assert.equal(depois.items[0].quantity, criado.items[0].quantity);
+      assert.equal(depois.items[0].unitValue, caso.preco);
+      assert.equal(depois.items[0].id, criado.items[0].id, "a recusa não substitui o item");
+
+      // Sem mexer no valor, o pátio muda quantidade e descrição e inclui item; o valor gravado fica.
+      semValor(await ok(restrito, "PATCH", `${caso.rota}/${criado.id}`, {
+        items: [{ id: criado.items[0].id, description: "Peça revisada", quantity: "2" }, { description: "Fluido", quantity: "1", unit_value: "10.10" }],
+      }), "alterar itens");
+      const final = (await ok(amplo, "GET", `${caso.rota}/${criado.id}`)).corpo.data;
+      assert.deepEqual(final.items.map((item: Json) => [item.description, item.quantity, item.unitValue]), [
+        ["Peça revisada", "2.000", caso.preco], ["Fluido", "1.000", "10.10"],
+      ]);
+    });
+
     test(`P-VOTOS-2512-2 ${caso.rota}: quem é de um pátio não recebe valor; a empresa inteira recebe`, async () => {
       const corpo = () => ({
         supplier_id: fornecedorId, yard_id: patioId, title: "Peças",

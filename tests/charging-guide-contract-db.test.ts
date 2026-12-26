@@ -174,7 +174,7 @@ async function setup(): Promise<Deps> {
     // Papel e concessões da própria organização: banco só migrado (job sem seed) não tem o papel de sistema, e o que
     // um vizinho deixou nele não entra na conta. O teardown apaga os dois junto com a organização.
     const tenantAdmin = await admin.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
-    for (const key of ["impound:read", "impound:create", "charging:read", "charging:create", "screen:impound_charges"] as const) {
+    for (const key of ["impound:read", "impound:create", "charging:read", "charging:create", "charging:entry_items", "screen:impound_charges"] as const) {
       assert.ok(ROLE_PERMISSIONS.tenant_admin.includes(key), `${key} é do tenant_admin no catálogo`);
       const permission = await ensurePermission(admin, key);
       await admin.rolePermission.create({ data: { role_id: tenantAdmin.id, permission_id: permission.id } });

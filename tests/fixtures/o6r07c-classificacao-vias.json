@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 179
+  "n": 185
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 85
+  "n": 88
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -292,6 +292,22 @@
   "n": 1
  },
  "ROTA GET /api/v1/authority-credentials": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/:callId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/:callId/options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/preferences": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -576,6 +592,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-titles/next-document": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-yard-stamps/batches/:batchId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-yard-stamps/pending": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -896,6 +920,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/legacy-billed-periods/queue": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/yard-transfers": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1435,6 +1463,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/cash-flow-projection": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reports/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
@@ -1735,6 +1767,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/yard-cash-sessions/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/yard-cash-sessions/movements": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/yard-groups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/yard-spots/:spotId": {
   "classe": "LEITURA",
   "n": 1
@@ -1756,6 +1800,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/auction-events/:eventId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/authority-removals/:callId/triage": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2059,6 +2107,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/yard-groups/:groupId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/yard-spots/:spotId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2199,6 +2251,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/authority-credentials/:credentialId/access-link": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/authority-credentials/:credentialId/photo-upload": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2216,6 +2272,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/authority-credentials/:credentialId/suspend": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-removals/:callId/merge": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-removals/:callId/receive": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2380,6 +2444,22 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-titles/installments/preview": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches/:batchId/apply": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches/:batchId/exclude": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-yard-stamps/batches/:batchId/undo": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2743,6 +2823,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/insurance-policies": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3075,6 +3163,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/pois": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3283,11 +3375,19 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-groups": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yards": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/yards/:yardId/areas": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/authority-removals/preferences": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3365,7 +3465,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 94
+  "n": 97
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

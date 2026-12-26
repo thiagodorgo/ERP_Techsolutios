@@ -130,7 +130,7 @@ if (!connectionString) {
     const report = await reapply([
       ...screenGrantBodyStatements(),
       `WITH gone AS (DELETE FROM role_permissions WHERE permission_id = ${permissionId} RETURNING role_id)
-       INSERT INTO role_permissions (role_id, permission_id) SELECT role_id, ${permissionId} FROM gone`,
+       INSERT INTO role_permissions (role_id, permission_id) SELECT gone.role_id, ${permissionId} FROM gone JOIN roles ON roles.id = gone.role_id`,
     ]);
     assert.ok(report.lost.length >= SCREEN_ROLES.length, `perdidas: ${report.lost.length}`);
     assert.ok(report.unexpected.length >= SCREEN_ROLES.length, `inesperadas: ${report.unexpected.length}`);

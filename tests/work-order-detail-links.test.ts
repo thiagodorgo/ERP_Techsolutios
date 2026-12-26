@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -19,7 +20,7 @@ test("[links] detalhe da OS resolve resumo dos quatro cadastros vinculados", asy
     const customer = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente Vinculado", document: "12345678901", phone: "+55 41 3333-3333" },
+      body: { name: "Cliente Vinculado", document: "52998224725", phone: "+55 41 3333-3333" },
     });
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
@@ -29,7 +30,8 @@ test("[links] detalhe da OS resolve resumo dos quatro cadastros vinculados", asy
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Equipe Guincho Norte" },
+      // Equipe nasce com líder e filial de atuação.
+      body: { name: "Equipe Guincho Norte", leader_user_id: randomUUID(), branch_id: randomUUID() },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
@@ -78,7 +80,7 @@ test("[links] resumos nao expoem tenant_id nem outros campos internos", async ()
     const customer = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente Seguro", document: "99988877766", phone: "+55 11 90000-0000" },
+      body: { name: "Cliente Seguro", document: "99988877714", phone: "+55 11 90000-0000" },
     });
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
@@ -96,7 +98,7 @@ test("[links] resumos nao expoem tenant_id nem outros campos internos", async ()
     assert.equal(detail.body.data.links.customer.document, undefined);
     assert.equal(detail.body.data.links.customer.phone, undefined);
     // The frozen snapshot fields remain on the DTO, unchanged by C2.
-    assert.equal(detail.body.data.customerDocument, "99988877766");
+    assert.equal(detail.body.data.customerDocument, "99988877714");
     assert.equal(detail.body.data.customerPhone, "+55 11 90000-0000");
   });
 });
@@ -125,7 +127,7 @@ test("[isolamento] detalhe de OS de outra organizacao retorna 404 e nao vaza dad
     const customerA = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente da Org A" },
+      body: { name: "Cliente da Org A", document: "30000000540", phone: "11999990000" },
     });
     const osA = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",

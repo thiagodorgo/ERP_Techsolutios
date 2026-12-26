@@ -22,7 +22,7 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
         name: "Transportes XYZ",
-        document: "12345678901",
+        document: "52998224725",
         phone: "+55 41 3333-3333",
       },
     });
@@ -63,7 +63,7 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
     assert.equal(customer.status, 201);
     assert.equal(firstOs.status, 201);
     assert.equal(firstOs.body.data.customerName, "Transportes XYZ");
-    assert.equal(firstOs.body.data.customerDocument, "12345678901");
+    assert.equal(firstOs.body.data.customerDocument, "52998224725");
     assert.equal(firstOs.body.data.customerPhone, "+55 41 3333-3333");
     assert.equal(firstOs.body.data.customerId, customerId);
 
@@ -88,14 +88,14 @@ test("[snapshot] sem customer_id o caminho existente e preservado (customerName 
       body: {
         title: "OS avulsa",
         customerName: "Cliente Manual",
-        customerDocument: "99988877766",
+        customerDocument: "99988877714",
         customerPhone: "+55 11 90000-0000",
       },
     });
 
     assert.equal(created.status, 201);
     assert.equal(created.body.data.customerName, "Cliente Manual");
-    assert.equal(created.body.data.customerDocument, "99988877766");
+    assert.equal(created.body.data.customerDocument, "99988877714");
     assert.equal(created.body.data.customerPhone, "+55 11 90000-0000");
     assert.equal(created.body.data.customerId, null);
     assert.equal(created.body.data.vehicleId, null);
@@ -125,7 +125,7 @@ test("[isolamento] customer_id de outra organizacao retorna 400 (nao resolve ent
     const customerB = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB),
-      body: { name: "Cliente da Organizacao B", document: "11122233344" },
+      body: { name: "Cliente da Organizacao B", document: "11122233396", phone: "11999990000" },
     });
 
     const crossTenant = await requestJson(baseUrl, "/api/v1/work-orders", {
@@ -176,7 +176,7 @@ test("[referencia] team_id valido e armazenado e ecoado; invalido retorna 400 in
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Equipe Guincho Norte" },
+      body: { name: "Equipe Guincho Norte", leader_user_id: randomUUID(), branch_id: randomUUID() },
     });
     const teamId = team.body.data.id as string;
 
@@ -256,7 +256,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
     const customer = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente Integrado", document: "55544433322", phone: "1140021234" },
+      body: { name: "Cliente Integrado", document: "55544433380", phone: "1140021234" },
     });
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
@@ -266,7 +266,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Equipe Integrada" },
+      body: { name: "Equipe Integrada", leader_user_id: randomUUID(), branch_id: randomUUID() },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
@@ -296,7 +296,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
     assert.equal(created.body.data.teamId, team.body.data.id);
     assert.equal(created.body.data.serviceCatalogId, service.body.data.id);
     assert.equal(created.body.data.customerName, "Cliente Integrado");
-    assert.equal(created.body.data.customerDocument, "55544433322");
+    assert.equal(created.body.data.customerDocument, "55544433380");
     assert.equal(created.body.data.customerPhone, "1140021234");
   });
 });
@@ -309,7 +309,7 @@ test("[#4] OS com cliente + servico SEM tarifa vigente → 422 tariff_not_found_
     const customer = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente Sem Tarifa", document: "10000000001", phone: "1130001111" },
+      body: { name: "Cliente Sem Tarifa", document: "50000000132", phone: "1130001111" },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
@@ -331,7 +331,7 @@ test("[#4] OS com cliente + servico COM tarifa publicada → 201", async () => {
     const customer = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente Com Tarifa", document: "10000000002", phone: "1130002222" },
+      body: { name: "Cliente Com Tarifa", document: "50000000213", phone: "1130002222" },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
@@ -372,7 +372,7 @@ test("[#4/isolamento] tarifa publicada SO em outra org e invisivel → 422 (nunc
     const customer = await requestJson(baseUrl, "/api/v1/customers", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Cliente Org A", document: "10000000003", phone: "1130003333" },
+      body: { name: "Cliente Org A", document: "50000000302", phone: "1130003333" },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",

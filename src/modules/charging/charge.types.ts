@@ -221,6 +221,7 @@ export type AccrualContext = {
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
   readonly branchId?: string;
+  readonly entryBranchId?: string | null;
   readonly vehicleCategory?: string;
   readonly suspensions: readonly AccrualSuspension[];
   // B-LEG-M03-03a (R-6) — as quatro colunas do retrato do processo (congeladas na abertura pelo gatilho;
@@ -236,6 +237,8 @@ export type AccrualContext = {
   readonly legacyBilledThrough?: string | null;
   // B-PAGOU-PARA-DIARIA — instante em que a quitação parou a diária; ausente = a conta corre.
   readonly dailyPaidStopAt?: Date;
+  // F2 — pagou tudo no sistema antigo: fim do dia da parada, no fuso do pátio; `legacyBilledThrough` é esse mesmo dia.
+  readonly legacyPaidStopAt?: Date;
 };
 
 export type AccrueProcessResult = {
@@ -795,6 +798,8 @@ export type SettlementUnitContext = {
   hasOpenCashSession(tenantId: string, yardId: string, accountId: string): Promise<boolean | null>;
   /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
   resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
+  /** B-LEI-RETIRADA-QUITADO — quem quitou tudo sai do lote de leilão na MESMA transação (desfaz junto se o ato falhar). */
+  withdrawFromAuctionAfterFullSettlement(input: { tenantId: string; processId: string; actorId: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */

@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 // B-LEG-M12-11b — emenda E-M12-11b-A2-A3, item 3' (decisão do dono de 03/12: "bota SVG também"). O logo da filial
 // aceita SVG SEM dependência nova: guardado como veio, exibido só por <img>, e o servidor recusa — uma forma por
@@ -93,7 +94,7 @@ test("B-LEG-M12-11b SVG: a guarda recusa o que não é SVG (HTML, bytes não UTF
 test("B-LEG-M12-11b SVG: SVG limpo é aceito como logo e devolvido byte a byte, como veio (sem rasterizar)", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Filial SVG", code: "SVG" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Filial SVG", code: "SVG" });
   const { branch: updated, attachment } = await s.svc.uploadLogo(ctx, branch.id, logoUpload(SVG_LIMPO, "marca.svg", "image/svg+xml"));
   assert.equal(updated.logoAttachmentId, attachment.id);
   assert.equal(attachment.contentType, "image/svg+xml");
@@ -105,7 +106,7 @@ for (const [forma, conteudo] of SVG_PROIBIDOS) {
   test(`B-LEG-M12-11b SVG: logo com ${forma} → 415 logo_unsafe_svg e o logo anterior fica intacto`, async () => {
     const s = await setupServices();
     const ctx = actor();
-    const branch = await s.svc.create(ctx, { name: "Filial", code: "FIL" });
+    const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Filial", code: "FIL" });
     const { attachment: anterior } = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "logo.png", "image/png"));
     await assert.rejects(
       () => s.svc.uploadLogo(ctx, branch.id, logoUpload(Buffer.from(conteudo, "utf8"), "marca.svg", "image/svg+xml")),
@@ -120,7 +121,7 @@ for (const [forma, conteudo] of SVG_PROIBIDOS) {
 test("B-LEG-M12-11b SVG: o gate único repete a guarda — anexo SVG com <script> pedido direto ao serviço de anexos → 415 content_unrecognized", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Filial", code: "FIL" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Filial", code: "FIL" });
   const [, conteudo] = SVG_PROIBIDOS[0];
   await assert.rejects(
     () =>
@@ -139,7 +140,7 @@ test("B-LEG-M12-11b SVG: o gate único repete a guarda — anexo SVG com <script
 test("B-LEG-M12-11b SVG: sem o pedido da via (allowSafeSvg), nem o SVG limpo passa no gate único — a via genérica de anexos segue sem SVG", async () => {
   const s = await setupServices();
   const ctx = actor();
-  const branch = await s.svc.create(ctx, { name: "Filial", code: "FIL" });
+  const branch = await s.svc.create(ctx, { ...FILIAL_COMPLETA, name: "Filial", code: "FIL" });
   await assert.rejects(
     () =>
       s.attachments.createUploadedAttachment(ctx, "branch", branch.id, {
@@ -171,7 +172,7 @@ test("B-LEG-M12-11b SVG: A11 preservado — allowlist COM image/svg+xml e SVG LI
 test("B-LEG-M12-11b SVG: HTTP — upload do SVG limpo 200; a prévia sai image/svg+xml com CSP sem script e nosniff; SVG com script → 415", async () => {
   await withBranchApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
-    const created = await requestJson(baseUrl, "/api/v1/branches", { method: "POST", headers, body: { name: "Matriz", code: "MTZ" } });
+    const created = await requestJson(baseUrl, "/api/v1/branches", { method: "POST", headers, body: { ...FILIAL_COMPLETA, name: "Matriz", code: "MTZ" } });
     assert.equal(created.status, 201);
     const branchId = created.body.data.id as string;
 
@@ -204,7 +205,7 @@ test("B-LEG-M12-11b SVG: HTTP — upload do SVG limpo 200; a prévia sai image/s
 test("B-LEG-M12-11b SVG: HTTP — a via genérica de anexos continua recusando SVG declarado (só a rota do logo o declara)", async () => {
   await withBranchApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
-    const created = await requestJson(baseUrl, "/api/v1/branches", { method: "POST", headers, body: { name: "Matriz", code: "MTZ" } });
+    const created = await requestJson(baseUrl, "/api/v1/branches", { method: "POST", headers, body: { ...FILIAL_COMPLETA, name: "Matriz", code: "MTZ" } });
     const branchId = created.body.data.id as string;
     const boundary = `----legm1211bsvg${randomUUID().replace(/-/g, "")}`;
     const parts = [

@@ -533,7 +533,7 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
     G9: {
       modulos: mod("POST", "/impound-processes/x/entry-charges"),
       modoModulo: "any",
-      chaves: [charging.CHARGING_PERMISSIONS.create, chargingAccess.M03_SCREEN_PERMISSIONS.charges],
+      chaves: [charging.CHARGING_PERMISSIONS.entryItems, chargingAccess.M03_SCREEN_PERMISSIONS.charges],
       modo: "all",
     },
   };

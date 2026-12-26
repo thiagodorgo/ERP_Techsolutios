@@ -1,5 +1,7 @@
 import { deriveCompetencia } from "../../../config/business-time.js";
 import { env } from "../../../config/env.js";
+import { type FinancialYardAccess } from "../../financial-entries/financial-entry.repository.js";
+import { financialYardSlice } from "../../financial-entries/financial-yard-scope.js";
 import { allowedTitleDirections, canActOnTitle, directionForbiddenError } from "../../financial-titles/financial-title.access.js";
 import { FINANCIAL_TITLE_DIRECTIONS, type FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import {
@@ -60,6 +62,7 @@ export class FinancialClassificationService {
     private readonly costCenters: CostCenterRepository,
     private readonly categories: FinancialCategoryRepository,
     options: FinancialClassificationServiceOptions = {},
+    private readonly yardAccess?: FinancialYardAccess,
   ) {
     this.now = options.now ?? Date.now;
   }
@@ -68,13 +71,13 @@ export class FinancialClassificationService {
   // sem uso há 90 dias e a série dos três últimos meses (competência), com a média. `direction` filtra o lado
   // (ex.: o gráfico "Contas a pagar em aberto, por centro de custo" pede payable).
   async aggregateCostCenterUsage(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ClassificationUsageReport> {
-    const usageQuery = this.usageQuery(actor, query);
+    const usageQuery = await this.usageQuery(actor, query);
     return this.usageReport(usageQuery, await this.costCenters.aggregateUsage(usageQuery));
   }
 
   // B-LEG-M12-08b-a (t2-07, t2-08) — o mesmo, por ORIGEM (kind ORIGEM). HISTÓRICO fica só no cadastro (§3).
   async aggregateOriginUsage(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ClassificationUsageReport> {
-    const usageQuery = this.usageQuery(actor, query);
+    const usageQuery = await this.usageQuery(actor, query);
     return this.usageReport(usageQuery, await this.categories.aggregateOriginUsage(usageQuery));
   }
 
@@ -86,6 +89,8 @@ export class FinancialClassificationService {
       partyType: parseSuggestionPartyType(query.party_type ?? query.partyType),
       partyId: parseRequiredUuid(query.party_id ?? query.partyId, "partyId"),
       directions: resolveUsageDirections(actor, parseUsageDirection(query.direction)),
+      // B-SEG-FINANCEIRO-PATIO (§4.4-1) — a sugestão só olha os títulos cujo pátio está no alcance do ator.
+      ...financialYardSlice(await this.yardAccess?.resolveScope(actor)),
     };
     const [costCenter, originCategory] = await Promise.all([
       this.costCenters.suggestForParty(suggestionQuery),
@@ -94,11 +99,13 @@ export class FinancialClassificationService {
     return { ...(costCenter ? { costCenter } : {}), ...(originCategory ? { originCategory } : {}) };
   }
 
-  private usageQuery(actor: FinancialClassificationActorContext, query: RawRecord): ClassificationUsageQuery {
+  private async usageQuery(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ClassificationUsageQuery> {
     return {
       tenantId: actor.tenantId,
       directions: resolveUsageDirections(actor, parseUsageDirection(query.direction)),
       months: lastThreeCompetencias(new Date(this.now())),
+      // B-SEG-FINANCEIRO-PATIO (§4.4-1) — pátio do título recorta o agregado de uso (base das duas listas).
+      ...financialYardSlice(await this.yardAccess?.resolveScope(actor)),
     };
   }
 
@@ -397,12 +404,15 @@ export function resetFinancialClassificationRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialClassificationService(): Promise<FinancialClassificationService> {
-  const { createPrismaCostCenterRepository, createPrismaFinancialCategoryRepository } = await import(
-    "./financial-classifications-prisma.repository.js"
-  );
+  const [{ createPrismaCostCenterRepository, createPrismaFinancialCategoryRepository }, { RlsPrismaFinancialYardAccess }, { prisma }] =
+    await Promise.all([
+      import("./financial-classifications-prisma.repository.js"),
+      import("../../financial-entries/financial-entry-prisma.repository.js"),
+      import("../../../database/prisma.js"),
+    ]);
   const [costCenters, categories] = await Promise.all([
     createPrismaCostCenterRepository(),
     createPrismaFinancialCategoryRepository(),
   ]);
-  return new FinancialClassificationService(costCenters, categories);
+  return new FinancialClassificationService(costCenters, categories, {}, new RlsPrismaFinancialYardAccess(prisma));
 }

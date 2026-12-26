@@ -650,6 +650,9 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/yard-cash-sessions/:cashSessionId",
       "POST /api/v1/yard-cash-sessions/open",
       "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+      // B-PAGINA-DO-CAIXA F1 — movimento do dia e histórico; na F2 saem daqui e entram só no patios.cash.
+      "GET /api/v1/yard-cash-sessions/movements",
+      "GET /api/v1/yard-cash-sessions/history",
     ],
   },
   // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada
@@ -1013,6 +1016,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/authority-credentials",
       "POST /api/v1/authority-credentials",
+      "POST /api/v1/authority-credentials/:credentialId/access-link",
       "POST /api/v1/authority-credentials/:credentialId/rotate-password",
       "POST /api/v1/authority-credentials/:credentialId/suspend",
       "POST /api/v1/authority-credentials/:credentialId/reactivate",

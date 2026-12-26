@@ -486,6 +486,7 @@ if (!connectionString) {
     const user = await h.admin.user.create({
       data: { tenant_id: tenantId, name: `Ator ${roleKeys.join("+")}`, email: `ator-gg-${unique()}@example.test`, status: "active" },
     });
+    await h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     for (const key of roleKeys) {
       const role = await papelDoPatio(h, tenantId, key);
@@ -516,6 +517,7 @@ if (!connectionString) {
     });
 
     await h.admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: platform.id } });
+    await h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     await concessaoNoPar(h, tenantId, user.id, "users.manage");
 
     const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: [platformKey] });
@@ -585,6 +587,44 @@ if (!connectionString) {
 
     return response;
   }
+
+  test("T-16 canário de rota: marca de outra identidade resulta em 503 sem alterar o par", async () => {
+    const h = await harness();
+    const { org } = await gestorDoGrupo(h, "t16", "operator", { mark: false });
+    const actor = await adminDaOrg(h, org.tenantId);
+    const { IdentityLinkService, verifyPassword } = await import("../src/modules/auth/index.js");
+    let injected = 0;
+    const client = new Proxy(h.role.client, {
+      get(target, property, receiver) {
+        if (property !== "$transaction") return Reflect.get(target, property, receiver);
+        return (work: (tx: unknown) => Promise<unknown>, options: unknown) => target.$transaction(async (tx) => {
+          const wrapped = new Proxy(tx, {
+            get(inner, key, innerReceiver) {
+              if (key !== "$queryRaw") return Reflect.get(inner, key, innerReceiver);
+              return (query: TemplateStringsArray, ...values: unknown[]) => {
+                if (query.join("?").includes("FROM economic_group_managers gm")) {
+                  injected += 1;
+                  return Promise.resolve([{ identityId: randomUUID() }]);
+                }
+                return (inner.$queryRaw as any)(query, ...values);
+              };
+            },
+          });
+          return work(wrapped);
+        }, options as never);
+      },
+    });
+    const service = new IdentityLinkService(client as never, async () => null as never, undefined, verifyPassword);
+    const { baseUrl } = await h.startApp(service);
+    for (const path of [PASSWORD_PATH, SECOND_FACTOR_PATH]) {
+      const before = await snapshot(h, org.tenantId, org.userId);
+      const response = await call(h, routeOf(org.userId, path), { headers: actor.headers, baseUrl });
+      assert.equal(response.status, 503, response.text);
+      assert.equal(response.body.error?.reason, "reset_unavailable");
+      assert.deepEqual(await snapshot(h, org.tenantId, org.userId), before);
+    }
+    assert.equal(injected, 2);
+  });
 
   test("T-01 senha: tenant_admin recebe 403 para gestor vivo e nenhum estado de segurança muda", async () => {
     const h = await harness();

@@ -272,11 +272,13 @@ if (!url) {
 
   test("T-07 · CA-07: convite para usuario de outra organizacao e 404 sem gravar", async () => {
     const other = await plainUser(Y, "outra-org", [{ type: "ORGANIZATION" }]);
-    const before = await h.admin.userInvitation.count();
+    // Só as organizações deste teste e o alvo: outros arquivos gravam convite no mesmo banco ao mesmo tempo.
+    const scoped = { where: { OR: [{ user_id: other.userId }, { tenant_id: { in: [X, Y] } }] } };
+    const before = await h.admin.userInvitation.count(scoped);
     const crossed = await invite(actorOrg, other.userId);
     assert.equal(crossed.status, 404, JSON.stringify(crossed.body));
     assert.equal(crossed.body.error?.reason, "user_not_found");
-    assert.equal(await h.admin.userInvitation.count(), before, "nenhuma linha em organização nenhuma");
+    assert.equal(await h.admin.userInvitation.count(scoped), before, "nenhuma linha em organização nenhuma");
     assert.equal(sentTo(other.email), 0);
 
     // Controle: o administrador da organização Y convida o mesmo usuário.

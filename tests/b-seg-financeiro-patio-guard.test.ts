@@ -10,8 +10,8 @@ type Rota = { readonly classe: string; readonly decisao?: string; readonly semLi
 type Leitor = { readonly alcance: "recorta" | "recebe" | "organizacao" | "aberta"; readonly motivo: string };
 type Declaracao = { readonly rotas: Record<string, Rota>; readonly leitores: Record<string, Leitor> };
 
-// Rotas que ainda não recortam: as da parte B do bloco. Só desce, e zera quando ela entrar.
-const TETO_ABERTAS = 22;
+// Rotas que ainda não recortam: as cinco da F5 (valores e faturamento da OS). Só desce, e zera quando ela entrar.
+const TETO_ABERTAS = 5;
 // Rota da organização sem decisão do dono só quando a resposta não traz linha nenhuma. Lista fechada.
 const SEM_LINHA = ["GET /api/v1/financial-titles/next-document"];
 

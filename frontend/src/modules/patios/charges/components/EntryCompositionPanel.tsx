@@ -85,6 +85,10 @@ export function EntryCompositionPanel({
     const items: EntryCompositionItemInput[] = [];
     for (const [index, row] of rows.entries()) {
       const option = entry.options.find((candidate) => candidate.serviceCatalogId === row.serviceCatalogId);
+      if (option?.billingMode === "AMOUNT" && !entry.canPrice) {
+        items.push({ serviceCatalogId: row.serviceCatalogId, kind: row.kind });
+        continue;
+      }
       const parsed = parseEntryDecimalInput(row.value);
       if (!option || !parsed.ok) {
         setValidationError(`Corrija a quantidade ou o valor do item ${index + 1}; use no máximo duas casas decimais.`);
@@ -102,11 +106,11 @@ export function EntryCompositionPanel({
     <Card title="Composição da entrada">
       <div className="m03-entry-composition" aria-busy={entry.saving}>
         {required ? <Alert title="Composição obrigatória" tone="warning">Este retrato do processo exige a composição antes da ativação da custódia.</Alert> : null}
-        <fieldset className="m03-entry-composition__mode">
+        {entry.canPrice ? <fieldset className="m03-entry-composition__mode">
           <legend>Forma de registro</legend>
           <label><input type="radio" checked={mode === "items"} onChange={() => setMode("items")} /> Informar itens</label>
           <label><input type="radio" checked={mode === "exemption"} onChange={() => setMode("exemption")} /> Registrar isenção</label>
-        </fieldset>
+        </fieldset> : null}
 
         {mode === "exemption" ? (
           <label className="ui-field">
@@ -119,11 +123,12 @@ export function EntryCompositionPanel({
           <div className="m03-entry-composition__rows">
             {rows.map((row, index) => {
               const option = entry.options.find((candidate) => candidate.serviceCatalogId === row.serviceCatalogId);
+              const tariffPrice = option?.billingMode === "AMOUNT" && !entry.canPrice;
               return (
                 <div className="m03-entry-composition__row" key={`${index}-${row.serviceCatalogId}`}>
                   <label className="ui-field"><span>Serviço</span><select className="ui-input" value={row.serviceCatalogId} onChange={(event) => updateRow(index, { serviceCatalogId: event.target.value, value: "" })}>{entry.options.map((item) => <option key={item.serviceCatalogId} value={item.serviceCatalogId}>{item.serviceCatalogName}</option>)}</select></label>
                   <label className="ui-field"><span>Tipo</span><select className="ui-input" value={row.kind} onChange={(event) => updateRow(index, { kind: event.target.value as DraftRow["kind"] })}><option value="ADDITIONAL">Adicional</option><option value="REMOVAL">Remoção</option></select></label>
-                  <label className="ui-field"><span>{option?.billingMode === "AMOUNT" ? "Valor" : "Quantidade"}</span><input ref={(element) => { rowRefs.current[index] = element; }} className="ui-input" inputMode="decimal" value={row.value} onChange={(event) => updateRow(index, { value: event.target.value })} aria-invalid={entry.error?.itemIndex === index || undefined} /></label>
+                  <label className="ui-field"><span>{option?.billingMode === "AMOUNT" ? "Valor" : "Quantidade"}</span><input ref={(element) => { rowRefs.current[index] = element; }} className="ui-input" inputMode="decimal" disabled={tariffPrice} value={tariffPrice ? "Preço da tarifa" : row.value} onChange={(event) => updateRow(index, { value: event.target.value })} aria-invalid={entry.error?.itemIndex === index || undefined} /></label>
                   <Button type="button" size="sm" variant="ghost" aria-label={`Remover item ${index + 1}`} onClick={() => setRows((current) => current.filter((_, position) => position !== index))}><Trash2 size={14} aria-hidden /></Button>
                 </div>
               );

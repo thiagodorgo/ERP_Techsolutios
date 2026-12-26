@@ -59,14 +59,20 @@ async function memoryTitleSource(tenantId: string): Promise<readonly FinancialTi
 }
 
 // O MESMO predicado da base do SQL (financial-classifications-prisma.repository.ts): organização do ator, sem
-// excluídos, situações de aberto e o conjunto de lados autorizados (VOLTA-823; vazio falha fechado).
+// excluídos, situações de aberto, o conjunto de lados autorizados (VOLTA-823; vazio falha fechado) e o recorte
+// por pátio do título (B-SEG-FINANCEIRO-PATIO; ausente = organização, vazio falha fechado).
 function isOpenUsageTitle(title: FinancialTitle, query: ClassificationUsageQuery): boolean {
   return (
     title.tenantId === query.tenantId &&
     title.deletedAt == null &&
     (FINANCIAL_TITLE_OPEN_STATUSES as readonly string[]).includes(title.status) &&
-    (query.directions as readonly string[]).includes(title.direction)
+    (query.directions as readonly string[]).includes(title.direction) &&
+    matchesYard(title, query.yardIds)
   );
+}
+
+function matchesYard(title: FinancialTitle, yardIds: readonly string[] | undefined): boolean {
+  return yardIds === undefined || (title.yardId !== undefined && (yardIds as readonly string[]).indexOf(title.yardId) !== -1);
 }
 
 // VOLTA-823 — cada valor individual ainda cabe no inteiro seguro (Decimal(12,2)); a conversão para BigInt
@@ -99,14 +105,16 @@ function compareUsageRows(left: ClassificationUsageRow, right: ClassificationUsa
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }
 
-// Histórico da MESMA parte (party_type + party_id; nunca o nome), sem excluídos, em qualquer situação.
+// Histórico da MESMA parte (party_type + party_id; nunca o nome), sem excluídos, em qualquer situação, com o
+// recorte por pátio do título (B-SEG-FINANCEIRO-PATIO; ausente = organização, vazio falha fechado).
 function isSamePartyTitle(title: FinancialTitle, query: ClassificationSuggestionQuery): boolean {
   return (
     title.tenantId === query.tenantId &&
     title.deletedAt == null &&
     title.partyType === query.partyType &&
     title.partyId === query.partyId &&
-    (query.directions as readonly string[]).includes(title.direction)
+    (query.directions as readonly string[]).includes(title.direction) &&
+    matchesYard(title, query.yardIds)
   );
 }
 

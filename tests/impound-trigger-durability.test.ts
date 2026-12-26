@@ -178,8 +178,8 @@ if (!connectionString) {
     try {
       const wo = await seedRemovalWorkOrder(client, ctx, { code: `WO-${suffix}-race`, profileId: ctx.profileId, status: "completed", completedAt: new Date() });
       // Criação manual "concorrente": openFromRemoval 2× para a MESMA OS → 1 abre, o 2º engole o 409.
-      const a = await service.openFromRemoval({ tenantId: ctx.tenantId, serviceOrderId: wo, profileId: ctx.profileId, originAuthority: "OS", completedAt: new Date() });
-      const b = await service.openFromRemoval({ tenantId: ctx.tenantId, serviceOrderId: wo, profileId: ctx.profileId, originAuthority: "OS", completedAt: new Date() });
+      const a = await service.openFromRemoval({ tenantId: ctx.tenantId, serviceOrderId: wo, profileId: ctx.profileId, yardId: ctx.yardId, originAuthority: "OS", completedAt: new Date() });
+      const b = await service.openFromRemoval({ tenantId: ctx.tenantId, serviceOrderId: wo, profileId: ctx.profileId, yardId: ctx.yardId, originAuthority: "OS", completedAt: new Date() });
       assert.equal(a.opened, true);
       assert.equal(b.opened, false, "o 2º openFromRemoval engole o duplicate_service_order (idempotente)");
       // O sweep depois também não duplica.
@@ -408,7 +408,7 @@ if (!connectionString) {
       const wo = await seedRemovalWorkOrder(client, ctx, { code: `WO-${suffix}-conc`, profileId: ctx.profileId, status: "completed", completedAt: new Date(), serviceDetails: { plate: "CON1C00" } });
       const runId = await seedChecklistRun(client, ctx, wo, suffix);
       const open = () =>
-        service.openFromRemoval({ tenantId: ctx.tenantId, serviceOrderId: wo, profileId: ctx.profileId, originAuthority: "OS", completedAt: new Date(), vehiclePlate: "CON1C00" });
+        service.openFromRemoval({ tenantId: ctx.tenantId, serviceOrderId: wo, profileId: ctx.profileId, yardId: ctx.yardId, originAuthority: "OS", completedAt: new Date(), vehiclePlate: "CON1C00" });
       const [a, b] = await Promise.all([open(), open()]);
       assert.equal([a, b].filter((r) => r.opened).length, 1, "exatamente 1 abre; o perdedor engole o 409");
       assert.equal((await selectProcesses(client, ctx.tenantId)).length, 1, "1 processo para a OS");
@@ -626,7 +626,7 @@ async function bootstrap(connection: string) {
   return { client, service, reconcile };
 }
 
-type TenantCtx = { tenantId: string; profileId: string; catalogId: string };
+type TenantCtx = { tenantId: string; profileId: string; catalogId: string; yardId: string };
 type BootstrapClient = Awaited<ReturnType<typeof bootstrap>>["client"];
 
 async function seedTenant(client: BootstrapClient, suffix: string): Promise<TenantCtx> {
@@ -640,7 +640,9 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
     return rows[0].id;
   });
   const catalogId = await insertServiceCatalog(client, tenant.id, `Remoção ${suffix}`, profileId);
-  return { tenantId: tenant.id, profileId, catalogId };
+  // B-CADASTROS-COMPLETOS F2 — a varredura só abre OS com pátio (AND wo.yard_id IS NOT NULL); a semente dá um pátio.
+  const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${suffix}`, address: "Rua Sintética" }, select: { id: true } });
+  return { tenantId: tenant.id, profileId, catalogId, yardId: yard.id };
 }
 
 async function insertServiceCatalog(client: BootstrapClient, tenantId: string, name: string, custodyProfileId: string | null): Promise<string> {
@@ -658,15 +660,15 @@ async function insertServiceCatalog(client: BootstrapClient, tenantId: string, n
 async function insertWorkOrder(
   client: BootstrapClient,
   tenantId: string,
-  input: { code: string; catalogId: string; status: string; completedAt: Date; serviceDetails?: Record<string, unknown> },
+  input: { code: string; catalogId: string; yardId: string; status: string; completedAt: Date; serviceDetails?: Record<string, unknown> },
 ): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   // Ω-VID PR-05 — service_details (JSON) carrega os hints {plate, vehicle, color}. null quando não informado.
   const detailsJson = input.serviceDetails ? JSON.stringify(input.serviceDetails) : null;
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, service_details)
-      VALUES (${tenantId}::uuid, ${input.code}, 'Remoção', ${input.status}, ${input.completedAt}, ${input.catalogId}::uuid, ${detailsJson}::jsonb)
+      INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, service_details, yard_id)
+      VALUES (${tenantId}::uuid, ${input.code}, 'Remoção', ${input.status}, ${input.completedAt}, ${input.catalogId}::uuid, ${detailsJson}::jsonb, ${input.yardId}::uuid)
       RETURNING id
     `;
     return rows[0].id;
@@ -681,6 +683,7 @@ async function seedRemovalWorkOrder(
   return insertWorkOrder(client, ctx.tenantId, {
     code: input.code,
     catalogId: ctx.catalogId,
+    yardId: ctx.yardId,
     status: input.status,
     completedAt: input.completedAt,
     serviceDetails: input.serviceDetails,
@@ -778,6 +781,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM checklist_template_components WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);

@@ -123,6 +123,27 @@ if (!connectionString) {
       await seedPresentation(tenantA, userA, profileA, yardA2, processA2, releaseA2, presentationA2, "AAA2A22");
       await seedPresentation(tenantB, userB, profileB, yardB1, processB1, releaseB1, presentationB1, "BBB1B11");
 
+      // Serviço de produção e repositórios RLS reais: não depender de cabeçalhos que não constroem request.actor.
+      const [{ PresentationService }, { RlsPrismaPresentationRepository }, { RlsPrismaImpoundRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+        import("../src/modules/impound/impound.presentation.service.js"),
+        import("../src/modules/impound/impound.presentation-prisma.repository.js"),
+        import("../src/modules/impound/impound-prisma.repository.js"),
+        import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+      ]);
+      const scoped = new PresentationService(
+        new RlsPrismaPresentationRepository(role.client), undefined,
+        new RlsPrismaImpoundRepository(role.client), new RlsUserAccessScopeRepository(role.client),
+      );
+      const actorA = { tenantId: tenantA, userId: userA, roles: ["manager"], permissions: ["presentation:void"] } as const;
+      const beforeBlocked = await admin.impoundPresentation.findUniqueOrThrow({ where: { id: presentationA2 } });
+      const eventsBeforeBlocked = await admin.custodyEvent.findMany({ where: { tenant_id: tenantA, process_id: processA2 }, orderBy: { seq: "asc" } });
+      const isHidden = (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 404 && (error as { reason?: string }).reason === "presentation_not_found";
+      await assert.rejects(() => scoped.create(actorA, processA2), isHidden);
+      await assert.rejects(() => scoped.void(actorA, processA2, presentationA2, { reason: "Duplicidade" }), isHidden);
+      assert.deepEqual(await admin.impoundPresentation.findUniqueOrThrow({ where: { id: presentationA2 } }), beforeBlocked);
+      assert.deepEqual(await admin.custodyEvent.findMany({ where: { tenant_id: tenantA, process_id: processA2 }, orderBy: { seq: "asc" } }), eventsBeforeBlocked);
+      assert.equal((await scoped.create(actorA, processA1)).id, presentationA1, "replay autorizado permanece idempotente");
+
       const { createApp } = await import("../src/app.js");
       server = createApp().listen(0);
       if (!server.listening) await new Promise<void>((resolve) => server!.once("listening", resolve));
@@ -224,6 +245,8 @@ if (!connectionString) {
         );
       }
       assert.equal((await snapshot()).versions.length, 1, "UPDATE/DELETE rejeitados preservam a versão append-only");
+      const allowedVoid = await scoped.void(actorA, processA1, presentationA1, { reason: "Duplicidade" });
+      assert.equal(allowedVoid.voidedBy, userA, "anulação no pátio concedido continua funcionando");
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       if (failureTriggerInstalled) {

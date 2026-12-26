@@ -6,6 +6,7 @@ import {
   CUSTODY_DOCUMENT_ENTITY_TYPE,
   isCustodyDocumentType,
 } from "./attachment.types.js";
+import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../release/custody-document-proof.js";
 
 export type CustodyDocumentMutation = {
   readonly tenantId: string;
@@ -24,6 +25,8 @@ export function attachmentSupportsRelease(): AttachmentError {
 export interface AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined>;
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<readonly Attachment[]>;
+  /** Documentos de custódia guardados desta passagem, do tipo pedido e ainda não usados — a MESMA régua da gravação. */
+  listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]>;
   findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined>;
   findActiveByClientActionId(
     tenantId: string,
@@ -81,6 +84,15 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     return [...this.attachments.values()]
       .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  }
+
+  async listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {
+    const attachments = await this.listAttachments(tenantId, CUSTODY_DOCUMENT_ENTITY_TYPE, processId);
+    // A MESMA régua da gravação em memória (`readApproval`): documento desta passagem, guardado, vivo, do tipo
+    // pedido e ainda não usado por uma liberação de pé. O `DocumentsOfStandingApprovals` é o mesmo conjunto.
+    const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+    const usedIds = getMemoryReleaseRepositoryForTests().documentsOfStandingApprovals(tenantId);
+    return selectStoredCustodyDocuments(attachments, { tenantId, processId, types }, usedIds);
   }
 
   async findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {

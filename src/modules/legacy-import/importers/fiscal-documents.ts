@@ -13,6 +13,7 @@ import type { LegacyColumnDestination, LegacyColumnPlan } from "../legacy-column
 import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { LegacyImportAuthorizationError } from "../legacy-import.service.js";
+import { assertAndClaimLegacyImportBranch } from "../legacy-import-branch-binding.js";
 import type {
   LegacyHistoricalRecordInput,
   LegacyImportBatchIdentity,
@@ -286,7 +287,7 @@ export class LegacyFiscalArchiveRunner {
   async run(input: RunLegacyFiscalArchiveInput): Promise<LegacyFiscalArchiveLoadResult> {
     assertAuthorizedTenant(input.tenantId);
     assertFiscalManifest(input.tables, input.manifest);
-    await this.assertBranchesBelongToTenant(input);
+    await assertAndClaimLegacyImportBranch(this.repository, input.tenantId, input.sourceOrganizationMap);
     let batch = input.existingBatchId
       ? await this.requireBatch(input.tenantId, input.existingBatchId)
       : await this.repository.createBatch(input.tenantId, input);
@@ -376,21 +377,6 @@ export class LegacyFiscalArchiveRunner {
       finishedAt: new Date(),
     });
     return { batch: done, counters, tables, fiscal };
-  }
-
-  private async assertBranchesBelongToTenant(input: RunLegacyFiscalArchiveInput): Promise<void> {
-    const map = input.sourceOrganizationMap ?? {};
-    const entries = Object.entries(map);
-    for (const [code, branchId] of entries) {
-      if (typeof branchId !== "string" || !UUID_PATTERN.test(branchId)) {
-        throw new Error(`legacy_import_invalid_branch_id:${code}`);
-      }
-    }
-    const wanted = [...new Set(entries.map(([, branchId]) => branchId.toLowerCase()))].sort();
-    if (wanted.length === 0) return;
-    const found = new Set((await this.repository.listTenantBranchIds(input.tenantId, wanted)).map((id) => id.toLowerCase()));
-    const outside = entries.filter(([, branchId]) => !found.has(branchId.toLowerCase())).map(([code]) => code).sort();
-    if (outside.length > 0) throw new Error(`legacy_import_branch_outside_tenant:${outside.join(",")}`);
   }
 
   private async requireBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch> {

@@ -26,7 +26,8 @@ export function toFinancialPeriodCloseDto(record: FinancialPeriodClose) {
 
 // GET /:period — status + snapshot + checklist AO VIVO. Sem linha → status 'open', snapshot null e o checklist
 // computado das linhas atuais (pré-visualização de pendências antes de fechar).
-export function toFinancialPeriodStatusDto(period: string, record: FinancialPeriodClose | undefined, checklist: Checklist) {
+// B-SEG-FINANCEIRO-PATIO (§4.5-3) — para o restrito o checklist vem null (não entra nas pendências do mês).
+export function toFinancialPeriodStatusDto(period: string, record: FinancialPeriodClose | undefined, checklist: Checklist | null) {
   if (!record) {
     return {
       period,

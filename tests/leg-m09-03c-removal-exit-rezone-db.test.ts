@@ -463,6 +463,15 @@ async function postJson(
   path: string,
   body: unknown,
 ): Promise<{ status: number; body: unknown }> {
+  const versioned = /^(\/impound-processes\/[^/]+\/release)\/(?:recipient|transport|consume)$/.exec(path);
+  if (versioned) {
+    const read = await fetch(`${h.baseUrl}${versioned[1]}`, {
+      headers: { "x-tenant-id": seed.tenantId, "x-user-id": seed.actor.userId, "x-role": "manager", "x-permissions": seed.actor.permissions.join(",") },
+    });
+    const current = await read.json() as { data?: { version?: unknown } };
+    if (read.status !== 200 || typeof current.data?.version !== "string") throw new Error(`Falha lendo versão: ${read.status}`);
+    body = { ...(body as Record<string, unknown>), expected_version: current.data.version };
+  }
   const response = await fetch(`${h.baseUrl}${path}`, {
     method: "POST",
     headers: {

@@ -82,7 +82,22 @@ function relogio(iso: string): void {
   mock.timers.enable({ apis: ["Date"], now: new Date(iso) });
 }
 
+const readVersions = new Map<string, string>();
+
 async function http(method: string, tenantId: string, path: string, body?: Json, papel: Papel = "manager") {
+  const versioned = method === "POST" && /^([^/]+)\/release\/(?:recipient|transport|consume)$/.exec(path);
+  if (versioned) {
+    const key = `${tenantId}:${versioned[1]}`;
+    const current = await http("GET", tenantId, `${versioned[1]}/release`);
+    if (current.status === 200 && typeof current.body.data?.version === "string") {
+      readVersions.set(key, current.body.data.version);
+    }
+    const version = readVersions.get(key);
+    if (!version || (current.status !== 200 && current.status !== 404)) {
+      throw new Error(`Não foi possível ler a versão da liberação: ${current.status} ${current.text}`);
+    }
+    body = { ...body, expected_version: version };
+  }
   const response = await fetch(`${baseUrl}/api/v1/impound-processes/${path}`, {
     method,
     headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": users.get(`${tenantId}:${papel}`)!.id, "x-role": papel },
@@ -315,8 +330,10 @@ test("carrier without an authorization date cannot leave by release or repair", 
   const sair = (body: Json) => http("POST", ORG_A, `${reparoId}/release/for-repair/start`, body);
   const montado = await sair({ ...terceiro, repair_deadline: "2027-01-15T12:00:00.000Z", recipient_name: "Quem Transporta" });
   assert.equal(montado.status, 201, montado.text);
+  assert.equal((await situacao(ORG_A, reparoId, montado.body.data.id)).liberacao, "IN_PROGRESS");
   assert.equal((await http("POST", ORG_A, `${reparoId}/release/approve`, { authority_reference: "AUT", ...(await attachReleaseDocument({ tenantId: ORG_A }, reparoId)) })).status, 200);
-  const barrada = await sair({});
+  assert.equal((await situacao(ORG_A, reparoId, montado.body.data.id)).liberacao, "AUTHORIZED");
+  const barrada = await sair({ expected_version: montado.body.data.version });
   assert.deepEqual([barrada.status, barrada.body.error], [409, erroDaRota]);
   await assert.rejects(
     repo.exitForRepairAtomic({ tenantId: ORG_A, processId: reparoId, releaseId: montado.body.data.id, expectedFrom: "ACTIVE_CUSTODY", occurredAt: new Date() }),
