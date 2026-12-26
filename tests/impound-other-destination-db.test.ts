@@ -151,6 +151,8 @@ test("T-05: rota real recusa a troca de patio sem gravar e destino externo nao r
         destination_spot_id: destinationSpot.id,
         exit_at: new Date().toISOString(),
         reason: "Transferencia entre patios",
+        document_kind: "RELEASE_DOCUMENT",
+        authority_reference: "OF-27",
       }),
     });
     const localBody = (await localResponse.json()) as Json;
