@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 // CA-TP-17: chamada HTTP de início, inclusive a recusa por valor confirmado desatualizado.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -250,7 +251,7 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     }
     const startRelease = await fetch(`${base}/api/v1/impound-processes/${processId}/release/start`, {
       method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
-        "x-role": "tenant_admin", "x-permissions": "impound:read,impound:transition,release:process" }, body: "{}",
+        "x-role": "tenant_admin", "x-permissions": "impound:read,impound:transition,release:process" }, body: JSON.stringify(recipientForStart),
     });
     const startBody = await startRelease.json() as { error?: { reason?: string } };
     assert.deepEqual([startRelease.status, startBody.error?.reason], [409, "yard_transfer_in_transit"]);

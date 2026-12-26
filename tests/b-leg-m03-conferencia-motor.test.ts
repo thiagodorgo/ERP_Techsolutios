@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -254,7 +255,7 @@ test("conferencia: libera quem pagou tudo no antigo", async () => {
     if (check !== "common") conference(ctx, check);
     const release = createMemoryReleaseService();
     const who = actor(ctx.tenantId);
-    await release.start(who, ctx.processId, { recipient_name: "Quem retira" });
+    await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "Quem retira" });
     await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
     await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     return { ctx, consume: () => release.consume(who, ctx.processId) };
@@ -287,7 +288,7 @@ test("conferencia: sem resposta continua pendente", async () => {
   conference(ctx, { status: "confirmed", through: "2026-06-14", otherCharges: null });
   const { service } = engine();
   assert.equal((await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT)).errors, 1);
-  await assert.rejects(createMemoryReleaseService().start(actor(ctx.tenantId), ctx.processId, { recipient_name: "Quem retira" }), reasonIs("legacy_billed_period_unconfirmed"));
+  await assert.rejects(createMemoryReleaseService().start(actor(ctx.tenantId), ctx.processId, { ...recipientForStart, recipient_name: "Quem retira" }), reasonIs("legacy_billed_period_unconfirmed"));
   assert.deepEqual(await lines(ctx), []);
 });
 

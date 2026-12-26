@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -169,7 +170,7 @@ async function makeLinkedPendingProcess(
   });
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, process.profileId, []);
   const release = createMemoryReleaseService();
-  const started = await release.start(actor(tenantId), process.id, { recipient_name: opts.recipientName ?? "Fulano de Tal" });
+  const started = await release.start(actor(tenantId), process.id, { ...recipientForStart, recipient_name: opts.recipientName ?? "Fulano de Tal" });
   return { processId: process.id, releaseId: started.release.id };
 }
 
