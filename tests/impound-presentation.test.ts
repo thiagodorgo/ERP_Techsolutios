@@ -426,3 +426,10 @@ test("alcance efetivo do administrador é usado na listagem de reapresentações
   await service.list(user, {});
   assert.equal(observed, effective);
 });
+
+test("vencimento ocorre somente após o fim do dia em São Paulo", async () => {
+  const { derivePresentationState } = await import("../src/modules/impound/impound.presentation.repository.js");
+  const row = { dueAt: new Date("2026-12-10T12:00:00Z"), voidedAt: null, presentedAt: null } as never;
+  assert.equal(derivePresentationState(row, new Date("2026-12-11T02:59:59Z")), "OPEN");
+  assert.equal(derivePresentationState(row, new Date("2026-12-11T03:00:00Z")), "OVERDUE");
+});

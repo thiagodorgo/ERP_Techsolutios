@@ -238,7 +238,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
 
   async listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]> {
     return this.rows
-      .filter((row) => row.tenantId === tenantId && !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < now.getTime())
+      .filter((row) => row.tenantId === tenantId && !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < startOfSaoPauloDay(now).getTime())
       .filter((row) => afterId === undefined || row.id > afterId)
       .sort((left, right) => (left.id < right.id ? -1 : 1))
       .slice(0, limit);
@@ -285,14 +285,27 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   }
 }
 
+export function startOfSaoPauloDay(now: Date): Date {
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
+  const today = format.format(now);
+  let low = now.getTime() - 172800000;
+  let high = now.getTime();
+  while (low + 1 < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (format.format(new Date(middle)) === today) high = middle;
+    else low = middle;
+  }
+  return new Date(high);
+}
+
 export function isPresentationOverdue(row: ImpoundPresentation, now: Date): boolean {
-  return !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < now.getTime();
+  return !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < startOfSaoPauloDay(now).getTime();
 }
 
 export function derivePresentationState(row: ImpoundPresentation, now: Date): PresentationState {
   if (row.voidedAt) return "VOIDED";
   if (row.presentedAt) return "PRESENTED";
-  return row.dueAt.getTime() < now.getTime() ? "OVERDUE" : "OPEN";
+  return row.dueAt.getTime() < startOfSaoPauloDay(now).getTime() ? "OVERDUE" : "OPEN";
 }
 
 function compareUuid(left: string, right: string): number {
