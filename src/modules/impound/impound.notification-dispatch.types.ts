@@ -124,7 +124,7 @@ export type LetterIssuerBranch = Pick<
   "name" | "tradeName" | "city" | "street" | "number" | "complement" | "district" | "state" | "postalCode" | "phone" | "companyEmail" | "logoAttachmentId"
 >;
 export type LetterAuthoritySealPort = Pick<
-  import("../letter-cadastros/letter-cadastros.service.js").LetterCadastrosService, "loadAuthoritySeal"
+  import("../letter-cadastros/letter-cadastros.service.js").LetterCadastrosService, "loadAuthoritySeal" | "downloadAuthoritySeal"
 >;
 
 export interface LetterIssuerPort {

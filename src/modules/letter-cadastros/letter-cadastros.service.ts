@@ -1,6 +1,7 @@
 import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { env } from "../../config/env.js";
+import { resolveAttachmentDownload } from "../attachments/attachment.storage.js";
 import type { AttachmentRepository } from "../attachments/attachment.repository.js";
 import { OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE, OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE } from "../attachments/attachment.types.js";
 import { InMemoryLetterCadastrosRepository, type LetterCadastrosRepository } from "./letter-cadastros.repository.js";
@@ -103,6 +104,15 @@ export class LetterCadastrosService {
   async deleteSeal(actor:LetterActor,id:string){await this.getSeal(actor,id);const x=await this.repository.deleteSeal(actor.tenantId,parseUuid(id,"sealId"),actor.userId);if(!x)throw this.notFound();return x;}
   async loadValidSignatories(tenantId:string,processId:string,documentType:"NOTIFICATION_LETTER",onDate:Date){const result=await this.repository.loadValidSignatories(tenantId,processId,documentType,onDate);return{...(result.authority&&await this.hasValidArtifact(tenantId,result.authority.attachmentId,OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,result.authority.id)?{authority:result.authority}:{}),...(result.representative&&await this.hasValidArtifact(tenantId,result.representative.attachmentId,OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,result.representative.id)?{representative:result.representative}:{})};}
   async loadAuthoritySeal(tenantId:string,processId:string,onDate=new Date(),roleTitle?:string){const seal=await this.repository.loadAuthoritySeal(tenantId,processId,onDate,roleTitle);if(!seal?.attachmentId||!await this.hasValidArtifact(tenantId,seal.attachmentId,OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,seal.id))return undefined;return seal;}
+  async downloadAuthoritySeal(tenantId: string, sealId: string, attachmentId: string) {
+    const attachment = await this.attachments?.findById(tenantId, attachmentId);
+    if (!attachment || attachment.entityType !== OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE
+      || attachment.entityId !== sealId || attachment.status !== "stored") {
+      throw new LetterCadastrosError(404, "ATTACHMENT_NOT_FOUND", "seal_attachment_not_found", "Imagem do selo não encontrada.");
+    }
+    return resolveAttachmentDownload(attachment);
+  }
+
   async assertArtifactBelongsToRecord(tenantId:string,attachmentId:string,expectedEntityType:string,recordId:string):Promise<void>{if(!this.attachments)throw new LetterCadastrosError(503,"LETTER_CADASTROS_UNAVAILABLE","attachment_repository_unavailable","Attachment repository is unavailable.");const attachment=await this.attachments.findById(tenantId,attachmentId);if(!attachment)throw new LetterCadastrosError(404,"ATTACHMENT_NOT_FOUND","attachment_not_found","Attachment was not found.");if(attachment.entityType!==expectedEntityType||attachment.entityId !== recordId)throw new LetterCadastrosError(422,"LETTER_CADASTROS_INVALID","artifact_entity_mismatch","Artifact does not belong to the record.");if(attachment.status!=="stored")throw new LetterCadastrosError(409,"ATTACHMENT_NOT_READY","attachment_not_ready","Attachment is not ready.");}
   private async hasValidArtifact(tenantId:string,attachmentId:string,expectedEntityType:string,recordId:string):Promise<boolean>{if(!this.attachments)return false;const attachment=await this.attachments.findById(tenantId,attachmentId);return attachment?.entityType===expectedEntityType&&attachment.entityId===recordId&&attachment.status==="stored";}
   private notFound(){return new LetterCadastrosError(404,"LETTER_CADASTROS_NOT_FOUND","not_found","Official letter record was not found.");}

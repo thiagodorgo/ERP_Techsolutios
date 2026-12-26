@@ -3,6 +3,9 @@
 // Sem sleep, retry nem skip. Todo dado pessoal é sintético.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
@@ -433,7 +436,7 @@ async function seedLetterScene(tenantId: string, userId: string, options: { iden
   return { admin, processId, notificationId: notification.id, root, person, dispatchId: dispatch.id as string };
 }
 
-test("F24: a carta usa o selo escolhido e retorna 409 se houver mais de um sem papel definido", async () => {
+test("F24: a carta usa o selo escolhido e retorna 409 se houver mais de um sem papel definido", async (t) => {
   reset();
   const tenantId = randomUUID();
   const userId = randomUUID();
@@ -441,6 +444,12 @@ test("F24: a carta usa o selo escolhido e retorna 409 se houver mais de um sem p
   const { getMemoryLetterCadastrosRepositoryForTests } = await import("../src/modules/letter-cadastros/letter-cadastros.service.js");
   const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
   const repository = getMemoryLetterCadastrosRepositoryForTests();
+  const { env } = await import("../src/config/env.js");
+  const previousStorage = env.CHECKLIST_STORAGE_LOCAL_DIR;
+  const storageDir = join(tmpdir(), "f24-carta-anexos");
+  env.CHECKLIST_STORAGE_LOCAL_DIR = storageDir;
+  t.after(() => { env.CHECKLIST_STORAGE_LOCAL_DIR = previousStorage; });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYxoAAAAASUVORK5CYII=", "base64");
   const branchId = randomUUID();
   const authorityUnitId = randomUUID();
   repository.registerIssuerContextForTests(tenantId, scene.processId, { branchId, authorityUnitId });
@@ -449,10 +458,15 @@ test("F24: a carta usa o selo escolhido e retorna 409 se houver mais de um sem p
       tenantId, branchId, authorityUnitId, roleTitle, attachmentId: null, status: "ACTIVE",
       authorizedFrom: new Date(0), authorizedUntil: null, actorUserId: userId,
     });
+    const storageKey = `${tenantId}/official_authority_seal/${seal.id}/selo.png`;
+    const imagePath = join(storageDir, storageKey);
+    await mkdir(dirname(imagePath), { recursive: true });
+    await writeFile(imagePath, png, { flag: "wx" });
+    t.diagnostic(`Fixture de selo: ${imagePath}`);
     const attachment = await getMemoryAttachmentRepositoryForTests().createAttachment({
       tenantId, entityType: "official_authority_seal", entityId: seal.id, contentType: "image/png",
       fileName: "selo.png", status: "stored", fileUrl: "selo.png", extension: "png",
-      sizeBytes: 1, storageProvider: "local", storageKey: seal.id, uploadedBy: userId, createdBy: userId,
+      sizeBytes: png.length, storageProvider: "local", storageKey, uploadedBy: userId, createdBy: userId,
     });
     assert.ok(attachment);
     await repository.updateSeal(tenantId, seal.id, { attachmentId: attachment.id, actorUserId: userId });
@@ -471,6 +485,21 @@ test("F24: a carta usa o selo escolhido e retorna 409 se houver mais de um sem p
   const chosen = await issue({ ...body, seal_role_title: second.roleTitle } as typeof body);
   assert.equal(chosen.status, 200, chosen.text);
   assert.deepEqual(chosen.json.data.marks.authoritySeal, second);
+
+  // Usa a própria porta da carta, que autoriza o processo do envio e revê a seleção antes de servir o binário.
+  const query = new URLSearchParams({ seal_attachment_id: second.attachmentId, seal_role_title: second.roleTitle });
+  const address = server.address() as AddressInfo;
+  const image = await fetch(`http://127.0.0.1:${address.port}/api/v1${scene.root}/letter?${query}`, {
+    method: "POST", headers: headersFor(tenantId, randomUUID(), { permissions: ["impound:notify"] }),
+  });
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get("content-type") ?? "", /image\/png/);
+  assert.match(image.headers.get("cache-control") ?? "", /no-store/);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  query.set("seal_attachment_id", first.attachmentId);
+  const wrong = await call("POST", `${scene.root}/letter?${query}`, scene.admin);
+  assert.equal(wrong.status, 404);
+  assert.equal(wrong.reason, "seal_attachment_not_found");
 });
 
 const accessLogs = (tenantId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.tenantId === tenantId);

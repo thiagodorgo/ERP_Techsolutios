@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { decodeImageInBrowser } from "../../../../lib/imagem-decodificada";
-import { downloadAttachment, revokeAttachmentUrl } from "../../../attachments/attachments.service";
+import { revokeAttachmentUrl } from "../../../attachments/attachments.service";
 import { BranchLetterhead, branchDisplayName } from "../../../registry/branches/components/BranchLetterhead";
 import { formatBranchAddress, formatCnpj } from "../../../registry/branches/branches.adapter";
 import {
@@ -19,7 +19,7 @@ import { getProcess } from "../../processes/processes.service";
 import type { ProcessDetail } from "../../processes/processes.types";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../../processes/useIssuingLetterhead";
 import { formatInstantDate } from "../notifications.adapter";
-import { fetchDispatchLetter } from "../notifications.service";
+import { fetchDispatchLetter, fetchLetterSealImage } from "../notifications.service";
 import type {
   NotificationDispatch,
   NotificationLetter,
@@ -476,7 +476,7 @@ export function CartaEnvioPrint({
           return;
         }
         if (result.marks.authoritySeal) {
-          sealUrl = (await downloadAttachment(context, result.marks.authoritySeal.attachmentId)).objectUrl;
+          sealUrl = await fetchLetterSealImage(context, processId, notificationId, result.marks.authoritySeal.attachmentId, requestedSealRole);
           await decodeImageInBrowser(sealUrl);
         }
         if (cancelled) revokeAttachmentUrl(sealUrl);

@@ -549,6 +549,10 @@ const letterAuthoritySeals = {
     const { createDefaultLetterCadastrosService } = await import("../letter-cadastros/letter-cadastros.service.js");
     return (await createDefaultLetterCadastrosService()).loadAuthoritySeal(tenantId, processId, onDate, roleTitle);
   },
+  async downloadAuthoritySeal(tenantId: string, sealId: string, attachmentId: string) {
+    const { createDefaultLetterCadastrosService } = await import("../letter-cadastros/letter-cadastros.service.js");
+    return (await createDefaultLetterCadastrosService()).downloadAuthoritySeal(tenantId, sealId, attachmentId);
+  },
 };
 
 const MEMORY_ORGANIZATION_SCOPE_READER: UserAccessScopeReader = {
