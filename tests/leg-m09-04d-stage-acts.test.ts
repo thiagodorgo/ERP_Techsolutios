@@ -37,3 +37,19 @@ test("etapas não são recusadas quando não existe chamado cancelado", async ()
   assert.equal(escreveu, true);
   assert.deepEqual(resultado, { kind: "conflict" });
 });
+
+test("etapas sem despacho correspondente não procuram chamado", async () => {
+  let procurou = false;
+  const tx = {
+    authorityRemovalRequest: { findFirst: async () => { procurou = true; return null; } },
+    fieldDispatch: { findFirst: async () => null, updateManyAndReturn: async () => [] },
+  };
+  const repo = new PrismaFieldDispatchRepository(tx as never);
+  const resultado = await repo.transitionWithEvent({
+    tenantId: "org", dispatchId: "ausente", expected: { status: "accepted", operatorUserId: "ator" },
+    patch: { kind: "status", status: "arrived", actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "chegada" },
+  } as never);
+  assert.deepEqual(resultado, { kind: "not_found" });
+  assert.equal(procurou, false);
+});
