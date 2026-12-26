@@ -54,6 +54,22 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
     assert.equal(recusado.status, 422, JSON.stringify(recusado.body));
     assert.deepEqual(await fotografia(falha), antesFalha);
 
+    // O evento é posterior à atualização do chamado; a falha deve reverter a transação inteira.
+    const atomica = await semear("open", "RECEIVED");
+    const antesAtomica = await fotografia(atomica);
+    const sufixo = randomUUID().replaceAll("-", "");
+    const funcao = `teste_cancelamento_${sufixo}`;
+    const gatilho = `teste_cancelamento_${sufixo}`;
+    try {
+      await m.h.admin.$executeRawUnsafe(`CREATE FUNCTION ${funcao}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.work_order_id = '${atomica.os}'::uuid THEN RAISE EXCEPTION 'falha sintetica no evento'; END IF; RETURN NEW; END $$`);
+      await m.h.admin.$executeRawUnsafe(`CREATE TRIGGER ${gatilho} BEFORE INSERT ON work_order_events FOR EACH ROW EXECUTE FUNCTION ${funcao}()`);
+      const erro = await chamar(m, gestor, `/work-orders/${atomica.os}/cancel`, "POST", cancelamento);
+      assert.ok(erro.status >= 500, JSON.stringify(erro.body));
+      assert.deepEqual(await fotografia(atomica), antesAtomica);
+    } finally {
+      await m.h.admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${gatilho} ON work_order_events`);
+      await m.h.admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${funcao}()`);
+    }
     // A chamada cancelada convive com despacho ativo: a guarda precisa agir antes da FSM.
     const ativo = await semear("open", "CANCELLED");
     const antes = await fotografia(ativo);
