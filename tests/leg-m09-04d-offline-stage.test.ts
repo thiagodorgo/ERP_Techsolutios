@@ -19,3 +19,9 @@ test("sync de etapa aceita apenas ação associada ao despacho informado", async
   const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "c", type: "field_dispatch.status_change", payload: { status: "arrived" } }] }, async () => ({} as never));
   assert.equal(result.rejected[0]?.error?.reason, "required_field");
 });
+
+test("permissão de despacho permite entrar no envelope para validar uma etapa", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "e", type: "field_dispatch.status_change", payload: { dispatch_id: "despacho", status: "cancelled" } }] }, async () => ({} as never));
+  assert.equal(result.rejected[0]?.error?.reason, "invalid_stage");
+});

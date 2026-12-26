@@ -209,12 +209,12 @@ function assertSyncActor(actor: AuthenticatedActor | undefined): asserts actor i
     throw routeError(403, "FORBIDDEN", "role_required", "Role is required.");
   }
 
-  if (!hasAnyPermission(actor, ["work_orders:create", "work_orders:status", "work_orders:assign"])) {
+  if (!hasAnyPermission(actor, ["work_orders:create", "work_orders:status", "work_orders:assign", "field_dispatch:update"])) {
     throw routeError(
       403,
       "FORBIDDEN",
       "permission_required",
-      "One of these permissions is required: work_orders:create, work_orders:status, work_orders:assign.",
+      "One of these permissions is required: work_orders:create, work_orders:status, work_orders:assign, field_dispatch:update.",
     );
   }
 }
@@ -804,7 +804,7 @@ function withoutCheckinConfirmation(payload: RawRecord): RawRecord {
 
 function hasAnyPermission(
   actor: AuthenticatedActor,
-  permissions: readonly ("work_orders:create" | "work_orders:status" | "work_orders:assign")[],
+  permissions: readonly ("work_orders:create" | "work_orders:status" | "work_orders:assign" | "field_dispatch:update")[],
 ): boolean {
   return permissions.some((permission) => actor.permissions.includes(permission));
 }
