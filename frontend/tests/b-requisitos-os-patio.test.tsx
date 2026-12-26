@@ -356,6 +356,8 @@ test("[CA-01] chamado mostra título e origens com as três preferências de apa
     serve({ yards: [yards(NORTE)] });
     const m = await mount(page, OPERATOR, appearance);
     try {
+      const screen = one(m, (el) => el.getAttribute("data-appearance") === appearance, "aparência ativa");
+      assert.ok(screen);
       const headings = elements(m.container, (el) => el.localName === "h1");
       assert.equal(text(headings[0]).trim(), "Inserir chamado", appearance);
       const origin = one(m, (el) => el.localName === "label" && text(el).includes("Origem do chamado"), "origem");

@@ -8,9 +8,11 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { runCreateWorkOrder, type CreateWorkOrderOutcome } from "../work-orders-create.handlers";
 import type { WorkOrderCreatePayload } from "../work-orders.types";
 import { WorkOrderForm } from "../components/WorkOrderForm";
+import { useScreenAppearance } from "../../appearance";
 
 export function WorkOrderCreatePage() {
   const navigate = useNavigate();
+  const { appearance } = useScreenAppearance("ordens-de-servico");
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [saving, setSaving] = useState(false);
@@ -40,7 +42,7 @@ export function WorkOrderCreatePage() {
   }
 
   return (
-    <section className="page-stack work-orders-page">
+    <section className="page-stack work-orders-page" data-appearance={appearance}>
       <header className="page-heading">
         <span>Ordens de Serviço</span>
         <h1><ClipboardList size={24} /> Inserir chamado</h1>
