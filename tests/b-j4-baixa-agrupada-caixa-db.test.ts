@@ -914,7 +914,7 @@ if (!connectionString) {
       session,
     );
     assert.equal(sum!.total, "26.00");
-    const now = await o.open(actor, yardId, a);
+    const now = await o.open(actor, yardId, a, 26);
     const counter = await call(actor, "POST", `/financial-entries/${kept}/reverse`, {});
     assert.deepEqual([counter.status, counter.body.data.cashSessionId], [201, now]);
   });
