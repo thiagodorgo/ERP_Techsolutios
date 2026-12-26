@@ -30,6 +30,14 @@ if (!connectionString) {
 } else {
   const connection = connectionString;
 
+  test("F21: criação concorrente de modelos com mesmo nome produz um conflito", async () => {
+    await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
+      const body = { name: `Vistoria concorrente ${suffix()}`, type: "custom", schema: {}, components: [] };
+      const results = await Promise.all([0, 1].map(() => requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body })));
+      assert.deepEqual(results.map((result) => result.status).sort(), [201, 409]);
+      assert.equal(results.find((result) => result.status === 409)?.body.error.reason, "template_name_exists");
+    });
+  });
   test("F21: modelo manual grava autor e recusa outro nome ativo igual", async () => {
     await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
       const body = { name: `Vistoria F21 ${suffix()}`, type: "custom", schema: {}, components: [] };
