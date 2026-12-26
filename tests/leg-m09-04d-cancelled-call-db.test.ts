@@ -40,6 +40,7 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
         eventosOs: await m.h.admin.workOrderEvent.count({ where: { tenant_id: m.org, work_order_id: s.os } }),
         eventosDespacho: await m.h.admin.fieldDispatchEvent.count({ where: { tenant_id: m.org, dispatch_id: s.despacho } }),
         recibos: await m.h.admin.mobileActionReceipt.count({ where: { tenant_id: m.org } }),
+        auditorias: await m.h.admin.auditLog.count({ where: { tenant_id: m.org, entity_id: s.chamada } }),
       };
     }
     const cancelamento = { reason: "Motivo sintético", financial_decision: "keep" };
@@ -73,6 +74,9 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
     // A chamada cancelada convive com despacho ativo: a guarda precisa agir antes da FSM.
     const ativo = await semear("open", "CANCELLED");
     const antes = await fotografia(ativo);
+    const receive = await chamar(m, gestor, `/authority-removals/${ativo.chamada}/receive`, "POST", {});
+    assert.equal(receive.status, 409, JSON.stringify(receive.body));
+    assert.deepEqual(await fotografia(ativo), antes);
     const caminho = `/operations/dispatches/${ativo.despacho}/status`;
     const rest = await chamar(m, tecnico, caminho, "PATCH", { status: "arrived" });
     assert.deepEqual([rest.status, rest.body.error?.reason], [409, "call_cancelled"]);
@@ -95,6 +99,29 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
     const offlineFora = await sync(externo);
     assert.equal(offlineFora.body.data.rejected[0].error.reason, "not_found");
     assert.deepEqual(await fotografia(ativo), antes);
+
+    // T-27: etapas REST e a rejeição de uma aresta inexistente.
+    const os = await novaOs(m, "OS sintética", { status: "open", yard_id: m.p1 });
+    const despacho = await m.h.admin.fieldDispatch.create({ data: {
+      tenant_id: m.org, work_order_id: os, operator_user_id: tecnico.userId, status: "accepted", metadata: {},
+    } });
+    const rota = `/operations/dispatches/${despacho.id}/status`;
+    const despachoAntes = await m.h.admin.fieldDispatch.findUniqueOrThrow({ where: { id: despacho.id } });
+    const invalida = await chamar(m, tecnico, rota, "PATCH", { status: "completed" });
+    assert.equal(invalida.status, 409, JSON.stringify(invalida.body));
+    assert.deepEqual(await m.h.admin.fieldDispatch.findUniqueOrThrow({ where: { id: despacho.id } }), despachoAntes);
+    assert.equal(await m.h.admin.fieldDispatchEvent.count({ where: { dispatch_id: despacho.id } }), 0);
+    for (const [indice, etapa] of (["arrived", "in_service", "completed"] as const).entries()) {
+      const resposta = await chamar(m, tecnico, rota, "PATCH", { status: etapa });
+      assert.equal(resposta.status, 200, JSON.stringify(resposta.body));
+      const salvo = await m.h.admin.fieldDispatch.findUniqueOrThrow({ where: { id: despacho.id } });
+      assert.equal(salvo.status, etapa);
+      assert.ok(salvo[`${etapa}_at`]);
+      assert.equal(salvo.updated_by, tecnico.userId);
+      const eventos = await m.h.admin.fieldDispatchEvent.findMany({ where: { dispatch_id: despacho.id } });
+      assert.equal(eventos.length, indice + 1);
+      assert.equal(eventos.filter((evento) => evento.to_status === etapa && evento.actor_user_id === tecnico.userId).length, 1);
+    }
   } finally {
     await desmontarSessaoReal(m.h);
   }
