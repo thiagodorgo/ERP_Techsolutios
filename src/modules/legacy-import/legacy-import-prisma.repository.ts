@@ -634,7 +634,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     tenantId: string,
     input: ProjectLegacyDepartmentTeamsInput,
     lease?: LegacyImportLeaseIdentity,
-  ): Promise<void> {
+  ): Promise<import("./legacy-import.types.js").LegacyDepartmentProjectionCounters> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       // B-CADASTROS-COMPLETOS (F12): o sistema antigo não tem líder nem filial da equipe. Departamento sem equipe já
@@ -741,11 +741,22 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             const existing = await tx.teamMember.findFirst({
               where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
             });
-            if (!existing) await hold("usuarios", userSourceKey, "Membro de equipe sem função.");
+            if (!existing) {
+              await hold("usuarios", userSourceKey, "Membro de equipe sem função.");
+              return "held";
+            }
+            return "existing";
           },
         },
       });
       for (const item of applied.heldMembers) await hold("usuarios", item.userSourceKey, HELD_MEMBER_REASONS[item.reason]);
+      const held = applied.heldMembers.length + applied.heldMemberships.length;
+      return {
+        total: applied.members.length + held,
+        created: applied.createdMembers,
+        existing: applied.members.length - applied.createdMembers,
+        held,
+      };
     });
   }
 

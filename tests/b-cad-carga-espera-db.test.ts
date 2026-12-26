@@ -74,3 +74,86 @@ test("F12: membro de equipe já cadastrada não nasce sem função; a carga regi
     await client.$disconnect();
   }
 });
+
+test("F12: vínculo retido não é aplicado e guarda a equipe no resultado", async () => {
+  const { applyLegacyDepartmentTeams } = await import("../src/modules/legacy-import/importers/departments.import.js");
+  const calls: Array<{ teamSourceKey: string; teamId: string; userSourceKey: string }> = [];
+  const result = await applyLegacyDepartmentTeams({
+    departmentRows: [{ dt_id: 1, dt_descricao: "Equipe 1" }, { dt_id: 2, dt_descricao: "Equipe 2" }],
+    userRows: [{ us_id: 10, us_id_depto: 1 }, { us_id: 10, us_id_depto: 2 }],
+    resolveUserId: async () => "user-10",
+    target: {
+      ensureTeam: async ({ sourceKey }) => ({ id: `team-${sourceKey}` }),
+      ensureMember: async ({ teamSourceKey, teamId, userSourceKey }) => {
+        calls.push({ teamSourceKey, teamId, userSourceKey });
+        return teamSourceKey === "1" ? "created" : "held";
+      },
+    },
+  });
+  assert.deepEqual(calls, [
+    { teamSourceKey: "1", teamId: "team-1", userSourceKey: "10" },
+    { teamSourceKey: "2", teamId: "team-2", userSourceKey: "10" },
+  ]);
+  assert.deepEqual(result.members, [{ teamSourceKey: "1", userSourceKey: "10", userId: "user-10" }]);
+  assert.deepEqual(result.heldMemberships, [{ teamSourceKey: "2", teamId: "team-2", userSourceKey: "10", userId: "user-10" }]);
+});
+
+async function fixtureTwoTeams() {
+  const client = createPrismaClient(url!);
+  const tenant = await client.tenant.create({ data: { name: "Carga de vínculos", slug: `carga-${randomUUID()}` } });
+  const repository = new PrismaLegacyImportRepository(client);
+  const batch = await repository.createBatch(tenant.id, {
+    sourceSnapshot: `snap-${randomUUID()}`, extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: LEGACY_IMPORT_SCOPES[0],
+  });
+  for (const name of ["Equipe 1", "Equipe 2"]) {
+    await client.team.create({ data: { tenant_id: tenant.id, name, type: "administrative" } });
+  }
+  const user = await client.user.create({ data: { tenant_id: tenant.id, name: "Pessoa", email: `${randomUUID()}@example.test` } });
+  await client.legacyRecordMap.create({ data: {
+    tenant_id: tenant.id, source_system: "legado-teste", source_table: "usuarios", source_key: "10",
+    source_key_normalized: "10", target_model: "User", target_id: user.id, relation_type: "1:1", import_batch_id: batch.id,
+  } });
+  const input = {
+    sourceSystem: "legado-teste", importBatchId: batch.id,
+    departmentRows: [{ dt_id: 1, dt_descricao: "Equipe 1" }, { dt_id: 2, dt_descricao: "Equipe 2" }],
+    userRows: [{ us_id: 10, us_id_depto: 1 }, { us_id: 10, us_id_depto: 2 }],
+  };
+  return { client, tenant, repository, batch, input };
+}
+
+test("F12: dois vínculos da mesma pessoa não colidem e repetição do lote não duplica", { skip: !url }, async () => {
+  const { client, tenant, repository, input } = await fixtureTwoTeams();
+  try {
+    for (let run = 0; run < 2; run += 1) {
+      assert.deepEqual(await repository.projectDepartmentTeams(tenant.id, input), { total: 2, created: 0, existing: 0, held: 2 });
+    }
+    const issues = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
+    assert.equal(issues.length, 2);
+    assert.equal(new Set(issues.map((issue) => issue.source_key_ref)).size, 2);
+  } finally {
+    await client.$disconnect();
+  }
+});
+
+test("F12: outro lote reutiliza a pendência e decisão não é reaberta", { skip: !url }, async () => {
+  const { client, tenant, repository, input } = await fixtureTwoTeams();
+  try {
+    const oneTeam = { ...input, departmentRows: input.departmentRows.slice(0, 1), userRows: input.userRows.slice(0, 1) };
+    await repository.projectDepartmentTeams(tenant.id, oneTeam);
+    const issue = await client.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
+    const newBatch = () => repository.createBatch(tenant.id, {
+      sourceSnapshot: `snap-${randomUUID()}`, extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: LEGACY_IMPORT_SCOPES[0],
+    });
+    const second = await newBatch();
+    await repository.projectDepartmentTeams(tenant.id, { ...oneTeam, importBatchId: second.id });
+    assert.equal(await client.legacyImportIssue.count({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } }), 1);
+    await client.legacyImportIssue.update({ where: { tenant_id_id: { tenant_id: tenant.id, id: issue.id } }, data: { state: "resolved" } });
+    const third = await newBatch();
+    await repository.projectDepartmentTeams(tenant.id, { ...oneTeam, importBatchId: third.id });
+    const all = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
+    assert.equal(all.length, 1);
+    assert.equal(all[0]?.state, "resolved");
+  } finally {
+    await client.$disconnect();
+  }
+});
