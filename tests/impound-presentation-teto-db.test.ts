@@ -238,6 +238,9 @@ if (!connectionString) {
     }
     const issuedOpen = all.items.find((item) => item.presentation.processId === seeded[2]!.processId)!;
     assert.equal(issuedOpen.notification?.status, "ISSUED");
+    assert.equal((issuedOpen as typeof issuedOpen & { overdue?: boolean }).overdue, false);
+    const issuedOverdue = all.items.find((item) => item.presentation.processId === seeded[0]!.processId)!;
+    assert.equal((issuedOverdue as typeof issuedOverdue & { overdue?: boolean }).overdue, true);
 
     const overdueNotNotified = await repository.list({ tenantId: escoped.tenantId, state: "OVERDUE", notified: false, limit: 100, offset: 0, now });
     assert.equal(overdueNotNotified.total, 1);

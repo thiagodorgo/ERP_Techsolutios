@@ -9,6 +9,7 @@ import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from 
 import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests, resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { createMemoryPresentationService, getMemoryPresentationRepositoryForTests, resetPresentationRuntimeForTests } from "../src/modules/impound/impound.presentation.service.js";
 import { PresentationError, type PresentationActorContext } from "../src/modules/impound/impound.presentation.types.js";
+import { toPresentationListDto } from "../src/modules/impound/impound.presentation.dto.js";
 import { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests, resetImpoundDocumentRuntimeForTests } from "../src/modules/impound/impound.document.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
@@ -336,4 +337,20 @@ test("T-05 sem notified a paginação continua igual (página 2 devolve os itens
   assert.deepEqual(second.items.map((item) => item.presentation.id), [added[2], added[3]]);
   assert.equal(first.total, 4);
   assert.equal(second.total, 4);
+});
+test("M05-08a atraso independente respeita prazo exato e encerramento", async () => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00.000Z"));
+  const first = await scene.add();
+  const second = await scene.add(new Date("2026-12-02T00:00:00.000Z"));
+  const now = new Date("2026-12-02T00:00:00.000Z");
+  const before = await scene.service.list(scene.user, {}, now);
+  const rows = before.items as ReadonlyArray<(typeof before.items)[number] & { overdue?: boolean }>;
+  assert.equal(rows.find((item) => item.presentation.id === first.presentation.id)?.overdue, true);
+  assert.equal(rows.find((item) => item.presentation.id === second.presentation.id)?.overdue, false);
+  const publicRows = toPresentationListDto(before).items as ReadonlyArray<{ id: string; overdue?: boolean }>;
+  assert.equal(publicRows.find((item) => item.id === first.presentation.id)?.overdue, true);
+  assert.equal(publicRows.find((item) => item.id === second.presentation.id)?.overdue, false);
+  await scene.service.complete(scene.user, first.row.id, first.presentation.id, now);
+  const after = await scene.service.list(scene.user, {}, now);
+  assert.equal((after.items.find((item) => item.presentation.id === first.presentation.id) as { overdue?: boolean })?.overdue, false);
 });
