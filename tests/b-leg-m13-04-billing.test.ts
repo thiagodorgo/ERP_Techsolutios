@@ -45,3 +45,12 @@ test("F1: relatório soma todo o conjunto e expõe itens sem alterar os fatos", 
   assert.equal(report.totals.total, "4.00");
   assert.equal(report.totals.processCount, 1);
 });
+
+test("F1: paginação não reduz o total financeiro", async () => {
+  const { buildBillingReport } = await import("../src/modules/reports/billing/billing.report.js");
+  const rows = [{ amount: "5.00", currency: "BRL", processId: "p1" }, { amount: "3.00", currency: "BRL", processId: "p2" }];
+  const report = buildBillingReport(rows, { limit: 1, offset: 1 });
+  assert.deepEqual(report.items, [rows[1]]);
+  assert.equal(report.totals.total, "8.00");
+  assert.equal(report.total, 2);
+});
