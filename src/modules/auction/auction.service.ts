@@ -288,15 +288,30 @@ export class AuctionService {
     return this.toView(snapshot);
   }
 
+  // B-SEG-RECORTE-PATIO F04a corte 2 — portão de processo comum às 14 ações de leilão, mesmo contrato do
+  // markEligible: 503 sem leitor de alcance, ANTES de qualquer consulta ou escrita; processo inexistente ou fora
+  // do alcance do pátio = 404 process_not_found idêntico. Marcar para leilão é ato do pátio: alcance só de
+  // autoridade não substitui o pátio do processo.
+  private async assertAuctionProcessScope(actor: { tenantId: string; userId?: string }, processId: string) {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    const process = await this.impound.findProcessById(actor.tenantId, processId);
+    if (!process) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (!canAccessRequiredYard(await this.pickupScope(actor), process.yardId)) { // segrecorte:F04a predicate
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    return process;
+  }
+
   // POST /impound-processes/:id/auction/edicts — REGISTRO do edital da rodada (impound:transition). INSERT
   // auction_edicts + AUCTION_LOTTED na cadeia (PURO: NÃO transiciona; o edital é registrado com o processo em
   // AUCTION_ELIGIBLE). Idempotente por round_number. Em 13a NÃO aceita appraisal/min_bid (sigilosos art. 28 — 13b).
   async registerEdict(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RegisterEdictResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    await this.assertAuctionProcessScope(actor, normalizedId);
     return this.repository.registerEdictAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -324,10 +339,7 @@ export class AuctionService {
   async reclassifyScrap(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
     assertDirectRecyclingEnabled(); // RECYCLE_SCRAP_OFF
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const [state, chain] = await Promise.all([
       this.repository.getState(actor.tenantId, normalizedId),
       this.verifyChainPort(actor.tenantId, normalizedId),
@@ -368,10 +380,7 @@ export class AuctionService {
   async reclassifyUnrecoverable(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     assertDirectRecyclingEnabled(); // RECYCLE_UNRECOVERABLE_OFF
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     // Classificação: do body OU de um edital registrado (art. §§16-18: "registrada"). reason parseado leniente (a
     // ORDEM dos 409 — classificação antes de reason — é decidida pela guarda PURA, não pelo parse).
     const bodyClassification = parseClassification(body.classification);
@@ -420,10 +429,7 @@ export class AuctionService {
   // DIRECT_RECYCLING + o gate de edital por rodada [AUCTION_EDICT >= 15 d.u.] = PR-13). Idempotente por round_number.
   async recordAttempt(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RecordAttemptResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     // Barra cedo (reason claro p/ a UI): o fecho de rodada exige o processo AUCTION_ELIGIBLE (o repo re-verifica sob
     // lock via expectedFrom).
     if (process.status !== "AUCTION_ELIGIBLE") {
@@ -453,10 +459,7 @@ export class AuctionService {
   // sigilosos só são LIDOS/gravados por quem tem auction:appraise (o guard da rota); o DTO os OMITE aos demais.
   async setAppraisal(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionEdict> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    await this.assertAuctionProcessScope(actor, normalizedId);
     return this.repository.setAppraisalAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -471,10 +474,7 @@ export class AuctionService {
   // appraisal>0 (sigilosa, lida do edital da rodada). O serviço computa as flags e chama resolveTransition (guardAuctionPrep).
   async prepareForAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
     const gate = {
@@ -498,10 +498,7 @@ export class AuctionService {
   // business_days>=15) E min_bid>0 (sigiloso).
   async lotForAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
     const gate = {
@@ -531,10 +528,7 @@ export class AuctionService {
   // Grava a linha SOLD (winner/soldAmount/noteRef) + AUCTION_SOLD na cadeia (soldAmount string). Idempotente por round.
   async recordSale(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, eventId?: string): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     assertNoAuctionDate(body);
     const winnerRef = parseOptionalLabel(body.winner_ref ?? body.winnerRef, "winner_ref");
@@ -616,10 +610,7 @@ export class AuctionService {
   // A confirmação de pagamento é uma asserção do operador (payment_confirmed) — o pagamento é manual/externo (PD-SIGN).
   async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, viaJwt = false): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     const paymentConfirmed = body.payment_confirmed === true || body.paymentConfirmed === true;
     const closeOccurredAt = new Date();
@@ -665,10 +656,7 @@ export class AuctionService {
   // NO_PAYMENT (rodada de reintegração; a linha SOLD original permanece imutável) + STATUS_CHANGE default_reintegrated.
   async defaultAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     // Idempotência: se a rodada de reintegração já tem NO_PAYMENT, devolve-a (evita o self-loop numa reentrega).
     if (process.status !== "AUCTIONED") {
@@ -696,10 +684,7 @@ export class AuctionService {
   // reason (fundamento) obrigatório; reabre a liberação (PR-10). O reason livre vai ao audit; a cadeia leva o CODIFICADO.
   async reclaim(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const reason = parseNotes(body.reason);
     const reclaimExpectedSeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
     const reclaimReadingFresh = process.custodySeqHead === reclaimExpectedSeq;
@@ -718,8 +703,7 @@ export class AuctionService {
 
   async recordDesertedAfterLot(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     const notes = parseNotes(body.notes);
     const desertExpectedSeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
@@ -742,8 +726,7 @@ export class AuctionService {
 
   async relotForResale(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
     const relotExpectedSeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
     const state = await this.repository.getState(actor.tenantId, normalizedId);
@@ -786,10 +769,7 @@ export class AuctionService {
 
   async withdrawSettled(actor: { tenantId: string; userId?: string }, processId: string, _body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    const process = await this.assertAuctionProcessScope(actor, normalizedId);
     if (process.status !== "AUCTION_ELIGIBLE" && process.status !== "AUCTION_PREP") {
       throw new AuctionError(409, "AUCTION_CONFLICT", "invalid_transition", "The requested transition is not allowed for the current state.");
     }
