@@ -23,7 +23,6 @@ import { JurisdictionError } from "./jurisdiction.types.js";
 import {
   assertDailyDateRules,
   parseLimit,
-  parseApplication,
   parseName,
   parseOffset,
   parseOptionalDailyCap,
@@ -63,6 +62,15 @@ export function portalPlanFromRegime(regime: ProcessRegime): PortalJurisdictionP
 
 function orgScopeForbidden(): JurisdictionError {
   return new JurisdictionError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may create or change jurisdiction profiles.");
+}
+
+function parseApplication(allValue: unknown, yardsValue: unknown): { appliesToAllYards: boolean; yardIds: string[] } {
+  const appliesToAllYards = readOptionalBoolean(allValue) === true;
+  const invalid = () => new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
+  if (yardsValue !== undefined && !Array.isArray(yardsValue)) throw invalid();
+  const yardIds = [...new Set((Array.isArray(yardsValue) ? yardsValue : []).map((id) => parseRequiredUuid(id, "yardIds")))];
+  if (!appliesToAllYards && yardIds.length === 0) throw invalid();
+  return { appliesToAllYards, yardIds: appliesToAllYards ? [] : yardIds };
 }
 
 // Escrita exige alcance ORGANIZATION antes do parse e da busca. A leitura autenticada exige alcance efetivo

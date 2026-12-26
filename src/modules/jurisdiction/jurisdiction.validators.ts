@@ -178,18 +178,6 @@ export function parseRequiredUuid(value: unknown, field: string): string {
   return normalized;
 }
 
-export function parseApplication(allValue: unknown, yardsValue: unknown): { appliesToAllYards: boolean; yardIds: string[] } {
-  const appliesToAllYards = readOptionalBoolean(allValue) === true;
-  if (yardsValue !== undefined && !Array.isArray(yardsValue)) {
-    throw new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
-  }
-  const yardIds = [...new Set((Array.isArray(yardsValue) ? yardsValue : []).map((id) => parseRequiredUuid(id, "yardIds")))];
-  if (!appliesToAllYards && yardIds.length === 0) {
-    throw new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
-  }
-  return { appliesToAllYards, yardIds: appliesToAllYards ? [] : yardIds };
-}
-
 export function parseLimit(value: unknown): number {
   if (value === undefined || value === null || value === "") return 20;
   const parsed = Number.parseInt(String(value), 10);
