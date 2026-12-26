@@ -50,22 +50,23 @@ async function bootstrap(connection: string): Promise<{ admin: Admin; service: S
 
 async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
   const tenant = await admin.tenant.create({ data: { name: `Restricao Qualquer ${suffix}`, slug: `restricao-qualquer-${suffix}` } });
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
   const { profileId, secondaryProfileId, yardId, secondaryYardId, userId, readerId } = await withTenantRls(admin, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
       VALUES (${tenant.id}::uuid, ${`Setor ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
     `;
     const yards = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address)
-      VALUES (${tenant.id}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
+      INSERT INTO yards (tenant_id, branch_id, name, address)
+      VALUES (${tenant.id}::uuid, ${branchId}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
     `;
     const secondaryProfiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
       VALUES (${tenant.id}::uuid, ${`Setor secundário ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
     `;
     const secondaryYards = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address)
-      VALUES (${tenant.id}::uuid, ${`Pátio secundário ${suffix}`}, 'Rua Sintética, 2') RETURNING id
+      INSERT INTO yards (tenant_id, branch_id, name, address)
+      VALUES (${tenant.id}::uuid, ${branchId}::uuid, ${`Pátio secundário ${suffix}`}, 'Rua Sintética, 2') RETURNING id
     `;
     const users = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO users (tenant_id, name, email)
