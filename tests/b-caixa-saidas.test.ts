@@ -31,4 +31,3 @@ test("rejeita campos invalidos sem arredondar valores", () => {
 test("normaliza grafia do destino para a soma diaria", () => {
   assert.equal(normalizeDestinationKey("  MERCADO   Central  "), "mercado central");
 });
-
