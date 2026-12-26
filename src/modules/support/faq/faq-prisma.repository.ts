@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { withTenantRls } from "../../../database/rls.js";
 import type { FaqRepository } from "./faq.repository.js";
 import type { CreateFaqInput, FaqItem, ListFaqInput, ListFaqResult, UpdateFaqInput } from "./faq.types.js";
@@ -62,6 +63,13 @@ export class PrismaFaqRepository implements FaqRepository {
 
 export class RlsPrismaFaqRepository implements FaqRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  withTopicWrite<T>(tenantId: string, owner: string | null, write: (repository: FaqRepository) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      await acquireNamedLockExclusive(tx, `faq_topic:${owner ?? "global"}`);
+      return write(new PrismaFaqRepository(tx));
+    }, { isolationLevel: "ReadCommitted" });
+  }
 
   create(input: CreateFaqInput): Promise<FaqItem> {
     // Item GLOBAL (tenant_id null) passa no WITH CHECK da política pela rama "tenant_id IS NULL" sem GUC;

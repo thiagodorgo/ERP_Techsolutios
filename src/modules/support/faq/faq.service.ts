@@ -77,8 +77,10 @@ export class FaqService {
       updatedBy: actor.userId,
     };
     assertCreationRequirements("faqItem", input);
-    if (input.isActive) await this.assertTopicAvailable(actor.tenantId, input.tenantId, input.topic);
-    try { return await this.repository.create(input); } catch (error) { this.mapTopicConflict(error); }
+    return this.writeTopic(actor.tenantId, input.tenantId, async (repository) => {
+      if (input.isActive) await this.assertTopicAvailable(repository, actor.tenantId, input.tenantId, input.topic);
+      return repository.create(input);
+    });
   }
 
   async get(actor: FaqActorContext, faqId: string): Promise<FaqItem> {
@@ -104,18 +106,31 @@ export class FaqService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    if ((input.isActive ?? item.isActive)) await this.assertTopicAvailable(actor.tenantId, item.tenantId, input.topic ?? item.topic, item.id);
-    let updated: FaqItem | undefined;
-    try { updated = await this.repository.update(input); } catch (error) { this.mapTopicConflict(error); }
-    if (!updated) {
-      throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
-    }
-    return updated;
+    return this.writeTopic(actor.tenantId, item.tenantId, async (repository) => {
+      const current = await repository.findVisible(actor.tenantId, item.id);
+      if (!current) throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
+      const topic = input.topic ?? current.topic;
+      if ((input.isActive ?? current.isActive) && (!current.isActive || topic !== current.topic)) {
+        await this.assertTopicAvailable(repository, actor.tenantId, current.tenantId, topic, current.id);
+      }
+      const updated = await repository.update(input);
+      if (!updated) throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
+      return updated;
+    });
   }
-  private async assertTopicAvailable(visibleTenant: string, owner: string | null, topic: string, exceptId?: string): Promise<void> {
+
+  private async writeTopic<T>(tenantId: string, owner: string | null, write: (repository: FaqRepository) => Promise<T>): Promise<T> {
+    try {
+      return await (this.repository.withTopicWrite?.(tenantId, owner, write) ?? write(this.repository));
+    } catch (error) {
+      this.mapTopicConflict(error);
+    }
+  }
+
+  private async assertTopicAvailable(repository: FaqRepository, visibleTenant: string, owner: string | null, topic: string, exceptId?: string): Promise<void> {
     let offset = 0;
     for (;;) {
-      const page = await this.repository.list({ tenantId: visibleTenant, topic, isActive: true, limit: 100, offset });
+      const page = await repository.list({ tenantId: visibleTenant, topic, isActive: true, limit: 100, offset });
       if (page.items.some(item => item.tenantId === owner && item.topic === topic && item.id !== exceptId)) {
         throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
       }
