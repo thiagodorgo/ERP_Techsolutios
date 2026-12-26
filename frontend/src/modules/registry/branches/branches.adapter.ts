@@ -73,8 +73,8 @@ export function branchMissingFields(item: Pick<BranchItem, "cnpj" | "postalCode"
   return missing;
 }
 
-/** `requireAddress: false` só na edição de filial antiga que nunca teve endereço completo. */
-export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL", requireAddress = true): BranchFieldError[] {
+/** `requireAddress`/`requireCnpj: false` só na edição de filial antiga que nunca teve o dado. */
+export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL", requireAddress = true, requireCnpj = true): BranchFieldError[] {
   const errors: BranchFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -95,8 +95,9 @@ export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "F
   // B-LEG-M12-11b — CNPJ obrigatório no formulário (tela 3 da maquete, item t3-01) com dígito
   // verificador conferido já na UI; o servidor revalida e é a autoridade final.
   const cnpj = (input.cnpj ?? "").trim();
-  if (!cnpj) errors.push({ field: "cnpj", message: "CNPJ é obrigatório." });
-  else if (!isValidCnpj(cnpj)) errors.push({ field: "cnpj", message: "CNPJ inválido — confira os dígitos." });
+  if (!cnpj) {
+    if (requireCnpj) errors.push({ field: "cnpj", message: "CNPJ é obrigatório." });
+  } else if (!isValidCnpj(cnpj)) errors.push({ field: "cnpj", message: "CNPJ inválido — confira os dígitos." });
 
   if (requireAddress && [input.postalCode, input.street, input.city, input.state].some((value) => !(value ?? "").trim())) {
     errors.push({ field: "postalCode", message: BRANCH_ADDRESS_MESSAGE });

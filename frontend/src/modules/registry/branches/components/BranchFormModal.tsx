@@ -205,7 +205,12 @@ export function BranchFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateBranch(payload, kind, !isEdit || !branch || !branchMissingFields(branch).includes("endereço"));
+    const errors = validateBranch(
+      payload,
+      kind,
+      !isEdit || !branch || !branchMissingFields(branch).includes("endereço"),
+      !isEdit || !branch || Boolean(branch.cnpj),
+    );
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<BranchField, string>>);
       focusField(errors[0].field);
