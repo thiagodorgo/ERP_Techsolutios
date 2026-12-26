@@ -184,6 +184,20 @@ if (!connectionString) {
     await admin?.$disconnect();
   });
 
+  test("vencimento no banco respeita o dia de São Paulo", async () => {
+    const escoped = await createEscoped("dia-sp");
+    const due = new Date("2026-12-10T12:00:00Z");
+    await seedBulk(escoped, 1, due, due);
+    const { role } = await fixtures();
+    const repository = new RlsPrismaPresentationRepository(role.client);
+    const before = new Date("2026-12-11T02:59:59Z");
+    const after = new Date("2026-12-11T03:00:00Z");
+    const query = { tenantId: escoped.tenantId, state: "OVERDUE" as const, limit: 10, offset: 0 };
+    assert.equal((await repository.list({ ...query, now: before })).total, 0);
+    assert.equal((await repository.list({ ...query, now: after })).total, 1);
+    assert.equal((await repository.listOverdueCandidates(escoped.tenantId, before, 10)).length, 0);
+    assert.equal((await repository.listOverdueCandidates(escoped.tenantId, after, 10)).length, 1);
+  });
   test("T-DB1 notified=true além da linha 10.000 devolve a página e o total real", async () => {
     const { role: dbRole } = await fixtures();
     const escoped = await createEscoped("tdb1");

@@ -440,3 +440,19 @@ test("rotas de criação e anulação de reapresentação separam por pátio", a
     assert.equal(YARD_AREAS.find((entry) => `${entry.method} ${entry.pattern}` === route)?.class, "SEPARA");
   }
 });
+
+test("administrador com pátio gravado conserva recorte na listagem", async () => {
+  const user = actor();
+  const yard = randomUUID();
+  const other = randomUUID();
+  const { effectiveReachFromRows } = await import("../src/modules/core-saas/access-scope/effective-reach.js");
+  const scope = effectiveReachFromRows([{ id: randomUUID(), scope_type: "YARD", yard_id: yard }], true);
+  let observed: typeof scope | undefined;
+  const repository = { list: async (query: { scope: typeof scope }) => { observed = query.scope; return { items: [], total: 0 }; } };
+  const reader = { listByUserForTenant: async () => [], readEffectiveReachForTenant: async () => scope };
+  const { PresentationService } = await import("../src/modules/impound/impound.presentation.service.js");
+  await new PresentationService(repository as never, undefined, undefined, reader).list(user, {});
+  assert.equal(observed?.organizationWide, false);
+  assert.equal(observed?.yardIds.has(yard), true);
+  assert.equal(observed?.yardIds.has(other), false);
+});
