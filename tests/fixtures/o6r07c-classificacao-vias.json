@@ -1,4 +1,16 @@
 {
+ "ROTA GET /api/v1/provider-connections": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-connections": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/provider-connections/:connectionId/credentials": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "MIDDLEWARE / · corsMiddleware": {
   "classe": "MIDDLEWARE",
   "n": 1

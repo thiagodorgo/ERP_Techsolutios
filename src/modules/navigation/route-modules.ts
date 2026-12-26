@@ -38,6 +38,7 @@ export const PLATAFORMA_API: readonly string[] = ["platform"];
 // uma requisição com JWT que caia nele tenha classe (ele é montado antes do gate e, com o canal desligado, responde
 // o 404 padrão).
 export const NUCLEO_API: readonly string[] = [
+  "provider-connections",
   "health",
   "auth",
   "me",

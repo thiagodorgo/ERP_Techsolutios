@@ -76,6 +76,51 @@
     },
     {
       "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\t-.manager\ttx.economicGroupManager\teconomicGroupManager.findFirst\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "B-PROV-F1: confere se a identidade de quem pede é gestora ativa do grupo da organização. Corre no `tx` do `withTenantRls`, com a identidade fixada no mesmo `tx`."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\t-.manager\ttx.economicGroupMember\teconomicGroupMember.findMany\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "B-PROV-F1: descobre o grupo da própria organização que está valendo hoje, para saber se quem pede é gestor do grupo. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.audit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-PROV-F1: registra na auditoria a criação da conexão e a troca de credencial, sem o segredo. Corre no `tx` do `withTenantRls` e grava `tenant_id`."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.create\ttx\tRAW-SQL($executeRaw)\tprovider_connections\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "B-PROV-F1: cria o rascunho da conexão com o provedor. Corre no `tx` do `withTenantRls` e grava `tenant_id`."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.list\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "B-PROV-F1: lista as conexões da organização e só os 4 últimos dígitos das credenciais em uso. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.list\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "B-PROV-F1: lista as conexões da organização e só os 4 últimos dígitos das credenciais em uso. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.rotate\ttx\tRAW-SQL($executeRaw)\tprovider_connection_credentials\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "B-PROV-F1: encerra a credencial anterior quando uma nova é gravada. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.rotate\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx de callback de run)\t×2",
+      "reason": "B-PROV-F1: trava a conexão e a credencial em uso e grava a nova credencial cifrada. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro e na linha gravada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.rotate\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "B-PROV-F1: trava a conexão e a credencial em uso e grava a nova credencial cifrada. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro e na linha gravada."
+    },
+    {
+      "kind": "add",
       "key": "L2\tsrc/modules/legacy-import/importers/m06-legacy-sale.ts\tnew PrismaImpoundRepository(tx)\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M06-08: usa o repositório da custódia no mesmo `tx` da carga, com a organização já fixada, para anotar a venda importada na cadeia uma única vez."
     }

@@ -104,6 +104,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["ass-02-plans-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["ass-04-billing-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["ass-05-providers-permission-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
+  ["b-prov-f1-migration-drill-db.test.ts", { count: 1, reason: "B-PROV-F1: drill da migração real sobre a tabela roles de um esquema próprio, criado e desfeito na mesma transação, nunca o roles compartilhado" }],
   ["b-san3-12a-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["legacy-archive-screens-migration-drill-db.test.ts", { count: 1, reason: "B-LEG-M14-14 (P-730-JUNTA C3-6): drill da migração real sobre TEMP TABLE roles própria da sessão (pg_temp), nunca o roles compartilhado" }],
   ["helpers/entry-inspection-migration-drill.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (pg_temp precede public), descartada com a conexão; nunca escreve no roles compartilhado" }],

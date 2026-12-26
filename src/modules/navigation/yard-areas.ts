@@ -1050,6 +1050,16 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "POST /fiscal/service-classifications",
   ]),
+  // A conexão e a credencial são da empresa inteira; a transação também exige autoridade de organização.
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "FECHADA", owner: "B-PROV-F1",
+    reach: ["provider_connections:manage", "provider_connections:read"],
+    evidence: null,
+  }, [
+    "GET /provider-connections",
+    "POST /provider-connections",
+    "PUT /provider-connections/:connectionId/credentials",
+  ]),
   ...area({
     area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
     reach: ["impound:transition", "presentation:read", "presentation:void", "release:process"],

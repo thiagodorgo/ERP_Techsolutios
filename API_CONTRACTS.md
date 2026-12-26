@@ -2844,3 +2844,11 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 `GET /portal/v1/authority/notification-edicts?month=YYYY-MM` exige sessão de autoridade ativa e limita os itens à unidade e descendentes; não retorna o total do mês anterior.
 
 A resposta vem em `data`: `month`, `items`, `totalRecords`, `incompleteRows` e `hasIncompleteRequiredFields`; somente no console vem `previousMonthTotal`. Cada item contém `occurrenceNumber` (número do DRV em `impound_processes.removal_document_number`), `owner`, `creditor`, `plate`, `chassis`, `brand`, `model`, `color` e `missingFields`, sem identificadores internos. A competência usa o vencimento no fuso de cada pátio e inclui notificações `COMPLEMENTARY_EDICT` nos estados `DUE` e `ISSUED`. As linhas incompletas permanecem na prévia.
+
+### Conexões de provedores
+
+A organização vem da sessão autenticada. O cadastro é da organização. As atribuições a pátios pertencem à F3.
+
+- GET `/api/v1/provider-connections` exige `provider_connections:read` e retorna a lista com estado, ambiente e indicadores mascarados por tipo de credencial.
+- POST `/api/v1/provider-connections` exige `provider_connections:manage` e recebe `kind`, `provider`, `environment` e `label`. Retorna 201 com o rascunho.
+- PUT `/api/v1/provider-connections/:connectionId/credentials` exige `provider_connections:manage` e recebe `kind` e `value`. Retorna 200 com configuração, sufixo e data. Erros incluem 403 por autoridade insuficiente, 404 por conexão ausente, 422 por confirmação pendente ou entrada inválida e 503 por cofre indisponível.

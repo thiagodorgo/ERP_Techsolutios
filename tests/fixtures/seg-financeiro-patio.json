@@ -1,5 +1,8 @@
 {
   "rotas": {
+    "GET /api/v1/provider-connections": {"classe": "ORGANIZACAO", "decisao": "B-PROVEDORES-POR-PATIO F1: cadastro da organização, recorte organizacional exigido na delegação"},
+    "POST /api/v1/provider-connections": {"classe": "ORGANIZACAO", "decisao": "B-PROVEDORES-POR-PATIO F1: cadastro da organização, recorte organizacional exigido na delegação"},
+    "PUT /api/v1/provider-connections/:connectionId/credentials": {"classe": "ORGANIZACAO", "decisao": "B-PROVEDORES-POR-PATIO F1: cadastro da organização, recorte organizacional exigido na delegação"},
     "DELETE /api/v1/cheques/:chequeId": {"classe": "PATIO"},
     "DELETE /api/v1/financial-accounts/:financialAccountId": {"classe": "PATIO"},
     "DELETE /api/v1/financial-entries/:financialEntryId": {"classe": "OUTRO_DONO", "bloco": "B-J4-BAIXA-AGRUPADA-CAIXA"},

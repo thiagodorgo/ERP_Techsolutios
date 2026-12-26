@@ -1,4 +1,7 @@
 {
+  "GET /api/v1/provider-connections": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/approvals/:approvalId": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:MOTCANX"

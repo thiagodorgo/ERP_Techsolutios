@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "b-prov-f1-rbac",
+  "reason": "Concede leitura mascarada ao auditor e gestão aos administradores com verificação da origem no servidor.",
+  "decisionRef": "B-PROVEDORES-POR-PATIO-P3",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "provider_connections:read",
+      "after": "financial_institutions:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "provider_connections:manage",
+      "after": "provider_connections:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "provider_connections:read",
+      "after": "financial_institutions:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "provider_connections:manage",
+      "after": "provider_connections:read"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "provider_connections:read",
+      "after": "financial_institutions:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "provider_connections:manage",
+      "after": "provider_connections:read"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "provider_connections:read",
+      "after": null
+    }
+  ]
+}

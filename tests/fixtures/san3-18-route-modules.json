@@ -1,4 +1,7 @@
 {
+ "GET /api/v1/provider-connections": "NUCLEO",
+ "POST /api/v1/provider-connections": "NUCLEO",
+ "PUT /api/v1/provider-connections/:connectionId/credentials": "NUCLEO",
  "DELETE /api/v1/attachments/:attachmentId": "NUCLEO",
  "DELETE /api/v1/auth/identity-links/:id": "NUCLEO",
  "DELETE /api/v1/branches/:branchId/logo": "{master_data}",
