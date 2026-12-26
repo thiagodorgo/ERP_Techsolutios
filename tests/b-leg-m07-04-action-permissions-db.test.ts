@@ -184,9 +184,10 @@ if (!connectionString) {
       const tenant = await admin.tenant.create({ data: { name: "Escopo fiscal DB", slug: `fiscal-scope-${randomUUID()}` } });
       const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Ator fiscal",
         email: `${randomUUID()}@example.invalid`, status: "active" } });
-      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Pátio próprio",
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
+      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio próprio",
         address: "Rua fiscal, 1", city_ibge_code: "3550308" } });
-      const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Pátio alheio",
+      const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio alheio",
         address: "Rua fiscal, 2", city_ibge_code: "3550308" } });
       await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "YARD",
         yard_id: yard.id, created_by: user.id, updated_by: user.id } });

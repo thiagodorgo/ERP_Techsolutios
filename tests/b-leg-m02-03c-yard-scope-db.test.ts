@@ -179,8 +179,8 @@ if (!connectionString) {
 
     const branchA = await admin.branch.create({ data: { tenant_id: tenantA.id, name: "Setor das Custodias", code: `SET-${tag}`, kind: "SETOR" } });
     const uopA = await admin.branch.create({ data: { tenant_id: tenantA.id, name: "UOP das Custodias", code: `UOP-${tag}`, kind: "FILIAL" } });
-    const yardP1 = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Patio P1", address: "Endereco do patio P1" } });
-    const yardP2 = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Patio P2", address: "Endereco do patio P2" } });
+    const yardP1 = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: uopA.id, name: "Patio P1", address: "Endereco do patio P1" } });
+    const yardP2 = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: uopA.id, name: "Patio P2", address: "Endereco do patio P2" } });
     seed.branchA = branchA.id; seed.uopA = uopA.id; seed.yardP1 = yardP1.id; seed.yardP2 = yardP2.id;
 
     // UMA concessão YARD = P1. Filial e UOP NÃO são concedidos: só o pátio decide o recorte.

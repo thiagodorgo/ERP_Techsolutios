@@ -148,7 +148,8 @@ if (!connectionString) {
     }
     filial = (await admin.branch.create({ data: { tenant_id: org, name: `Filial ${tag}`, code: `F${tag}`, kind: "FILIAL" } })).id;
     patioA = (await admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio A ${tag}`, address: "Rua Um" } })).id;
-    patioB = (await admin.yard.create({ data: { tenant_id: org, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
+    const filialB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org);
+    patioB = (await admin.yard.create({ data: { tenant_id: org, branch_id: filialB, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
     equipe = (await admin.team.create({ data: { tenant_id: org, name: `Equipe ${tag}` } })).id;
 
     // O administrador da empresa inteira e o gestor só do Pátio A.
@@ -228,7 +229,8 @@ if (!connectionString) {
     });
 
     await t.test("pátio de outra organização ou inexistente: 422 scope_not_available, sem vazar", async () => {
-      const alheio = await admin.yard.create({ data: { tenant_id: outraOrg, name: `Pátio alheio ${tag}`, address: "Rua" } });
+      const filialAlheia = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, outraOrg);
+      const alheio = await admin.yard.create({ data: { tenant_id: outraOrg, branch_id: filialAlheia, name: `Pátio alheio ${tag}`, address: "Rua" } });
       const antes = await contagemDePessoas();
       for (const resourceId of [alheio.id, randomUUID()]) {
         const resposta = await chamar(adminPessoa, "POST", "/users", {
