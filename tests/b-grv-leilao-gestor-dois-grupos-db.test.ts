@@ -44,6 +44,7 @@ if (!connectionString) {
       const managerCount = await db.economicGroupManager.count({ where: { identity_id: identity, revoked_at: null } });
       assert.equal(membershipCount, 2, "a fixture deve ter dois vínculos");
       assert.equal(managerCount, 2, "a identidade deve ter marca ativa nos dois grupos");
+      assert.notEqual(groups[0].id, groups[1].id, "os vínculos devem apontar a grupos diferentes");
       await withTenantRls(db, tenant.id, async (tx) => {
         const repo = new PrismaAuctionRepository(tx);
         const at = new Date();
@@ -51,6 +52,14 @@ if (!connectionString) {
         const sale = [{ outcome: "SOLD", roundNumber: 1, recordedBy: user.id }] as never;
         await assert.rejects(resolveSecondPerson(sale, user.id, "self_confirmation_forbidden", { reason: "Motivo válido" }, () => repo.isActiveGroupManager(tenant.id, user.id, at)),
           (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 403 && (error as { reason?: string }).reason === "self_confirmation_forbidden");
+      });
+      // Controle positivo: com apenas um vínculo vigente, a mesma marca deve ser aceita.
+      await db.economicGroupMember.updateMany({
+        where: { tenant_id: tenant.id, group_id: groups[1].id },
+        data: { valid_to: new Date("2021-01-01T00:00:00Z") },
+      });
+      await withTenantRls(db, tenant.id, async (tx) => {
+        assert.equal(await new PrismaAuctionRepository(tx).isActiveGroupManager(tenant.id, user.id, new Date()), true);
       });
     } finally {
       await db?.$disconnect();
