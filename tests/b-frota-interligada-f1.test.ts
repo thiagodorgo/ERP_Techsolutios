@@ -18,10 +18,11 @@ function fixture() {
   const titles = new InMemoryFinancialTitleRepository();
   const changes = new InMemoryFinancialTitleChangeRepository();
   const periods: string[] = [];
+  const flags = { abatement: false, cheque: false };
   const finance = {
     titles, titleChanges: changes,
-    abatements: { findActiveByTitle: async () => undefined },
-    cheques: { findPendingByTitle: async () => [] },
+    abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
+    cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
     suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
     assertPeriodOpenShared: async (period: string) => { periods.push(period); },
   } as unknown as FinancialUowContext;
@@ -35,7 +36,7 @@ function fixture() {
     unit, resolveVehicle: async () => true,
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
   });
-  return { service, titles, changes, periods };
+  return { service, titles, changes, periods, flags };
 }
 
 test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async () => {
@@ -153,4 +154,20 @@ test("[FI-01] pago na hora vence na data do abastecimento", async () => {
   const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
   assert.ok(title);
   assert.equal(title.dueDate.toISOString().slice(0, 10), "2026-07-10");
+});
+
+test("[FI-05] pagamento, abatimento ou cheque pendente recusam alteração do custo", async () => {
+  for (const kind of ["payment", "abatement", "cheque"] as const) {
+    const { service, titles, flags } = fixture();
+    const first = await service.create(actor, {
+      vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    });
+    const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+    assert.ok(title);
+    if (kind === "payment") await titles.applyPaymentGuarded({ tenantId: actor.tenantId, financialTitleId: title.id, amount: 10 });
+    if (kind === "abatement") flags.abatement = true;
+    if (kind === "cheque") flags.cheque = true;
+    await assert.rejects(() => service.update(actor, first.fuelLog.id, { total_value: 100 }), (error: any) => error.statusCode === 409 && error.reason === "fleet_cost_already_paid", kind);
+    assert.equal((await titles.findById(actor.tenantId, title.id))?.amount, 123.45);
+  }
 });
