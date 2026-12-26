@@ -78,6 +78,7 @@ export class PresentationService {
     actor: PresentationActorContext,
     processId: string,
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.createFromForRepairRelease({
@@ -111,6 +112,7 @@ export class PresentationService {
     body: RawRecord,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
     const dueAt = parseDueAt(body.due_at);

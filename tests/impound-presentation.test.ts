@@ -397,3 +397,20 @@ test("M05-08a encerramento exige autor da sessão e não grava em caso de ausên
   assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id)).presentedBy, scene.user.userId);
   assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" })).voidedBy, scene.user.userId);
 });
+
+test("reapresentação: criação e correção exigem autor autenticado", async () => {
+  const { service, presentationRepo, impoundRepo } = setup();
+  const user = actor();
+  const row = processRow(user.tenantId);
+  impoundRepo.seedProcessForTests(row);
+  registerRelease(presentationRepo, row, new Date("2026-12-10T12:00:00.000Z"));
+  const created = await service.create(user, row.id);
+  const anonymous = { ...user, userId: "" };
+  const unauthorized = (error: unknown) => error instanceof PresentationError && error.statusCode === 401;
+  const results = await Promise.allSettled([
+    service.create(anonymous, row.id),
+    service.correct(anonymous, row.id, created.id, { due_at: "2026-12-11T12:00:00.000Z", reason: "Correção de prazo", expected_version: 1 }),
+  ]);
+  assert.deepEqual(results.map((result) => result.status === "rejected" && unauthorized(result.reason)), [true, true]);
+
+});
