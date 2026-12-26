@@ -185,6 +185,8 @@ export type CreateFinancialTitleForSourceInput = {
 export type UpdateFinancialTitleInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
+  /** Uso interno pela origem; o PATCH público não aceita trocar o tipo. */
+  readonly partyType?: string;
   readonly partyId?: string;
   readonly partyName?: string;
   readonly document?: string;

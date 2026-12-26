@@ -229,7 +229,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       // por row lock (EvalPlanQual). Nenhum campo lateral pode escapar se o CAS falhar.
       const updatedCount = await this.client.$executeRaw`
         UPDATE financial_titles
-           SET party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
+           SET party_type = CASE WHEN ${input.partyType !== undefined} THEN ${input.partyType ?? null} ELSE party_type END,
+               party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
                party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
                document = CASE WHEN ${input.document !== undefined} THEN ${input.document ?? null} ELSE document END,
                category = CASE WHEN ${input.category !== undefined} THEN ${input.category ?? null} ELSE category END,

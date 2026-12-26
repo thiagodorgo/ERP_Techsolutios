@@ -131,3 +131,15 @@ test("[FI-06] abastecimento gerado pelo RDV guarda a forma reservada", async () 
   });
   assert.equal(created.fuelLog.paymentMode, "expense_report");
 });
+
+test("[FI-03] informar fornecedor corrige tipo e favorecido da conta", async () => {
+  const { service, titles } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  await service.update(actor, first.fuelLog.id, { supplier_id: supplier });
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.equal(title?.partyId, supplier);
+  assert.equal(title?.partyType, "supplier");
+  assert.equal(title?.partyName, "Fornecedor de teste");
+});

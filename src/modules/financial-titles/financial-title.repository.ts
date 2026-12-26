@@ -483,6 +483,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     const updated: FinancialTitle = {
       ...current,
       ...definedFields({
+        partyType: input.partyType,
         partyId: input.partyId,
         partyName: input.partyName,
         document: input.document,

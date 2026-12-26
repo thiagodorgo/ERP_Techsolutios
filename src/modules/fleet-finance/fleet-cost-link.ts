@@ -27,7 +27,8 @@ export async function reconcileFleetCostInUnit(
   const amount = roundMoney(log.totalValue);
   const dueDate = parseBusinessDate(log.paymentDueDate ?? log.fueledAt);
   const same = (title: FinancialTitle): boolean => wanted && title.amount === amount &&
-    title.dueDate.getTime() === dueDate.getTime() && title.partyId === log.supplierId;
+    title.dueDate.getTime() === dueDate.getTime() && title.partyId === log.supplierId &&
+    title.partyType === (log.supplierId ? "supplier" : "other");
   if (!current && !wanted) return;
   if (current && same(current)) return;
 
@@ -49,7 +50,7 @@ export async function reconcileFleetCostInUnit(
       return;
     }
     const result = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, amount,
-      dueDate, partyId: log.supplierId, partyName: supplierName ?? "Posto não informado", updatedBy: actor.userId });
+      dueDate, partyType: log.supplierId ? "supplier" : "other", partyId: log.supplierId, partyName: supplierName ?? "Posto não informado", updatedBy: actor.userId });
     if (result.outcome !== "updated") throw costAlreadyPaid();
     const changes: Record<string, unknown> = {};
     if (locked.amount !== result.title.amount) changes.amount = { from: locked.amount, to: result.title.amount };
