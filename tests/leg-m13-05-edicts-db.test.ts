@@ -9,8 +9,12 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { Prisma } from "@prisma/client";
+
+import { PrismaAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaNoticeEdictRepository } from "../src/modules/impound/impound.notification-edict.repository.js";
+import { DEFAULT_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 import { buildNoticeEdictPreview } from "../src/modules/impound/impound.notification-edict.service.js";
 import { PrismaNotificationEdictRepository } from "../src/modules/reports/notification-edict.repository.js";
 import type { NotificationEdictQuery } from "../src/modules/reports/notification-edict.types.js";
@@ -297,6 +301,8 @@ if (!connectionString) {
     const other = await seedTenant(db, "m0507-outro");
     const profile = await seedProfile(db, tenant, "Perfil mensal");
     const otherProfile = await seedProfile(db, other, "Perfil outro");
+    const manausYard = await seedYard(db, tenant, "Pátio Manaus", null);
+    await db.$executeRaw`UPDATE yards SET timezone = 'America/Manaus' WHERE id = ${manausYard}::uuid`;
     const dueAt = new Date("2026-11-15T12:00:00.000Z");
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0001", dueAt });
     const issued = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0002", dueAt });
@@ -307,10 +313,40 @@ if (!connectionString) {
     await db.$executeRaw`UPDATE process_notifications SET status = 'ISSUED', issued_at = '2026-11-15'::timestamptz, channel = 'EDICT' WHERE id = ${outside.notificationId}::uuid`;
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0006", dueAt: new Date("2026-11-01T02:59:59Z") });
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0007", dueAt: new Date("2026-12-01T02:59:59Z") });
-    await seedVivo(db, { tenantId: other, profileId: otherProfile, plate: "BBB0001", dueAt });
+    await seedVivo(db, {
+      tenantId: tenant, profileId: profile, plate: "AAA0008", yardId: manausYard,
+      dueAt: new Date("2026-12-01T03:30:00Z"),
+    });
+    await seedVivo(db, { tenantId: other, profileId: otherProfile, plate: "AAA0001", drv: "DRV-OUTRO", dueAt });
     const repository = new PrismaNoticeEdictRepository(role!.client);
     const rows = await repository.list({ tenantId: tenant, month: "2026-11" });
-    assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002", "AAA0007"]);
+    assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002", "AAA0007", "AAA0008"]);
+    const otherRows = await repository.list({ tenantId: other, month: "2026-11" });
+    assert.deepEqual(otherRows.map((row) => row.occurrenceNumber), ["DRV-OUTRO"]);
+  });
+
+  test("T-03 T-12c prévia usa o DRV e preserva linhas incompletas", async () => {
+    assert.ok(db && role);
+    const tenant = await seedTenant(db, "m0507-drv");
+    const profileId = await seedProfile(db, tenant, "Perfil mensal");
+    const dueAt = new Date("2026-11-15T12:00:00Z");
+    const fields = { tenantId: tenant, profileId, dueAt, ownerName: "Proprietário", brand: "Marca", model: "Modelo", color: "Azul" };
+    const complete = await seedVivo(db, { ...fields, plate: "AAA0001", drv: "DRV-100", chassis: "CHASSI-100" });
+    await seedVivo(db, { ...fields, plate: "AAA0002", drv: "DRV-200" });
+    await db.$executeRaw`UPDATE impound_processes SET incident_report_number = 'BO-700'
+      WHERE id = ${complete.processId}::uuid`;
+    await db.$executeRaw`INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at)
+      VALUES (${tenant}::uuid, ${complete.processId}::uuid, 'OWNER_INITIAL', 'DUE', ${dueAt})`;
+
+    const rows = await new PrismaNoticeEdictRepository(role.client).list({ tenantId: tenant, month: MONTH });
+    const preview = buildNoticeEdictPreview(MONTH, rows);
+    assert.equal(preview.totalRecords, 2);
+    assert.equal(preview.incompleteRows, 1);
+    assert.equal(preview.hasIncompleteRequiredFields, true);
+    assert.deepEqual(preview.items.map(({ occurrenceNumber, missingFields }) => ({ occurrenceNumber, missingFields })), [
+      { occurrenceNumber: "DRV-100", missingFields: [] },
+      { occurrenceNumber: "DRV-200", missingFields: ["chassi"] },
+    ]);
   });
 
   test("credor distingue financiamento ativo, encerrado e inexistente", async () => {
@@ -350,35 +386,71 @@ if (!connectionString) {
     const osA = await seedWorkOrder(db, tenant, "M0507-A", "OS A", unitA);
     const osB = await seedWorkOrder(db, tenant, "M0507-B", "OS B", unitB);
     const osChild = await seedWorkOrder(db, tenant, "M0507-C", "OS filha", child);
+    const other = await seedTenant(db, "m0507-outra-unidade");
+    const otherProfile = await seedProfile(db, other, "Perfil outro");
+    const otherUnit = await seedAuthorityUnit(db, other, "ORGAO", "Outra organização");
+    const otherOrder = await seedWorkOrder(db, other, "M0507-A", "Outra OS A", otherUnit);
     const dueAt = new Date("2026-11-15T12:00:00Z");
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0001", dueAt, yardId: yardA, serviceOrderId: osA });
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "BBB0002", dueAt, yardId: yardB, serviceOrderId: osB });
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "CCC0003", dueAt, yardId: yardB, serviceOrderId: osChild });
-    const repository = new PrismaNoticeEdictRepository(role!.client);
+    await seedVivo(db, { tenantId: other, profileId: otherProfile, plate: "DDD0004", dueAt, serviceOrderId: otherOrder });
+    const repository = new PrismaNoticeEdictRepository(role.client);
+    const units = new PrismaAuthorityUnitRepository(role.client);
     const yardRows = await repository.list({ tenantId: tenant, month: "2026-11", yardIds: [yardA], branchIds: [] });
     assert.deepEqual(yardRows.map((row) => row.plate), ["AAA0001"]);
-    const unitRows = await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [unitA, child] });
+    const unitIds = await units.descendantUnitIds(tenant, unitA);
+    assert.deepEqual([...unitIds].sort(), [unitA, child].sort());
+    const unitRows = await repository.list({ tenantId: tenant, month: "2026-11", unitIds });
     assert.deepEqual(unitRows.map((row) => row.plate), ["AAA0001", "CCC0003"]);
     assert.deepEqual(await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [] }), []);
   });
 
-  test("T-10 migração do edital concede apenas administrador e gestor e é idempotente", async () => {
+  test("T-10 migração do edital concede apenas administrador e gestor e reverte o drill", async () => {
+    assert.ok(db);
     const tenant = await seedTenant(db, "m0507-migration");
-    for (const key of ["tenant_admin", "manager", "auditor"]) {
+    const permission = "impound:notice_edict";
+    const expectedRoles = ["manager", "tenant_admin"];
+    assert.deepEqual(DEFAULT_ROLES.filter((key) => resolvePermissionsForRoles([key]).includes(permission)).sort(), expectedRoles);
+    for (const key of [...expectedRoles, "operator", "auditor"]) {
       await db.role.create({ data: { tenant_id: tenant, key, name: key, scope: "tenant" } });
     }
+
     const sql = readFileSync(path.join(ROOT, "prisma/migrations/20261230120000_add_impound_notice_edict_permission/migration.sql"), "utf8");
-    const statements = sql.split(/;\s*\n/).map((v) => v.trim()).filter((v) => v && !/^(BEGIN|COMMIT);?$/i.test(v));
-    for (let repeat = 0; repeat < 2; repeat += 1) {
-      await db.$transaction(async (tx: any) => { for (const statement of statements) await tx.$executeRawUnsafe(statement); });
+    const statements = sql.split(";").map((statement) => statement.trim()).filter(Boolean);
+    assert.equal(statements.shift(), "BEGIN");
+    assert.equal(statements.pop(), "COMMIT");
+    assert.equal(statements.length, 2);
+
+    async function snapshot(client: Pick<Prisma.TransactionClient, "$queryRaw" | "permission">) {
+      const grants = await client.$queryRaw<Array<{ key: string }>>`
+        SELECT r.key FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+        JOIN permissions p ON p.id = rp.permission_id
+        WHERE r.tenant_id = ${tenant}::uuid AND p.key = ${permission} ORDER BY r.key`;
+      const permissions = await client.permission.findMany({ where: { key: permission }, select: { id: true } });
+      return { roles: grants.map((row) => row.key), permissions };
     }
-    const rows = await db.$queryRaw<Array<{ key: string }>>`
-      SELECT r.key FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
-      JOIN permissions p ON p.id = rp.permission_id
-      WHERE r.tenant_id = ${tenant}::uuid AND p.key = 'impound:notice_edict' ORDER BY r.key`;
-    assert.deepEqual(rows.map((row) => row.key), ["manager", "tenant_admin"]);
-    const count = await db.permission.count({ where: { key: "impound:notice_edict" } });
-    assert.equal(count, 1);
+
+    const before = await snapshot(db);
+    assert.deepEqual(before.roles, []);
+    const rollback = new Error("Reverter o drill do edital");
+    assert.equal(before.permissions.length, 1);
+    await assert.rejects(db.$transaction(async (tx: Prisma.TransactionClient) => {
+      await tx.permission.update({ where: { key: permission }, data: { key: 'impound:notice_edict_drill_saved' } });
+      assert.deepEqual(await snapshot(tx), { roles: [], permissions: [] });
+      await tx.$executeRawUnsafe(statements[0]!);
+      const afterInsert = await snapshot(tx);
+      assert.deepEqual(afterInsert.roles, []);
+      assert.equal(afterInsert.permissions.length, 1);
+      await tx.$executeRawUnsafe(statements[1]!);
+      const applied = await snapshot(tx);
+      assert.deepEqual(applied.roles, expectedRoles);
+      assert.equal(applied.permissions.length, 1);
+      for (const statement of statements) await tx.$executeRawUnsafe(statement);
+      assert.deepEqual(await snapshot(tx), applied);
+      throw rollback;
+    }), (error) => error === rollback);
+    assert.deepEqual(await snapshot(db), before);
   });
 
   test("T-ED-db-01 RLS isola três organizações (probe cru sem GUC enxerga 0; list(A) devolve só A)", async () => {
