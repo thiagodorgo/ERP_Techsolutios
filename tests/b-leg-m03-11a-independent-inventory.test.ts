@@ -15,3 +15,15 @@ test("M03 independent inventory covers the exact schema pairs once", () => {
   assert.deepEqual(ids, schema);
   assert.ok(inventory.every((row) => row.length === 4 && row[2] && row[3]));
 });
+
+import { assertM03Inventory } from "../src/modules/legacy-import/importers/m03.js";
+
+test("M03 contract rejects missing extra and duplicate source columns", () => {
+  const rows = readFileSync("docs/migracao-legado/inventario-esquema-m03.csv", "utf8").trim().split(/\r?\n/).slice(1)
+    .map((line) => line.split(";"))
+    .map((row) => `${row[0]}.${row[1]}`);
+  assert.doesNotThrow(() => assertM03Inventory(rows));
+  assert.throws(() => assertM03Inventory(rows.slice(1)));
+  assert.throws(() => assertM03Inventory([...rows, "contas.campo_novo"]));
+  assert.throws(() => assertM03Inventory([...rows.slice(1), rows[1]!]));
+});
