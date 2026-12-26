@@ -127,7 +127,7 @@ async function collide(processId: string, releaseId: string, first: () => Promis
   return pending!;
 }
 
-test("T-02: duas pessoas no mesmo cartão serializam e outro pátio/organização não acessam", async () => {
+test("T-02 parcial: duas pessoas no mesmo cartão serializam e outro pátio/organização não acessam", async () => {
   const target = await seed(tenantId, profileId, yardA);
   const otherYard = await seed(tenantId, profileId, yardB);
   const foreign = await seed(otherTenantId, otherProfileId, foreignYard);
@@ -154,7 +154,7 @@ test("T-02: duas pessoas no mesmo cartão serializam e outro pátio/organizaçã
   assert.deepEqual(await admin.impoundRelease.findUnique({ where: { id: foreign.releaseId } }), foreignBefore);
 });
 
-test("T-02: cartões independentes aceitam a mesma versão e preservam os dois valores", async () => {
+test("T-02 parcial: cartões independentes aceitam a mesma versão e preservam os dois valores", async () => {
   const target = await seed(tenantId, profileId, yardA);
   const read = await request(actors.a, target.processId, "");
   assert.equal(read.status, 200, JSON.stringify(read.body));
@@ -170,7 +170,7 @@ test("T-02: cartões independentes aceitam a mesma versão e preservam os dois v
   assert.equal(stored.transport_mode, "CONVENIADO");
 });
 
-test("T-14: terceiro com versão velha não cria papel nem altera a liberação", async () => {
+test("T-14 parcial: terceiro com versão velha não cria papel nem altera a liberação", async () => {
   const target = await seed(tenantId, profileId, yardA);
   const third = await admin.party.create({ data: { tenant_id: tenantId, kind: "PERSON", display_name: "Terceiro de teste", document_type: "NONE" } });
   const read = await request(actors.a, target.processId, "");
@@ -231,7 +231,7 @@ test("T-04 parcial: token de uma liberação substituída não edita a linha nov
   assert.deepEqual(await admin.impoundRelease.findUnique({ where: { id: current.body.data.id } }), before);
 });
 
-test("T-15: escrita igual carimba versão e duas abas sem leitura pessoal são indistinguíveis", async () => {
+test("T-15 parcial: escrita igual carimba versão e duas abas sem leitura pessoal são indistinguíveis", async () => {
   const target = await seed(tenantId, profileId, yardA);
   const read = await request(actors.a, target.processId, "");
   const blindRead = await request(actors.blind, target.processId, "");

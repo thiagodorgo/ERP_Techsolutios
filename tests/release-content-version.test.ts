@@ -250,6 +250,8 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     assert.deepEqual(Object.keys(otherRepeat.body.error.details).sort(), ["changedFields", "currentVersion"]);
     assert.deepEqual(otherRepeat.body.error.details.changedFields, ["recipientPhone"]);
     assert.equal(JSON.stringify(otherRepeat.body).includes("11999990000"), false);
+    const expectedConflict = { error: { code: "RELEASE_CONFLICT", reason: "release_version_stale", message: "Esta liberação foi alterada depois que você abriu a tela. Confira e tente de novo.", details: { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] } } };
+    assert.deepEqual(otherRepeat.body, expectedConflict);
     const restrictedHeaders = { "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager", "x-permissions": "impound:read,release:process" };
     const restrictedRead = await fetch(base, { headers: restrictedHeaders });
     const masked = await restrictedRead.json() as any;
@@ -260,6 +262,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     assert.deepEqual([restrictedRepeat.status, restrictedRepeat.body.error.reason], [409, "release_version_stale"]);
     assert.deepEqual(restrictedRepeat.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
     assert.equal(JSON.stringify(restrictedRepeat.body).includes("11999990000"), false);
+    assert.deepEqual(restrictedRepeat.body, expectedConflict);
     const stale = await post("/for-repair/start", { expected_version: initialVersion });
     assert.deepEqual([stale.status, stale.body.error.reason], [409, "release_version_stale"]);
     assert.deepEqual(stale.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
@@ -321,6 +324,9 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     // Um cartão não conflita com a mudança do outro cartão.
     const transport = await post("/transport", { expected_version: initialVersion, transport_mode: "CONVENIADO" });
     assert.equal(transport.status, 200, JSON.stringify(transport.body));
+    const transportRepeat = await postTo(processId, "/transport", { expected_version: initialVersion, transport_mode: "CONVENIADO" }, user.id, "impound:read,release:process");
+    assert.equal(transportRepeat.status, 200, JSON.stringify(transportRepeat.body));
+    assert.equal(transportRepeat.body.data.version, transport.body.data.version);
     const transportStale = await post("/transport", { expected_version: version, transport_mode: "THIRD_PARTY", carrier_plate: "XYZ1A23" }, other.id);
     assert.deepEqual([transportStale.status, transportStale.body.error.reason], [409, "release_version_stale"]);
     assert.deepEqual(transportStale.body.error.details, { currentVersion: transport.body.data.version, changedFields: ["transportMode", "carrierPlate"] });
