@@ -178,6 +178,13 @@ if (!connectionString) {
   }
 
   async function call(who: Person, method: string, route: string, body?: unknown): Promise<Reply> {
+    // A gravação da liberação exige a versão lida: o teste lê e devolve, como a tela faz.
+    const versioned = method === "POST" && !(body instanceof FormData)
+      && /^(\/impound-processes\/[^/]+\/release)\/(?:recipient|transport|consume|for-repair\/start)$/.exec(route);
+    if (versioned) {
+      const version = (await call(who, "GET", versioned[1]!)).body?.data?.version;
+      if (typeof version === "string") body = { ...(body as Record<string, unknown> | undefined), expected_version: version };
+    }
     const form = body instanceof FormData;
     const response = await fetch(`${baseUrl}/api/v1${route}`, {
       method,
