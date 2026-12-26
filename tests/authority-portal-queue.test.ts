@@ -17,6 +17,7 @@ import {
   getMemoryAuthorityPortalQueueRepositoryForTests,
   resetAuthorityPortalQueueRuntimeForTests,
 } from "../src/modules/authority/authority-portal-queue.service.js";
+import { createCepService } from "../src/modules/registry/geo/cep.service.js";
 import { getMemoryAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
 import { resetAuthorityCredentialRuntimeForTests } from "../src/modules/authority/authority-credential.service.js";
 import { hashPassword, type ScryptParams } from "../src/modules/authority/authority-password.js";
@@ -146,6 +147,14 @@ async function seedPresentation(ctx: Pick<Ctx, "tenantId">, processId: string, d
   return created.id;
 }
 
+// Provedor de CEP dublado: nada sai para a internet.
+const cepService = createCepService({
+  lookup: async (cep) =>
+    cep === "01001000"
+      ? { status: "found", address: { cep: "01001-000", logradouro: "Praça da Sé", complemento: "", bairro: "Sé", cidade: "São Paulo", uf: "SP", ibge: "3550308" } }
+      : { status: cep === "99999999" ? "not_found" : "unavailable" },
+});
+
 async function setup(): Promise<Ctx> {
   resetImpoundRuntimeForTests();
   resetPresentationRuntimeForTests();
@@ -167,7 +176,7 @@ async function setup(): Promise<Ctx> {
     sessionSecret: SESSION_SECRET,
     minLatencyMs: 0,
   });
-  const router = createAuthorityPortalRouter(undefined, undefined, undefined, undefined, undefined, async () => service);
+  const router = createAuthorityPortalRouter(undefined, undefined, undefined, undefined, undefined, async () => service, undefined, undefined, undefined, async () => cepService);
   const server: Server = createPortalApp({ authorityRouter: router }).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const { port } = server.address() as AddressInfo;
@@ -605,6 +614,25 @@ test("T-014 tenant/id do corpo ou query são IGNORADOS: o escopo vem da sessão 
     assert.equal((await get(ctx, "/impound-queue?limit=0", cred.session)).status, 400);
     assert.equal((await get(ctx, "/impound-queue?limit=101", cred.session)).status, 400);
     assert.equal((await get(ctx, "/impound-queue?offset=-1", cred.session)).status, 400);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("CEP no portal: com sessão preenche o local do pedido; sem sessão ou suspensa é 401", async () => {
+  const ctx = await setup();
+  try {
+    const unitX = await seedUnit(ctx, "ORGAO", "Órgão X");
+    const ativa = await seedCredential(ctx, { authorityUnitId: unitX });
+    const found = await get(ctx, "/cep/01001-000", ativa.session);
+    assert.equal(found.status, 200);
+    assert.equal((found.json() as { data: { logradouro: string } }).data.logradouro, "Praça da Sé");
+    assert.equal((await get(ctx, "/cep/99999999", ativa.session)).status, 404);
+    assert.equal((await get(ctx, "/cep/11111111", ativa.session)).status, 503);
+    assert.equal((await get(ctx, "/cep/123", ativa.session)).status, 400);
+    const suspensa = await seedCredential(ctx, { authorityUnitId: unitX, status: "SUSPENDED" });
+    assert.equal((await get(ctx, "/cep/01001000", suspensa.session)).status, 401);
+    assert.equal((await get(ctx, "/cep/01001000")).status, 401);
   } finally {
     await ctx.close();
   }
