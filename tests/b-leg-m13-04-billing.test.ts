@@ -1,0 +1,27 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sumCanonicalMoney } from "../src/modules/reports/billing/billing.money.js";
+
+test("T-04a-05: soma exata, ajustes e média por processo distinto", () => {
+  assert.deepEqual(sumCanonicalMoney([
+    { amount: "90071992547409.91", currency: "BRL", processId: "a" },
+    { amount: "0.10", currency: "BRL", processId: "a" },
+    { amount: "-0.02", currency: "BRL", processId: "b" },
+  ]), { total: "90071992547409.99", currency: "BRL", processCount: 2, average: "45035996273705.00" });
+});
+
+test("T-04a-05: rejeita moeda mista e valores não canônicos", () => {
+  assert.throws(() => sumCanonicalMoney([
+    { amount: "1.00", currency: "BRL", processId: "a" },
+    { amount: "1.00", currency: "USD", processId: "b" },
+  ]), /MIXED_CURRENCY/);
+  assert.throws(() => sumCanonicalMoney([{ amount: "1.001", currency: "BRL", processId: "a" }]), /INVALID_MONEY/);
+});
+
+test("T-04a-05: arredonda meio centavo para longe de zero e lida com conjunto vazio", () => {
+  assert.deepEqual(sumCanonicalMoney([]), { total: "0.00", currency: null, processCount: 0, average: "0.00" });
+  assert.equal(sumCanonicalMoney([
+    { amount: "-0.01", currency: "BRL", processId: "a" },
+    { amount: "0.00", currency: "BRL", processId: "b" },
+  ]).average, "-0.01");
+});
