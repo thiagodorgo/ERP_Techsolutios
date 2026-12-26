@@ -1,3 +1,4 @@
+const organizationScope = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -17,7 +18,7 @@ const actorB = { tenantId: tenantB, userId: randomUUID() };
 
 test("T-19 maquininha não gera DRAFT e PLATFORM_ACCOUNT exige partes", async () => {
   const repository = new InMemoryPayoutRepository();
-  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"));
+  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"), organizationScope);
   const card = await service.publishYardPayoutProfile(actorA, { yardId: yardA, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
   await assert.rejects(
     service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: card.id, reason: "importação" }),
@@ -36,7 +37,7 @@ test("T-19 maquininha não gera DRAFT e PLATFORM_ACCOUNT exige partes", async ()
 
 test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares legados", async () => {
   const repository = new InMemoryPayoutRepository();
-  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"));
+  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"), organizationScope);
   const recipient = await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor A" });
   const profile = await service.publishYardPayoutProfile(actorA, {
     yardId: yardA,
@@ -69,7 +70,7 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
 
 test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {
   const repository = new InMemoryPayoutRepository();
-  const service = new PayoutService(repository);
+  const service = new PayoutService(repository, () => new Date(), organizationScope);
   await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor solto" });
   const recipientsBefore = repository.listRecipients(tenantA).length;
   await assert.rejects(
@@ -82,7 +83,7 @@ test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {
 
 test("T-23 memória: perfil da organização B não influencia A", async () => {
   const repository = new InMemoryPayoutRepository();
-  const service = new PayoutService(repository);
+  const service = new PayoutService(repository, () => new Date(), organizationScope);
   const recipientB = await service.createRecipient(actorB, { yardId: yardB, displayName: "Recebedor B" });
   await service.publishYardPayoutProfile(actorB, {
     yardId: yardB,

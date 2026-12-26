@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { InMemoryPayoutRepository, PayoutService } from "../src/modules/payouts/index.js";
+
+test("T-19: escopo de pátio impede cadastro em outro pátio", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const otherYardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const reader = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardId }]; } };
+  const repository = new InMemoryPayoutRepository();
+
+  const service = new PayoutService(repository, () => new Date(), reader);
+  const allowed = await service.createRecipient(actor, { yardId, displayName: "Recebedor" });
+  assert.equal(allowed.yardId, yardId);
+  assert.equal(allowed.tenantId, tenantId);
+  assert.equal(allowed.displayName, "Recebedor");
+  assert.equal(allowed.status, "PENDING_ACCOUNT");
+  await assert.rejects(
+    service.createRecipient(actor, { yardId: otherYardId, displayName: "Outro" }),
+    (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404,
+  );
+});
+
+test("T-19: confirmação de conta respeita escopo do pátio", async () => {
+  const tenantId = randomUUID();
+  const allowedYard = randomUUID();
+  const otherYard = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const reader = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: allowedYard }]; } };
+  const repository = new InMemoryPayoutRepository();
+  const recipient = await repository.createRecipient({ tenantId, yardId: otherYard, displayName: "Outro", actorId: actor.userId, occurredAt: new Date() });
+  const service = new PayoutService(repository, () => new Date(), reader);
+  await assert.rejects(service.confirmRecipientAccount(actor, recipient.id, "conta"), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+  assert.equal((await repository.findRecipient(tenantId, recipient.id))?.status, "PENDING_ACCOUNT");
+});
+
+test("T-19: ativação de regra respeita escopo do pátio", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const reader = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: randomUUID() }]; } };
+  const repository = new InMemoryPayoutRepository();
+  const recipient = await repository.createRecipient({ tenantId, yardId, displayName: "Recebedor", paymentAccountRef: "conta", actorId: actor.userId, occurredAt: new Date() });
+  await repository.confirmRecipientAccount(tenantId, recipient.id, "conta", actor.userId, new Date());
+  const draft = await repository.createDraftRule({ tenantId, yardId, scope: "YARD", recipientId: recipient.id, percentage: "10.000000", reason: "Teste", actorId: actor.userId, occurredAt: new Date() });
+  const service = new PayoutService(repository, () => new Date(), reader);
+  await assert.rejects(service.activateDraftRule(actor, draft.id, { reason: "Teste" }), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+  assert.equal((await repository.findRule(tenantId, draft.id))?.status, "DRAFT");
+});
+
+test("T-19: criação de regra por perfil respeita escopo do pátio", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const reader = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: randomUUID() }]; } };
+  const repository = new InMemoryPayoutRepository();
+  const profile = await repository.publishYardPayoutProfile({ tenantId, yardId, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: randomUUID(), percentage: "100" }], actorId: actor.userId, occurredAt: new Date() });
+  const service = new PayoutService(repository, () => new Date(), reader);
+  await assert.rejects(service.createDraftRuleFromProfile(actor, { yardId, profileId: profile.id, reason: "Teste" }), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+  assert.equal(repository.listRules(tenantId).length, 0);
+});
+
+test("T-19: publicação de perfil respeita escopo do pátio", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const reader = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: randomUUID() }]; } };
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository, () => new Date(), reader);
+  await assert.rejects(service.publishYardPayoutProfile(actor, { yardId, receiptMode: "CARD_MACHINE_MANUAL", shares: [] }), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+  assert.equal(await repository.findActiveYardPayoutProfile(tenantId, yardId), null);
+});
+
+test("T-19: leitura de regra respeita escopo do pátio", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const reader = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: randomUUID() }]; } };
+  const service = new PayoutService(new InMemoryPayoutRepository(), () => new Date(), reader);
+  await assert.rejects(service.getActiveRule(actor, { yardId, scope: "YARD" }), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+});
+
+test("T-19: fábrica Prisma usa leitor persistido de escopo", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/modules/payouts/index.ts", import.meta.url), "utf8");
+  assert.match(source, /createPrismaPayoutService/);
+  assert.match(source, /new RlsUserAccessScopeRepository\(prisma\)/);
+});
+
+test("T-19: ator sem concessão não publica perfil", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository, () => new Date(), { async listByUserForTenant() { return []; } });
+  await assert.rejects(service.publishYardPayoutProfile(actor, { yardId, receiptMode: "CARD_MACHINE_MANUAL", shares: [] }), (error: unknown) =>
+    typeof error === "object" && error !== null && "reason" in error && error.reason === "not_found");
+  assert.equal(await repository.findActiveYardPayoutProfile(tenantId, yardId), null);
+});
