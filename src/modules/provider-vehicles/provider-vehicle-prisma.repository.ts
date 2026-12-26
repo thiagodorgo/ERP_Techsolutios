@@ -207,6 +207,15 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   private async assertTransporter(tenantId: string, transporterPartyId: string | null | undefined): Promise<void> {
     if (!transporterPartyId) return;
+    // P-1230-CORRIDA-PAPEL: trava a LINHA da pessoa ANTES de conferir o papel. O update de pessoa
+    // (encerrar papéis) começa travando a MESMA linha (lockParty em party-prisma.repository.ts); sem
+    // esta trava, o papel podia ser encerrado entre a checagem e a gravação do vínculo — e o reboque
+    // nascia vinculado a transportador com o papel já encerrado.
+    const locked = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT p.id FROM parties p
+      WHERE p.tenant_id = ${tenantId}::uuid AND p.id = ${transporterPartyId}::uuid AND p.canonical_party_id IS NULL
+      FOR UPDATE`;
+    if (!locked[0]) throw transporterNotFoundError();
     const party = await this.client.party.findFirst({
       where: { tenant_id: tenantId, id: transporterPartyId, canonical_party_id: null,
         kinds: { some: { kind: "AUTHORIZED_TRANSPORTER", ended_at: null } } },
