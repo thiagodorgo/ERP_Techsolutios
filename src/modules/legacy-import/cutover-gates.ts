@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { evaluateCutoverOrigins, isCutoverStage, type CutoverGateReport, type ReadCutoverOrigins } from "./cutover-origins.js";
+import { evaluateCutoverOrigins, isCutoverStage, matchesCutoverIdentity, type BoundCutoverOrigin, type CutoverFlowResult, type CutoverGateId, type CutoverGateReport, type CutoverIdentity, type CutoverOrigins, type GateEvidence, type ReadCutoverOrigins } from "./cutover-origins.js";
 
 export type { CutoverGateReport } from "./cutover-origins.js";
 
@@ -17,13 +17,98 @@ export function createCutoverReadinessVerifier(readOrigins: ReadCutoverOrigins) 
   return async (input: unknown): Promise<CutoverGateReport> => {
     if (!isRecord(input) || !isCutoverStage(input.stage)) return validateCutoverReadiness(input);
     try {
-      return evaluateCutoverOrigins(await readOrigins(input.stage));
+      const origins = await readOrigins(input.stage);
+      return evaluateCutoverOrigins(origins, origins && collectRehearsalEvidence(origins));
     } catch {
       const blocked = validateCutoverReadiness(input);
       return { ...blocked, blockers: ["origin_read_failed", ...blocked.blockers] };
     }
   };
 }
+
+function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<CutoverGateId, GateEvidence>> {
+  const { identity, flowInventory, flowResults, screenAcceptance, restoreDrill, rollbackReceipts, rehearsalTimings, areaRoster, approvalRegister, publicEvidence } = origins;
+  const evidence: Partial<Record<CutoverGateId, GateEvidence>> = {};
+  if (flowInventory && flowResults) evidence.gate_09 = checkOrigin(identity, flowResults, (results) => {
+    if (!matchesCutoverIdentity(flowInventory.identity, identity) || !validFlowResults(flowInventory.content, results)) return;
+    return [...flowInventory.content].sort();
+  });
+  if (screenAcceptance) evidence.gate_10 = checkOrigin(identity, screenAcceptance, (checks) => {
+    if (checks.length !== 2 || !(["T5", "T7"] as const).every((screen) => checks.some((check) => (
+      check.screen === screen && Number.isInteger(check.response_status) && check.response_status >= 200 && check.response_status <= 299 && isUtcTimestamp(check.accepted_at_utc)
+    )))) return;
+    return checks.map(({ screen, response_status, accepted_at_utc }) => ({ screen, response_status, accepted_at_utc }));
+  });
+  if (restoreDrill) evidence.gate_11 = checkOrigin(identity, restoreDrill, (drill) => {
+    const { backup_bytes, restored_from_bytes, expected_counts, restored_counts } = drill;
+    if (drill.restore_exit_code !== 0 || !(backup_bytes instanceof Uint8Array) || !(restored_from_bytes instanceof Uint8Array)
+      || !backup_bytes.length || !isAggregate(expected_counts) || !isAggregate(restored_counts) || !Object.keys(expected_counts).length
+      || aggregateKey(expected_counts) !== aggregateKey(restored_counts)) return;
+    const digest = createHash("sha256").update(backup_bytes).digest("hex");
+    if (digest !== createHash("sha256").update(restored_from_bytes).digest("hex")) return;
+    return [digest, aggregateKey(restored_counts)];
+  });
+  if (rollbackReceipts) evidence.gate_12 = checkOrigin(identity, rollbackReceipts, (proofs) => {
+    if (!hasValidRollbackProofs(proofs, identity)) return;
+    return proofs.map((proof) => (proof as Record<string, unknown>).integrity_sha256).sort();
+  });
+  if (rehearsalTimings) evidence.gate_14 = checkOrigin(identity, rehearsalTimings, (timings) => {
+    const minimum = computeCutoverWindow(timings.phase_durations_ms, timings.tests_and_acceptance_ms);
+    if (Number.isSafeInteger(timings.agreed_window_ms) && timings.agreed_window_ms >= minimum) return [minimum, timings.agreed_window_ms];
+  });
+  if (areaRoster && approvalRegister) evidence.gate_15 = checkOrigin(identity, approvalRegister, (register) => {
+    if (!matchesCutoverIdentity(areaRoster.identity, identity)) return;
+    const { content: roster } = areaRoster;
+    const { area_approvals, administrative_record, administrator_ref, evaluated_at_utc } = register;
+    if (!validAreaApprovals({ expected_areas: roster.map(({ area }) => area), area_approvals, evaluated_at_utc })
+      || !validAdministrativeRecord(administrative_record, evaluated_at_utc)
+      || administrative_record.responsible_ref !== administrator_ref
+      || !roster.every(({ area, responsible_ref }) => area_approvals.some((approval) => approval.area === area
+        && approval.responsible_ref === responsible_ref && Date.parse(approval.at_utc) <= Date.parse(administrative_record.at_utc)))) return;
+    return { areas: area_approvals, administrative: administrative_record };
+  });
+  if (publicEvidence) evidence.gate_17 = checkOrigin(identity, publicEvidence, (artifacts) => {
+    if (!artifacts.length) return;
+    return artifacts.map(sanitizeCutoverEvidence);
+  });
+  return evidence;
+}
+
+function checkOrigin<T>(identity: CutoverIdentity, origin: BoundCutoverOrigin<T>, measure: (content: T) => unknown): GateEvidence {
+  try {
+    if (matchesCutoverIdentity(origin.identity, identity)) {
+      const material = measure(origin.content);
+      if (material !== undefined) return { valid: true, material };
+    }
+  } catch {
+    // Malformed evidence blocks its own gate without exposing source data.
+  }
+  return { valid: false, material: null };
+}
+
+function validFlowResults(expected: readonly string[], results: readonly CutoverFlowResult[]): boolean {
+  const roster = new Set(expected);
+  if (expected.length < 89 || roster.size !== expected.length || results.length !== roster.size
+    || !expected.every((id) => typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id))) return false;
+  const seen = new Set(results.map(({ flow_id }) => flow_id));
+  return seen.size === roster.size && results.every(({ flow_id, outcome }) => outcome === "passed" && roster.has(flow_id));
+}
+
+function hasValidRollbackProofs(proofs: unknown, identity: { readonly snapshot_sha256?: unknown; readonly approved_head?: unknown; readonly batch_ref?: unknown }): proofs is unknown[] {
+  const requiredRollbackModes = ["pre_open", "post_open"] as const;
+  return Array.isArray(proofs) && proofs.length === 2 && requiredRollbackModes.every((mode) => {
+    const matches = proofs.filter((proof) => isRecord(proof) && proof.mode === mode);
+    const proof = matches[0];
+    return matches.length === 1 && isRecord(proof) && validateRollbackProof(proof, mode).status === "passed"
+      && proof.snapshot_sha256 === identity.snapshot_sha256 && proof.approved_head === identity.approved_head && proof.batch_ref === identity.batch_ref;
+  });
+}
+
+function validAdministrativeRecord(record: unknown, evaluatedAt: unknown): boolean {
+  return isRecord(record) && record.accepted === true && typeof record.responsible_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(record.responsible_ref)
+    && isUtcTimestamp(record.at_utc) && isUtcTimestamp(evaluatedAt) && Date.parse(record.at_utc) <= Date.parse(evaluatedAt);
+}
+
 
 /** Computes the planned window from measured phase durations and acceptance time, in milliseconds. */
 export function computeCutoverWindow(phaseDurationsMs: readonly number[], testsAndAcceptanceMs: number): number {
@@ -109,11 +194,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
   if (!Number.isSafeInteger(input.approved_flow_count) || (input.approved_flow_count as number) < 89) blockers.push("approved_flow_count");
   if (!hasAcceptedPending(input, "optional_media_pending", "optional_media_ids", "optional_media_approvals")) blockers.push("optional_media_pending");
   if (!hasAcceptedPending(input, "non_blocking_issues", "non_blocking_issue_ids", "non_blocking_approvals")) blockers.push("non_blocking_issues");
-  const requiredRollbackModes = ["pre_open", "post_open"] as const;
-  if (!Array.isArray(input.rollback_proofs) || input.rollback_proofs.length !== 2 || requiredRollbackModes.some((mode) => {
-    const matches = (input.rollback_proofs as unknown[]).filter((proof) => isRecord(proof) && proof.mode === mode);
-    return matches.length !== 1 || validateRollbackProof(matches[0], mode).status !== "passed" || !isRecord(matches[0]) || matches[0].snapshot_sha256 !== input.snapshot_sha256 || matches[0].approved_head !== input.approved_head || matches[0].batch_ref !== input.batch_ref;
-  })) blockers.push("rollback_proofs");
+  if (!hasValidRollbackProofs(input.rollback_proofs, input)) blockers.push("rollback_proofs");
   const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
   if (!countKeys.every((key) => typeof input[key] === "string" && /^(0|[1-9][0-9]*)$/.test(input[key] as string))) {
     blockers.push("invalid_counts");
@@ -124,8 +205,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
     if (!Array.isArray(input.phase_durations_ms) || typeof input.tests_and_acceptance_ms !== "number" || typeof input.proposed_window_ms !== "number" || !Number.isSafeInteger(input.proposed_window_ms) || input.proposed_window_ms < computeCutoverWindow(input.phase_durations_ms, input.tests_and_acceptance_ms)) blockers.push("window");
   } catch { blockers.push("window"); }
   if (!validAreaApprovals(input)) blockers.push("area_approvals");
-  const admin = input.administrative_record;
-  if (!isRecord(admin) || admin.accepted !== true || typeof admin.responsible_ref !== "string" || !/^[a-zA-Z0-9_-]+$/.test(admin.responsible_ref) || !isUtcTimestamp(admin.at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(admin.at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("administrative_record");
+  if (!validAdministrativeRecord(input.administrative_record, input.evaluated_at_utc)) blockers.push("administrative_record");
   if (!isUtcTimestamp(input.acceptance_at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(input.acceptance_at_utc) < Date.parse("2026-12-22T03:00:00.000Z") || Date.parse(input.acceptance_at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("acceptance_date");
   const expected: readonly string[] = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"];
   const receipts = input.receipts;

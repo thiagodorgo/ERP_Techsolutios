@@ -48,9 +48,43 @@ export type CutoverIdentity = {
 };
 
 /** Private snapshots obtained by the service from the named origins in the gate catalogue. */
+export type CutoverFlowResult = { readonly flow_id: string; readonly outcome: "passed" | "failed" };
+
+export type CutoverApproval = {
+  readonly responsible_ref: string;
+  readonly accepted: boolean;
+  readonly at_utc: string;
+};
+
+export type BoundCutoverOrigin<T> = { readonly identity: CutoverIdentity; readonly content: T };
+
 export type CutoverOrigins = {
   readonly identity: CutoverIdentity;
   readonly reconciliation?: LegacyReconciliationSnapshot;
+  readonly flowInventory?: BoundCutoverOrigin<readonly string[]>;
+  readonly flowResults?: BoundCutoverOrigin<readonly CutoverFlowResult[]>;
+  readonly screenAcceptance?: BoundCutoverOrigin<readonly { readonly screen: "T5" | "T7"; readonly response_status: number; readonly accepted_at_utc: string }[]>;
+  readonly restoreDrill?: BoundCutoverOrigin<{
+    readonly restore_exit_code: number;
+    readonly backup_bytes: Uint8Array;
+    readonly restored_from_bytes: Uint8Array;
+    readonly expected_counts: Readonly<Record<string, string>>;
+    readonly restored_counts: Readonly<Record<string, string>>;
+  }>;
+  readonly rollbackReceipts?: BoundCutoverOrigin<readonly unknown[]>;
+  readonly rehearsalTimings?: BoundCutoverOrigin<{
+    readonly phase_durations_ms: readonly number[];
+    readonly tests_and_acceptance_ms: number;
+    readonly agreed_window_ms: number;
+  }>;
+  readonly areaRoster?: BoundCutoverOrigin<readonly { readonly area: string; readonly responsible_ref: string }[]>;
+  readonly approvalRegister?: BoundCutoverOrigin<{
+    readonly evaluated_at_utc: string;
+    readonly area_approvals: readonly (CutoverApproval & { readonly area: string })[];
+    readonly administrator_ref: string;
+    readonly administrative_record: CutoverApproval;
+  }>;
+  readonly publicEvidence?: BoundCutoverOrigin<readonly unknown[]>;
 };
 
 export type ReadCutoverOrigins = (stage: CutoverStage) => Promise<CutoverOrigins | undefined>;
@@ -69,17 +103,22 @@ export function isCutoverIdentity(value: CutoverIdentity): boolean {
     && [value.contract_version, value.transformer_version].every((version) => typeof version === "string" && /^[a-zA-Z0-9._@-]{1,64}$/.test(version));
 }
 
-type GateEvidence = { readonly valid: boolean; readonly material: unknown };
+export type GateEvidence = { readonly valid: boolean; readonly material: unknown };
 
-export function evaluateCutoverOrigins(origins?: CutoverOrigins): CutoverGateReport {
-  const evidence: Partial<Record<CutoverGateId, GateEvidence>> = {};
+const identityKeys = ["batch_ref", "snapshot_sha256", "manifest_sha256", "approved_head", "contract_version", "transformer_version"] as const;
+
+export function matchesCutoverIdentity(origin: CutoverIdentity, current: CutoverIdentity): boolean {
+  return identityKeys.every((key) => origin[key] === current[key]);
+}
+
+export function evaluateCutoverOrigins(origins?: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>> = {}): CutoverGateReport {
   if (origins?.reconciliation) collectReconciliation(origins.identity, origins.reconciliation, evidence);
   const gates = {} as Record<CutoverGateId, CutoverGateResult>;
   const blockers: string[] = [];
   for (const id of Object.keys(CUTOVER_GATE_ORIGINS) as CutoverGateId[]) {
     const measured = evidence[id];
     if (measured?.valid && origins && isCutoverIdentity(origins.identity)) {
-      gates[id] = { passed: true, evidence_sha256: evidenceDigest([id, origins.identity, measured.material]) };
+      gates[id] = { passed: true, evidence_sha256: evidenceDigest([id, identityKeys.map((key) => origins.identity[key]), measured.material]) };
     } else {
       const reason = `${CUTOVER_GATE_ORIGINS[id]}_${measured ? "invalid" : "missing"}` as const;
       gates[id] = { passed: false, reason };
@@ -96,7 +135,8 @@ function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconc
   try {
     const report = reconcileLegacySnapshot(snapshot);
     const moneyBalanced = !report.blockers.some(({ code }) => code === "MONEY_UNEXPLAINED");
-    const fiscalBalanced = !report.blockers.some(({ code }) => code === "FISCAL_UNEXPLAINED");
+    const fiscalBalanced = !report.blockers.some(({ code }) => code === "FISCAL_UNEXPLAINED")
+      && snapshot.fiscal.every(({ sourceCount, targetCount }) => sourceCount === targetCount && targetCount <= 1);
     const countsBalanced = report.counts.tables.length > 0 && report.counts.tables.every(({ closed }) => closed);
     evidence.gate_03 = { valid: snapshot.money.length > 0 && moneyBalanced, material: report.money };
     evidence.gate_04 = { valid: snapshot.fiscal.length > 0 && fiscalBalanced, material: report.fiscal };
