@@ -36,7 +36,7 @@ export class LegacyBilledPeriodCheckService {
     const input = parseLegacyCheckBody(body);
     const scope = await this.resolveScope(actor);
     const canPostNewItems = this.canPostNewItems(actor, scope);
-    if ((input.otherCharges?.newItems.length ?? 0) > 0 && !canPostNewItems) {
+    if (input.otherCharges?.newItems.some((item) => !("serviceCatalogId" in item)) && !canPostNewItems) {
       throw new ReleaseError(403, "FORBIDDEN", "charge_permission_required", "Acesso não permitido. Lançar cobrança com valor digitado exige a permissão própria e a organização inteira; marque uma já lançada ou peça a quem a tem."); // LEGACY_CHECK_CREATE
     }
     const now = this.now();
@@ -60,7 +60,9 @@ export class LegacyBilledPeriodCheckService {
     // Sem data = "o sistema antigo não cobrou nada".
     const through = throughQuery === undefined || throughQuery === "" ? null : parseDay(throughQuery);
     const otherCharges = parseReviewOtherCharges(otherChargesQuery);
-    const source = await this.ports.repository.review(actor, id);
+    const rawSource = await this.ports.repository.review(actor, id);
+    const source = actor.permissions.includes("legacy_archive:read_financial") && scope.organizationWide
+      ? rawSource : { ...rawSource, evidence: null };
     const now = this.now();
     if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null, canPostNewItems, now);
     const context: AccrualContext & { enteredAt: Date } = { ...source.context, enteredAt: source.context.enteredAt };

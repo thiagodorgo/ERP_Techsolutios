@@ -4,6 +4,7 @@ import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
 import {
   derivePresentationState,
+  startOfSaoPauloDay,
   type CloseOpenForReleaseInput,
   isPresentationOverdue,
   type PresentationListQuery,
@@ -107,7 +108,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
                ${input.state ?? null}::text AS state,
                ${input.notified ?? null}::boolean AS notified,
                ${input.overdue ?? null}::boolean AS overdue,
-               ${input.now}::timestamptz AS now,
+               ${startOfSaoPauloDay(input.now)}::timestamptz AS now,
                ${input.limit}::int AS lim,
                ${input.offset}::int AS off
              , ${scope.organizationWide}::boolean AS organization_wide
@@ -275,7 +276,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
 
   async listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]> {
     const rows = await this.client.impoundPresentation.findMany({
-      where: { tenant_id: tenantId, due_at: { lt: now }, presented_at: null, voided_at: null, ...(afterId ? { id: { gt: afterId } } : {}) },
+      where: { tenant_id: tenantId, due_at: { lt: startOfSaoPauloDay(now) }, presented_at: null, voided_at: null, ...(afterId ? { id: { gt: afterId } } : {}) },
       orderBy: { id: "asc" },
       take: limit,
     });

@@ -220,7 +220,7 @@ export type ReleaseChargeBasis = {
 };
 
 // ── Inputs de repositório ─────────────────────────────────────────────────────────────────────────────────────
-export type StartReleaseInput = {
+export type StartReleaseInput = RecipientContactFields & {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY (guarda de corrida sob lock)

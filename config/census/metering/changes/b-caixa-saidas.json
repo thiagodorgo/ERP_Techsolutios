@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-caixa-saidas",
+  "reason": "B-CAIXA-SAIDAS cria uma tabela tenant-scoped com RLS forcado para os pedidos de saida de caixa.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "cash_out_requests" }
+  ]
+}

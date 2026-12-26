@@ -1,0 +1,23 @@
+import type { FinancialTitle, FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
+
+/** Estado desejado de um custo, sem depender do modelo da origem. */
+export type FleetCost = {
+  readonly sourceType: FinancialTitleSourceType;
+  readonly sourceId: string;
+  readonly active: boolean;
+  readonly eligible: boolean;
+  readonly legacy: boolean;
+  readonly amount: number;
+  readonly partyId?: string;
+  readonly partyName: string;
+  readonly incurredAt: Date;
+  readonly dueDate: Date;
+  readonly description: string;
+  readonly launchLegacy?: boolean;
+  readonly yardId?: string;
+};
+
+export type FleetCostActor = { readonly tenantId: string; readonly userId: string };
+export type FleetCostOutcome =
+  | { readonly kind: "unchanged" | "not_required" }
+  | { readonly kind: "created" | "updated" | "removed"; readonly title: FinancialTitle };

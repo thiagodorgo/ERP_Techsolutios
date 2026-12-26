@@ -204,7 +204,7 @@ export function createMobileRouter(
     "/mobile/sync/work-order-actions",
     handleAsyncRoute(async (request, response) => {
       response.json({
-        data: await syncMobileWorkOrderActions(request.tenantContext, request.body ?? {}),
+        data: await syncMobileWorkOrderActions(request.tenantContext, request.body ?? {}, resolveWorkOrderService, { dispatches: resolveFieldDispatchService }),
       });
     }),
   );

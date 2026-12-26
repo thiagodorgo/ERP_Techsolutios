@@ -124,6 +124,7 @@
     "GET /api/v1/parties/registry",
     "GET /api/v1/parties/registry/preferences",
     "GET /api/v1/patios/dashboard/summary",
+    "GET /api/v1/payouts/yards/:yardId",
     "GET /api/v1/platform",
     "GET /api/v1/price-tables",
     "GET /api/v1/price-tables/:priceTableId",
@@ -166,6 +167,7 @@
     "PATCH /api/v1/letter-cadastros/authority-seals/:id",
     "PATCH /api/v1/me/preferences",
     "PATCH /api/v1/mobile/checklist-runs/:runId",
+    "PATCH /api/v1/users/me/personal-data",
     "PATCH /api/v1/vehicle-identities/:identityId",
     "POST /api/v1/attachments",
     "POST /api/v1/auction-events",
@@ -258,6 +260,7 @@
     "POST /api/v1/webhooks/billing/:provider",
     "PUT /api/v1/authority-removals/preferences",
     "PUT /api/v1/impound-processes/:processId/inspection",
+    "PUT /api/v1/impound-processes/:processId/service-order-link",
     "PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict",
     "PUT /api/v1/parties/process-filters/preferences",
     "PUT /api/v1/parties/registry/preferences"

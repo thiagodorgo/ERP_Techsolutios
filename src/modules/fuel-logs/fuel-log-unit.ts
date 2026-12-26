@@ -3,6 +3,9 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { isUniqueViolationOf, mapTransientDbFailure, PrismaInventoryRepository } from "../inventory/inventory-prisma.repository.js";
 import type { InventoryRepository } from "../inventory/inventory.repository.js";
+import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { InventoryService } from "../inventory/inventory.service.js";
 import { stockBusyError } from "../inventory/inventory.types.js";
 import { PrismaFuelLogRepository } from "./fuel-log-prisma.repository.js";
@@ -27,14 +30,14 @@ export class PrismaFuelLogUnitOfWork implements FuelLogUnitOfWork {
   async run<T>(actor: FuelLogActorContext, work: (unit: FuelLogUnit) => Promise<T>): Promise<T> {
     const prisma = this.prismaClient;
     try {
-      return await withTenantRls(prisma, actor.tenantId, (tx) =>
-        work(
-          bindUnit(actor, {
-            fuelLogs: new PrismaFuelLogRepository(tx),
-            inventory: new PrismaInventoryRepository(tx),
-          }),
-        ),
-      );
+      return await withTenantRls(prisma, actor.tenantId, async (tx) => {
+        const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { modules: true } });
+        return work(bindUnit(actor, {
+          fuelLogs: new PrismaFuelLogRepository(tx),
+          inventory: new PrismaInventoryRepository(tx),
+          finance: normalizeModuleKeys(tenant.modules).includes("finance") ? createFinancialUowContextForTx(tx, actor.tenantId, prisma) : undefined,
+        }));
+      });
     } catch (error) {
       // Aqui a transação já foi desfeita: quem chama pode reler o vencedor numa transação nova.
       if (isUniqueViolationOf(error, CLIENT_ACTION_INDEX)) throw new FuelLogActionTakenError();
@@ -45,7 +48,7 @@ export class PrismaFuelLogUnitOfWork implements FuelLogUnitOfWork {
 
 function bindUnit(
   actor: FuelLogActorContext,
-  repositories: { readonly fuelLogs: FuelLogRepository; readonly inventory: InventoryRepository },
+  repositories: { readonly fuelLogs: FuelLogRepository; readonly inventory: InventoryRepository; readonly finance?: FinancialUowContext },
 ): FuelLogUnit {
   const { fuelLogs, inventory } = repositories;
   // O mesmo serviço de estoque de sempre (posse do item, combustível, saldo), agora sobre a transação do ato.
@@ -53,6 +56,7 @@ function bindUnit(
 
   return {
     fuelLogs,
+    finance: repositories.finance,
     postExit: async (input) => {
       await stock.createExitForSource(actor, {
         sourceType: SOURCE_TYPE,

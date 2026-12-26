@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-O6R-12 — o regime normativo do pátio congela na abertura do processo (item 24 do portão, Ω6R-DAT-004).
 //
@@ -378,7 +379,7 @@ if (!connectionString) {
       undefined,
       { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
     );
-    const view = await liberacao.start({ tenantId: c.tenantId, userId: c.userId }, processId, {});
+    const view = await liberacao.start({ tenantId: c.tenantId, userId: c.userId }, processId, { ...recipientForStart });
     assert.deepEqual(
       view.checks.map((check) => [check.code, check.required]),
       [["crlv", true]],

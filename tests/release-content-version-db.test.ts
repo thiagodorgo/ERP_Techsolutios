@@ -189,7 +189,7 @@ test("T-14 parcial: terceiro com versão velha não cria papel nem altera a libe
     await locker.$transaction(async (tx: any) => {
       await tx.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE", target.processId);
       pending = request(actors.b, target.processId, "/recipient", {
-        expected_version: stale, recipient_party_id: third.id, recipient_authorization: "Autorização de teste",
+        expected_version: stale, recipient_party_id: third.id, recipient_authorization: "Autorização de teste", recipient_city: "Cidade do terceiro",
       });
       const observed = await waitForOwnBlockedOrSettled(admin, { applicationName, loser: pending, label: "terceiro espera a trava do processo" });
       assert.match(observed, /^bloqueado:/);

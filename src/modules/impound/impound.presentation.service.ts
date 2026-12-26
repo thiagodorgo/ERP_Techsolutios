@@ -2,7 +2,7 @@ import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -78,6 +78,7 @@ export class PresentationService {
     actor: PresentationActorContext,
     processId: string,
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.createFromForRepairRelease({
@@ -111,6 +112,7 @@ export class PresentationService {
     body: RawRecord,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
     const dueAt = parseDueAt(body.due_at);
@@ -230,7 +232,7 @@ export class PresentationService {
   }
 
   private async resolveScope(actor: PresentationActorContext): Promise<EffectiveUserAccessScope> {
-    if (this.accessScopes) return resolveActorAccessScope(this.accessScopes, actor);
+    if (this.accessScopes) return resolveEffectiveActorAccessScope(this.accessScopes, actor);
     return {
       organizationWide: true,
       branchIds: new Set(),

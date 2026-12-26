@@ -16,7 +16,7 @@ import {
 import type { Party } from "../parties/party.types.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import {
@@ -644,7 +644,7 @@ export class NotificationDispatchService {
   }
   // G1 — recorte de pátio/autoridade do processo com o predicado do dossiê (`canAccessScopedResource`).
   private async canAccessProcess(actor: NotificationActorContext, processId: string): Promise<boolean> {
-    const scope = await resolveActorAccessScope(this.requireScopeReader(), { userId: actor.userId, tenantId: actor.tenantId });
+    const scope = await resolveEffectiveActorAccessScope(this.requireScopeReader(), { userId: actor.userId, tenantId: actor.tenantId });
     if (scope.organizationWide) return true;
     const location = await this.notifications.loadProcessLocation(actor.tenantId, processId);
     return Boolean(location) && canAccessScopedResource(scope, { yardId: location?.yardId, authorityId: location?.authorityId });

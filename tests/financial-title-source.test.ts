@@ -222,8 +222,9 @@ test("ZERO regressão: o create público NÃO popula source (fica fora do índic
 // ---------------------------------------------------------------------------------------------------
 
 test("POST /fuel-logs/:id/payable cria conta a pagar (201), badge derivado no GET, DTO §2.8 sem tenant_id", async () => {
-  await withApi(async ({ baseUrl, seed }) => {
+  await withApi(async ({ baseUrl, seed, enableFinance }) => {
     const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
+    enableFinance();
 
     const created = await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
       method: "POST",
@@ -251,10 +252,36 @@ test("POST /fuel-logs/:id/payable cria conta a pagar (201), badge derivado no GE
   });
 });
 
-test("POST /fuel-logs/:id/payable duas vezes → 409 source_already_launched (idempotência por origem)", async () => {
+test("[FI-01] abastecimento gera conta no módulo financeiro em memória", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
-    const body = { party_type: "supplier", party_name: "Posto Central", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" };
+    const response = await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data?.amount, 320.5);
+    assert.equal(response.body.data?.sourceId, fuelLogId);
+  }, true);
+});
+
+test("[FI-01] conta manual de abastecimento recusa valor diferente do gasto", async () => {
+  await withApi(async ({ baseUrl, seed, enableFinance }) => {
+    const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
+    enableFinance();
+    const response = await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
+      method: "POST", headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
+      body: { party_type: "supplier", party_name: "Posto", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" },
+    });
+    assert.equal(response.status, 422, JSON.stringify(response));
+    assert.equal(response.body.error.reason, "payable_amount_mismatch");
+  });
+});
+
+test("POST /fuel-logs/:id/payable duas vezes → 409 source_already_launched (idempotência por origem)", async () => {
+  await withApi(async ({ baseUrl, seed, enableFinance }) => {
+    const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
+    enableFinance();
+    const body = { party_type: "supplier", party_name: "Posto Central", amount: 320.5, due_date: "2026-08-10", issue_date: "2026-07-10" };
 
     const first = await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
       method: "POST",
@@ -274,9 +301,14 @@ test("POST /fuel-logs/:id/payable duas vezes → 409 source_already_launched (id
 });
 
 test("DELETE /fuel-logs/:id/payable retira (soft-delete) → GET vira null → RELANÇAR devolve 201", async () => {
-  await withApi(async ({ baseUrl, seed }) => {
+  await withApi(async ({ baseUrl, seed, enableFinance }) => {
     const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
-    const body = { party_type: "supplier", party_name: "Posto Central", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" };
+    enableFinance();
+    // A retirada independente continua válida para os registros legados sem forma informada.
+    const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+    const repo = getMemoryFuelLogRepositoryForTests();
+    await repo.update({ tenantId: seed.tenantA.id, fuelLogId, paymentMode: "not_informed" } as Parameters<typeof repo.update>[0]);
+    const body = { party_type: "supplier", party_name: "Posto Central", amount: 320.5, due_date: "2026-08-10", issue_date: "2026-07-10" };
 
     await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
       method: "POST",
@@ -366,9 +398,9 @@ type SeedData = {
   readonly financeB: User;
 };
 
-type ApiContext = { readonly baseUrl: string; readonly seed: SeedData };
+type ApiContext = { readonly baseUrl: string; readonly seed: SeedData; readonly enableFinance: () => void };
 
-async function withApi(callback: (context: ApiContext) => Promise<void>): Promise<void> {
+async function withApi(callback: (context: ApiContext) => Promise<void>, financeEnabled = false): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
 
@@ -396,14 +428,16 @@ async function withApi(callback: (context: ApiContext) => Promise<void>): Promis
   resetMaintenanceOrderRuntimeForTests();
   resetVehicleRuntimeForTests();
 
-  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const seed = seedCoreSaas(core);
+  const store = new InMemoryCoreSaasStore();
+  const core = new CoreSaasRegistry(store);
+  const seed = seedCoreSaas(core, financeEnabled);
+  const enableFinance = () => store.saveTenant({ ...seed.tenantA, modules: [...seed.tenantA.modules, "finance", "vehicles"] });
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);
 
   try {
-    await callback({ baseUrl, seed });
+    await callback({ baseUrl, seed, enableFinance });
   } finally {
     await closeServer(server);
     resetFinancialTitleRuntimeForTests();
@@ -416,8 +450,8 @@ async function withApi(callback: (context: ApiContext) => Promise<void>): Promis
 function seedCoreSaas(service: {
   createTenant(input: { readonly name: string; readonly modules?: readonly string[] }): Tenant;
   createUser(input: { readonly tenantId: string; readonly name: string; readonly email: string; readonly roles: readonly string[] }): User;
-}): SeedData {
-  const tenantA = service.createTenant({ name: "Tenant Payable A", modules: ["dashboard", "work_orders"] });
+}, financeEnabled = false): SeedData {
+  const tenantA = service.createTenant({ name: "Tenant Payable A", modules: ["dashboard", "work_orders", ...(financeEnabled ? ["finance", "vehicles"] : [])] });
   const tenantB = service.createTenant({ name: "Tenant Payable B", modules: ["dashboard", "work_orders"] });
   const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "pay-manager-a@example.com", roles: ["manager"] });
   const financeA = service.createUser({ tenantId: tenantA.id, name: "Finance A", email: "pay-finance-a@example.com", roles: ["finance"] });

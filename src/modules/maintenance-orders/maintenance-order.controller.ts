@@ -114,9 +114,9 @@ export class MaintenanceOrderController {
   async addItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const maintenanceOrderId = readRouteParam(request.params.maintenanceOrderId);
-    const item = await service.addItem(actor, maintenanceOrderId, request.body ?? {});
+    const { item, replayed } = await service.addItemOrReplay(actor, maintenanceOrderId, request.body ?? {});
 
-    await recordRequestAuditBestEffort(request, {
+    if (!replayed) await recordRequestAuditBestEffort(request, {
       action: "maintenance_order_item.created",
       resourceType: "maintenance_order_item",
       resourceId: item.id,
@@ -126,7 +126,7 @@ export class MaintenanceOrderController {
     });
 
     return {
-      status: 201,
+      status: replayed ? 200 : 201,
       data: toMaintenanceOrderItemDto(item),
     };
   }

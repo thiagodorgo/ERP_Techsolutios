@@ -17,7 +17,7 @@ if (!connectionString) {
   let server: Server | undefined;
   let base = "";
   const q = async <T>(sql: string, ...args: unknown[]) => (await admin.$queryRawUnsafe(sql, ...args)) as T[];
-  type Fixture = { tenant: string; userA: string; userOrg: string; userNone: string; userBranch: string; a: string; b: string; other: string; roleA: string; roleB: string; party: string };
+  type Fixture = { tenant: string; userA: string; userOrg: string; userNone: string; userBranch: string; userAdmin: string; a: string; b: string; other: string; roleA: string; roleB: string; party: string };
   let fixture: Fixture;
 
   async function seed(): Promise<Fixture> {
@@ -45,23 +45,26 @@ if (!connectionString) {
     const roleA = await processRole(a, "DRIVER");
     const roleB = await processRole(b, "DRIVER");
     const [rbacRole] = await q<{ id: string }>("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F04b','TENANT') RETURNING id::text", tenant.id);
+    // Administrador sem alcance gravado vê a empresa inteira: quem é restrito sem linha gravada usa o gestor.
+    const [managerRole] = await q<{ id: string }>("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'manager','Gestor F04b','TENANT') RETURNING id::text", tenant.id);
     for (const permission of ["impound:read", "impound:update", "release:process"]) {
       await q("INSERT INTO permissions (key,description) VALUES ($1,$1) ON CONFLICT (key) DO NOTHING", permission);
       const [p] = await q<{ id: string }>("SELECT id::text FROM permissions WHERE key=$1", permission);
-      await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", rbacRole.id, p.id);
+      for (const role of [rbacRole, managerRole]) await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", role.id, p.id);
     }
-    async function user(name: string, branchId?: string) {
+    async function user(name: string, branchId?: string, roleId = rbacRole.id) {
       const [row] = await q<{ id: string }>("INSERT INTO users (tenant_id,branch_id,name,email,status) VALUES ($1::uuid,$2::uuid,$3,$4,'ACTIVE') RETURNING id::text", tenant.id, branchId ?? null, name, `f04b-${name}-${tag}`);
-      await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant.id, row.id, rbacRole.id);
+      await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant.id, row.id, roleId);
       return row.id;
     }
     const userA = await user("a");
     const userOrg = await user("org");
-    const userNone = await user("none");
-    const userBranch = await user("branch", branch.id);
+    const userNone = await user("none", undefined, managerRole.id);
+    const userAdmin = await user("admin");
+    const userBranch = await user("branch", branch.id, managerRole.id);
     await q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)", tenant.id, userA, yardA.id);
     await q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid)", tenant.id, userOrg);
-    return { tenant: tenant.id, userA, userOrg, userNone, userBranch, a, b, other, roleA, roleB, party: party.id };
+    return { tenant: tenant.id, userA, userOrg, userNone, userBranch, userAdmin, a, b, other, roleA, roleB, party: party.id };
   }
 
   async function request(user: string, method: string, path: string, body?: unknown) {
@@ -110,6 +113,14 @@ if (!connectionString) {
         assert.equal(list.status, insights.status, `T-F04b-DB/parity ${user}/${id}`);
       }
     }
+  });
+
+  test("T-F04b-DB/admin sem alcance gravado: empresa inteira só na própria organização", async () => {
+    const path = (id: string) => `/impound-processes/${id}/parties`;
+    for (const id of [fixture.a, fixture.b]) assert.equal((await request(fixture.userAdmin, "GET", path(id))).status, 200);
+    assert.equal((await request(fixture.userAdmin, "GET", path(fixture.other))).status, 404);
+    // O administrador com o pátio A gravado continua sem ver o B.
+    assert.equal((await request(fixture.userA, "GET", path(fixture.b))).status, 404);
   });
 
   test("T-F04b-DB/register e end: B responde 404 sem escrita", async () => {

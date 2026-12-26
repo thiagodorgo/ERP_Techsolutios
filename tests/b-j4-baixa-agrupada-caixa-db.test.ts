@@ -608,11 +608,30 @@ if (!connectionString) {
     const closed = await call(actor, "POST", `/financial-cash-sessions/${session}/close`, { counted_amount: 284 });
     assert.deepEqual([closed.status, closed.body.data.expected_amount, closed.body.data.difference_amount], [200, 284, 0], "100+5-7+30-11+60-13-30+150");
 
-    // O estorno de um lançamento de caixa fechado entra no caixa aberto agora.
-    const now = await o.open(actor, yardId, a);
+    // O estorno de um lançamento de caixa fechado entra no caixa aberto agora, que tem saldo suficiente.
+    const now = await o.open(actor, yardId, a, 5);
     const [older] = await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId, amount: 5, direction: "in" } });
     const counter = await ok(await call(actor, "POST", `/financial-entries/${older!.id}/reverse`, {}));
     assert.deepEqual([counter.cashSessionId, counter.yardId], [now, yardId]);
+  });
+
+  test("estorno HTTP sem saldo recusa e preserva toda a gaveta", async () => {
+    const o = await organization();
+    const actor = await o.user("org");
+    const yardId = await o.yard();
+    const account = await o.account([yardId]);
+    const session = await o.open(actor, yardId, account, 0);
+    const cash = { account_id: account, payment_method: "cash", yard_id: yardId };
+    const incoming = await call(actor, "POST", "/financial-entries", { ...cash, direction: "in", amount: 50 });
+    assert.equal(incoming.status, 201, JSON.stringify(incoming.body));
+    const outgoing = await call(actor, "POST", "/financial-entries", { ...cash, direction: "out", amount: 50 });
+    assert.equal(outgoing.status, 201, JSON.stringify(outgoing.body));
+    const before = await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId, cash_session_id: session }, orderBy: { id: "asc" } });
+    const rejected = await call(actor, "POST", `/financial-entries/${incoming.body.data.id}/reverse`, { reason: "Correção" });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.error.reason, "cash_drawer_insufficient");
+    assert.deepEqual(await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId, cash_session_id: session }, orderBy: { id: "asc" } }), before);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: o.tenantId, reversal_of: incoming.body.data.id } }), 0);
   });
 
   test("T-J4-30 sem caixa só o recebimento é recusado", async () => {
@@ -895,7 +914,7 @@ if (!connectionString) {
       session,
     );
     assert.equal(sum!.total, "26.00");
-    const now = await o.open(actor, yardId, a);
+    const now = await o.open(actor, yardId, a, 26);
     const counter = await call(actor, "POST", `/financial-entries/${kept}/reverse`, {});
     assert.deepEqual([counter.status, counter.body.data.cashSessionId], [201, now]);
   });

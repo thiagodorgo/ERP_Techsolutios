@@ -176,7 +176,8 @@ export function Modal({
 }: {
   title: string;
   open: boolean;
-  onClose: () => void;
+  /** Sem `onClose` a janela não tem botão de fechar (passo obrigatório). */
+  onClose?: () => void;
   children: ReactNode;
   size?: "md" | "lg";
 }) {
@@ -192,9 +193,11 @@ export function Modal({
       >
         <header>
           <h2>{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Fechar">
-            <X size={18} />
-          </button>
+          {onClose ? (
+            <button type="button" onClick={onClose} aria-label="Fechar">
+              <X size={18} />
+            </button>
+          ) : null}
         </header>
         {isLarge ? <div className="ui-modal__body">{children}</div> : children}
       </section>

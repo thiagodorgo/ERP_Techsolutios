@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { MobileStageReceiptInput, MobileStageResult } from "./mobile-stage-receipt.js";
 
 import type {
   CreateFieldDispatchWithEventInput,
@@ -86,6 +87,8 @@ export interface FieldDispatchRepository {
    * `not_found`, sem evento. O gancho `beforeCommit` (a atribuição da OS) roda dentro dela, depois das escritas.
    */
   transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult>;
+  findMobileStageReceipt?(input: MobileStageReceiptInput): Promise<MobileStageResult | undefined>;
+  transitionMobileStage?(input: TransitionFieldDispatchInput, receipt: MobileStageReceiptInput, workOrderId: string): Promise<MobileStageResult>;
   /** Só a auditoria `field_dispatch_checklist_run_failed`; os 4 tipos obrigatórios são recusados. */
   createEvent(input: CreateFieldDispatchEventInput): Promise<FieldDispatchEvent>;
   listTimeline(tenantId: string, dispatchId: string): Promise<readonly FieldDispatchEvent[]>;
@@ -242,6 +245,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       if (current.status !== input.expected.status || current.operatorUserId !== input.expected.operatorUserId) {
         return { kind: "conflict" } as const;
       }
+      if (input.validateOnly) return { kind: "noop" } as const;
       const now = new Date();
       const dispatch = applyTransitionPatch(current, input.patch, now);
       const event = buildEvent(dispatch, input.event, now);

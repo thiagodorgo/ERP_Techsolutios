@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { withMobileStageReceipt } from "../src/modules/field-dispatch/mobile-stage-receipt.js";
+
+test("recibo da etapa é persistido na mesma unidade e reenvio não repete efeito", async () => {
+  let receipt: any;
+  let effects = 0;
+  const tx = { mobileActionReceipt: {
+    createMany: async ({ data }: any) => { if (receipt) return { count: 0 }; receipt = { ...data }; return { count: 1 }; },
+    findUnique: async () => receipt,
+    update: async ({ data }: any) => { Object.assign(receipt, data); return receipt; },
+  } };
+  const input = { tenantId: "org", actorUserId: "ator", clientActionId: "acao", fingerprint: "pedido", dispatchId: "despacho" };
+  const effect = async () => { effects++; return { dispatchId: "despacho", workOrderId: "os" }; };
+  assert.deepEqual(await withMobileStageReceipt(tx as never, input, effect), { kind: "accepted", dispatchId: "despacho", workOrderId: "os" });
+  assert.deepEqual(await withMobileStageReceipt(tx as never, input, effect), { kind: "already_applied", dispatchId: "despacho", workOrderId: "os" });
+  assert.equal(effects, 1);
+  await assert.rejects(withMobileStageReceipt(tx as never, { ...input, actorUserId: "outro" }, effect), (error: unknown) => (error as {reason?: string}).reason === "idempotency_payload_mismatch");
+  assert.equal(effects, 1);
+});
+
+test("transação do repositório aplica etapa e recibo juntos, e replay sobrevive a nova instância", async () => {
+  const { RlsPrismaFieldDispatchRepository } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+  let state: any = { receipt: undefined, status: "accepted", events: 0 };
+  let failReceiptUpdate = true;
+  const client = { $transaction: async (work: any) => {
+    const draft = structuredClone(state);
+    const tx = {
+      $executeRaw: async () => 1, $queryRaw: async () => [],
+      mobileActionReceipt: {
+        createMany: async ({ data }: any) => {
+          assert.ok(["processed", "failed", "conflict"].includes(data.status));
+          if (draft.receipt) return { count: 0 };
+          draft.receipt = { ...data }; return { count: 1 };
+        },
+        findUnique: async () => draft.receipt,
+        update: async ({ data }: any) => {
+          if (failReceiptUpdate) throw new Error("receipt_write_failed");
+          Object.assign(draft.receipt, data); return draft.receipt;
+        },
+      },
+      authorityRemovalRequest: { findFirst: async () => null },
+      fieldDispatch: {
+        findFirst: async () => ({ id: "despacho", work_order_id: "os", status: draft.status, operator_user_id: "ator" }),
+        updateManyAndReturn: async ({ where, data }: any) => {
+          if (where.status !== draft.status) return [];
+          draft.status = data.status;
+          return [{ id: "despacho", tenant_id: "org", work_order_id: "os", operator_user_id: "ator", status: draft.status, metadata: {}, created_at: new Date(), updated_at: new Date() }];
+        },
+      },
+      fieldDispatchEvent: { create: async ({ data }: any) => { draft.events++; return { id: "evento", ...data, created_at: new Date() }; } },
+    };
+    const result = await work(tx);
+    state = draft;
+    return result;
+  } };
+  const input: any = { tenantId: "org", dispatchId: "despacho", expected: { status: "accepted", operatorUserId: "ator" }, patch: { kind: "status", status: "arrived", actorUserId: "ator" }, event: { eventType: "field_dispatch_status_changed", message: "chegou" } };
+  const receipt = { tenantId: "org", actorUserId: "ator", clientActionId: "acao", fingerprint: "pedido", dispatchId: "despacho" };
+  const repo = new RlsPrismaFieldDispatchRepository(client as never);
+  await assert.rejects(repo.transitionMobileStage(input, receipt, "os"), /receipt_write_failed/);
+  assert.deepEqual(state, { receipt: undefined, status: "accepted", events: 0 });
+  failReceiptUpdate = false;
+  assert.equal((await repo.transitionMobileStage(input, receipt, "os")).kind, "accepted");
+  assert.equal(state.status, "arrived");
+  assert.equal(state.events, 1);
+  const restarted = new RlsPrismaFieldDispatchRepository(client as never);
+  assert.equal((await restarted.transitionMobileStage(input, receipt, "os")).kind, "already_applied");
+  assert.equal(state.events, 1);
+  await assert.rejects(restarted.transitionMobileStage(input, { ...receipt, actorUserId: "outra-pessoa" }, "os"), (error: unknown) => (error as {reason?: string}).reason === "idempotency_payload_mismatch");
+  assert.equal(state.events, 1);
+});

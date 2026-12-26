@@ -861,6 +861,10 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       },
     });
     if (!updated[0]) return undefined;
+    await tx.authorityRemovalRequest.updateMany({
+      where: { tenant_id: input.tenantId, work_order_id: input.workOrderId, status: { not: "CANCELLED" } },
+      data: { status: "CANCELLED" },
+    });
     const event: CreateWorkOrderEventInput = {
       tenantId: input.tenantId,
       workOrderId: input.workOrderId,

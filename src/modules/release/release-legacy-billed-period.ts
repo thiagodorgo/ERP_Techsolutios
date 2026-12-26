@@ -129,7 +129,7 @@ export function decideLegacyChargeBasis(
   latest: LegacyBilledPeriodDecisionInput["latest"],
   paidOnText: string | null = null,
 ): LegacyChargeBasis | null {
-  // Comum ou SÓ promovido do arquivo (P2 aberta): a diária corre como hoje.
+  // A origem inclui mapa da carga e promoção do arquivo.
   if (legacyMapped === 0) return null; // LEGACY_BASIS_ORIGIN
   const result = decideLegacyBilledPeriod({ legacyMapped: true, promotedFromArchive: false, latest });
   const hold = result.status !== "confirmed";
@@ -150,7 +150,9 @@ export async function readLegacyChargeBasisTx(
   tenantId: string,
   processId: string,
 ): Promise<LegacyChargeBasis | null> {
-  const legacyMapped = await countLegacyMapTx(tx, tenantId, processId);
+  const mapped = await countLegacyMapTx(tx, tenantId, processId);
+  const promoted = mapped === 0 ? await tx.historicalLink.count({ where: { tenant_id: tenantId, target_entity_id: processId, target_entity_type: PROMOTION_TARGET_ENTITY_TYPE, relation: PROMOTION_LINK_RELATION } }) : 0;
+  const legacyMapped = mapped + promoted;
   const latest = legacyMapped === 0 ? null : await readLatestCheckTx(tx, tenantId, processId);
   const basis = decideLegacyChargeBasis(legacyMapped, latest);
   // A data do antigo só é lida quando o resto já vale: a varredura não ganha uma consulta por processo.

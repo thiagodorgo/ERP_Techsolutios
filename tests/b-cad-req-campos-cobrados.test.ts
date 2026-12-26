@@ -6,6 +6,7 @@
 //
 // Limite declarado: persistência em memória (rota, validação e serviço reais; sem as restrições do banco).
 import assert from "node:assert/strict";
+import { recipientForStart } from "./helpers/f22-contract.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
@@ -143,6 +144,28 @@ const conta = () => cria("/financial-accounts", { name: `Conta ${n()}`, kind: "c
 
 /** Chave vazia = a rota não tem como receber o campo: o corpo completo já vai sem ele. */
 const CASOS: Record<string, Caso> = {
+  impoundRelease: {
+    monta: async () => {
+      const processId = randomUUID(), now = new Date();
+      getMemoryImpoundRepositoryForTests().seedProcessForTests({ id: processId, tenantId, vehicleUnidentified: false, profileId: randomUUID(), status: "ACTIVE_CUSTODY", originAuthority: "Autoridade", enteredAt: now, custodySeqHead: 0, createdAt: now, updatedAt: now });
+      const { getMemoryChargeRepositoryForTests } = await import("../src/modules/charging/charge.service.js");
+      await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId, kind: "REMOVAL", quantity: "1.00", unitAmount: "1.00", totalAmount: "1.00", currency: "BRL", occurredAt: now });
+      return { rota: `/impound-processes/${processId}/release/start`, corpo: { ...recipientForStart } };
+    },
+    campos: Object.fromEntries(Object.keys(recipientForStart).map((field) => [field, [field]])),
+  },
+  payoutRecipient: {
+    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}` } }),
+    campos: { yard_id: "no-endereco", display_name: ["displayName"] },
+  },
+  payoutRule: {
+    monta: async () => {
+      const raiz = `/payouts/yards/${await patio()}`;
+      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}` });
+      return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração" } };
+    },
+    campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"] },
+  },
   tenant: {
     monta: async () => ({ rota: "/platform/tenants", token: tokenPlataforma, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin: { name: "Administração", email: `adm-${n()}@example.com` } } }),
     // `admin` é opcional por inteiro: a organização nasce sem nome e sem e-mail de administrador quando ele não vem.

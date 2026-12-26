@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-m0904-t13",
+  "reason": "D-T13-2612-LOTE-15: três consultas autorizadas no contexto da organização.",
+  "decisionRef": "D-T13-2612-LOTE-15",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-dispatch/mobile-stage-receipt.ts\t-.findMobileStageReceipt\ttx.mobileActionReceipt\tmobileActionReceipt.findUnique\tmobile_action_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: findMobileStageReceipt recebe tx do repositório com contexto da organização definido; mobileActionReceipt.findUnique usa tenant_id na chave ou nos dados da ação móvel."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-dispatch/mobile-stage-receipt.ts\t-.withMobileStageReceipt\ttx.mobileActionReceipt\tmobileActionReceipt.createMany\tmobile_action_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: withMobileStageReceipt recebe tx do repositório com contexto da organização definido; mobileActionReceipt.createMany usa tenant_id na chave ou nos dados da ação móvel."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-dispatch/mobile-stage-receipt.ts\t-.withMobileStageReceipt\ttx.mobileActionReceipt\tmobileActionReceipt.update\tmobile_action_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: withMobileStageReceipt recebe tx do repositório com contexto da organização definido; mobileActionReceipt.update usa tenant_id na chave ou nos dados da ação móvel."
+    }
+  ]
+}

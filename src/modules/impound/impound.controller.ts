@@ -171,6 +171,12 @@ export class ImpoundController {
     };
   }
 
+  async linkServiceOrder(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.linkServiceOrder(actor, readRouteParam(request.params.processId), request.body);
+    return { data: { ...result, linkedAt: result.linkedAt.toISOString() } };
+  }
+
   async getIssuingLetterhead(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const letterhead = await service.getIssuingLetterhead(actor, readRouteParam(request.params.processId));

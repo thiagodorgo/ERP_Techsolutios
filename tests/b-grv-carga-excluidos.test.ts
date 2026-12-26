@@ -188,7 +188,7 @@ test("carga: identificacao segue a regra da placa", () => {
     { ve_veic_placa: "XYZ1234", ve_apagado: "S" },
   ]);
   assert.deepEqual(steps.map((step) => step.kind), ["process", "process", "process", "process", "excluded"]);
-  assert.deepEqual(steps.slice(0, 4).map((step) => step.notices), [["placa_repetida_no_patio"], ["placa_repetida_no_patio"], [], []]);
+  assert.deepEqual(steps.slice(0, 4).map((step) => step.notices), [["placa_repetida_no_patio", "possivel_saida_registrada"], ["placa_repetida_no_patio", "possivel_saida_registrada"], [], []]);
   assert.notEqual(steps[0]!.identity.chassis, steps[1]!.identity.chassis);
   assert.equal(steps[2]!.identity.plate, "ABC1234", "o encerrado também leva a placa");
 });
@@ -243,3 +243,100 @@ async function loadPeople(rows: Partial<Record<LegacyM08Table, readonly LegacyM0
   });
   return { parties, archives, result };
 }
+
+test("carga: restricao pertence ao veiculo referenciado e nao ao id adicional", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([{ vea_id: "2", vea_id_veic: "1", vea_tem_renajud: "S", vea_bloqueio: "1" }]);
+  assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["RENAJUD"]);
+  assert.equal(result.has("2"), false);
+});
+
+test("carga: cada situacao nasce no estado certo", () => {
+  for (const code of ["7", "9", "12", "15", "16"]) {
+    const [step] = plan([{ ve_status: code }]);
+    assert.equal(step?.kind, "process", `situação ${code}`);
+    assert.equal(step?.status, "ACTIVE_CUSTODY");
+    assert.ok(step?.notices.length, `aviso da situação ${code}`);
+  }
+  const [auctioned, transit, exited] = plan([
+    { ve_status: "8" }, { ve_status: "13" }, { ve_status: "5", ve_data_saida: "2020-01-01" },
+  ]);
+  assert.equal(auctioned?.kind, "hold");
+  assert.equal((auctioned as unknown as { reason: string }).reason, "leiloado_no_antigo_aguarda_ato_de_venda");
+  assert.equal(transit?.enteredAt, null);
+  assert.ok(transit?.declaredEnteredAt);
+  assert.equal(exited?.kind, "hold");
+  assert.equal((exited as unknown as { reason: string }).reason, "saida_registrada_com_situacao_aberta");
+});
+
+test("carga: bloqueio nada consta nao deve gerar restricao", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([{ vea_id: "10", vea_id_veic: "4", vea_bloqueio: "1" }]);
+  assert.deepEqual(result.get("4")?.restrictions ?? [], []);
+  const zero = planM01Restrictions([{ vea_id: "11", vea_id_veic: "5", vea_bloqueio: "0" }]);
+  assert.deepEqual(zero.get("5")?.restrictions ?? [], []);
+  const empty = planM01Restrictions([{ vea_id: "12", vea_id_veic: "6", vea_bloqueio: "" }]);
+  assert.deepEqual(empty.get("6")?.restrictions ?? [], []);
+});
+
+test("carga: renajud e financiamento pertencem a cada veiculo", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([
+    { vea_id: "20", vea_id_veic: "1", vea_tem_renajud: "S" },
+    { vea_id: "1", vea_id_veic: "2", vea_financiado: "S" },
+  ]);
+  assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["RENAJUD"]);
+  assert.deepEqual(result.get("2")?.restrictions.map((item) => item.type), ["FINANCING"]);
+});
+
+test("carga: bloqueios judiciais e comuns seguem os codigos legados", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  for (const code of ["2", "3", "7"]) {
+    const result = planM01Restrictions([{ vea_id: "99", vea_id_veic: "1", vea_bloqueio: code }]);
+    assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["BLOCK"]);
+  }
+  for (const code of ["4", "5", "6", "8", "9", "10", "11", "12", "13", "14"]) {
+    const result = planM01Restrictions([{ vea_id: "99", vea_id_veic: "1", vea_bloqueio: code }]);
+    assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["JUDICIAL_CASE"]);
+  }
+});
+
+test("carga: codigo desconhecido de bloqueio gera aviso", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([{ vea_id: "90", vea_id_veic: "1", vea_bloqueio: "99" }]);
+  assert.equal(result.get("1")?.restrictions.length, 0);
+  assert.deepEqual(result.get("1")?.notices, ["codigo_bloqueio_desconhecido:99"]);
+});
+
+test("carga: situacoes bloqueada e furto produzem restricao mesmo sem marca adicional", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([], [{ sourceKey: "1", ve_status: "15" }, { sourceKey: "2", ve_status: "16" }]);
+  assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["BLOCK"]);
+  assert.deepEqual(result.get("2")?.restrictions.map((item) => item.type), ["THEFT"]);
+});
+
+test("carga: furto declarado no adicional gera restricao", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([{ vea_id: "99", vea_id_veic: "1", vea_roubo: "S" }]);
+  assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["THEFT"]);
+});
+
+test("carga: transito antigo e veiculo fora da lista recebem motivo proprio", () => {
+  const [transit, outside] = plan([{ ve_status: "13", ve_data_entrada: "2020-01-01" }, { ve_status: "20", ve_data_saida: null }]);
+  assert.ok(transit?.notices.includes("em_transito_antigo"));
+  assert.equal((outside as unknown as { reason: string }).reason, "fora_da_lista_em_patio");
+});
+
+test("carga: outra ficha com saida posterior avisa possivel saida", () => {
+  const [open] = plan([
+    { ve_veic_placa: "ABC1234", ve_data_entrada: "2019-06-10" },
+    { ve_veic_placa: "ABC1234", ve_status: "6", ve_data_saida: "2020-01-01" },
+  ]);
+  assert.ok(open?.notices.includes("possivel_saida_registrada"));
+});
+
+test("carga: bloqueio por situacao nao duplica restricao existente", async () => {
+  const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
+  const result = planM01Restrictions([{ vea_id: "7", vea_id_veic: "1", vea_tem_renajud: "S" }], [{ sourceKey: "1", ve_status: "15" }]);
+  assert.deepEqual(result.get("1")?.restrictions.map((item) => item.type), ["RENAJUD"]);
+});

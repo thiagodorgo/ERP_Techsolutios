@@ -314,13 +314,18 @@ async function teardown(admin: PrismaClient, tenantId: string): Promise<void> {
       WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND t.table_type = 'BASE TABLE'
       ORDER BY c.table_name`,
   );
+  // Só entra na transação a tabela que tem linha da organização: um DELETE em cada uma das 200+ segurava trava em todas e
+  // esperava os ensaios de migração vizinhos até estourar o prazo (CI de 26/12: 121,8 s de 120 s). A conferência é em todas.
+  const comLinha: string[] = [];
+  for (const { table_name } of tabelas) {
+    const achou: unknown[] = await admin.$queryRawUnsafe(`SELECT 1 AS um FROM "${table_name}" WHERE tenant_id = $1::uuid LIMIT 1`, tenantId);
+    if (achou.length > 0) comLinha.push(table_name);
+  }
   await admin.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
-    for (const { table_name } of tabelas) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
+    for (const table_name of comLinha) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
-    // Um DELETE por tabela com tenant_id (200+): sob a carga do job `backend` da CI a transação passou de 15 s
-    // e estourou o prazo padrão de 5 s do Prisma (trem de 20/12, run 50641942894). O prazo cobre a varredura.
   }, { maxWait: 10_000, timeout: 120_000 });
   for (const { table_name } of tabelas) {
     const [{ n }]: Array<{ n: number }> = await admin.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

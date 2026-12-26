@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-01-routes-db.test.ts",
+  "destination": "postgres",
+  "reason": "Requer sessão real, PostgreSQL e papel sem bypass para medir escopo e rollback HTTP de repasses."
+}

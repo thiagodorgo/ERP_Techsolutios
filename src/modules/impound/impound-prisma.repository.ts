@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { canAccessRequiredYard, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
@@ -89,6 +89,11 @@ import {
   type AddInspectionPhotoResult,
   type ChainSnapshot,
   type CompleteInspectionResult,
+  serviceOrderLinkNotFound,
+  serviceOrderLinkConflict,
+  validateServiceOrderLink,
+  type ServiceOrderLinkInput,
+  type ServiceOrderLinkResult,
   type ImpoundRepository,
   type InspectionPhotoReplayFacts,
   type SpotAccessScope,
@@ -1206,6 +1211,43 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       });
     }
     return current;
+  }
+
+  async linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw serviceOrderLinkNotFound();
+    const orders = await this.client.$queryRaw<Array<{ id: string; yard_id: string | null; status: string; service_catalog_id: string | null }>>`
+      SELECT id, yard_id, status, service_catalog_id FROM work_orders
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.serviceOrderId}::uuid FOR UPDATE
+    `;
+    const order = orders[0];
+    if (!order) throw serviceOrderLinkNotFound();
+    const scope = await resolveActorAccessScope(
+      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
+      { tenantId: input.tenantId, userId: input.actorId },
+    );
+    if (!canAccessRequiredYard(scope, locked.yard_id) || !canAccessRequiredYard(scope, order.yard_id)) throw serviceOrderLinkNotFound();
+    if (order.yard_id && order.yard_id !== locked.yard_id) throw serviceOrderLinkConflict("yard_mismatch");
+    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: input.tenantId, id: input.processId } });
+    if (!process) throw serviceOrderLinkNotFound();
+    const other = await this.client.impoundProcess.findFirst({ where: { tenant_id: input.tenantId, service_order_id: input.serviceOrderId, id: { not: input.processId } }, select: { id: true } });
+    if (other) throw serviceOrderLinkConflict("service_order_already_linked");
+    if (process.service_order_id && process.service_order_id !== input.serviceOrderId) throw serviceOrderLinkConflict("process_already_linked");
+    const catalog = order.service_catalog_id ? await this.client.serviceCatalog.findFirst({ where: { tenant_id: input.tenantId, id: order.service_catalog_id }, select: { custody_profile_id: true } }) : null;
+    const decision = validateServiceOrderLink({ scope, process: { yardId: process.yard_id, profileId: process.profile_id, status: process.status, serviceOrderId: process.service_order_id }, order: { yardId: order.yard_id, status: order.status, custodyProfileId: catalog?.custody_profile_id }, usedByOther: false });
+    if (decision === "replay") {
+      const event = await this.client.custodyEvent.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId, type: "ADJUSTMENT", AND: [{ payload: { path: ["kind"], equals: "service_order_linked" } }, { payload: { path: ["serviceOrderId"], equals: input.serviceOrderId } }] }, orderBy: { seq: "asc" } });
+      return { processId: input.processId, serviceOrderId: input.serviceOrderId, linkedAt: event?.occurred_at ?? process.created_at, linkedBy: event?.actor_id ?? null };
+    }
+    const now = new Date();
+    try {
+      await this.client.impoundProcess.updateMany({ where: { tenant_id: input.tenantId, id: input.processId }, data: { service_order_id: input.serviceOrderId } });
+    } catch (error) {
+      if (isPrismaError(error, "P2002") && errorTarget(error).includes("service_order")) throw serviceOrderLinkConflict("service_order_already_linked");
+      throw error;
+    }
+    await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, { type: "ADJUSTMENT", payload: { kind: "service_order_linked", serviceOrderId: input.serviceOrderId }, occurredAt: now, actorId: input.actorId });
+    return { processId: input.processId, serviceOrderId: input.serviceOrderId, linkedAt: now, linkedBy: input.actorId };
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
@@ -2549,7 +2591,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.actorId}::uuid FOR SHARE
     `;
     if (users.length === 0) throw exitNotFound();
-    return resolveActorAccessScope(
+    return resolveEffectiveActorAccessScope(
       { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
       { tenantId: input.tenantId, userId: input.actorId },
     );
@@ -3162,6 +3204,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   applyTransition(input: ApplyTransitionInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).applyTransition(input));
+  }
+
+  linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).linkServiceOrder(input));
   }
 
   appendEvent(input: AppendEventInput): Promise<AppendEventResult> {

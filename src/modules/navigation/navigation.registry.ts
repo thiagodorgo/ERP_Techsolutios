@@ -615,6 +615,21 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/impound-inspection-review",
     ],
   },
+  // Pedidos das autoridades: a tela da triagem (/patios/pedidos, destino do aviso do servidor). Sem relatedEndpoints:
+  // a autoridade da API segue nas permissões authority_removals:*, a chave de tela só classifica o menu e a rota.
+  {
+    id: "patios.authorityRemovals",
+    label: "Pedidos das autoridades",
+    description: "Remoções pedidas pelos órgãos: completar os dados, juntar e aceitar.",
+    path: "/patios/pedidos",
+    icon: "Siren",
+    group: "tenant",
+    order: 262,
+    status: "implemented",
+    requiredPermissions: ["authority_removals:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
   // Ω5P PR-11 — Liberações (console de operação): path GOVERNADO por impound:read (esconde-fino, ESPELHA
   // patios.processes). SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) (permissão pura). Quem não tem impound:read (finance/inventory/support)
   // NÃO vê o item e segue barrado no 403 do backend. As AÇÕES de liberação (start/consume/for-repair) exigem
@@ -653,6 +668,13 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       // B-PAGINA-DO-CAIXA F1 — movimento do dia e histórico; na F2 saem daqui e entram só no patios.cash.
       "GET /api/v1/yard-cash-sessions/movements",
       "GET /api/v1/yard-cash-sessions/history",
+      "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
+      "GET /api/v1/yard-cash-sessions/cash-outs/pending",
+      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
+      "GET /api/v1/yard-cash-sessions/cash-out-limit",
+      "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
     ],
   },
   // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada

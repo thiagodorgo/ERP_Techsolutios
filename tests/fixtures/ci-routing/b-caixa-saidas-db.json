@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-caixa-saidas-db.test.ts",
+  "destination": "postgres",
+  "reason": "F1: transação, concorrência de gaveta e destino, reenvio e comprovante contra banco."
+}

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-01-f2-payouts-rbac",
+  "reason": "Concessões de repasse para papéis tenant; super_admin e platform_admin permanecem sem ambas as chaves.",
+  "decisionRef": "B-LEG-M05-01-F2 / D-DONO-0512-Q1-Q29-NA-RECOMENDACAO (Q14-A)",
+  "operations": [
+    {
+      "kind": "catalog-only",
+      "key": "payouts:read",
+      "after": "yard:read"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "payouts:manage_rules",
+      "after": "payouts:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "payouts:read",
+      "after": "yard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "payouts:manage_rules",
+      "after": "payouts:read"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "payouts:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "payouts:manage_rules",
+      "after": "payouts:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "payouts:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "payouts:read",
+      "after": null
+    }
+  ]
+}

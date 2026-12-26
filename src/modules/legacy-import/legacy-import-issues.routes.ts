@@ -37,6 +37,6 @@ export function createLegacyImportIssuesRouter(resolveService?: LegacyImportIssu
   return router;
 }
 
-function sendResult(response: Response, result: { readonly data: unknown }): void {
-  response.status(200).json({ data: result.data });
+function sendResult(response: Response, result: { readonly data: unknown; readonly summary?: unknown }): void {
+  response.status(200).json({ data: result.data, ...(result.summary === undefined ? {} : { summary: result.summary }) });
 }
