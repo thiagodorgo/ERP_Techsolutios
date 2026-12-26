@@ -208,3 +208,19 @@ test("T-19: confirmação Prisma inclui pátio no predicado de escrita", async (
   assert.equal(await repo.confirmRecipientAccount(tenantId, recipientId, "conta-sintetica", randomUUID(), new Date(), yardId), undefined);
   assert.deepEqual(where, { tenant_id: tenantId, id: recipientId, yard_id: yardId });
 });
+
+test("T-19: fábrica de memória usa concessão gravada e compartilha o repositório", async () => {
+  const { createMemoryPayoutService } = await import("../src/modules/payouts/index.js");
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const yardId = randomUUID();
+  const otherYard = randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId,
+    actorUserId: actor.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
+  const first = await createMemoryPayoutService();
+  const recipient = await first.createRecipient(actor, { yardId, displayName: "Recebedor" });
+  const second = await createMemoryPayoutService();
+  assert.deepEqual((await second.listRecipients(actor, yardId)).map((row) => row.id), [recipient.id]);
+  await assert.rejects(second.listRecipients(actor, otherYard), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+});
