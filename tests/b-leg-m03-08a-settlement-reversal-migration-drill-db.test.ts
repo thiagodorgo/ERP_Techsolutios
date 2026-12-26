@@ -128,8 +128,6 @@ if (!connectionString) {
       `CREATE UNIQUE INDEX impound_settlement_reversals_settlement_key ${PREFIX} (tenant_id, settlement_id)`,
       `CREATE UNIQUE INDEX impound_settlement_reversals_tenant_id_id_key ${PREFIX} (tenant_id, id)`,
       `CREATE INDEX impound_settlement_reversals_tenant_id_process_id_idx ${PREFIX} (tenant_id, process_id)`,
-      // Do faturamento mensal (20261230150000_b_leg_m13_04_billing_report_indexes).
-      `CREATE INDEX impound_settlement_reversals_tenant_occurred_settlement_idx ${PREFIX} (tenant_id, occurred_at, settlement_id)`,
     ],
     lineIndexes: [
       `CREATE UNIQUE INDEX impound_manual_settlement_lines_pkey ${LINE} (id)`,
@@ -252,6 +250,11 @@ if (!connectionString) {
     // (a) O deploy inteiro termina na contagem >= 0; a volta da migração do zero devolve o que a da 08a criou (> 0).
     const ZERO = { ...FULL, constraints: FULL.constraints.map((item) => item.replace("(reopened_charge_count > 0)", "(reopened_charge_count >= 0)")) };
     assert.notDeepEqual(ZERO, FULL);
+    // O deploy traz também o índice do faturamento mensal (20261230150000), de migração posterior: conferido aqui e retirado,
+    // porque o replay do corpo do bloco não o recria.
+    const monthly = `CREATE INDEX impound_settlement_reversals_tenant_occurred_settlement_idx ${PREFIX} (tenant_id, occurred_at, settlement_id)`;
+    assert.deepEqual(await catalog(), { ...ZERO, reversalIndexes: [...ZERO.reversalIndexes, monthly] });
+    await apply([`DROP INDEX impound_settlement_reversals_tenant_occurred_settlement_idx`]);
     assert.deepEqual(await catalog(), ZERO);
     await apply(zeroRollback);
     assert.deepEqual(await catalog(), FULL);
