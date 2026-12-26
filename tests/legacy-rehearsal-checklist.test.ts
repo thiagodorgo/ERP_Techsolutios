@@ -67,7 +67,7 @@ test("T-10A-01: prontidão ausente ou incompleta bloqueia", async () => {
 });
 
 
-const receiptPayload = { module: "M01", contract_version: "1", test_run: "ci-test", ci_run: "ci-run", source_count: "1", target_count: "1", held_count: "0", structure_only_count: "0", money_difference_cents: "0", blocking_issues: 0, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"], capability_id: "core", kind: "acceptance", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1", head_reachable: true, current: true };
+const receiptPayload = { module: "M01", contract_version: "1", test_run: "ci-test", ci_run: "ci-run", source_count: "1", target_count: "1", held_count: "0", structure_only_count: "0", money_difference_cents: "0", blocking_issues: 0, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"], capability_id: "M01", kind: "acceptance", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1", head_reachable: true, current: true };
 const makeReceipt = (payload: typeof receiptPayload) => ({ ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") });
 const fullReceipts = Array.from({ length: 13 }, (_, i) => { const id = `M${String(i + 1).padStart(2, "0")}`; return makeReceipt({ ...receiptPayload, module: id, capability_id: id }); });
 const validReadiness = {
@@ -96,7 +96,7 @@ test("T-10A-06 a 11: cada condição obrigatória bloqueia individualmente", asy
 test("T-10A-02 e 03: exige recibos únicos do snapshot e ensaio de aceite", async () => {
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
   const receipt = validReadiness.receipts[0];
-  for (const receipts of [[], [receipt, receipt], [{ ...receipt, snapshot_sha256: "c".repeat(64) }], [{ ...receipt, kind: "technical_provisional" }], [{ ...receipt, integrity_sha256: "0".repeat(64) }]]) {
+  for (const receipts of [fullReceipts.slice(1), [...fullReceipts, receipt], [{ ...receipt, snapshot_sha256: "c".repeat(64) }, ...fullReceipts.slice(1)], [{ ...receipt, kind: "technical_provisional" }, ...fullReceipts.slice(1)], [{ ...receipt, integrity_sha256: "0".repeat(64) }, ...fullReceipts.slice(1)]]) {
     assert.equal(validateCutoverReadiness({ ...validReadiness, receipts }).status, "blocked");
   }
 });
@@ -116,7 +116,7 @@ test("T-10A-02: recibo malformado não interrompe relatório fechado", async () 
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
   const receipt: Record<string, unknown> = { ...validReadiness.receipts[0] };
   receipt.extra = receipt;
-  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt, ...fullReceipts.slice(1)] }).status, "blocked");
 });
 
 test("T-10A-10: prova de rollback exige o modo pedido e identificadores válidos", async () => {
@@ -158,7 +158,8 @@ test("T-10A-14: decisões respondidas devem constar no contrato", async () => {
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
   const payload = { ...receiptPayload, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2"] };
   const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
-  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+  const receipts = fullReceipts.map((item) => makeReceipt({ ...receiptPayload, module: item.module, capability_id: item.capability_id, decision_refs: payload.decision_refs }));
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts }).status, "blocked");
 });
 
 test("T-10A-14: ensaio de aceite não antecede prazo de mídia decidido", async () => {
@@ -170,7 +171,7 @@ test("T-10A-02 e 03: recibo coerente mas de outro snapshot ou ensaio provisório
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
   for (const payload of [{ ...receiptPayload, snapshot_sha256: "c".repeat(64) }, { ...receiptPayload, kind: "technical_provisional" }]) {
     const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
-    assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+    assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt, ...fullReceipts.slice(1)] }).status, "blocked");
   }
 });
 
@@ -211,7 +212,7 @@ test("T-10A-06: recibo com um centavo inexplicado bloqueia mesmo com hash válid
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
   const payload = { ...receiptPayload, money_difference_cents: "1" };
   const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
-  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt, ...fullReceipts.slice(1)] }).status, "blocked");
 });
 
 test("T-10A-02: um único módulo e catálogo indicado pela entrada não comprovam cobertura integral", async () => {
