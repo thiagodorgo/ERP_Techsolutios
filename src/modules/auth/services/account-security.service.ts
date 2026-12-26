@@ -163,8 +163,8 @@ export type AccountSecurityDeliveryInput = {
   readonly expiresAt: Date;
   readonly tenantId: string;
   readonly userId: string;
-  // Chave do limite POR PESSOA (a mesma nas contas irmãs da família de senha). Sem ela vale o `userId`.
-  readonly personId?: string;
+  // Chaves do limite POR PESSOA (uma por par da família de senha). Sem elas vale só o `userId`.
+  readonly personKeys?: readonly string[];
   // O envio já foi reservado no limite por `admit`: a entrega não conta de novo nem barra.
   readonly admitted?: boolean;
 };
@@ -181,7 +181,7 @@ export type AccountSecurityDelivery = {
   isAvailable(): boolean;
   // Opcional: os dublês antigos não limitam; a entrega por e-mail real limita por usuário e por organização.
   // Verdadeiro RESERVA o envio, antes de gravar: quem grava um link novo tem o envio garantido no limite.
-  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean;
+  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personKeys?: readonly string[] }): boolean;
   deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void>;
   deliverPasswordRecovery(input: AccountSecurityDeliveryInput): Promise<void>;
 };
@@ -218,7 +218,8 @@ export class AccountSecurityError extends Error {
       | "inactive_account"
       | "delivery_unavailable"
       | "delivery_rate_limited"
-      | "invitation_not_pending",
+      | "invitation_not_pending"
+      | "account_security_unavailable",
     readonly statusCode: number,
   ) {
     super(reason);
@@ -244,8 +245,10 @@ export class AccountSecurityService {
     if (!this.delivery.isAvailable()) throw new AccountSecurityError("delivery_unavailable", 503);
     const user = await this.repository.findSecurityUserById(tenantId, userId);
     assertEligible(user);
-    // B-EMAIL-SES — limite por usuário e por organização ANTES de gravar: o convite anterior continua valendo.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId })) {
+    // B-SENHA-CONVITE (CA-01/CA-19) — o limite é POR PESSOA e vem ANTES de gravar (o convite anterior continua
+    // valendo): a entrega só passa se TODAS as chaves da família tiverem ficha.
+    const personKeys = personLimitKeys(await this.passwordFamilyPairs(tenantId, userId));
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId, personKeys })) {
       throw new AccountSecurityError("delivery_rate_limited", 429);
     }
     const token = sealActionToken(tenantId, user.email, this.rootSecret);
@@ -259,7 +262,7 @@ export class AccountSecurityService {
       actorUserId,
     });
     try {
-      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId, admitted: Boolean(this.delivery.admit) });
+      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId, personKeys, admitted: Boolean(this.delivery.admit) });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId, actorUserId, purpose: "invitation" });
       throw new AccountSecurityError("delivery_unavailable", 503);
@@ -331,12 +334,10 @@ export class AccountSecurityService {
     // Anti-enumeração: inexistente, usuário inativo e organização inativa produzem exatamente o
     // mesmo retorno público e não chamam a entrega.
     if (!isEligible(user)) return null;
-    const family = this.repository.familyPairsOf
-      ? await this.repository.familyPairsOf(tenantId, user.userId)
-      : [{ tenantId, userId: user.userId }];
-    const personId = [user.userId, ...family.map((pair) => pair.userId)].sort()[0]!;
-    // B-EMAIL-SES — acima do limite: mesma resposta pública, sem desafio novo e sem envio.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personId })) {
+    const family = await this.passwordFamilyPairs(tenantId, user.userId);
+    const personKeys = personLimitKeys(family);
+    // B-SENHA-CONVITE (CA-01/CA-19) — acima do limite POR PESSOA: mesma resposta pública, sem desafio novo e sem envio.
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personKeys })) {
       return family;
     }
     const issuedAt = this.clock().getTime();
@@ -368,7 +369,7 @@ export class AccountSecurityService {
       : replaceFamily(this.repository));
     try {
       await this.delivery.deliverPasswordRecovery({
-        email: user.email, token, expiresAt, tenantId, userId: user.userId, personId, admitted: Boolean(this.delivery.admit),
+        email: user.email, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
       });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
@@ -395,6 +396,10 @@ export class AccountSecurityService {
 
   async completePasswordRecovery(token: string, password: string): Promise<PasswordConsumptionResult> {
     return this.consumePassword(token, password, "recovery");
+  }
+
+  private async passwordFamilyPairs(tenantId: string, userId: string): Promise<readonly RecoveryPair[]> {
+    return this.repository.familyPairsOf ? this.repository.familyPairsOf(tenantId, userId) : [{ tenantId, userId }];
   }
 
   async startMfaEnrollment(input: {
@@ -701,6 +706,13 @@ async function consumeChallengeAndClearFailures(
 
 export function requiresMfaForPermissions(permissions: readonly string[]): boolean {
   return requiresSecondFactorForAccess({ roles: [], permissions });
+}
+
+// B-SENHA-CONVITE (CA-01/CA-19) — as chaves do limite POR PESSOA: UMA por par (organização, usuário) da família de
+// senha. Nunca a menor nem a identidade: a menor muda quando entra outra organização, e a identidade muda de "nenhuma"
+// para "uma" na primeira religação. As chaves nunca vão para log, auditoria nem e-mail.
+function personLimitKeys(family: readonly RecoveryPair[]): readonly string[] {
+  return family.map(recoveryPairKey);
 }
 
 function recoveryPairKey(pair: RecoveryPair): string {

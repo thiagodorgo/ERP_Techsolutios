@@ -53,6 +53,14 @@ final appEntryProvider = StreamProvider<({String key, bool? allowed})?>((
   }
 }, retry: (_, _) => null);
 
+/// `true` = já se sabe se a sessão viva usa o app ou só a web. Sem rede e sem
+/// resposta guardada também conta: a pergunta terminou e a pessoa entra.
+final appEntryKnownProvider = Provider<bool>((ref) {
+  final key = ref.watch(sessionKeyProvider);
+  final answer = ref.watch(appEntryProvider).value;
+  return key != null && answer != null && answer.key == key;
+});
+
 /// `true` = a sessão viva só usa o sistema pela web.
 final appWebOnlyProvider = Provider<bool>((ref) {
   final key = ref.watch(sessionKeyProvider);

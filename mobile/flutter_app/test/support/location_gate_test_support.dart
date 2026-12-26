@@ -72,7 +72,7 @@ const gateOldNoticeVersion = '2026-11.b-san3-17.v1';
 
 /// A versão do aviso novo, escrita aqui à mão (o teste não lê a constante do
 /// produto para conferir o produto).
-const gateNewNoticeVersion = '2026-12.b-loc-gate.v2';
+const gateNewNoticeVersion = '2026-12.b-loc-gate.v3';
 
 LocationConsentOwner? gateOwnerResolver() => gateOwner;
 
@@ -255,13 +255,25 @@ class CountingExpenseStore extends InMemoryExpenseLocalStore {
 
 class GateTelemetrySpy implements TelemetryCaptureService {
   int starts = 0;
+  int stops = 0;
   int connects = 0;
+  int disconnects = 0;
+  bool _capturing = false;
 
   @override
-  void start(TenantIdResolver tenantIdResolver) => starts++;
+  bool get isCapturing => _capturing;
 
   @override
-  void stop() {}
+  void start(TenantIdResolver tenantIdResolver) {
+    starts++;
+    _capturing = true;
+  }
+
+  @override
+  void stop() {
+    stops++;
+    _capturing = false;
+  }
 
   @override
   Future<TelemetryEvent?> recordAppConnect({required String tenantId}) async {
@@ -272,7 +284,10 @@ class GateTelemetrySpy implements TelemetryCaptureService {
   @override
   Future<TelemetryEvent?> recordAppDisconnect({
     required String tenantId,
-  }) async => null;
+  }) async {
+    disconnects++;
+    return null;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -289,6 +304,8 @@ class GateFakeAuth extends AuthNotifier {
   GateFakeAuth(this.world);
 
   final GateWorld world;
+
+  void setAuthState(AuthState value) => state = AsyncValue.data(value);
 
   @override
   Future<AuthState> build() => world.auth.future;

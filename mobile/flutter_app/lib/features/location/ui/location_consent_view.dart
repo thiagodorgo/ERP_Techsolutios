@@ -124,15 +124,14 @@ class LocationConsentViewProps {
     required this.busy,
     required this.onAccept,
     required this.onDecline,
-    required this.onRevoke,
     required this.blockedState,
   });
 
   /// O perfil não tem permissão de enviar localização ("acesso não
-  /// permitido"); a revogação continua, se havia consentimento.
+  /// permitido").
   final bool blocked;
 
-  /// O consentimento está concedido no aparelho: a ação é revogar.
+  /// O aviso já foi confirmado neste aparelho.
   final bool granted;
 
   /// Ainda não há decisão a mostrar (a apresentação antes da decisão).
@@ -162,11 +161,10 @@ class LocationConsentViewProps {
   final ValueChanged<String> onToggleRow;
   final ValueChanged<String> onOpenRow;
 
-  /// A ação em curso ('accept', 'decline' ou 'revoke'), ou nada.
+  /// A ação em curso ('accept' ou 'decline'), ou nada.
   final String? busy;
   final VoidCallback onAccept;
   final VoidCallback onDecline;
-  final VoidCallback onRevoke;
 
   /// O "Acesso não permitido" da tela, montado pela tela: o
   /// `PermissionBlockedState` mora só nos arquivos que a tabela do T1 do
@@ -415,30 +413,12 @@ class LocationConsentDeclineButton extends StatelessWidget {
   );
 }
 
-/// "Retirar o aceite" em vermelho de contorno (B e C; a A mantém o
-/// contorno azul).
-class LocationConsentRevokeButton extends StatelessWidget {
-  const LocationConsentRevokeButton({required this.props, super.key});
-
-  final LocationConsentViewProps props;
-
-  @override
-  Widget build(BuildContext context) => MobileDangerOutlineButton(
-    key: const Key('consent-revoke'),
-    onPressed: props.onRevoke,
-    icon: props.busy == 'revoke'
-        ? const LocationConsentButtonSpinner()
-        : const Icon(Icons.block_outlined),
-    label: 'Retirar o aceite',
-  );
-}
-
 /// A nota de "Agora não".
 const locationConsentLaterNote =
     'Você pode mudar isso depois em Perfil › Privacidade.';
 
-/// "Acesso não permitido": o estado de bloqueio da tela, com o
-/// "Retirar o aceite" vermelho quando havia aceite.
+/// "Acesso não permitido": o estado de bloqueio da tela. A Privacidade é só de
+/// leitura.
 class LocationConsentBlockedView extends StatelessWidget {
   const LocationConsentBlockedView({required this.props, super.key});
 
@@ -464,8 +444,6 @@ class LocationConsentBlockedView extends StatelessWidget {
                   color: context.psCores.textoMudo,
                 ),
               ),
-              const SizedBox(height: 12),
-              LocationConsentRevokeButton(props: props),
             ],
           ],
         ),
@@ -547,9 +525,7 @@ class LocationConsentView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (props.granted)
-            LocationConsentRevokeButton(props: props)
-          else
+          if (!props.granted)
             Text(
               'O aviso é aceito na entrada do app. Volte ao início para continuar.',
               key: Key('consent-gate-note'),

@@ -667,7 +667,7 @@ test("T-05-volta-fuel-consumidor: referência invisível → 400 invalid_supplie
     };
     const visible = await mkSupplier("Posto Visível", seed.branchVisible);
     const hidden = await mkSupplier("Posto Oculto", seed.branchOther);
-    const vehicle = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/vehicles", { plate: "MNO9P03", model: "Guincho" });
+    const vehicle = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/vehicles", { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "MNO9P03", model: "Guincho" });
     assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
     const vehicleId = vehicle.body.data.id as string;
     const base = { vehicle_id: vehicleId, station_type: "external", liters: 10, total_value: 50, odometer: 1000 };

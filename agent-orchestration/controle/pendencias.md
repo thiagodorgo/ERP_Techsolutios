@@ -19229,3 +19229,15 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **status:** ABERTA · **gravidade:** BAIXA · **dono:** `cap-loc-aut-cx7-1645` · **bloqueia:** não.
 - **fato:** a conferência do #912 registrou a captura visual 390×812 como NÃO MEDIDA nesta cadeira.
 - **critério de encerramento:** captura visual do #912 a 390×812 medida e registrada (ou declarada fora de escopo com o dono).
+
+## P-OS-SEM-PATIO-CARGA-TROCA-PADRAO (2026-12-25) — a carga do sistema antigo troca o pátio padrão da unidade sem congelar as OS antigas — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** `B-REQUISITOS-DE-CRIACAO` · **bloqueia:** não.
+- **fato:** `ensureAuthorityUnit` (`legacy-import-prisma.repository.ts`) também altera `default_yard_id`; só a edição da unidade pela rota grava o padrão antigo nas OS antigas sem pátio.
+- **critério de encerramento:** a recarga grava o padrão antigo, com teste, ou não existe OS sem pátio antes da recarga.
+
+## P-OS-TROCA-PATIO-CHAMADO (2026-12-25) — o chamado do órgão mantém o pátio da abertura depois da troca do pátio da OS — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
+- **fato:** `authority_removal_requests.yard_id` não muda quando o pátio da OS é trocado; a fila do órgão não foi alterada neste bloco.
+- **critério de encerramento:** resposta do dono sobre a fila do órgão, aplicada com teste ou registrada como mantida.
