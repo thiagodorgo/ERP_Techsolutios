@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const actor = { tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002" };
 const yard = "00000000-0000-4000-8000-000000000003";
 const otherYard = "00000000-0000-4000-8000-000000000004";
 
 test("perfil exige recebedor confirmado do mesmo pátio", async () => {
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const service = new PayoutService(new InMemoryPayoutRepository());
   const other = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: otherYard, displayName: "Outro", paymentAccountRef: "account" });
   await service.confirmRecipientAccount(actor, other.id);

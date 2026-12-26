@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { PayoutError } from "../src/modules/payouts/payout.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const tenantA = randomUUID();
 const tenantB = randomUUID();
@@ -14,6 +15,10 @@ const yardB = randomUUID();
 const userA = randomUUID();
 const actorA = { tenantId: tenantA, userId: userA };
 const actorB = { tenantId: tenantB, userId: randomUUID() };
+test.before(async () => {
+  const store = getMemoryUserAccessScopeStoreForTests();
+  for (const actor of [actorA, actorB]) await store.replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+});
 
 test("T-19 maquininha não gera DRAFT e PLATFORM_ACCOUNT exige partes", async () => {
   const repository = new InMemoryPayoutRepository();

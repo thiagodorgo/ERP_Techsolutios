@@ -1,5 +1,7 @@
 import type { PayoutRepository } from "./payout.repository.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import {
   PayoutError,
   YARD_PAYOUT_RECEIPT_MODES,
@@ -207,6 +209,8 @@ export class PayoutService {
   // a data de entrada/ordem de registro e grava a versão nova (arquivando a anterior) na mesma transação.
   async publishYardPayoutProfile(actor: PayoutActor, input: PublishProfileInput): Promise<YardPayoutProfile> {
     const yardId = requiredUuid(input.yardId, "yardId");
+    const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    if (!canAccessRequiredYard(reach, yardId)) throw notFound("payout_yard_not_found");
     if (!YARD_PAYOUT_RECEIPT_MODES.includes(input.receiptMode)) {
       throw new PayoutError(422, "invalid_receipt_mode", "Modo de recebimento do perfil é inválido.");
     }

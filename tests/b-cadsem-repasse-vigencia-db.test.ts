@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -17,6 +18,8 @@ test("perfil não publica partes de outro pátio ou sem conta confirmada", async
   try {
     await db.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,'Organização',$2)", tenantId, `f18-${suffix}`);
     await db.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,'Usuário',$3)", userId, tenantId, `f18-${suffix}@example.test`);
+  await db.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenantId, userId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenantId, userId: userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
     await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$3::uuid,'A','Endereço'),($2::uuid,$3::uuid,'B','Endereço')", yardA, yardB, tenantId);
     const actor = { tenantId, userId };
     const service = new PayoutService(new RlsPrismaPayoutRepository(role.client));

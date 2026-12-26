@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -73,6 +74,8 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
     await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3)", id, `Organização m0505 ${label}`, `m0505-${label}-${suffix}`);
   }
   await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,$3,$4)", userA, tenantA, "Usuária sintética A", `m0505-a-${suffix}@example.test`);
+  await admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenantA, userA);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenantA, userId: userA, actorUserId: userA, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await admin.$executeRawUnsafe(
     "INSERT INTO economic_group_members (tenant_id,group_id,valid_from,valid_to) VALUES ($1::uuid,$2::uuid,'2026-01-01',$3::date)",
     source, group, options.sourceLeft ? "2026-12-01" : null,
