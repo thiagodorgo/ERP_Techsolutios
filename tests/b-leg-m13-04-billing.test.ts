@@ -205,3 +205,12 @@ test("F1: pátio solicitado fora do alcance não chega à fonte", async () => {
   await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", yardId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   assert.equal(called, false);
 });
+
+test("F1: filial fora do alcance não chega à fonte", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  let called = false;
+  const source = { list: async () => { called = true; return []; } };
+  const scopes = { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: "allowed" }] };
+  await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", branchId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  assert.equal(called, false);
+});

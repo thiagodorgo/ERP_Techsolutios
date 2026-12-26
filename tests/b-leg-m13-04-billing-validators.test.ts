@@ -45,3 +45,9 @@ test("F1: aceita filtros nominais de pátio e filial e rejeita identificadores i
   assert.equal(result.branchId, branch);
   assert.throws(() => parseBillingReportQuery({ ...base, yard_id: "inválido" }), /INVALID_BILLING_QUERY/);
 });
+
+test("F1: filtros camelCase de pátio e filial são aplicados", () => {
+  const result = parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", yardId: "11111111-1111-4111-8111-111111111111", branchId: "22222222-2222-4222-8222-222222222222" });
+  assert.equal(result.yardId, "11111111-1111-4111-8111-111111111111");
+  assert.equal(result.branchId, "22222222-2222-4222-8222-222222222222");
+});
