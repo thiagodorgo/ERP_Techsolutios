@@ -62,11 +62,11 @@ export const NATIONAL_ERROR_CODE_REJECTED = "national_issuer_rejected";
 export const NATIONAL_ERROR_CODE_UNKNOWN = "national_issuer_unknown";
 
 /** Catálogo por nome — para conferência nominal (C-01/K-01). */
-export const NATIONAL_ERROR_CODES = [
+export const NATIONAL_ERROR_CODES: readonly string[] = [
   NATIONAL_ERROR_CODE_UNAVAILABLE_MUNICIPALITY,
   NATIONAL_ERROR_CODE_REJECTED,
   NATIONAL_ERROR_CODE_UNKNOWN,
-] as const;
+];
 
 export function isKnownContractVersion(version: unknown): version is typeof CONTRACT_VERSION {
   return version === CONTRACT_VERSION;

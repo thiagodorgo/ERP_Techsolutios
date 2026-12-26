@@ -31,7 +31,9 @@ import {
 } from "./helpers/fake-providers/nfse-national.js";
 
 function drift(versao: string, ns: string): string {
-  return FIXTURE_DPS_V102.replace(NFS_E_NATIONAL_V102_NAMESPACE, ns).replace(`versao="${CONTRACT_VERSION}"`, `versao="${versao}"`);
+  return FIXTURE_DPS_V102
+    .replace(NFS_E_NATIONAL_V102_NAMESPACE, ns)
+    .replace('versao="1.02"', `versao="${versao}"`);
 }
 
 function kindOf(error: unknown): string {
@@ -66,7 +68,7 @@ test("[CA-01] contrato nacional v1.02 valida DPS NFS-e e eventos", async (t) => 
 
   await t.test("falha fechado para namespace desconhecido", () => {
     assert.throws(
-      () => assertSupportedContractDocument(drift(CONTRACT_VERSION, "http://sefin.nfse.gov.br/v1.01/xsd")),
+      () => assertSupportedContractDocument(drift("1.02", "http://sefin.nfse.gov.br/v1.01/xsd")),
       (e) => kindOf(e) === "unknown_namespace",
     );
   });

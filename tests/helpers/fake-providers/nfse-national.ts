@@ -6,7 +6,6 @@
 // (plano §3: não adivinhar envelope/código antes da implementação do adaptador).
 import { startFakeServer, scenarioOf, sendJson, type FakeHandler, type FakeServer } from "./shared.js";
 import {
-  CONTRACT_VERSION,
   NATIONAL_ACCESS_KEY_LENGTH,
   NFS_E_NATIONAL_V102_NAMESPACE,
 } from "../../../src/modules/fiscal/providers/national/national-nfse.contract.js";
@@ -21,7 +20,7 @@ export const FIXTURE_ACCESS_KEY_V102 = ("SR20261226" + "0".repeat(NATIONAL_ACCES
 
 /** DPS v1.02 sintética — dados fictícios, nenhum valor real. */
 export const FIXTURE_DPS_V102 = `<?xml version="1.0" encoding="UTF-8"?>
-<Dps xmlns="${NS}" versao="${CONTRACT_VERSION}">
+<Dps xmlns="${NS}" versao="1.02">
   <IdentificacaoDps>
     <Municipio>9999999</Municipio>
     <TipoInscricao>cnpj</TipoInscricao>
@@ -35,7 +34,7 @@ export const FIXTURE_DPS_V102 = `<?xml version="1.0" encoding="UTF-8"?>
 
 /** NFS-e v1.02 sintética — confirmada pelo falso, dados fictícios. */
 export const FIXTURE_NFSE_V102 = `<?xml version="1.0" encoding="UTF-8"?>
-<Nfse xmlns="${NS}" versao="${CONTRACT_VERSION}">
+<Nfse xmlns="${NS}" versao="1.02">
   <ChaveAcesso>${FIXTURE_ACCESS_KEY_V102}</ChaveAcesso>
   <Numero>42</Numero>
   <Emissao>2026-12-26T00:00:00-03:00</Emissao>
@@ -44,14 +43,14 @@ export const FIXTURE_NFSE_V102 = `<?xml version="1.0" encoding="UTF-8"?>
 
 /** Pedido de evento v1.02 sintético (cancelamento); o envelope da mensagem é JSON com o XML fiscal (plano §3). */
 export const FIXTURE_EVENT_REQUEST_V102 = `<?xml version="1.0" encoding="UTF-8"?>
-<PedidoEvento xmlns="${NS}" versao="${CONTRACT_VERSION}">
+<PedidoEvento xmlns="${NS}" versao="1.02">
   <ChaveAcesso>${FIXTURE_ACCESS_KEY_V102}</ChaveAcesso>
   <TipoEvento>cancelamento</TipoEvento>
 </PedidoEvento>`;
 
 /** Envelope JSON congelado de evento v1.02 — o XML fiscal viaja dentro do JSON (plano §3). */
 export function eventEnvelopeV102(xml: string = FIXTURE_EVENT_REQUEST_V102): string {
-  return JSON.stringify({ envelope: "evento", versao: CONTRACT_VERSION, xml });
+  return JSON.stringify({ envelope: "evento", versao: "1.02", xml });
 }
 
 function xml(reqBody: string): string {
