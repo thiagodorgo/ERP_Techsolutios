@@ -24,7 +24,7 @@ if (!connectionString) {
   process.env.JWT_SECRET ??= "dev-only-change-me";
   process.env.JWT_EXPIRES_IN ??= "15m";
 
-  test("B-J5-PERM T-PO-01/02/04/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async () => {
+  test("B-J5-PERM T-PO-01/02/04/05/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const admin = createPrismaClient(connectionString);
     const role = await createEphemeralRole(admin, connectionString);
@@ -123,6 +123,17 @@ if (!connectionString) {
         });
         return { status: response.status, body: await response.json() as any };
       };
+      // Papéis que já lançavam mantêm o POST; papéis sem a chave continuam negados.
+      for (const key of ["tenant_admin", "super_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "operator", "auditor", "finance"]) {
+        const roleRow = systemRoles.find((r) => r.key === key);
+        assert.ok(roleRow, `papel ausente: ${key}`);
+        const fixture = await seedTenant(`role-${key}`);
+        owners.set(fixture.id, fixture.owner.id);
+        const { token } = await userWith(fixture.id, roleRow);
+        const result = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
+        const expected = ["operator", "auditor", "finance"].includes(key) ? 403 : 201;
+        assert.equal(result.status, expected, `${key}: ${JSON.stringify(result.body)}`);
+      }
       for (const [key, fixture] of [["legacy_yard_operator", a], ["legacy_release_operator", b]] as const) {
         const roleRow = systemRoles.find((r) => r.key === key);
         assert.ok(roleRow, `papel ausente: ${key}`);
