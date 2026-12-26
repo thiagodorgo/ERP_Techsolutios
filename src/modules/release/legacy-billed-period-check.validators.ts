@@ -161,6 +161,10 @@ function parseOtherCharges(raw: unknown): LegacyOtherChargesAnswer {
   }
   if (value.answer !== "posted") throw otherChargesRequiredError();
   if (newItems.length + existingChargeIds.length === 0) throw invalid("other_charges_empty", "Lance ou marque ao menos uma cobrança em aberto.");
+  const catalogIds = newItems.flatMap((item) => "serviceCatalogId" in item ? [item.serviceCatalogId] : []);
+  if (new Set(catalogIds).size !== catalogIds.length) {
+    throw new ReleaseError(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_catalog_charge_repeated", "O mesmo serviço não pode ser lançado duas vezes. Corrija a quantidade do item.");
+  }
   const typedItems = newItems.filter((item): item is LegacyTypedChargeItem => !("serviceCatalogId" in item));
   if (typedItems.filter((item) => item.kind === "REMOVAL").length > 1) throw invalid("removal_repeated", "Só cabe um reboque por veículo.");
   // Linha repetida no mesmo envio é a mesma cobrança digitada duas vezes: quem tem duas iguais descreve cada uma.
@@ -177,7 +181,7 @@ function parseItem(raw: unknown): LegacyOtherChargeItem {
     const serviceCatalogId = uuid(item.service_catalog_id).toLowerCase();
     const quantity = typeof item.quantity === "string" ? item.quantity.trim() : typeof item.quantity === "number" ? String(item.quantity) : "";
     if (!/^\d{1,10}(\.\d{1,2})?$/.test(quantity) || !/[1-9]/.test(quantity)) {
-      throw invalid("invalid_quantity", "Informe quantidade positiva com até duas casas.");
+      throw invalid("invalid_quantity", "Informe quantidade positiva com até duas casas e no máximo 9999999999.99.");
     }
     if (typeof item.seen_unit_price_cents !== "number" || !Number.isSafeInteger(item.seen_unit_price_cents) || item.seen_unit_price_cents < 0) {
       throw invalid("invalid_seen_price", "Informe o preço visto em centavos inteiros.");

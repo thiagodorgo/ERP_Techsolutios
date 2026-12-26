@@ -408,7 +408,9 @@ if (!url) {
     } });
     const tow = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Remoção", custody_profile_id: org.profileId } });
     const branch = await admin.branch.create({ data: { tenant_id: org.tenantId, name: "Filial de entrada", code: "entrada" } });
+    const destinationBranch = await admin.branch.create({ data: { tenant_id: org.tenantId, name: "Filial de destino", code: "destino" } });
     await admin.yard.update({ where: { id: org.yards[0] }, data: { branch_id: branch.id } });
+    await admin.yard.update({ where: { id: org.yards[1] }, data: { branch_id: destinationBranch.id } });
     const oldTable = await admin.priceTable.create({ data: {
       tenant_id: org.tenantId, name: "Tabela na entrada", branch_id: branch.id, status: "published", valid_from: new Date("2026-06-01T00:00:00Z"), valid_to: new Date("2026-06-15T00:00:00Z"),
     } });
@@ -418,15 +420,23 @@ if (!url) {
     const oldTariff = await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: oldTable.id, service_catalog_id: serviceItem.id, unit_price: "45.00", billing_mode: "DISTANCE", origin: "test" } });
     const towTariff = await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: oldTable.id, service_catalog_id: tow.id, unit_price: "20.00", billing_mode: "UNIT", origin: "test" } });
     await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: newTable.id, service_catalog_id: serviceItem.id, unit_price: "90.00", billing_mode: "DISTANCE", origin: "test" } });
-    const yardUser = await createUser(org.tenantId, { scope_type: "YARD", yard_id: org.yards[0] });
+    const destinationTable = await admin.priceTable.create({ data: { tenant_id: org.tenantId, name: "Tabela do destino", branch_id: destinationBranch.id, status: "published", valid_from: new Date("2026-06-01T00:00:00Z") } });
+    await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: destinationTable.id, service_catalog_id: serviceItem.id, unit_price: "70.00", billing_mode: "DISTANCE", origin: "test" } });
+    const yardUser = await createUser(org.tenantId, { scope_type: "YARD", yard_id: org.yards[1] });
     const actor = { ...actorOf(org.tenantId, yardUser), permissions: ["charging:settle", "release:process"] } as ChargeActorContext;
     const api = buildService({ accrueProcess: async () => ({ examined: true, accrued: 0, errors: 0 }) });
     const processId = await seedUnpaid(org);
+    // Recebimento de troca A→B: a filial atual é B, mas a tarifa continua a da entrada em A.
+    const area = await admin.yardArea.create({ data: { tenant_id: org.tenantId, yard_id: org.yards[1], kind: "BLOCK", name: "Área destino" } });
+    const spot = await admin.yardSpot.create({ data: { tenant_id: org.tenantId, area_id: area.id, code: "A1" } });
+    const document = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "impound_process", entity_id: processId, file_url: "documento", metadata: {} } });
+    await admin.yardTransfer.create({ data: { tenant_id: org.tenantId, process_id: processId, from_yard_id: org.yards[0], to_yard_id: org.yards[1], to_spot_id: spot.id, status: "RECEIVED", authorization_document_id: document.id, authorization_document_kind: "RELEASE_DOCUMENT", authorization_reference: "autorização", created_by: org.userId, closed_by: org.userId, closed_at: new Date("2026-06-12T12:00:00Z"), plate_confirmed: true } });
+    await admin.impoundProcess.update({ where: { id: processId }, data: { yard_id: org.yards[1] } });
     const item = { service_catalog_id: serviceItem.id, quantity: "5", seen_unit_price_cents: 4500 };
     const before = await snapshot(processId);
     await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", posted([item, { ...item, service_catalog_id: foreignService.id }]))), (error: Refusal) => error.statusCode === 404 && error.reason === "service_not_found");
     assert.equal(await snapshot(processId), before, "o primeiro lançamento também é desfeito");
-    await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", posted([{ ...item, seen_unit_price_cents: 9000 }]))), (error: Refusal & { currentUnitPriceCents?: number }) => error.statusCode === 409 && error.currentUnitPriceCents === 4500);
+    await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", posted([{ ...item, seen_unit_price_cents: 7000 }]))), (error: Refusal & { currentUnitPriceCents?: number }) => error.statusCode === 409 && error.currentUnitPriceCents === 4500);
     assert.equal(await snapshot(processId), before);
     const registered = await api.register(actor, processId, confirmed("2026-06-14", posted([item])));
     const line = (await lines(processId)).find((row) => row.service_catalog_id === serviceItem.id)!;
@@ -435,8 +445,14 @@ if (!url) {
       ["ADDITIONAL", oldTariff.id, "DISTANCE", "5", "3", "45", "135", yardUser]);
     assert.deepEqual((await checks(processId))[0]!.other_charge_ids, [line.id]);
     assert.equal(registered.status, "confirmed");
+    const afterFirst = await snapshot(processId);
+    await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", { ...posted([{ ...item, quantity: "6" }]), expected_check_id: registered.id, note: "corrigir quantidade" })),
+      (error: Refusal & { existingChargeId?: string }) => error.statusCode === 409 && error.reason === "legacy_catalog_charge_already_posted" && error.existingChargeId === line.id);
+    assert.equal(await snapshot(processId), afterFirst, "nem cobrança nem conferência ou auditoria adicionais");
+    await api.register(actor, processId, confirmed("2026-06-14", { ...posted([], [line.id]), expected_check_id: registered.id, note: "preservar o item" }));
+    assert.equal((await lines(processId)).filter((row) => row.service_catalog_id === serviceItem.id).length, 1);
     const towProcess = await seedUnpaid(org);
-    await api.register(actor, towProcess, confirmed("2026-06-14", posted([{ service_catalog_id: tow.id, quantity: "1", seen_unit_price_cents: 2000 }])));
+    await api.register(org.actor, towProcess, confirmed("2026-06-14", posted([{ service_catalog_id: tow.id, quantity: "1", seen_unit_price_cents: 2000 }])));
     const towLine = (await lines(towProcess)).find((row) => row.service_catalog_id === tow.id)!;
     assert.deepEqual([towLine.kind, towLine.tariff_id, towLine.total_amount.toString()], ["REMOVAL", towTariff.id, "20"]);
   });

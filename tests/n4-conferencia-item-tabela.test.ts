@@ -44,3 +44,18 @@ test("modo UNIT não aceita quantidade diferente de um", async () => {
   await assert.rejects(resolveCheckedItem(item, base, {...ports, resolveTariff: async () => ({...tariff, billingMode: "UNIT"})}), reason("unit_quantity_invalid", 422));
   assert.equal((await resolveCheckedItem({...item, quantity: "1.00"}, base, {...ports, resolveTariff: async () => ({...tariff, billingMode: "UNIT"})})).informedQuantity, "1.00");
 });
+
+test("edição concorrente é relida depois da trava, com preço atual", async () => {
+  let current = tariff;
+  let locks = 0;
+  const changing = { ...ports, resolveTariff: async () => current, lockTariff: async () => { locks++; current = { ...tariff, unitPrice: 80 }; } };
+  await assert.rejects(resolveCheckedItem(item, base, changing), (error: unknown) => error instanceof CheckedItemPriceChangedError && error.currentUnitPriceCents === 8000);
+  assert.equal(locks, 1);
+});
+
+test("total além da coluna recusa antes do banco, sem rejeitar valor limitado pelo teto", async () => {
+  const huge = { ...item, quantity: "9999999999.99" };
+  await assert.rejects(resolveCheckedItem(huge, base, { ...ports, findService: async () => ({ ...service, quantityCap: undefined, freeAllowance: undefined }) }), reason("item_total_out_of_range", 422));
+  const capped = await resolveCheckedItem(huge, base, ports);
+  assert.equal(capped.informedQuantity, "9999999999.99");
+});

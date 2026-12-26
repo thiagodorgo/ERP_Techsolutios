@@ -4,9 +4,10 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls, withTenantRlsBudget } from "../../database/rls.js";
 import { localDateStr } from "../charging/charge.accrual.js";
+import { capBaseFor } from "../charging/charge.item-terms.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "../charging/charge.process-access.js";
-import { confirmLegacyPaidStop } from "../charging/charge.repository.js";
+import { confirmLegacyPaidStop, dailyNetCents } from "../charging/charge.repository.js";
 import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
@@ -92,6 +93,16 @@ const REGISTER_BUDGET = { maxWait: 5_000, timeout: 60_000, lockTimeoutMs: 20_000
 const ACTIVE_RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
 
 /** A pessoa pagou no ERP dias que o antigo também recebeu: a correção não anda até a devolução. */
+export class LegacyCatalogChargeAlreadyPostedError extends ReleaseError {
+  readonly existingChargeId: string;
+  readonly existingCharge: { readonly id: string; readonly service_catalog_id: string; readonly quantity: string; readonly total_amount: string };
+  constructor(line: ProcessCharge) {
+    super(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_catalog_charge_already_posted", "Este serviço já foi lançado. Marque o item existente; para corrigir a quantidade, troque o item, nunca some.");
+    this.existingChargeId = line.id;
+    this.existingCharge = { id: line.id, service_catalog_id: line.serviceCatalogId!, quantity: line.informedQuantity ?? line.quantity, total_amount: line.totalAmount };
+  }
+}
+
 export class LegacyDaysSettledError extends ReleaseError {
   readonly nextStep = "manual_refund" as const;
   constructor(readonly days: readonly string[]) {
@@ -226,7 +237,7 @@ async function settleOtherCharges(
     if (stillOpen.length > 0) throw otherChargesStillOpenError();
     return [];
   }
-  assertOtherChargesAreNew(answer, standing);
+  assertOtherChargesAreNew(answer, standing, lines);
   const postedIds: string[] = [];
   const catalog = new PrismaServiceCatalogRepository(tx);
   const priceTables = new PrismaPriceTableRepository(tx);
@@ -238,17 +249,32 @@ async function settleOtherCharges(
     }
     const resolved = await resolveCheckedItem(item, {
       tenantId: input.tenantId, processId: input.processId, profileId: locked.profile_id, context,
-      enteredAt: locked.enteredAt, actorId: input.actor.userId, now: input.now,
+      enteredAt: locked.enteredAt, actorId: input.actor.userId, now: input.now, capBase: capBaseFor(lines, item.serviceCatalogId),
     }, {
       findService: (tenantId, serviceId) => catalog.findById(tenantId, serviceId),
       resolveTariff: (query) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query),
+      lockTariff: async (tariff) => {
+        // FOR SHARE espera edição em curso e impede nova edição até o commit. Em seguida o resolvedor relê.
+        await tx.$queryRaw`SELECT id FROM price_tables WHERE tenant_id = ${input.tenantId}::uuid AND id = ${tariff.priceTableId}::uuid FOR SHARE`;
+        await tx.$queryRaw`SELECT id FROM tariffs WHERE tenant_id = ${input.tenantId}::uuid AND id = ${tariff.id}::uuid FOR SHARE`;
+      },
     });
     postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);
   }
   return [...new Set([...stillOpen, ...answer.existingChargeIds, ...postedIds])];
 }
 
-function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: readonly ProcessCharge[]): void {
+function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: readonly ProcessCharge[], lines: readonly ProcessCharge[]): void {
+  for (const item of answer.newItems) {
+    if (!("serviceCatalogId" in item)) continue;
+    const existing = lines.find((line) => {
+      if ((line.kind !== "REMOVAL" && line.kind !== "ADDITIONAL") || line.serviceCatalogId !== item.serviceCatalogId) return false;
+      const net = dailyNetCents(line.id, lines);
+      const hasReversal = lines.some((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id && other.clientActionId === undefined);
+      return net > 0 || (net === 0 && !hasReversal);
+    });
+    if (existing) throw new LegacyCatalogChargeAlreadyPostedError(existing);
+  }
   const standingIds = new Set(standing.map((line) => line.id));
   if (answer.existingChargeIds.some((id) => !standingIds.has(id))) {
     throw invalid("existing_charge_invalid", "Marque só cobranças deste processo que ainda estão valendo: reboque ou adicional, com valor maior que zero.");

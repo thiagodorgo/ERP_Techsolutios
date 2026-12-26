@@ -13,6 +13,7 @@ import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authent
 import type { AccrualContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { ImpoundError } from "../src/modules/impound/impound.types.js";
 import {
+  LegacyCatalogChargeAlreadyPostedError,
   LegacyDaysSettledError,
   registerLegacyCheckInTx,
   type LegacyCheckRepository,
@@ -341,7 +342,7 @@ function fakeTx(options: { mapped?: boolean; promoted?: boolean; enteredAt?: Dat
     ...parseLegacyCheckBody(body), tenantId: TENANT, processId: PROCESS, now: NOW,
     actor: { tenantId: TENANT, userId: USER, roles: ["manager"], permissions: [] } as never,
   });
-  return { checks, audits, register };
+  return { checks, audits, charges, register };
 }
 
 test("registro: segunda pessoa recebe 409", async () => {
@@ -385,4 +386,58 @@ test("registro: liberacao aberta ou processo encerrado recusa", async () => {
   }
   // Fora para reparo, a custódia não acabou: a conferência continua possível.
   assert.equal((await fakeTx({ status: "RELEASED_FOR_REPAIR" }).register(confirmed())).status, "confirmed");
+});
+
+
+test("catálogo: reenviar serviço em pé recusa e identifica cobrança existente", async () => {
+  const db = fakeTx();
+  const chargeId = randomUUID();
+  db.charges.push({ id: chargeId, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL",
+    description: "Distância", quantity: "2.00", unit_amount: "45.00", total_amount: "90.00", currency: "BRL",
+    service_catalog_id: CATALOG, informed_quantity: "2.00", franchise_applied: null, cap_applied: null, cap_base_quantity: null,
+    created_at: NOW, updated_at: NOW });
+  const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "3", seen_unit_price_cents: 4500 }] } });
+  await assert.rejects(db.register(body), (error: unknown) => {
+    const e = error as { statusCode?: number; reason?: string; existingChargeId?: string };
+    return e.statusCode === 409 && e.reason === "legacy_catalog_charge_already_posted" && e.existingChargeId === chargeId;
+  });
+  assert.equal(db.charges.length, 1);
+  assert.equal(db.checks.length, 0);
+});
+
+test("catálogo: limite de quantidade da coluna é aplicado na rota", async () => {
+  const { service, calls } = fakeService({ scope: "YARD" });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "10000000000.00", seen_unit_price_cents: 4500 }] } });
+    const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
+    assert.equal(response.status, 422);
+    assert.match(response.body.error.message, /9999999999\.99/);
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("catálogo: o mesmo serviço não é aceito duas vezes no envio", () => {
+  const item = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [item, { ...item, quantity: "3" }] } })), reasonIs("legacy_catalog_charge_repeated", 409));
+});
+
+test("catálogo: item lançado a zero pela franquia também não é reenviado", async () => {
+  const db = fakeTx();
+  const id = randomUUID();
+  db.charges.push({ id, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "Franquia", quantity: "0.00", unit_amount: "45.00", total_amount: "0.00", currency: "BRL", service_catalog_id: CATALOG, informed_quantity: "1.00", franchise_applied: "1.00", cap_applied: "0.00", cap_base_quantity: "0.00", created_at: NOW, updated_at: NOW });
+  const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 }] } });
+  await assert.rejects(db.register(body), (error: unknown) => (error as { reason?: string; existingChargeId?: string }).reason === "legacy_catalog_charge_already_posted" && (error as { existingChargeId?: string }).existingChargeId === id);
+  assert.equal(db.charges.length, 1);
+});
+
+
+test("catálogo: conflito HTTP devolve item já lançado para correção", async () => {
+  const existing = line({ kind: "ADDITIONAL", serviceCatalogId: CATALOG, informedQuantity: "2.00", totalAmount: "90.00" });
+  const { service } = fakeService({ scope: "YARD", refuse: new LegacyCatalogChargeAlreadyPostedError(existing) });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "3", seen_unit_price_cents: 4500 }] } });
+    const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
+    assert.equal(response.status, 409);
+    assert.deepEqual(response.body.error.existing_charge, { id: existing.id, service_catalog_id: CATALOG, quantity: "2.00", total_amount: "90.00" });
+  });
 });
