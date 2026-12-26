@@ -89,6 +89,7 @@ export class PresentationService {
     presentationId: string,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     await this.assertProcessAccess(actor, processId);
     return this.repository.complete({
       tenantId: actor.tenantId,
@@ -137,6 +138,7 @@ export class PresentationService {
     body: RawRecord,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 1 || reason.length > 500)
       throw new PresentationError(
@@ -351,4 +353,14 @@ function parseOverdue(value: unknown): boolean | undefined {
     "invalid_overdue",
     "overdue must be true or false.",
   );
+}
+
+function validatePresentationActActor(actor: PresentationActorContext): void {
+  requirePresentationAuthor(actor.userId);
+}
+
+function requirePresentationAuthor(userId: string): void {
+  if (typeof userId !== "string" || !userId.trim()) {
+    throw new PresentationError(401, "UNAUTHORIZED", "authentication_required", "Authentication required.");
+  }
 }

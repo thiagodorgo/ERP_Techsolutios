@@ -381,3 +381,19 @@ test("M05-08a filtro de atraso combina emissão, limite e paginação antes da c
   await assert.rejects(() => scene.service.list(scene.user, { overdue: "talvez" }, now),
     (error: unknown) => error instanceof PresentationError && error.statusCode === 400 && error.reason === "invalid_overdue");
 });
+
+test("M05-08a encerramento exige autor da sessão e não grava em caso de ausência", async () => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00.000Z"));
+  const toComplete = await scene.add();
+  const toVoid = await scene.add();
+  const anonymous = { ...scene.user, userId: undefined } as unknown as PresentationActorContext;
+  const withoutAuthor = (error: unknown) => error instanceof PresentationError && error.statusCode === 401 && error.reason === "authentication_required";
+  await assert.rejects(() => scene.service.complete(anonymous, toComplete.row.id, toComplete.presentation.id), withoutAuthor);
+  await assert.rejects(() => scene.service.void(anonymous, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" }), withoutAuthor);
+  assert.equal((await scene.service.findById(scene.user.tenantId, toComplete.row.id, toComplete.presentation.id))?.presentedAt, undefined);
+  assert.equal((await scene.service.findById(scene.user.tenantId, toVoid.row.id, toVoid.presentation.id))?.voidedAt, undefined);
+  assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toComplete.row.id)).length, 0);
+  assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toVoid.row.id)).length, 0);
+  assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id)).presentedBy, scene.user.userId);
+  assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" })).voidedBy, scene.user.userId);
+});
