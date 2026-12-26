@@ -345,7 +345,7 @@ test("T-01 M07-07: padrão emite 12 por página em ordem de emissão decrescente
   assert.equal(first.totalAmountCents, 1300);
 });
 
-test("T-02 M07-07: yard_id e page_size aplicam restrições, filtros de unidade não suportados falham fechados", async () => {
+test("T-02 M07-07: yard_id e page_size aplicam restrições, filtros inválidos falham fechados", async () => {
   resetFiscalRuntimeForTests();
   resetFiscalDocumentRuntimeForTests();
   const tenantId = randomUUID();
@@ -364,7 +364,7 @@ test("T-02 M07-07: yard_id e page_size aplicam restrições, filtros de unidade 
   assert.equal(page.totalAmountCents, 300);
   assert.equal(report.items.length, 3);
   assert.equal(report.totalAmountCents, 300);
-  for (const bad of [{ yard_id: yardA, yardId: yardB }, { page_size: "2", pageSize: "3" }, { branch_id: randomUUID() }, { jurisdiction_profile_id: randomUUID() }]) {
+  for (const bad of [{ yard_id: yardA, yardId: yardB }, { page_size: "2", pageSize: "3" }, { branch_id: "invalido" }, { jurisdiction_profile_id: "invalido" }]) {
     await assert.rejects(service.listFiscalDocuments(who, bad), (e: {reason?: string}) => e.reason === "list_query_invalid");
     await assert.rejects(service.reportFiscalDocuments(who, bad), (e: {reason?: string}) => e.reason === "list_query_invalid");
   }
@@ -415,4 +415,34 @@ test("T-02 M07-07: ordenação de número, valor e situação é igual no relat�
     assert.equal(list.totalAmountCents, 2400);
     assert.equal(report.totalAmountCents, 2400);
   }
+});
+
+test("T-02 M07-07: filtros de filial e perfil estreitam lista e relatório sob o pátio", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
+  const tenantId = randomUUID();
+  const yardA = randomUUID();
+  const yardB = randomUUID();
+  const branchA = randomUUID();
+  const branchB = randomUUID();
+  const profileA = randomUUID();
+  const profileB = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (const [yardId, branchId, profileId, totalAmount] of [[yardA, branchA, profileA, "1.00"], [yardA, branchB, profileA, "2.00"], [yardA, branchA, profileB, "4.00"], [yardB, branchA, profileA, "8.00"]]) {
+    const doc = seedDoc(tenantId, { yardId: yardId!, status: "CONFIRMED", totalAmount: totalAmount! });
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({ id: doc.processId, tenantId, yardId, branchId, profileId } as never);
+    repo.seedDocumentForTests(doc as never);
+  }
+  const service = serviceScoped([yardA]);
+  const who = actor(tenantId);
+  const query = { branch_id: branchA, jurisdiction_profile_id: profileA, tenant_id: randomUUID() };
+  for (const result of [await service.listFiscalDocuments(who, query), await service.reportFiscalDocuments(who, query)]) {
+    assert.equal(result.pagination.totalItems, 1);
+    assert.equal(result.totalAmountCents, 100);
+    assert.equal(result.items[0]!.yardId, yardA);
+  }
+  const none = await service.listFiscalDocuments(who, { branch_id: branchB, jurisdiction_profile_id: profileB });
+  assert.equal(none.pagination.totalItems, 0);
+  assert.equal(none.totalAmountCents, 0);
 });

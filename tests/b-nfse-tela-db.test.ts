@@ -162,7 +162,7 @@ if (!connectionString) {
     const tables = [
       "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
       "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
-      "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
+      "user_access_scopes", "yards", "branches", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -395,6 +395,26 @@ if (!connectionString) {
       new PrismaFiscalYardAuthorizer(client),
     );
     const actor = actorOf(ctx);
+
+    // T-02: os filtros usam a filial e o perfil do processo, sempre dentro do escopo concedido.
+    const { branchId, profileId } = await withTenantRls(client, ctx.tenantId, async (tx: any) => {
+      const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO branches (tenant_id, name, code) VALUES (${ctx.tenantId}::uuid, 'Filial fiscal', 'FISCAL') RETURNING id`;
+      const [process] = await tx.$queryRaw<Array<{ profile_id: string }>>`
+        UPDATE impound_processes SET branch_id = ${branch.id}::uuid
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid RETURNING profile_id`;
+      return { branchId: branch.id, profileId: process.profile_id };
+    });
+    const unitQuery = { branch_id: branchId, jurisdiction_profile_id: profileId };
+    const unitList = await service.listFiscalDocuments(actor, unitQuery);
+    const unitReport = await service.reportFiscalDocuments(actor, unitQuery);
+    assert.equal(unitList.pagination.totalItems, 2);
+    assert.equal(unitList.totalAmountCents, 16000);
+    assert.equal(unitList.summary.total, 2);
+    assert.deepEqual(unitReport.items.map((item) => item.id), unitList.items.map((item) => item.id));
+    assert.equal(unitReport.totalAmountCents, 16000);
+    assert.equal((await service.listFiscalDocuments(actor, { branch_id: randomUUID() })).pagination.totalItems, 0);
+    assert.equal((await service.reportFiscalDocuments(actor, { jurisdiction_profile_id: randomUUID() })).pagination.totalItems, 0);
 
     const own = await service.listFiscalDocuments(actor, { processId: ctx.processId, pageSize: "100" });
     assert.equal(own.pagination.totalItems, 2);

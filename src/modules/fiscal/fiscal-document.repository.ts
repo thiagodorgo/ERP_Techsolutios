@@ -79,6 +79,8 @@ export type FiscalDocumentTransitionEvent = {
 export type FiscalLedgerProcess = {
   readonly status: string;
   readonly yardId: string | null;
+  readonly branchId?: string | null;
+  readonly profileId?: string | null;
   readonly removalDocumentNumber: string | null;
 };
 
@@ -110,6 +112,8 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
     return {
       status: process.status,
       yardId: process.yardId ?? null,
+      branchId: process.branchId ?? null,
+      profileId: process.profileId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
     };
   }
@@ -171,6 +175,8 @@ export type FiscalDocumentListQuery = {
   readonly pageSize: number;
   readonly status?: FiscalDocumentStatus;
   readonly yardId?: string;
+  readonly branchId?: string;
+  readonly profileId?: string;
   // B-NFSE-TELA F3 — o painel da ficha pede as notas de UM processo. Diferente de status/pátio (lentes que só filtram a
   // lista), o processo é o CONTEXTO: entra no universo, então o resumo também é só daquele processo, sob o mesmo escopo.
   readonly processId?: string;
@@ -507,7 +513,15 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       if (query.archived ? !row.archivedAt : row.archivedAt) return false;
       return true;
     });
-    return buildFiscalDocumentListPage(universe, query);
+    if (!query.branchId && !query.profileId) return buildFiscalDocumentListPage(universe, query);
+    const processes = new Map(await Promise.all([...new Set(universe.map((row) => row.processId))].map(async (processId) =>
+      [processId, await this.ledger.loadProcess(tenantId, processId)] as const)));
+    const narrowed = universe.filter((row) => {
+      const process = processes.get(row.processId);
+      return process !== undefined && (!query.branchId || process.branchId === query.branchId) &&
+        (!query.profileId || process.profileId === query.profileId);
+    });
+    return buildFiscalDocumentListPage(narrowed, query);
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {

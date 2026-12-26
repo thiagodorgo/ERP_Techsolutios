@@ -85,7 +85,7 @@ export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOp
 // A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
 // `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
 // nunca transportada ao banco.
-type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date; q?: string; sort?: FiscalDocumentListSort };
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; branchId?: string; profileId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date; q?: string; sort?: FiscalDocumentListSort };
 
 function invalidListQuery(): FiscalDocumentError {
   return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
@@ -129,10 +129,11 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
   const q = typeof raw.q === "string" ? raw.q.trim() : "";
   const sort = raw.sort as FiscalDocumentListSort | undefined;
   if ((raw.yard_id !== undefined && raw.yardId !== undefined) ||
-      (raw.page_size !== undefined && raw.pageSize !== undefined) ||
-      raw.branch_id !== undefined || raw.jurisdiction_profile_id !== undefined) throw invalidListQuery();
+      (raw.page_size !== undefined && raw.pageSize !== undefined)) throw invalidListQuery();
   const status = parseOptionalListStatus(raw.status);
   const yardId = parseOptionalListUuid(raw.yard_id ?? raw.yardId);
+  const branchId = parseOptionalListUuid(raw.branch_id);
+  const profileId = parseOptionalListUuid(raw.jurisdiction_profile_id);
   const processId = parseOptionalListUuid(raw.processId);
   const archived = parseOptionalListArchived(raw.archived);
   const from = raw.issued_from;
@@ -155,6 +156,8 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
     ...(sort ? { sort } : {}),
     ...(status ? { status } : {}),
     ...(yardId ? { yardId } : {}),
+    ...(branchId ? { branchId } : {}),
+    ...(profileId ? { profileId } : {}),
     ...(processId ? { processId } : {}),
     ...(archived ? { archived } : {}),
     ...(issuedFrom && issuedTo ? { issuedFrom, issuedTo } : {}),

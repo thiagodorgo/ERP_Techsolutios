@@ -296,6 +296,12 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         : Prisma.sql`issued_at DESC NULLS LAST, id DESC`;
       // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
       const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
+      const unitFilter = query.branchId || query.profileId ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM impound_processes fiscal_process
+        WHERE fiscal_process.tenant_id = fiscal_documents.tenant_id AND fiscal_process.id = fiscal_documents.process_id
+          ${query.branchId ? Prisma.sql`AND fiscal_process.branch_id = ${query.branchId}::uuid` : Prisma.empty}
+          ${query.profileId ? Prisma.sql`AND fiscal_process.profile_id = ${query.profileId}::uuid` : Prisma.empty}
+      )` : Prisma.empty;
       // B-NFSE-TELA F5 — arquivadas fora do universo, ou só elas. `Prisma.raw` recebe SÓ estes dois literais, nunca texto do pedido.
       const archivedFilter = Prisma.raw(query.archived ? "AND archived_at IS NOT NULL" : "AND archived_at IS NULL"); // FISCAL_LIST_ARCHIVED
       const stuckCutoff = new Date(query.now.getTime() - STUCK_AFTER_MS);
@@ -314,15 +320,15 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             (COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at IS NOT NULL AND issued_at <= ${stuckCutoff}))::int AS stuck,
             COALESCE(SUM(total_amount), 0::numeric) AS total_amount
           FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter}
         `,
         tx.$queryRaw<[FiscalDocumentCountSql]>`
           SELECT (COUNT(*))::int AS total, COALESCE(SUM(total_amount), 0::numeric) AS total_amount FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
         `,
         tx.$queryRaw<DocumentRow[]>`
           SELECT * FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
           ORDER BY ${order}
           LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
         `,
