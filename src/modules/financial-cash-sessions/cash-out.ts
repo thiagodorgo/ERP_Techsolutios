@@ -1,0 +1,53 @@
+import { parseMoneyCents } from "../financial-entries/financial-settlement-batch.service.js";
+import { FinancialCashSessionError } from "./financial-cash-session.service.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type CashOutInput = {
+  kind: "expense" | "withdrawal";
+  amountCents: number;
+  destination: string;
+  clientActionId: string;
+  description?: string;
+  responsibleName?: string;
+  receipt?: string;
+};
+
+function invalid(): never {
+  throw new FinancialCashSessionError(422, "cash_out_invalid", "Invalid cash out request.");
+}
+
+function requiredText(value: unknown, max: number): string {
+  if (typeof value !== "string") return invalid();
+  const text = value.trim();
+  if (text.length < 3 || text.length > max) return invalid();
+  return text;
+}
+
+function id(value: unknown): string {
+  if (typeof value !== "string" || !UUID.test(value)) return invalid();
+  return value.toLowerCase();
+}
+
+export function parseCashOut(raw: Record<string, unknown>): CashOutInput {
+  if (raw.kind !== "expense" && raw.kind !== "withdrawal") return invalid();
+  let amountCents: number;
+  try { amountCents = parseMoneyCents(raw.amount, "amount"); } catch { return invalid(); }
+  if (amountCents <= 0) return invalid();
+  const result: CashOutInput = {
+    kind: raw.kind,
+    amountCents,
+    destination: requiredText(raw.destination, 200),
+    clientActionId: id(raw.client_action_id),
+  };
+  if (raw.kind === "expense") {
+    result.description = requiredText(raw.description, 200);
+    if (raw.receipt === undefined || raw.receipt === null) {
+      throw new FinancialCashSessionError(422, "cash_out_receipt_required", "A receipt is required.");
+    }
+  } else {
+    result.responsibleName = requiredText(raw.responsible_name, 120);
+  }
+  if (raw.receipt !== undefined && raw.receipt !== null) result.receipt = id(raw.receipt);
+  return result;
+}
