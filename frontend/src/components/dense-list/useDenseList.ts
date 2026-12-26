@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePreferredPageSize } from "../../modules/account/page-size";
+
 import {
   DEFAULT_PAGE_SIZE,
   DENSE_LIST_PARAM,
@@ -33,14 +35,17 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
 
   const sortableKeys = useMemo(() => columns.filter((col) => col.sortable).map((col) => col.key).join("|"), [columns]);
 
+  // "Itens por página" de Minhas configurações; o que a tela pedir continua mandando.
+  const preferredPageSize = usePreferredPageSize();
+
   const config = useMemo<DenseListConfig>(
     () => ({
       sortableKeys: sortableKeys ? sortableKeys.split("|") : [],
       defaultSort: options.defaultSort ?? null,
-      defaultPageSize: options.defaultPageSize ?? DEFAULT_PAGE_SIZE,
+      defaultPageSize: options.defaultPageSize ?? preferredPageSize ?? DEFAULT_PAGE_SIZE,
       pageSizeOptions: options.pageSizeOptions ? [...options.pageSizeOptions] : [...PAGE_SIZE_OPTIONS],
     }),
-    [sortableKeys, options.defaultSort, options.defaultPageSize, options.pageSizeOptions],
+    [sortableKeys, options.defaultSort, options.defaultPageSize, options.pageSizeOptions, preferredPageSize],
   );
 
   const state = useMemo(() => parseDenseListSearchParams(searchParams, config), [searchParams, config]);

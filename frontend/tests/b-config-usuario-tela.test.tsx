@@ -126,7 +126,12 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
       assert.equal(gear(view.container).length, 1, `${scope}: uma engrenagem`);
       assert.equal(gear(view.container)[0].getAttribute("href"), path);
       assert.equal(gear(view.container)[0].getAttribute("aria-current"), "page");
-      assert.deepEqual(sections(view.container), ["Meu perfil", "Aparência"]);
+      assert.deepEqual(
+        sections(view.container),
+        scope === "tenant"
+          ? ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda"]
+          : ["Meu perfil", "Aparência", "Segurança", "Ajuda"],
+      );
       assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 1);
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];
       assert.match(text(card), /^Nina/, "o apelido aparece no cartão");
