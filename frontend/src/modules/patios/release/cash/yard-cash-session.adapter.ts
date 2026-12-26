@@ -137,6 +137,7 @@ export function cashRefusalMessage(reason: string | null | undefined, status: nu
     case "yard_disabled":
       return "Este pátio está desativado e não tem caixa aberto para receber em dinheiro.";
     case "account_not_linked_to_yard":
+    case "yard_account_changed":
       return "A conta de recebimento deste pátio mudou. Atualize a página e tente de novo.";
     case "invalid_opening_amount":
     case "invalid_counted_amount":
