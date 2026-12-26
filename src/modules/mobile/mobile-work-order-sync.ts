@@ -121,7 +121,7 @@ export async function syncMobileWorkOrderActions(
   const resolvedDeps: ResolvedMobileWorkOrderSyncDeps = {
     approvals: deps.approvals ?? (async (unit) => unit),
     notifications: deps.notifications ?? createDefaultNotificationService,
-    dispatches: deps.dispatches ?? createDefaultFieldDispatchService,
+    dispatches: deps.dispatches ?? (async () => createDefaultFieldDispatchService(await (await import("../core-saas/core-saas-runtime.js")).createCoreSaasService())),
   };
   const accepted: MobileWorkOrderActionResult[] = [];
   const rejected: MobileWorkOrderActionResult[] = [];
