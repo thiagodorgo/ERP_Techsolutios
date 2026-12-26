@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-frotai-t13",
+  "reason": "D-T13-2612-LOTE-15: consulta autorizada no contexto da organização.",
+  "decisionRef": "D-T13-2612-LOTE-15",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-uow/financial-uow-prisma.ts\t-.createFinancialUowContextForTx\ttx.fuelLog\tfuelLog.findFirst\tfuel_logs\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: createFinancialUowContextForTx recebe transação com contexto da organização já definido; fuelLog.findFirst filtra tenant_id e id e lê somente estado e modo de pagamento."
+    }
+  ]
+}
