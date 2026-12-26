@@ -69,3 +69,30 @@ test("transação do repositório aplica etapa e recibo juntos, e replay sobrevi
   await assert.rejects(restarted.transitionMobileStage(input, { ...receipt, actorUserId: "outra-pessoa" }, "os"), (error: unknown) => (error as {reason?: string}).reason === "idempotency_payload_mismatch");
   assert.equal(state.events, 1);
 });
+
+test("etapa offline concluída chama derivação de km na mesma transação", async () => {
+  const { RlsPrismaFieldDispatchRepository } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+  const sentinel = new Error("derivação offline executada");
+  let eventWritten = false;
+  const client = { $transaction: async (work: any) => work({
+    $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      if (sql.join("?").includes("UPDATE work_orders")) {
+        assert.equal(eventWritten, true);
+        assert.deepEqual(values, ["org", "os"]);
+        throw sentinel;
+      }
+      return 1;
+    },
+    $queryRaw: async () => [],
+    mobileActionReceipt: { createMany: async () => ({ count: 1 }), update: async () => ({}) },
+    authorityRemovalRequest: { findFirst: async () => null },
+    fieldDispatch: {
+      findFirst: async () => ({ id: "despacho", work_order_id: "os", status: "in_service", operator_user_id: "ator" }),
+      updateManyAndReturn: async () => [{ id: "despacho", tenant_id: "org", work_order_id: "os", operator_user_id: "ator", status: "completed", metadata: {}, created_at: new Date(), updated_at: new Date() }],
+    },
+    fieldDispatchEvent: { create: async ({ data }: any) => { eventWritten = true; return { id: "evento", ...data, created_at: new Date() }; } },
+  }) };
+  const input: any = { tenantId: "org", dispatchId: "despacho", expected: { status: "in_service", operatorUserId: "ator" }, patch: { kind: "status", status: "completed", actorUserId: "ator" }, event: { eventType: "field_dispatch_status_changed", message: "entregue" } };
+  const receipt = { tenantId: "org", actorUserId: "ator", clientActionId: "acao", fingerprint: "pedido", dispatchId: "despacho" };
+  await assert.rejects(new RlsPrismaFieldDispatchRepository(client as never).transitionMobileStage(input, receipt, "os"), sentinel);
+});

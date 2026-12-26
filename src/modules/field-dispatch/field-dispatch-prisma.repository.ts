@@ -3,6 +3,7 @@ import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceipt
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
+import { deriveTowKmOnCompletion } from "../work-orders/work-order-prisma.repository.js";
 import { isWorkOrderUuid } from "../work-orders/work-order.validators.js";
 import { workOrderYardReadWhere } from "../work-orders/work-order-yard-scope.js";
 import type {
@@ -423,6 +424,9 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
         const result = await new PrismaFieldDispatchRepository(tx).transitionWithEvent(input);
         if (result.kind === "not_found") throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
         if (result.kind === "conflict") throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
+        if (result.kind === "ok" && input.patch.kind === "status" && input.patch.status === "completed") {
+          await deriveTowKmOnCompletion(tx, input.tenantId, result.dispatch.workOrderId);
+        }
         return { dispatchId: input.dispatchId, workOrderId: result.kind === "ok" ? result.dispatch.workOrderId : workOrderId };
       });
     }, { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS });
