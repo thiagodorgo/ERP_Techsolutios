@@ -9,7 +9,7 @@ import { TenantSettingError } from "../tenant-settings/tenant-setting.types.js";
 import { toApprovalDto } from "../work-orders/approval.controller.js";
 import { createDefaultLegacyArchiveService, type LegacyArchiveService } from "./legacy-archive.service.js";
 import { createDefaultLegacyProcessPhotoService, type LegacyProcessPhotoService } from "./legacy-process-photos.js";
-import { parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput } from "./legacy-archive.validators.js";
+import { parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput, parseLegacyM02MediaCounterQuery } from "./legacy-archive.validators.js";
 
 export type LegacyArchiveServiceResolver = () => Promise<LegacyArchiveService>;
 export type LegacyProcessPhotoServiceResolver = () => Promise<LegacyProcessPhotoService>;
@@ -37,6 +37,13 @@ export class LegacyArchiveController {
   async get(request: Request) {
     const [service, actor, timeZone] = await this.resolve(request);
     return { data: await service.get(actor, readRouteParam(request.params.recordId), parseLegacyArchiveFilters(request.query as Record<string, unknown>, timeZone)) };
+  }
+
+  // B-LEG-M02-15b-fix (PR-2) — 13ª rota, sem a chave de tela (query de origem, não de tela).
+  async mediaCounters(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveService();
+    return { data: await service.mediaCounters(actor, parseLegacyM02MediaCounterQuery(request.query as Record<string, unknown>)) };
   }
 
   async listAttachments(request: Request) {

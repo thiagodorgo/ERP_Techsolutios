@@ -720,6 +720,14 @@ export type HistoricalAttachmentStatus = (typeof HISTORICAL_ATTACHMENT_STATUSES)
 export const HISTORICAL_LINK_CONFIDENCES = ["exact", "by_rule", "pending"] as const;
 export type HistoricalLinkConfidence = (typeof HISTORICAL_LINK_CONFIDENCES)[number];
 
+// B-LEG-M02-15b-fix (PR-2) — contrato de escopo do acervo: recorte do ator para o registro histórico.
+// ORGANIZATION vê tudo; o resto vê por filial (branch_id) e pelo vínculo de pátio do registro (record_yard).
+export type LegacyArchiveRecordScope = {
+  readonly organizationWide: boolean;
+  readonly branchIds: readonly string[];
+  readonly yardIds: readonly string[];
+};
+
 // B-LEG-M08-08 F2 (EMENDA-ANEXO G1 / ERRATAS-ANEXO-R2 A2 / ERRATAS-CONF-ANEXO D1):
 // as 13 colunas de anexo de veiculos ficam no payload privado veiculos@2 exatamente como vieram.
 // 11 nomes (string, inclusive "", ou null) e 2 contadores (inteiro seguro >= 0, null, "" ou raw sujo explicado).

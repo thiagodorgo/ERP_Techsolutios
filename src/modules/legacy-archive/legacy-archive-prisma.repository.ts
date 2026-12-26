@@ -3,13 +3,15 @@ import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } fro
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
 import { withTenantRls } from "../../database/rls.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
-import type { LegacyArchiveSourceTable } from "./legacy-archive.types.js";
+import type { LegacyArchiveRecordScope, LegacyArchiveSourceTable } from "./legacy-archive.types.js";
 import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-process-photos.js";
 import {
   FINANCIAL_LEGACY_SOURCES,
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
+  type LegacyM02MediaCounterQuery,
 } from "./legacy-archive.validators.js";
 
 // `total` = registros do mesmo `where` da página, sem o cursor (o mesmo filtro, a mesma foto).
@@ -19,11 +21,23 @@ export type LegacyArchiveReadScope = {
   readonly branchIds: readonly string[];
 };
 
+// B-LEG-M02-15b-fix (PR-2) — linha de contador selecionada para o DTO allowlist (sem tenant, vinculação de
+// armazenamento, chave interna ou binário).
+export type LegacyM02MediaCounterRow = {
+  readonly source_system: string;
+  readonly source_table: string;
+  readonly source_key: string;
+  readonly counter_column: string;
+  readonly declared_count: number;
+  readonly found_count: number;
+};
+
 export interface LegacyArchiveReadRepository {
   list(tenantId: string, input: LegacyArchiveListInput, scope?: LegacyArchiveReadScope): Promise<LegacyArchivePage>;
   countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[], scope?: LegacyArchiveReadScope): Promise<readonly LegacyArchiveSourceCount[]>;
   listAll(tenantId: string, filters: LegacyArchiveFilters, scope?: LegacyArchiveReadScope): Promise<readonly HistoricalRecord[]>;
   findById(tenantId: string, recordId: string, sourceTable?: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Promise<HistoricalRecord | null>;
+  mediaCounters(tenantId: string, input: LegacyM02MediaCounterQuery, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02MediaCounterRow[]>;
   findBranchIdsForYards?(tenantId: string, yardIds: readonly string[]): Promise<readonly string[]>;
   listAttachments(tenantId: string, recordId: string): Promise<readonly HistoricalAttachment[]>;
   findAttachment(tenantId: string, recordId: string, attachmentId: string): Promise<HistoricalAttachment | null>;
@@ -108,6 +122,31 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         select: { branch_id: true },
       });
       return [...new Set(yards.flatMap((yard) => yard.branch_id ? [yard.branch_id] : []))];
+    });
+  }
+
+  // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores pela origem, escopados no `where`antes de qualquer leitura.
+  mediaCounters(tenantId: string, input: LegacyM02MediaCounterQuery, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02MediaCounterRow[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const counterScope = legacyM02CounterScopeWhere(scope);
+      return tx.legacyM02MediaCounter.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: input.sourceTable,
+          source_key: input.sourceKey,
+          ...counterScope,
+        },
+        orderBy: [{ counter_column: "asc" }],
+        select: {
+          source_system: true,
+          source_table: true,
+          source_key: true,
+          counter_column: true,
+          declared_count: true,
+          found_count: true,
+        },
+      });
     });
   }
 
@@ -239,6 +278,49 @@ function branchScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalReco
     OR: [
       ...(scope.branchIds.length > 0 ? [{ branch_id: { in: [...scope.branchIds] } }] : []),
       { branch_id: null },
+    ],
+  };
+}
+
+// B-LEG-M02-15b-fix (PR-2) — recorte do acervo para o registro histórico: ORGANIZATION vê tudo; o resto vê
+// por filial (branch_id) e pelo vínculo de pátio (record_yard). Sem nenhuma dimensão, não casa nada (falha fechada).
+export function legacyArchiveScopeWhere(scope: LegacyArchiveRecordScope): Prisma.HistoricalRecordWhereInput {
+  if (scope.organizationWide) return {};
+  const branchIds = [...scope.branchIds];
+  const yardIds = [...scope.yardIds];
+  if (branchIds.length === 0 && yardIds.length === 0) return { id: { in: [] } };
+  return {
+    OR: [
+      ...(branchIds.length > 0 ? [{ branch_id: { in: branchIds } }] : []),
+      ...(yardIds.length > 0 ? [{ links: { some: { target_entity_type: "Yard", relation: "record_yard", target_entity_id: { in: yardIds } } } }] : []),
+    ],
+  };
+}
+
+// B-LEG-M02-15b-fix (PR-2) — o mesmo recorte para o contador, só que em cima do processo (branch/uop em
+// branchIds, pátio em yardIds ou órgão em authorityIds, o critério de yardProcessInScope) ou do registro
+// histórico via legacyArchiveScopeWhere. Sem processo e sem registro, só a organização enxerga.
+export function legacyM02CounterScopeWhere(scope: EffectiveUserAccessScope): Prisma.LegacyM02MediaCounterWhereInput {
+  if (scope.organizationWide) return {};
+  const branchIds = [...scope.branchIds];
+  const yardIds = [...scope.yardIds];
+  const authorityIds = [...scope.authorityIds];
+  // Falha fechada: sem nenhuma dimensão do ator, o filtro não casa nada (o OR vazio do Prisma casaria todo
+  // processo, o que vazaria pátio alheio para um ator com chave mas sem concessão de escopo).
+  if (branchIds.length === 0 && yardIds.length === 0 && authorityIds.length === 0) return { id: { in: [] } };
+  return {
+    OR: [
+      {
+        process: {
+          OR: [
+            ...(branchIds.length > 0 ? [{ branch_id: { in: branchIds } }] : []),
+            ...(branchIds.length > 0 ? [{ uop_id: { in: branchIds } }] : []),
+            ...(yardIds.length > 0 ? [{ yard_id: { in: yardIds } }] : []),
+            ...(authorityIds.length > 0 ? [{ profile_id: { in: authorityIds } }] : []),
+          ],
+        },
+      },
+      { historical_record: legacyArchiveScopeWhere({ organizationWide: false, branchIds, yardIds }) },
     ],
   };
 }

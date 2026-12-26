@@ -561,6 +561,9 @@
   "GET /api/v1/legacy-archive/export": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-archive/media-counters": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/legacy-archive/records": {
     "classe": "NAO-ALCANCADA"
   },

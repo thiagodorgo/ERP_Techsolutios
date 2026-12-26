@@ -124,6 +124,25 @@ export function parseLegacyArchiveSummaryInput(query: Record<string, unknown>): 
   return { screen: requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid") };
 }
 
+// B-LEG-M02-15b-fix (PR-2) — 13ª rota: origem obrigatória e exata (os três parâmetros, sem paginação).
+export type LegacyM02MediaCounterQuery = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+};
+
+export function parseLegacyM02MediaCounterQuery(query: Record<string, unknown>): LegacyM02MediaCounterQuery {
+  const sourceSystem = requiredNonBlankString(query.sourceSystem, "source_system_invalid");
+  const sourceTable = requiredNonBlankString(query.sourceTable, "source_table_invalid");
+  const sourceKey = requiredNonBlankString(query.sourceKey, "source_key_invalid");
+  return { sourceSystem, sourceTable, sourceKey };
+}
+
+function requiredNonBlankString(value: unknown, reason: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new LegacyArchiveValidationError(reason);
+  return value;
+}
+
 function optionalPattern(value: unknown, pattern: RegExp, reason: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !pattern.test(value)) throw new LegacyArchiveValidationError(reason);

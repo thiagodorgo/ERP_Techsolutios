@@ -749,6 +749,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-archive/summary",
     "POST /approvals/legacy-archive-exports",
   ]),
+  // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem. Recorta de fato por pátio (where no serviço),
+  // então nasce SEPARA; o portão real (`read` + `read_yard`) continua no requirePermission da rota.
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["legacy_archive:read", "legacy_archive:read_yard"],
+    evidence: "tests/b-leg-m02-15b-fix-counters-route-db.test.ts",
+  }, [
+    "GET /legacy-archive/media-counters",
+  ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
     reach: ["impound:create", "legacy_archive:promote", "legacy_archive:read"],

@@ -218,6 +218,7 @@ model Tenant {
   legacy_reconciliation_results             LegacyReconciliationResult[]
   legacy_record_maps                        LegacyRecordMap[]
   legacy_inspection_maps                    LegacyInspectionMap[]
+  legacy_m02_media_counters                 LegacyM02MediaCounter[]
   financial_institutions                    FinancialInstitution[]
   holiday_dates                             HolidayDate[]
   tenant_cloud_charges                      TenantCloudCharge[]
@@ -5652,6 +5653,7 @@ model ImpoundProcess {
   external_lookup_reservations ExternalLookupReservation[]
   document_prints          ProcessDocumentPrint[]
   historical_attachments   HistoricalAttachment[]
+  legacy_m02_media_counters LegacyM02MediaCounter[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -8358,6 +8360,7 @@ model HistoricalRecord {
   links                       HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
   legacy_inspection_maps      LegacyInspectionMap[]
+  legacy_m02_media_counters   LegacyM02MediaCounter[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
@@ -8422,6 +8425,40 @@ model HistoricalAttachment {
   @@index([tenant_id, kind])
   @@index([tenant_id, import_batch_id])
   @@map("historical_attachments")
+}
+
+// B-LEG-M02-15b-fix (PR-2) — contador declarado × achado do legado M02, gravado por origem (tabela, chave,
+// coluna-contadora). Persiste o par para toda custódia: processo na custódia aberta, registro histórico na
+// encerrada; sem peça, a custódia pode ser nula (só o leitor de organização enxerga). Nunca carrega caminho,
+// chave de armazenamento ou binário.
+model LegacyM02MediaCounter {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  source_system        String
+  source_table         String
+  source_key           String
+  counter_column       String
+  declared_count       Int
+  found_count          Int
+  process_id           String?  @db.Uuid
+  historical_record_id String?  @db.Uuid
+  import_batch_id      String   @db.Uuid
+  created_by           String?  @db.Uuid
+  updated_by           String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process           ImpoundProcess?   @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  historical_record HistoricalRecord? @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key, counter_column], map: "legacy_m02_media_counters_origin_key")
+  @@index([tenant_id, process_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, import_batch_id])
+  @@map("legacy_m02_media_counters")
 }
 
 // B-LEG-M14-12 — ordem probatória para eliminar somente cópias temporárias do acervo.
@@ -8533,6 +8570,7 @@ model LegacyImportBatch {
   historical_links            HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
   legacy_inspection_maps      LegacyInspectionMap[]
+  legacy_m02_media_counters   LegacyM02MediaCounter[]
   issues                 LegacyImportIssue[]
   reconciliation_results LegacyReconciliationResult[]
   tenant_lease           LegacyImportTenantLease?

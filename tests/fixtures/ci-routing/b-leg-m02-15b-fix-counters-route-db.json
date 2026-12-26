@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15b-fix-counters-route-db.test.ts",
+  "destination": "postgres",
+  "reason": "A 13a rota de contadores por origem escopa por patio e organizacao no where (RLS + papel NOSUPERUSER NOBYPASSRLS), exigindo PostgreSQL."
+}
