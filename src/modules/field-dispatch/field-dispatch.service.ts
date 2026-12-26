@@ -1060,7 +1060,7 @@ export class FieldDispatchService {
       },
     });
     if (result.kind === "not_found") return { kind: "not_found" };
-    if (result.kind === "conflict") return { kind: "changed" };
+    if (result.kind === "conflict" || result.kind === "noop") return { kind: "changed" };
     const updated = result.dispatch;
 
     if (input.nextStatus === "failed") {

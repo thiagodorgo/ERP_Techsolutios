@@ -25,3 +25,12 @@ test("permissão de despacho permite entrar no envelope para validar uma etapa",
   const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "e", type: "field_dispatch.status_change", payload: { dispatch_id: "despacho", status: "cancelled" } }] }, async () => ({} as never));
   assert.equal(result.rejected[0]?.error?.reason, "invalid_stage");
 });
+
+test("ação offline válida produz resultado aceito ao aplicar a etapa", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const calls: unknown[] = [];
+  const deps = { dispatches: async () => ({ changeStageFromMobile: async (...args: unknown[]) => { calls.push(args); return { kind: "accepted", dispatchId: "despacho" }; } }) };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "f", type: "field_dispatch.status_change", payload: { dispatch_id: "despacho", status: "arrived" } }] }, async () => ({} as never), deps as never);
+  assert.equal(result.summary.accepted, 1);
+  assert.equal(calls.length, 1);
+});
