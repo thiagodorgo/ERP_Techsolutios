@@ -19,6 +19,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const PROCESS = "22222222-2222-4222-8222-222222222222";
@@ -230,7 +231,7 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const process = await service.create(a, {
+  const process = await service.create(a, withVehicleType(a, {
     profile_id: randomUUID(),
     origin_authority: "Órgão X",
     vehicle_plate: "ABC1D23",
@@ -240,7 +241,7 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: randomUUID(),
-  });
+  }));
   assert.equal(process.status, "IN_REMOVAL");
   assert.equal(process.custodySeqHead, 1); // evento de abertura
 

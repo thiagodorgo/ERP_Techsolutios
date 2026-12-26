@@ -13,6 +13,7 @@ import {
 import type { PhotoPosition } from "../src/modules/impound/impound.intake.types.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // PR-06 — I3 REAL (F2): a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL (dados mínimos +
 // completed_at + todos os conjuntos obrigatórios do PERFIL com ≥1 foto), NÃO um flag do cliente.
@@ -43,7 +44,7 @@ const MINIMUM_DATA = {
 
 // Cria o processo, configura os conjuntos obrigatórios do perfil e o leva a RECEPÇÃO.
 async function openReception(service: ReturnType<typeof setup>, a: ImpoundActorContext, requiredSets: readonly PhotoPosition[]) {
-  const process = await service.create(a, {
+  const process = await service.create(a, withVehicleType(a, {
     profile_id: randomUUID(),
     origin_authority: "Órgão X",
     vehicle_plate: "ABC1D23",
@@ -53,7 +54,7 @@ async function openReception(service: ReturnType<typeof setup>, a: ImpoundActorC
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: randomUUID(),
-  });
+  }));
   getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(a.tenantId, process.profileId, [...requiredSets]);
   await service.transition(a, process.id, { to: "RECEPTION" });
   return process;

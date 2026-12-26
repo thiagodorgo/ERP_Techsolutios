@@ -41,6 +41,7 @@ import {
 } from "../src/modules/jurisdiction/jurisdiction.service.js";
 import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
 import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
@@ -129,7 +130,7 @@ function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLate
 
 async function seedProcess(input: { plate: string; renavam: string; yardId?: string; originAuthority?: string }): Promise<ImpoundProcess> {
   const impound = createMemoryImpoundService();
-  return impound.create(actor(), {
+  return impound.create(actor(), withVehicleType(actor(), {
     profile_id: randomUUID(),
     origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
     vehicle_plate: input.plate,
@@ -140,7 +141,7 @@ async function seedProcess(input: { plate: string; renavam: string; yardId?: str
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: input.yardId ?? randomUUID(),
-  });
+  }));
 }
 
 async function seedYard(name: string, address: string): Promise<string> {

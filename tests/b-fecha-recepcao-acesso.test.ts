@@ -21,6 +21,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { getMemoryServiceCatalogRepositoryForTests, resetServiceCatalogRuntimeForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { resetVehicleTypeRuntimeForTests } from "../src/modules/vehicle-types/vehicle-types.service.js";
+import { memoryVehicleTypeId } from "./helpers/tipo-de-veiculo.js";
 
 // B-FECHA-RECEPCAO-TELA F0 — T-REC-12 (CA-12): quem não lança cobrança (sem charging:create) só abre a entrada com o
 // item que o servidor sugere, pelo preço do servidor; quem não vê preço (sem charging:read) não recebe nem manda valor.
@@ -112,7 +113,7 @@ async function call(ctx: Ctx, asRole: string, method: string, path: string, body
 }
 
 const entry = (ctx: Ctx, overrides: Json = {}): Json => ({
-  profile_id: ctx.profileId, yard_id: ctx.yardId, origin_authority: "Autoridade Municipal", vehicle_plate: "ABC1D23",
+  vehicle_type_id: memoryVehicleTypeId(ctx.tenantId), profile_id: ctx.profileId, yard_id: ctx.yardId, origin_authority: "Autoridade Municipal", vehicle_plate: "ABC1D23",
   vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0001", ...overrides,
 });
 const suggestedItem = (ctx: Ctx, overrides: Json = {}): Json => ({

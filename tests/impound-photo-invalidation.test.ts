@@ -24,6 +24,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -40,7 +41,7 @@ async function setup() {
   configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
   const service = createMemoryImpoundService();
   const currentActor = actor();
-  const process = await service.create(currentActor, {
+  const process = await service.create(currentActor, withVehicleType(currentActor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
@@ -50,7 +51,7 @@ async function setup() {
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: randomUUID(),
-  });
+  }));
   await service.saveInspection(currentActor, process.id, {});
   return { service, currentActor, process };
 }
@@ -228,7 +229,7 @@ async function withApi(callback: (context: { baseUrl: string; seed: Seed }) => P
     permissions: ["impound:read", "impound:create", "impound:inspect"],
   };
   const service = createMemoryImpoundService();
-  const process = await service.create(serviceActor, {
+  const process = await service.create(serviceActor, withVehicleType(serviceActor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
@@ -238,7 +239,7 @@ async function withApi(callback: (context: { baseUrl: string; seed: Seed }) => P
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: randomUUID(),
-  });
+  }));
   await service.saveInspection(serviceActor, process.id, {});
 
   const server = createApp(new MemoryCoreSaasAdapter(registry)).listen(0);
