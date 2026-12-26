@@ -45,7 +45,9 @@ function fixedService(): ChargeService {
 }
 
 // Processo aberto 90 minutos depois da entrada, com remoção (R$ 200) e diárias de R$ 50 (mesmo molde da balcão).
-async function openWorld(entry: string, removal = true) {
+type Model = "ROLLING_24H" | "CALENDAR" | "DATE_BASED";
+
+async function openWorld(entry: string, removal = true, model: Model = "ROLLING_24H") {
   resetAll();
   const tenantId = randomUUID();
   const who: ChargeActorContext = {
@@ -65,7 +67,7 @@ async function openWorld(entry: string, removal = true) {
     });
   }
   const charge = getMemoryChargeRepositoryForTests();
-  charge.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID() });
+  charge.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model, cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID() });
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
   const account = await getMemoryFinancialAccountRepositoryForTests().create({
     tenantId, name: "Conta do pátio", kind: "bank", currency: "BRL", openingBalance: 0, status: "active",
@@ -162,6 +164,111 @@ test("T-13 diária devida e ainda não lançada segura o veículo no leilão; la
   await pay((due / 100).toFixed(2));
   assert.equal(await hasActiveLot(w.tenantId, w.processId), false, "quitou tudo: sai do lote");
 });
+
+// Preparação do leilão com o período sem diária aberto, a partir de um veículo em custódia.
+async function prepareAuction(w: Awaited<ReturnType<typeof openWorld>>, suspendedFrom: Date): Promise<void> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  impound.seedProcessForTests({ ...(await impound.findProcessById(w.tenantId, w.processId))!, status: "AUCTION_PREP" });
+  await impound.openDailySuspension(w.tenantId, w.processId, suspendedFrom, "AUCTION");
+}
+
+// O caminho do balcão: paga por pix na data informada; depois a varredura passa. Tudo com o relógio parado em PAY.
+function counter(w: Awaited<ReturnType<typeof openWorld>>) {
+  const impound = getMemoryImpoundRepositoryForTests();
+  return {
+    pay: (amount: string, paidOn: string) => w.service.settle(w.who, w.processId, {
+      client_action_id: randomUUID(), amount, account_id: w.accountId, payment_method: "pix", occurred_at: paidOn,
+    }, PAY),
+    sweep: async (when = PAY) => (await w.service.accrueProcess(w.tenantId, w.processId, when)).accrued,
+    due: async (when = PAY) => (await w.service.getSettleableDueCents(w.tenantId, w.processId, when))!.dueCents,
+    inAuction: () => hasActiveLot(w.tenantId, w.processId),
+    status: async () => (await impound.findProcessById(w.tenantId, w.processId))!.status,
+    suspensions: () => impound.listDailySuspensions(w.tenantId, w.processId),
+  };
+}
+
+for (const posted of [true, false]) {
+  test(`T-14 pagamento com data para trás que deixa dia devido não tira do leilão (diárias ${posted ? "já lançadas" : "por lançar"})`, async () => {
+    const w = await openWorld("2026-12-15T09:00");
+    await addLot(w.tenantId, w.processId);
+    const c = counter(w);
+    // 7 diárias até o registro (22/12); até 18/12 são 3. O próprio ato estorna as 4 posteriores à data informada.
+    assert.equal(await c.sweep(posted ? PAY : at("2026-12-18T23:00")), posted ? 7 : 3);
+    await c.pay("350.00", "2026-12-18");
+    assert.equal(await c.inAuction(), true, "4 dias ainda são devidos: fica no leilão");
+    assert.equal(await c.sweep(), 4);
+    assert.equal(await c.due(), 20_000);
+    await c.pay("200.00", "2026-12-22");
+    assert.equal(await c.inAuction(), false, "quitou de verdade: sai na mesma operação");
+    assert.equal(await c.sweep(at("2026-12-24T10:00")), 0);
+    assert.equal(await c.due(at("2026-12-24T10:00")), 0);
+  });
+}
+
+// Entrada 12/12 09:00, preparação em 18/12 10:00: 6 voltas de 24 h, 7 datas no dia civil, 6 dias por diferença de datas.
+for (const [model, amount] of [["ROLLING_24H", "500.00"], ["CALENDAR", "550.00"], ["DATE_BASED", "500.00"]] as const) {
+  test(`T-15 em preparação, quitou com data para trás: sai do leilão sem dever nada (${model})`, async () => {
+    const w = await openWorld("2026-12-12T09:00", true, model);
+    const start = at("2026-12-18T10:00");
+    const c = counter(w);
+    await c.sweep(start);
+    await addLot(w.tenantId, w.processId);
+    await prepareAuction(w, start);
+    await c.pay(amount, "2026-12-20");
+    assert.equal(await c.inAuction(), false);
+    assert.equal(await c.status(), "ACTIVE_CUSTODY");
+    assert.deepEqual(await c.suspensions(), [{ from: start, to: PAY }], "o período sem diária vai até o registro");
+    for (const when of [PAY, at("2026-12-24T10:00")]) {
+      assert.equal(await c.sweep(when), 0, "nenhuma diária nasce depois de quitado");
+      assert.equal(await c.due(when), 0);
+    }
+  });
+}
+
+test("T-16 em preparação, pagamento anterior ao início do período sem diária: recebe e o veículo fica até quitar o resto", async () => {
+  const w = await openWorld("2026-12-12T09:00");
+  const start = at("2026-12-18T10:00");
+  const c = counter(w);
+  await c.sweep(start);
+  await addLot(w.tenantId, w.processId);
+  await prepareAuction(w, start);
+  // Até 16/12 são 4 diárias; faltam as 2 até a preparação.
+  await c.pay("400.00", "2026-12-16");
+  assert.equal(await c.inAuction(), true);
+  assert.equal(await c.status(), "AUCTION_PREP");
+  assert.deepEqual(await c.suspensions(), [{ from: start, to: undefined }]);
+  assert.equal(await c.sweep(), 2);
+  await c.pay("100.00", "2026-12-22");
+  assert.equal(await c.inAuction(), false);
+  assert.equal(await c.status(), "ACTIVE_CUSTODY");
+  assert.equal(await c.sweep(), 0);
+  assert.equal(await c.due(), 0);
+});
+
+for (const missingDay of [true, false]) {
+  test(`T-17 acerto de valor zero com dinheiro já pago: ${missingDay ? "falta diária a lançar, fica no leilão" : "nada devido, sai do leilão"}`, async () => {
+    const w = await openWorld("2026-12-20T09:00");
+    const dayOne = at("2026-12-21T10:00");
+    await w.service.accrueProcess(w.tenantId, w.processId, dayOne);
+    const repo = getMemoryChargeRepositoryForTests();
+    const lines = await repo.listCharges({ tenantId: w.tenantId, processId: w.processId });
+    const removal = lines.find((line) => line.kind === "REMOVAL")!;
+    const [daily, ...others] = lines.filter((line) => line.kind === "DAILY");
+    assert.equal(others.length, 0, "uma diária lançada");
+    await w.service.settle(w.who, w.processId, {
+      client_action_id: randomUUID(), amount: "200.00", account_id: w.accountId, payment_method: "pix", charge_ids: [removal.id], occurred_at: dayOne.toISOString(),
+    }, dayOne);
+    await w.service.createManual(w.who, w.processId, {
+      kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: daily!.id, description: "Dispensa autorizada",
+    });
+    await addLot(w.tenantId, w.processId);
+    const when = missingDay ? PAY : dayOne;
+    const act = await w.service.settle(w.who, w.processId, { client_action_id: randomUUID(), amount: "0.00", occurred_at: when.toISOString() }, when);
+    assert.equal(act.kind, "reconciliation");
+    assert.equal(await hasActiveLot(w.tenantId, w.processId), missingDay);
+    assert.equal((await w.service.accrueProcess(w.tenantId, w.processId, when)).accrued, missingDay ? 1 : 0);
+  });
+}
 
 test("T-07 a retirada à mão marca o lote e mantém as recusas", async () => {
   resetAll();

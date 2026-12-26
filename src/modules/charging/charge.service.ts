@@ -1874,11 +1874,46 @@ function selectSettlementLines(
 // data para trás que deixa dia devido até o registro não quitou tudo: esses dias seguem devidos e a conta corre. Se o dono
 // decidir que vale o dia do pagamento (pagou no sábado, registrou na segunda), é aqui que muda: devolver `parsed.occurredAt`.
 // Veículo que ainda não entrou no pátio não tem diária a parar: pagar o reboque antes não isenta a estadia.
-function paidInFullStopAt(accrual: AccrualContext, ledger: readonly ProcessCharge[], state: ReleaseChargeState, registeredAt: Date): Date | undefined {
+// B-LEI-RETIRADA-QUITADO — em período sem diária que este ato encerra, a conta já parou no início dele: parar no registro
+// faria o dia da volta, cobrado por dia civil, nascer depois de tudo quitado.
+function paidInFullStopAt(accrual: AccrualContext, ledger: readonly ProcessCharge[], state: ReleaseChargeState, registeredAt: Date, suspendedFrom: Date | undefined): Date | undefined {
   if (accrual.frozenAt) return accrual.frozenAt; // PAID_STOP_AT_FREEZE
   if (!accrual.enteredAt) return undefined; // PAID_STOP_NEEDS_ENTRY
   const dueAtRegistration = computeReleaseChargeState(accrual, ledger, registeredAt).nAccrueAtFreeze;
-  return dueAtRegistration <= state.nAccrueAtFreeze ? registeredAt : undefined; // PAID_STOP_COVERS_REGISTRATION
+  if (dueAtRegistration > state.nAccrueAtFreeze) return undefined; // PAID_STOP_COVERS_REGISTRATION
+  return suspendedFrom && suspendedFrom > accrual.enteredAt && suspendedFrom < registeredAt ? suspendedFrom : registeredAt; // PAID_STOP_AT_SUSPENSION
+}
+
+// B-LEI-RETIRADA-QUITADO — início do período sem diária que a retirada do leilão encerra; undefined = nada a encerrar.
+function auctionSuspensionStart(accrual: AccrualContext, processStatus: string): Date | undefined {
+  if (processStatus !== "AUCTION_ELIGIBLE" && processStatus !== "AUCTION_PREP") return undefined;
+  return accrual.suspensions.find((suspension) => suspension.to === undefined)?.from;
+}
+
+// B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote, na MESMA transação. Chamada depois do carimbo e dos estornos.
+// A conta é refeita com o livro que o ato deixou e com o período sem diária já encerrado: se algo for devido até o REGISTRO
+// (data informada para trás, diária estornada que volta, diária por lançar), o veículo fica no leilão.
+// A retirada vale no registro, não na data informada do pagamento, e nunca antes do início do período que ela encerra.
+async function withdrawFromAuctionIfNothingDue(
+  unit: SettlementUnitContext,
+  input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
+  accrual: AccrualContext,
+  suspendedFrom: Date | undefined,
+  stoppedAt: Date | undefined,
+  registeredAt: Date,
+): Promise<void> {
+  // 1 ms depois: o banco guarda microssegundos, que se perdem na leitura.
+  const withdrawnAt = suspendedFrom && suspendedFrom >= registeredAt ? new Date(suspendedFrom.getTime() + 1) : registeredAt; // AUCTION_WITHDRAW_NOT_BEFORE_SUSPENSION
+  const after: AccrualContext = {
+    ...accrual,
+    dailyPaidStopAt: accrual.dailyPaidStopAt ?? stoppedAt,
+    suspensions: accrual.suspensions.map((suspension) =>
+      suspendedFrom && suspension.to === undefined ? { ...suspension, to: withdrawnAt } : suspension),
+  };
+  const ledger = await unit.charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
+  const state = computeReleaseChargeState(after, ledger, registeredAt);
+  if (!state.debtsSettled || state.dailyShortfall > 0) return; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
+  await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
 }
 
 // Instruções PURAS de estorno das DAILYs sobre-acumuladas. O resíduo de cada uma é calculado pelo repositório
@@ -1970,10 +2005,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
   // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
   const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
-  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt) : undefined;
-  // B-LEI-RETIRADA-QUITADO — diária já devida e ainda não lançada também é dívida: `coversAll` só vê o que está no livro.
-  // Medido no REGISTRO, não na data informada: pagamento com data para trás não esconde os dias devidos até hoje.
-  const paidEverythingDue = selection.coversAll && computeReleaseChargeState(accrual, ledger, input.registeredAt).dailyShortfall === 0; // AUCTION_WITHDRAW_NO_UNPOSTED_DAILY
+  const suspendedFrom = auctionSuspensionStart(accrual, process.status);
+  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt, suspendedFrom) : undefined;
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
@@ -1995,8 +2028,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
     // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
     // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
-    if (paidEverythingDue && moneyAlreadyPaid) {
-      await unit.withdrawFromAuctionAfterFullSettlement({ tenantId, processId, actorId: actorUserId, occurredAt: parsed.occurredAt });
+    if (moneyAlreadyPaid) {
+      await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
     }
     return {
       kind: "reconciliation",
@@ -2091,8 +2124,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   });
   // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
   // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
-  if (paidEverythingDue) {
-    await unit.withdrawFromAuctionAfterFullSettlement({ tenantId, processId, actorId: actorUserId, occurredAt: parsed.occurredAt });
+  if (selection.coversAll) {
+    await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
   }
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
   // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
