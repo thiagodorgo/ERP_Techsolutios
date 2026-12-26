@@ -361,3 +361,16 @@ test("T-B02/T-B03: preentrada simples dispensa a tarifa vigente sem alterar entr
   assert.deepEqual(events.map((event) => event.type), ["STATUS_CHANGE"]);
   assert.deepEqual(events[0]?.payload, { from: null, to: "IN_REMOVAL", reason: "simple_preentry_created", source: "RECEPTION_WEB" });
 });
+
+test("entrada aceita tarifa geral nova para serviço selecionado e congela o preço", async () => {
+  const ctx = await scenario();
+  const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId: ctx.actor.tenantId, name: `Geral ${randomUUID()}`, currency: "BRL", version: 1, status: "published" });
+  const general = await getMemoryTariffRepositoryForTests().create({ tenantId: ctx.actor.tenantId, priceTableId: table.id, appliesToAllServices: true, unitPrice: 35.5, currency: "BRL", origin: "test", status: "active", billingMode: "UNIT" });
+  const resolver: TariffResolver = async (input) => getMemoryTariffRepositoryForTests().findById(input.tenantId, input.serviceCatalogId === ctx.additionalCatalogId ? general.id : ctx.removalTariffId);
+  const created = await service(resolver).create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx, { tariff_id: general.id })] }));
+  const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
+  const additional = charges.find((charge) => charge.kind === "ADDITIONAL");
+  assert.equal(additional?.tariffId, general.id);
+  assert.equal(additional?.unitAmount, "35.50");
+  assert.equal(additional?.totalAmount, "71.00");
+});

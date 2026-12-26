@@ -54,8 +54,13 @@
     "percentage": "Percentual",
     "phone": "Telefone",
     "plate": "Placa",
+    "billing_mode": "Modalidade de cobrança",
+    "valid_from": "Início da vigência",
+    "service_scope": "Escopo de serviços",
     "price": "Preço",
     "published_at": "Data de publicação",
+    "pricing_mode": "Modalidade de preço",
+    "is_vehicle_service": "É serviço de veículo?",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
     "reason": "Motivo",
@@ -628,7 +633,9 @@
       "classe": "CADASTRO",
       "exige": [
         "category",
-        "type"
+        "type",
+        "pricing_mode",
+        "is_vehicle_service"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/service-catalog/service-catalog.service.ts",
@@ -639,14 +646,7 @@
       "rotas": [
         "POST /api/v1/service-catalog"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "categoria/tipo/preço ou tarifa (linha 24); ainda não cobrados pelo servidor: category, type"
-      },
-      "naoCobrados": [
-        "category",
-        "type"
-      ]
+      "falta": null
     },
     "priceTable": {
       "classe": "CADASTRO",
@@ -716,8 +716,10 @@
     "tariff": {
       "classe": "CADASTRO",
       "exige": [
-        "service_catalog_id",
-        "validity"
+        "price_table_id",
+        "billing_mode",
+        "valid_from",
+        "service_scope"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/tariffs/tariff.service.ts",
@@ -728,14 +730,7 @@
       "rotas": [
         "POST /api/v1/tariffs"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "serviço ligado + vigência (linha 26); ainda não cobrados pelo servidor: service_catalog_id, validity"
-      },
-      "naoCobrados": [
-        "service_catalog_id",
-        "validity"
-      ]
+      "falta": null
     },
     "tag": {
       "classe": "CADASTRO",

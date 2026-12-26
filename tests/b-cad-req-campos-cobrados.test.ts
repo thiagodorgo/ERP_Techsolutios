@@ -138,7 +138,7 @@ const filialDoPrestador = async () => {
 };
 const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
 const tabela = () => cria("/price-tables", { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" });
-const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow" });
+const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false });
 const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj(), contacts: [{ kind: "PHONE", source: "OPERATOR", phone: "11999990000" }] });
 const conta = () => cria("/financial-accounts", { name: `Conta ${n()}`, kind: "cash" });
 
@@ -261,8 +261,8 @@ const CASOS: Record<string, Caso> = {
     campos: { name: ["name"] },
   },
   serviceCatalog: {
-    monta: async () => ({ rota: "/service-catalog", corpo: { name: `Serviço ${n()}`, category: "towing", service_type: "tow" } }),
-    campos: { category: ["category"], type: ["service_type"] },
+    monta: async () => ({ rota: "/service-catalog", corpo: { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false } }),
+    campos: { category: ["category"], type: ["service_type"], pricing_mode: ["pricing_mode"], is_vehicle_service: ["is_vehicle_service"] },
   },
   priceTable: {
     monta: async () => ({ rota: "/price-tables", corpo: { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" } }),
@@ -277,8 +277,8 @@ const CASOS: Record<string, Caso> = {
     campos: { sheet_id: "no-endereco" },
   },
   tariff: {
-    monta: async () => ({ rota: "/tariffs", corpo: { priceTableId: await tabela(), serviceCatalogId: await servico(), unitPrice: 10, currency: "BRL", origin: "manual", name: `Tarifa ${n()}`, validFrom: "2027-01-01", validTo: "2027-12-31" } }),
-    campos: { service_catalog_id: ["serviceCatalogId"], validity: ["validFrom", "validTo"] },
+    monta: async () => ({ rota: "/tariffs", corpo: { priceTableId: await tabela(), serviceCatalogId: await servico(), unitPrice: 10, currency: "BRL", origin: "manual", name: `Tarifa ${n()}`, billingMode: "UNIT", validFrom: "2027-01-01", validTo: "2027-12-31" } }),
+    campos: { price_table_id: ["priceTableId"], billing_mode: ["billingMode"], valid_from: ["validFrom"], service_scope: ["serviceCatalogId"] },
   },
   tag: { monta: async () => ({ rota: "/tags", corpo: { name: `Marca ${n()}` } }), campos: { name: ["name"] } },
   faqItem: {

@@ -231,7 +231,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       const tariff = draft.tariffId ? await this.client.tariff.findFirst({ where: {
         tenant_id: input.tenantId,
         id: draft.tariffId,
-        service_catalog_id: draft.serviceCatalogId,
+        OR: [{ service_catalog_id: draft.serviceCatalogId }, { service_catalog_id: null, applies_to_all_services: true, legacy_all_services: false }],
         status: "active",
         is_active: true,
         AND: [

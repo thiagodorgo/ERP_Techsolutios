@@ -2417,6 +2417,8 @@ model ServiceCatalog {
   // Ω3F-2 (C4) — discriminador de tipo: dirige os campos dinâmicos do form (#23) e o 422 de destino (#24).
   // Soft-enum String (reboque|socorro|residencial|outro), NÃO enum Prisma — tipos são configuráveis por
   // organização (spec §1.2). requires_destination separado para o cliente decidir por tipo. Aditivo/nullable.
+  pricing_mode                          String?
+  is_vehicle_service                    Boolean?
   service_type                          String?
   requires_destination                  Boolean               @default(false)
   // Ω5P PR-06 (D-Ω5P-REC-04) — gatilho OS→custódia ORIGEM-AGNÓSTICO. Nomeia o perfil normativo da custódia que
@@ -2503,6 +2505,8 @@ model Tariff {
   tenant_id          String          @db.Uuid
   price_table_id     String          @db.Uuid
   service_catalog_id String?         @db.Uuid
+  applies_to_all_services Boolean     @default(false)
+  legacy_all_services Boolean         @default(false)
   customer_id        String?         @db.Uuid
   name               String?
   unit_price         Decimal         @db.Decimal(12, 2)

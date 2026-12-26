@@ -235,6 +235,19 @@ if (!connectionString) {
     assert.deepEqual(types.map((row) => row.type), ["STATUS_CHANGE", "CHARGE_ACCRUAL", "CHARGE_ACCRUAL"]);
   });
 
+  test("tarifa geral explícita é aceita na entrada e conserva o preço no Postgres", { timeout: CASE_TIMEOUT_MS }, async () => {
+    current = makeService();
+    const org = await seedOrg();
+    await admin.tariff.update({ where: { id: org.additionalTariffId }, data: { service_catalog_id: null, applies_to_all_services: true, legacy_all_services: false } });
+    const response = await post(org, entry(org, { charge_items: [removalItem(org), additionalItem(org)] }));
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    assert.deepEqual(await counts(org.tenantId), { processes: 1, charges: 2, events: 3 });
+    const rows = await admin.$queryRaw<Array<{ unit_amount: string; total_amount: string }>>`
+      SELECT unit_amount::text, total_amount::text FROM process_charges
+      WHERE tenant_id = ${org.tenantId}::uuid AND tariff_id = ${org.additionalTariffId}::uuid`;
+    assert.deepEqual(rows, [{ unit_amount: "35.50", total_amount: "71.00" }]);
+  });
+
   test("T-D4: o preço do 2º item muda entre a resolução e a gravação ⇒ 422 entry_charge_preview_stale e 0 linhas nas três tabelas", { timeout: CASE_TIMEOUT_MS }, async () => {
     const org = await seedOrg();
     let changed = 0;

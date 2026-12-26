@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   InMemoryTariffRepository,
   type TariffRepository,
@@ -70,6 +71,7 @@ export class TariffService {
       tenantId: actor.tenantId,
       priceTableId: parseOptionalUuid(query.price_table_id ?? query.priceTableId, "priceTableId"),
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+      incomplete: readOptionalBoolean(query.incomplete),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -79,7 +81,20 @@ export class TariffService {
 
   async create(actor: TariffActorContext, body: RawRecord): Promise<Tariff> {
     const priceTableId = parseRequiredUuid(body.price_table_id ?? body.priceTableId, "priceTableId");
+    const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode);
+    if (!billingMode) {
+      throw new TariffError(422, "TARIFF_INVALID", "billing_mode_required_on_create", "billingMode is required.");
+    }
+    const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom");
+    if (!validFrom) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "validFrom is required.");
+    }
     const serviceCatalogId = parseOptionalUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
+    const appliesToAllServices = readOptionalBoolean(body.applies_to_all_services ?? body.appliesToAllServices) ?? false;
+    if ((!serviceCatalogId && !appliesToAllServices) || (serviceCatalogId && appliesToAllServices)) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
+    }
+    assertCreationRequirements("tariff", { price_table_id: priceTableId, billing_mode: billingMode, valid_from: validFrom, service_scope: serviceCatalogId ?? appliesToAllServices });
     const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
     // RN-TAR-01 ponto (ii) — antes de persistir: inserir este (serviço,cliente) na tabela (se publicada) não pode
     // criar sobreposição com outra tabela publicada do mesmo bucket. Inerte se a tabela é rascunho/inexistente.
@@ -88,14 +103,15 @@ export class TariffService {
       tenantId: actor.tenantId,
       priceTableId,
       serviceCatalogId,
+      appliesToAllServices,
       customerId,
       name: parseOptionalName(body.name),
       unitPrice: parseUnitPrice(body.unit_price ?? body.unitPrice),
       currency: parseCurrency(body.currency),
       origin: parseOrigin(body.origin),
       rule: parseOptionalRule(body.rule),
-      billingMode: parseOptionalBillingMode(body.billing_mode ?? body.billingMode),
-      validFrom: parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom"),
+      billingMode,
+      validFrom,
       validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
       // Sem máquina de estado (RN-CAD-009): status é campo livre; default "active".
       status: parseOptionalStatus(body.status) ?? "active",
@@ -115,14 +131,31 @@ export class TariffService {
 
   async update(actor: TariffActorContext, tariffId: string, body: RawRecord): Promise<Tariff> {
     const current = await this.get(actor, tariffId);
+    const onlyDeactivate = (body.is_active === false || body.isActive === false) && Object.keys(body).every((key) => key === "is_active" || key === "isActive");
+    const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode) ?? current.billingMode;
+    const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom") ?? current.validFrom;
+    if ((!onlyDeactivate || current.legacyAllServices) && (!billingMode || !validFrom)) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "billingMode and validFrom are required.");
+    }
+
+    const selectedService = parseOptionalUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
+    const selectedAll = readOptionalBoolean(body.applies_to_all_services ?? body.appliesToAllServices);
+    const changingScope = selectedService !== undefined || selectedAll !== undefined;
+    if (current.legacyAllServices && !changingScope) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
+    }
+    if (changingScope && ((!selectedService && selectedAll !== true) || (selectedService && selectedAll === true))) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
+    }
 
     // RN-TAR-01 ponto (ii) — reativar/ajustar uma tarifa numa tabela publicada revalida a não-sobreposição
     // (serviço/cliente são imutáveis no update, então usa os da tarifa atual). Inerte se a tabela não publicada.
-    await this.assertNoOverlap(actor.tenantId, current.priceTableId, current.serviceCatalogId, current.customerId);
+    await this.assertNoOverlap(actor.tenantId, current.priceTableId, changingScope ? selectedService : current.serviceCatalogId, current.customerId);
 
     const input: UpdateTariffInput = {
       tenantId: actor.tenantId,
       tariffId: parseRequiredUuid(tariffId, "tariffId"),
+      ...(changingScope ? { serviceCatalogId: selectedService ?? null, appliesToAllServices: selectedAll === true, legacyAllServices: false } : {}),
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
       unitPrice: parseOptionalUnitPrice(body.unit_price ?? body.unitPrice),
       currency: body.currency === undefined ? undefined : parseCurrency(body.currency),
