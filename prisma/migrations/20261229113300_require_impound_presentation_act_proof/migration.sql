@@ -70,7 +70,7 @@ CREATE TRIGGER impound_presentations_require_closure_evidence
   FOR EACH ROW EXECUTE FUNCTION impound_presentations_require_closure_evidence();
 
 CREATE FUNCTION impound_retain_presentation_proof() RETURNS trigger
-LANGUAGE plpgsql AS $
+LANGUAGE plpgsql AS $retain_presentation_proof$
 BEGIN
   IF EXISTS (
     SELECT 1 FROM impound_presentations p WHERE p.tenant_id = OLD.tenant_id AND p.closure_proof_id = OLD.id
@@ -81,7 +81,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END
-$;
+$retain_presentation_proof$;
 
 CREATE TRIGGER impound_retain_presentation_proof
   BEFORE UPDATE OF status, deleted_at, entity_type, entity_id ON attachments
