@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
-import { desmontarSessaoReal, montarSessaoReal, novaOrganizacao } from "./helpers/users-seg-desativado-sessao.js";
-import { garantirPatioDaOs, novaPessoa } from "./helpers/work-order-yard.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador } from "./helpers/users-seg-desativado-sessao.js";
+import { garantirPatioDaOs, gravarAlcance, novaPessoa } from "./helpers/work-order-yard.js";
 
 test("[CA-04/09] chamado usa organização da sessão e grant de outra organização não é exposto", { timeout: 120_000 }, async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
@@ -35,5 +35,19 @@ test("[CA-04/09] chamado usa organização da sessão e grant de outra organiza�
     const rejected = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: { ...payload, requestSourceDescription: "" } });
     assert.equal(rejected.status, 400);
     assert.equal(await h.admin.workOrder.count({ where: { tenant_id: org } }), before);
+
+    // O papel já tem a permissão; o deny deve vencer também um allow permanente.
+    await novaPessoa(h, org, "operator", "empresa");
+    const target = await novoUsuario(h, org, "operador-chamado", "operator");
+    await gravarAlcance(h.admin, org, target.userId, "empresa");
+    const grantPath = `/api/v1/users/${target.userId}/permission-grants`;
+    const allow = await requestJson(h.baseUrl, grantPath, { method: "POST", headers: admin.headers, body: { permission: "work_orders:create", effect: "allow", reason: "operação" } });
+    assert.equal(allow.status, 200, JSON.stringify(allow.body));
+    assert.equal(allow.body.data.expiresAt, null);
+    const deny = await requestJson(h.baseUrl, grantPath, { method: "POST", headers: admin.headers, body: { permission: "work_orders:create", effect: "deny", reason: "operação" } });
+    assert.equal(deny.status, 200, JSON.stringify(deny.body));
+    const login = await entrar(h, { tenantId: org, email: target.email, password: target.password });
+    const blocked = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: portador(login.accessToken), body: payload });
+    assert.equal(blocked.status, 403);
   } finally { await desmontarSessaoReal(h); }
 });
