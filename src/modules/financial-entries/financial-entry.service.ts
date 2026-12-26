@@ -655,9 +655,9 @@ export class FinancialEntryService {
   // ativa (na mesma tx) o mata; o índice parcial financial_entries_reversal_of_active_key é backstop.
   // O contra-lançamento nasce SEM title_id (não duplica contagem da liquidação).
   async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
-    const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
     if (entryHasOwnerField("cash_out", original)) throw cashOutReverseBlockedError();
+    const undoReason = parseOptionalUndoReason(body.reason);
     if (original.titleId != null) {
       const titleService = await this.resolveTitleService();
       await titleService.get(this.toTitleActor(actor), original.titleId);
