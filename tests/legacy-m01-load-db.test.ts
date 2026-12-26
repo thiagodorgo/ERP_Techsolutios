@@ -47,6 +47,8 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
     assert.equal((history.payload as { ve_data_saida: string }).ve_data_saida, "2026-04-10");
     assert.equal(saved.inspections.length, 2);
     const { report } = reconcile(a, input, saved);
+    const vehicleCounts = report.keys.counts.tables.find((table) => table.sourceTable === "veiculos");
+    assert.deepEqual([vehicleCounts?.preservedCount, vehicleCounts?.heldCount], [3, 1]);
     assert.deepEqual(report.declaredValue.map((row) => [row.statusRef, row.sourceCents, row.targetCents]),
       [["5", "1501", "1501"], ["6", "2499", "2499"]]);
     assert.deepEqual(report.dimensions.filter((row) => row.axis === "status").map((row) => [row.ref, row.targetCount]),
@@ -86,6 +88,10 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
   });
 
   await t.test("M01-12b: sv 8 fica travado no M06, venda não desfeita", () => {
+    const decision = input.decisions.find((row) => row.sourceKey === "8");
+    assert.equal(decision?.kind, "work");
+    assert.equal(decision.dependency, "M06");
+    assert.equal(decision.materialization, "blocked_dependency");
     const sale = saved.records.find((row) => row.source_table === "veiculos" && row.source_key === "8");
     const extra = saved.records.find((row) => row.source_table === "veiculos_adicional" && row.source_key === "81");
     assert.equal((sale?.payload as { ve_status: string }).ve_status, "8");
@@ -97,6 +103,9 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
   await t.test("M01-12b: pátio de outra organização vai à espera", async () => {
     assert.equal(input.rows.find((row) => row.ve_id === "9")?.ve_patio, "P-B");
     assert.ok(b.yards.has("P-B"));
+    const decision = input.decisions.find((row) => row.sourceKey === "9");
+    assert.equal(decision?.kind, "hold");
+    assert.equal(decision.reason, "patio_nao_mapeado");
     assert.ok(issues("9").some((issue) => issue.reason === "patio_nao_mapeado" && issue.state === "open"));
     assert.equal(maps.some((map) => map.source_key === "9"), false);
     assert.equal(saved.processes.some((row) => row.yard_id === b.yards.get("P-B")), false);

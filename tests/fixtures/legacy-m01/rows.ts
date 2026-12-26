@@ -16,11 +16,10 @@ export const patios = ["P1", "P2"].map((pa_id) => ({
 function vehicle(ve_id: string, ve_status: string, ve_patio: string, ve_data_saida = "") {
   return {
     ...archiveRow("veiculos", {
-      ve_empresa: "E1", ve_origem: "O1", ve_confirmado: "S", ve_apagado: "N",
-      ve_data_entrada: "2026-03-10", ve_hora_entrada: "14:05",
       ve_prop_nome: "Proprietário fictício", ve_prop_cpfcnpj: "52998224725",
     }),
-    ve_id, ve_status, ve_patio, ve_data_saida, ve_origem: "O1",
+    ve_id, ve_status, ve_patio, ve_data_saida, ve_origem: "O1", ve_empresa: "E1",
+    ve_apagado: "N", ve_confirmado: "S", ve_data_entrada: "2026-03-10", ve_hora_entrada: "14:05",
   };
 }
 

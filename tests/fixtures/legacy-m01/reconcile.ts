@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import {
-  buildM01KeySnapshot, M01_SOURCE_TABLES, parseM01DeclaredValueCents, reconcileM01Load,
+  buildM01KeySnapshot, M01_SOURCE_TABLES, m01VehicleKeys, parseM01DeclaredValueCents, reconcileM01Load,
   type M01DimensionRecord, type M01TableKeys,
 } from "../../../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { legacyIssueKeyRef } from "../../../src/modules/legacy-import/legacy-import-issues.service.js";
@@ -22,7 +22,16 @@ export function reconcile(org: Organization, input: Input, saved: Load) {
       heldKeys: [], structureOnlyKeys: [],
     };
   }
-  // O acervo preserva também as esperas. O destino operacional é conferido separadamente.
+  const vehicleKeys = m01VehicleKeys(tables.veiculos!.sourceKeys, input.decisions);
+  const archivedKeys = tables.veiculos!.preservedKeys;
+  assert.deepEqual([...archivedKeys].sort(), [...vehicleKeys.sourceKeys].sort());
+  tables.veiculos = {
+    ...vehicleKeys,
+    preservedKeys: archivedKeys.filter((key) => !vehicleKeys.heldKeys.includes(key)),
+    heldKeys: archivedKeys.filter((key) => vehicleKeys.heldKeys.includes(key) &&
+      saved.issues.some((issue) => issue.source_table === "veiculos" &&
+        issue.source_key_ref === legacyIssueKeyRef(sourceSystem, "veiculos", key))),
+  };
   const keySnapshot = buildM01KeySnapshot(org.batchId, tables);
   const sourceVehicles: M01DimensionRecord[] = input.rows.map((row) => ({
     sourceKey: row.ve_id, statusCode: row.ve_status, yardKey: row.ve_patio,

@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 
 import { withTenantRls } from "../../../src/database/rls.js";
 import { provisionYardChecklistTemplates } from "../../../src/modules/checklists/yard-checklist.provisioning.js";
-import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../../../src/modules/legacy-import/contracts/m01-load-contract.js";
+import { compileM01StatusMap, decideM01VehicleRow, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../../../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { LegacyImportBatchRunner } from "../../../src/modules/legacy-import/import-batch.runner.js";
 import { collectM01ExcludedSignals } from "../../../src/modules/legacy-import/importers/m01-projection.js";
 import { createPrismaM08PeopleTarget } from "../../../src/modules/legacy-import/importers/m08-prisma.target.js";
@@ -130,19 +130,25 @@ export async function prepareLoad(h: SessaoRealHarness, org: Organization, forei
   const excludedSignals = collectM01ExcludedSignals({
     vehicles: rows, receivables: [], currentAccount: [], fiscalDocuments: [], vehicleItems: [], inspections: inspectionTables,
   });
+  const projection = {
+    statusMap, yardMap, profileByYardMap: org.profiles, branchMap: new Map([["E1", branchId]]),
+    originAuthorityMap: new Map([["O1", "Órgão fictício"]]), testYardKeys: new Set<string>(), excludedSignals,
+  };
+  const decisions = rows.map((row) => decideM01VehicleRow({
+    sourceKey: row.ve_id, status: row.ve_status, yardKey: row.ve_patio, companyKey: row.ve_empresa,
+    deletionMark: row.ve_apagado, confirmed: row.ve_confirmado, entryDate: row.ve_data_entrada,
+    entryTime: row.ve_hora_entrada, exitDate: row.ve_data_saida,
+  }, { ...projection, actorTenantId: tenantId, ceiling: cutover }));
   const runner = new LegacyImportBatchRunner(repository, () => cutover);
   const run = () => runner.run({
     tenantId, sourceSystem, sourceSnapshot: tenantId, existingBatchId: batchId,
     extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
     columns, tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
     sourceOrganizationMapVersion: "mapa-v1", sourceOrganizationMap,
-    m01Projection: {
-      statusMap, yardMap, profileByYardMap: org.profiles, branchMap: new Map([["E1", branchId]]),
-      originAuthorityMap: new Map([["O1", "Órgão fictício"]]), testYardKeys: new Set(), excludedSignals,
-    },
+    m01Projection: projection,
     m02Projection: { snapshotDate: cutover, tables: inspectionTables },
   });
-  return { rows, localPatios, archive, run };
+  return { rows, localPatios, decisions, archive, run };
 }
 
 export function readLoad(h: SessaoRealHarness, org: Organization) {
