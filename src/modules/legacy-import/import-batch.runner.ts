@@ -72,6 +72,7 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  readonly m06Projection?: Omit<import("./importers/m06.import.js").M06ArchiveInput, "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap">;
   /** B-LEG-M05-05 F1: acervo adicional, fora do manifesto M14. */
   readonly m05Projection?: Omit<
     import("./importers/m05.import.js").M05ArchiveInput,
@@ -209,6 +210,10 @@ export class LegacyImportBatchRunner {
       }
       await this.projectM09Foundation(input, batch.id, lease);
       await this.projectM05Archive(input, batch.id, lease);
+      if (input.m06Projection) {
+        if (!this.repository.projectM06Archive) throw new Error("legacy_m06_archive_target_missing");
+        await this.repository.projectM06Archive(input.tenantId, { ...input.m06Projection, sourceSystem: input.sourceSystem, importBatchId: batch.id, actorUserId: input.actorUserId, sourceOrganizationMap: input.sourceOrganizationMap }, lease);
+      }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
       const m01Result = await this.projectM01Processes(input, batch.id, cutoverDate, lease);

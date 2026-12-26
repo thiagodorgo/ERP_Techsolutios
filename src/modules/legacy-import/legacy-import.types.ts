@@ -1,3 +1,4 @@
+import type { M06ArchiveInput, M06ArchiveCounters } from "./importers/m06.import.js";
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
@@ -305,6 +306,8 @@ export interface LegacyImportRepository {
   ): Promise<LegacyGeographyCounters>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
+  /** Acervo histórico M06 adicional ao manifesto fechado M14. */
+  projectM06Archive?(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
