@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -142,7 +144,8 @@ if (!connectionString) {
     });
     const removal = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: "Remoção", custody_profile_id: profile.id } });
     const additional = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: "Adicional de pátio" } });
-    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Pátio Central", address: "Rua Exemplo, 1" } });
+    const branchId = await insertFilialSql(admin, tenant.id);
+    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio Central", address: "Rua Exemplo, 1" } });
     const table = await admin.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${suffix}`, currency: "BRL", status: "published", is_active: true } });
     const tariff = (serviceId: string, price: string, billing: string) =>
       admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: serviceId, name: null, unit_price: price, currency: "BRL", origin: "test", status: "active", is_active: true, billing_mode: billing } });

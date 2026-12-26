@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -64,14 +66,15 @@ test("T-05: rota real recusa a troca de patio sem gravar e destino externo nao r
     const profile = await admin.jurisdictionProfile.create({
       data: { tenant_id: tenant.id, name: "Perfil T-05", scope: "PUBLIC_AGREEMENT" },
     });
+    const branchId = await insertFilialSql(admin, tenant.id);
     const sourceYard = await admin.yard.create({
-      data: { tenant_id: tenant.id, name: "Patio origem T-05", address: "Endereco origem" },
+      data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio origem T-05", address: "Endereco origem" },
     });
     const destinationYard = await admin.yard.create({
-      data: { tenant_id: tenant.id, name: "Patio destino T-05", address: "Endereco destino" },
+      data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio destino T-05", address: "Endereco destino" },
     });
     const otherYard = await admin.yard.create({
-      data: { tenant_id: tenant.id, name: "Outro patio T-28", address: "Endereco outro" },
+      data: { tenant_id: tenant.id, branch_id: branchId, name: "Outro patio T-28", address: "Endereco outro" },
     });
     const sourceArea = await admin.yardArea.create({
       data: { tenant_id: tenant.id, yard_id: sourceYard.id, kind: "BLOCK", name: "Origem" },

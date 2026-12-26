@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -31,6 +33,7 @@ if (!rawConnection) {
         await prisma.yardPriceSheetItem.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.yardPriceSheet.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.yard.deleteMany({ where: { tenant_id: tenantId } });
+        await prisma.branch.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.tenant.deleteMany({ where: { id: tenantId } });
       }
     } finally {
@@ -43,7 +46,8 @@ if (!rawConnection) {
     const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
     const tenant = await prisma.tenant.create({ data: { name: `${label} ${suffix}`, slug: `${label.toLowerCase()}-${suffix}`, status: "active", modules: [] } });
     tenantIdsToCleanup.push(tenant.id);
-    const yard = await prisma.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${label}`, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true } });
+    const branchId = await insertFilialSql(prisma, tenant.id);
+    const yard = await prisma.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${label}`, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true } });
     return { tenantId: tenant.id, yardId: yard.id };
   }
 
