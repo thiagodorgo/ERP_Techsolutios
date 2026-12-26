@@ -608,7 +608,7 @@ if (!url) {
     assert.equal(mounted.transitioned, false);
     assert.equal(mounted.view.release.kind, "FOR_REPAIR");
     // Autoridade registra (equivalente ao approve, sem o ato de documento de teste) e a SAÍDA transiciona.
-    await admin.impoundRelease.update({ where: { id: mounted.view.release.id }, data: { authority_approved_at: saturdayNight, authority_approved_by: own.userId } });
+    await admin.impoundRelease.update({ where: { id: mounted.view.release.id }, data: { status: "AUTHORIZED", authority_approved_at: saturdayNight, authority_approved_by: own.userId } });
     const exited = await release.startForRepair(who, repairable, repairBody);
     assert.equal(exited.transitioned, true);
     assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: repairable } })).status, "RELEASED_FOR_REPAIR");

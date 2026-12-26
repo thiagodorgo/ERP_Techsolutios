@@ -315,7 +315,9 @@ test("carrier without an authorization date cannot leave by release or repair", 
   const sair = (body: Json) => http("POST", ORG_A, `${reparoId}/release/for-repair/start`, body);
   const montado = await sair({ ...terceiro, repair_deadline: "2027-01-15T12:00:00.000Z", recipient_name: "Quem Transporta" });
   assert.equal(montado.status, 201, montado.text);
+  assert.equal((await situacao(ORG_A, reparoId, montado.body.data.id)).liberacao, "IN_PROGRESS");
   assert.equal((await http("POST", ORG_A, `${reparoId}/release/approve`, { authority_reference: "AUT", ...(await attachReleaseDocument({ tenantId: ORG_A }, reparoId)) })).status, 200);
+  assert.equal((await situacao(ORG_A, reparoId, montado.body.data.id)).liberacao, "AUTHORIZED");
   const barrada = await sair({});
   assert.deepEqual([barrada.status, barrada.body.error], [409, erroDaRota]);
   await assert.rejects(
