@@ -635,6 +635,39 @@ if (!connectionString) {
     assert.equal(history.filter((row) => row.status === "IN_TRANSIT").length, 1);
   });
 
+  // T-TP-18 DB complementar: após receber, a liberação usa o guincho da filial de entrada.
+  test("liberação após troca reconcilia guincho pela filial de entrada", async () => {
+    const processId = await vehicle({ tow: { charged: 200, now: 260 } });
+    await spot(a.yardX, processId);
+    const entryBranch = (await query<{ branch_id: string }>(`SELECT branch_id FROM yards WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, a.yardX))[0]!.branch_id;
+    const suffix = randomUUID();
+    const destinationBranch = await one(`INSERT INTO branches (tenant_id, name, code, status) VALUES ($1::uuid, $2, $3, 'active') RETURNING id`,
+      a.tenantId, `Filial destino ${suffix}`, suffix);
+    const destinationYard = await one(`INSERT INTO yards (tenant_id, branch_id, name, address, timezone, active)
+      VALUES ($1::uuid, $2::uuid, $3, 'Rua', 'America/Sao_Paulo', true) RETURNING id`, a.tenantId, destinationBranch, `Destino ${suffix}`);
+    const toSpot = await spot(destinationYard);
+    const serviceId = (await query<{ service_catalog_id: string }>(`SELECT service_catalog_id FROM process_charges
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'REMOVAL'`, a.tenantId, processId))[0]!.service_catalog_id;
+    for (const [branchId, price] of [[entryBranch, 200], [destinationBranch, 900]] as const) {
+      const table = await one(`INSERT INTO price_tables (tenant_id, branch_id, name, currency, version, status, is_active)
+        VALUES ($1::uuid, $2::uuid, $3, 'BRL', 1, 'published', true) RETURNING id`, a.tenantId, branchId, `Tabela ${randomUUID()}`);
+      await run(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, 'Guincho', $4, 'BRL', 'test', 'active', true)`, a.tenantId, table, serviceId, price);
+    }
+    await ok("iniciar", exit(people.admin, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: destinationYard, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+      AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    await ok("receber", call(people.admin, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
+      { plate_confirmed: true }), 200);
+    const adjustments = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_charges
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'ADJUSTMENT'`, a.tenantId, processId))[0]!.n;
+    assert.equal(await adjustments(), 0);
+    await ok("abrir liberação", call(people.admin, "POST", `/impound-processes/${processId}/release/start`, {}), 201);
+    assert.equal(await adjustments(), 0, "o valor da filial de destino não pode gerar diferença de guincho");
+    assert.equal(await dueCents(processId), 0);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
