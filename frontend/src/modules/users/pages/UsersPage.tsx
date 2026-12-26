@@ -265,7 +265,7 @@ export function UsersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
-  const workOrderTarget = workOrderTargetId?.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
+  const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
   const viewTarget = viewTargetId ? items.find((user) => user.id === viewTargetId) ?? null : null;
 
   const context = useMemo(
