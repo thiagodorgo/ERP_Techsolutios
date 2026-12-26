@@ -255,7 +255,7 @@ test("M03 financial archive reads only the actor yards and answers one 404 elsew
   assert.equal(page.total, 2);
   assert.ok(page.nextCursor);
   const second = await service.list(actor, parseLegacyArchiveListInput({
-    screen: "yard", source_table: "patios_planilha", limit: 1, cursor: page.nextCursor,
+    screen: "yard", source_table: "patios_planilha", limit: "1", cursor: page.nextCursor,
   }));
   assert.equal(second.total, 2);
   assert.equal(second.nextCursor, null);
