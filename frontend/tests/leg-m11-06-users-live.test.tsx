@@ -88,9 +88,9 @@ function installFetch() {
   }) as typeof fetch;
 }
 
-function seed(appearance: "A" | "B" | "C" | null) {
+function seed(appearance: "A" | "B" | "C" | null, backendRoles?: string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS], ...(backendRoles ? { backendRoles } : {}) } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions: PERMISSIONS, enabledModules: ["users"], scope: "tenant" }),
@@ -98,8 +98,8 @@ function seed(appearance: "A" | "B" | "C" | null) {
   if (appearance) dom.storage.set(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`, JSON.stringify({ usuarios: appearance }));
 }
 
-async function mount(appearance: "A" | "B" | "C" | null = null) {
-  seed(appearance);
+async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: string[]) {
+  seed(appearance, backendRoles);
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -153,6 +153,19 @@ async function backgroundTick() {
   });
   await settle();
 }
+
+test("controle de chamado aparece somente para administrador nas três aparências", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    for (const role of ["tenant_admin", "manager", "operator", "super_admin", "platform_admin"]) {
+      const page = await mount(appearance, [role]);
+      try {
+        await key(rowOf(page.container, "Ana Gestora"), "Enter");
+        const buttons = elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Inserir chamado");
+        assert.equal(buttons.length, role === "tenant_admin" ? 1 : 0, `${appearance}: ${role}`);
+      } finally { await page.unmount(); }
+    }
+  }
+});
 
 test("[A3] a linha é focável e o teclado abre/fecha o detalhe: Enter, Espaço, Escape; um aberto por vez", async () => {
   const { container, unmount } = await mount();
