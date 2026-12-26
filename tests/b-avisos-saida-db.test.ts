@@ -299,21 +299,25 @@ if (!connectionString) {
     assert.equal((await noticesOf("impound.repair_overdue", a.tenantId, processId)).length, 0, "antes do vencimento, nenhum aviso");
 
     const after = new Date(due.getTime() + MS_PER_DAY + 3_600_000); // n=1 dia atrasado, k=0
+    const expectedUsers = ["supervisor", "supervisor2", "gestorUnidade", "gestor", "admin"]
+      .map((key) => people[key].userId).sort();
+    const deliveries = (rows: any[]) => rows.map((row) => `${row.recipient_user_id}:${row.idempotency_key}`).sort();
+    const expected = (weeks: number[]) => weeks.flatMap((week) =>
+      expectedUsers.map((userId) => `${userId}:repair_overdue:${presentation.id}:${due.toISOString()}:${week}`),
+    ).sort();
     await sweep(a.tenantId, after);
     let notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
-    assert.equal(notices.length, 1, "avisa depois do vencimento");
-    assert.equal(notices[0].idempotency_key, `repair_overdue:${presentation.id}:${due.toISOString()}:0`);
+    assert.deepEqual(deliveries(notices), expected([0]), "cada autorizador recebe um aviso depois do vencimento");
 
-    // Mesma semana (k=0) de novo: idempotente.
+    // Mesma semana (k=0) de novo: idempotente por destinatário.
     await sweep(a.tenantId, new Date(due.getTime() + 2 * MS_PER_DAY));
     notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
-    assert.equal(notices.length, 1, "duas varreduras na mesma semana, um aviso");
+    assert.deepEqual(deliveries(notices), expected([0]), "duas varreduras na mesma semana não duplicam");
 
-    // Semana seguinte (k=1): novo aviso.
+    // Semana seguinte (k=1): um novo aviso para cada destinatário.
     await sweep(a.tenantId, new Date(due.getTime() + 8 * MS_PER_DAY));
     notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
-    assert.equal(notices.length, 2, "a cada 7 dias, outro aviso");
-    assert.ok(notices[1].idempotency_key.endsWith(":1"));
+    assert.deepEqual(deliveries(notices), expected([0, 1]), "a cada 7 dias, outro aviso por autorizador");
   });
 
   test("T-AV-05 (banco): recebe só quem autoriza naquele pátio, ativo e sem negação; outro pátio e outra organização não recebem", async () => {
@@ -338,17 +342,24 @@ if (!connectionString) {
   test("T-AV-04 (banco): segundo reparo atrasado do mesmo veículo avisa de novo", async () => {
     const who = people.supervisor;
     const processId = await vehicle();
-    await releaseForRepair(who, processId, 1);
+    const first = await releaseForRepair(who, processId, 1);
+    const firstId = (await presentationsOf(first.releaseId))[0].id;
+    await sweep(a.tenantId, new Date(new Date(first.deadline).getTime() + 3 * MS_PER_DAY));
+    const firstNotices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
+    const expectedUsers = ["supervisor", "supervisor2", "gestorUnidade", "gestor", "admin"]
+      .map((key) => people[key].userId).sort();
+    const deliveries = (rows: any[]) => rows.map((row) => `${row.recipient_user_id}:${row.idempotency_key}`).sort();
+    const expected = (presentationId: string, deadline: Date) => expectedUsers.map((userId) =>
+      `${userId}:repair_overdue:${presentationId}:${new Date(deadline).toISOString()}:0`,
+    );
+    assert.deepEqual(deliveries(firstNotices), expected(firstId, first.deadline).sort(), "o primeiro reparo avisa cada autorizador");
     await ok("volta", repairReturn(who, processId), 200);
-    const { releaseId: secondRelease } = await releaseForRepair(who, processId, 1);
-    const { repair_deadline: deadline } = (await query(`SELECT repair_deadline FROM impound_releases WHERE id = $1::uuid`, secondRelease))[0];
-
-    await sweep(a.tenantId, new Date(new Date(deadline).getTime() + 3 * MS_PER_DAY));
+    const second = await releaseForRepair(who, processId, 1);
+    const secondId = (await presentationsOf(second.releaseId))[0].id;
+    await sweep(a.tenantId, new Date(new Date(second.deadline).getTime() + 3 * MS_PER_DAY));
     const notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
-    // A marca de processo é única, mas o aviso sai por obrigação: a segunda obrigação também avisa.
-    assert.equal(notices.length, 1, "o segundo reparo avisa de novo");
-    const secondId = (await presentationsOf(secondRelease))[0].id;
-    assert.ok(notices[0].idempotency_key.startsWith(`repair_overdue:${secondId}:`), "o aviso é da segunda obrigação");
+    assert.deepEqual(deliveries(notices), [...expected(firstId, first.deadline), ...expected(secondId, second.deadline)].sort(),
+      "o segundo reparo avisa cada autorizador novamente, apesar da marca anterior");
   });
 
   // ── T-AV-06 ──────────────────────────────────────────────────────────────────────────────────────────────────────
