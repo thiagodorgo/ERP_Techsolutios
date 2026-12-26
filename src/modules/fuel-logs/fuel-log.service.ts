@@ -126,6 +126,12 @@ export class FuelLogService {
     const financial = await createDefaultFinancialUnitOfWork();
     return financial.run(actor.tenantId, async (ctx) => {
       const before = repo.snapshotTenantForUow(actor.tenantId);
+      const { getMemoryInventoryRepositoryForTests } = await import("../inventory/inventory.service.js");
+      const inventory = getMemoryInventoryRepositoryForTests();
+      const stockBefore = new Map<string, ReturnType<typeof inventory.snapshotSourceForUow>>();
+      const captureStock = (sourceId: string) => {
+        if (!stockBefore.has(sourceId)) stockBefore.set(sourceId, inventory.snapshotSourceForUow(actor.tenantId, "fuel_log", sourceId));
+      };
       try {
         return await this.unitWithoutTransaction.run(actor, (unit) => {
           const fuelLogs = new Proxy(unit.fuelLogs, { get(target, key) {
@@ -139,9 +145,13 @@ export class FuelLogService {
             const value = Reflect.get(target, key, target);
             return typeof value === "function" ? value.bind(target) : value;
           } });
-          return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true });
+          return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true,
+            postExit: async (input) => { captureStock(input.sourceId); await unit.postExit(input); },
+            reverseExit: async (sourceId) => { captureStock(sourceId); await unit.reverseExit(sourceId); },
+          });
         });
       } catch (error) {
+        for (const [sourceId, snapshot] of stockBefore) inventory.restoreSourceForUow(actor.tenantId, "fuel_log", sourceId, snapshot);
         repo.restoreTenantForUow(actor.tenantId, before);
         throw error;
       }

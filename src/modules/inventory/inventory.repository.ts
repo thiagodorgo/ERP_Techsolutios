@@ -647,6 +647,30 @@ export class InMemoryInventoryRepository implements InventoryRepository {
     }
   }
 
+  /** Before-image restrita à origem e aos seus estornos no dublê em memória. */
+  snapshotSourceForUow(tenantId: string, sourceType: string, sourceId: string): ReadonlyArray<{ readonly movement: StockMovement; readonly order: number }> {
+    const exits = [...this.movements.values()].filter((row) => row.tenantId === tenantId && row.sourceType === sourceType && row.sourceId === sourceId);
+    const exitIds = new Set(exits.map((row) => row.id));
+    return [...this.movements.values()]
+      .filter((row) => row.tenantId === tenantId && (exitIds.has(row.id) || (row.reversesMovementId !== undefined && exitIds.has(row.reversesMovementId))))
+      .map((movement) => ({ movement, order: this.movementOrder.get(movement.id) ?? 0 }));
+  }
+
+  restoreSourceForUow(tenantId: string, sourceType: string, sourceId: string, before: ReadonlyArray<{ readonly movement: StockMovement; readonly order: number }>): void {
+    const exitIds = new Set([...before.map((entry) => entry.movement), ...this.movements.values()]
+      .filter((row) => row.tenantId === tenantId && row.sourceType === sourceType && row.sourceId === sourceId).map((row) => row.id));
+    for (const [id, row] of this.movements) {
+      if (row.tenantId === tenantId && (exitIds.has(id) || (row.reversesMovementId !== undefined && exitIds.has(row.reversesMovementId)))) {
+        this.movements.delete(id);
+        this.movementOrder.delete(id);
+      }
+    }
+    for (const { movement, order } of before) {
+      this.movements.set(movement.id, movement);
+      this.movementOrder.set(movement.id, order);
+    }
+  }
+
   reset(): void {
     this.items.clear();
     this.movements.clear();

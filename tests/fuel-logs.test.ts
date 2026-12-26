@@ -551,3 +551,19 @@ test("[FI-02] reenvio concorrente de tanque em memória não dá baixa órfã", 
   assert.equal(one.fuelLog.id, two.fuelLog.id);
   assert.equal((await inventory.getItem(actor, itemId)).saldo, 60);
 });
+
+test("[FI-02] falha depois da baixa em memória não deixa movimento nem muda saldo", async () => {
+  const { createMemoryInventoryService, resetInventoryRuntimeForTests } = await import("../src/modules/inventory/inventory.service.js");
+  const { createMemoryFuelLogService } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  resetInventoryRuntimeForTests();
+  const inventory = createMemoryInventoryService();
+  const itemId = await seedFuelStock(inventory, 100);
+  const service = createMemoryFuelLogService();
+  const sourceId = randomUUID();
+  await assert.rejects(() => service.runMemoryUnit(actor, async (unit) => {
+    await unit.postExit({ sourceId, stockItemId: itemId, quantity: 40, vehicleId: VEHICLE_V });
+    throw new Error("falha forçada depois da baixa");
+  }, true), /falha forçada depois da baixa/);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 100);
+  assert.equal(await inventory.findExitBySource(actor, "fuel_log", sourceId), undefined);
+});
