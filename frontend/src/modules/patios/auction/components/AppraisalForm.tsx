@@ -19,6 +19,7 @@ export function AppraisalForm({
   busy,
   error,
   onSubmit,
+  bare = false,
 }: {
   readonly defaultRound: number;
   readonly appraisalAmount: string | null;
@@ -26,6 +27,8 @@ export function AppraisalForm({
   readonly busy: boolean;
   readonly error: string | null;
   readonly onSubmit: (input: AppraisalInput) => void;
+  /** Dentro de uma janela: sem o cartão, que já tem título. */
+  readonly bare?: boolean;
 }) {
   const [round, setRound] = useState(String(defaultRound > 0 ? defaultRound : 1));
   const [appraisal, setAppraisal] = useState("");
@@ -60,8 +63,8 @@ export function AppraisalForm({
     onSubmit({ roundNumber, appraisalAmount: appraisalCanonical ?? undefined, minBidAmount: minBidCanonical ?? undefined });
   }
 
-  return (
-    <Card title="Avaliação sigilosa (art. 28)">
+  const content = (
+    <>
       <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
         <Lock size={14} aria-hidden color="#B45309" /> A avaliação e o lance mínimo são sigilosos e visíveis apenas a
         perfis habilitados. Registrar libera a preparação e o loteamento.
@@ -89,8 +92,9 @@ export function AppraisalForm({
           </Button>
         </div>
       </form>
-    </Card>
+    </>
   );
+  return bare ? content : <Card title="Avaliação sigilosa (art. 28)">{content}</Card>;
 }
 
 export default AppraisalForm;

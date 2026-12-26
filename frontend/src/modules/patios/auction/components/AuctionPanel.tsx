@@ -2,7 +2,7 @@ import { Boxes, Gavel, PackageCheck, Undo2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
-import { Alert, Button, Card, EmptyState, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import type { ProcessDetail } from "../../processes/processes.types";
@@ -80,7 +80,9 @@ export function AuctionPanel({
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionReason, setActionReason] = useState<string | null>(null);
   const [editalOpen, setEditalOpen] = useState(false);
+  const [appraisalRound, setAppraisalRound] = useState<number | null>(null);
   const [reclaimOpen, setReclaimOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmDefault, setConfirmDefault] = useState(false);
@@ -88,6 +90,13 @@ export function AuctionPanel({
   const [reclaimReason, setReclaimReason] = useState("");
   const [roundOverride, setRoundOverride] = useState<number | null>(null);
 
+  // Com uma janela aberta, a recusa aparece nela, não nos cartões de trás.
+  const pageError = editalOpen || appraisalRound !== null ? null : actionError;
+  const closeDialog = (close: () => void) => {
+    setActionError(null);
+    setActionReason(null);
+    close();
+  };
   const stage = resolveAuctionStage(process.status);
   const defaultRound = useMemo(() => {
     if (!auction) return 1;
@@ -118,11 +127,13 @@ export function AuctionPanel({
     if (busy) return;
     setBusy(true);
     setActionError(null);
+    setActionReason(null);
     try {
       await action();
       await reload(true);
       onDone();
     } catch (err) {
+      setActionReason(err instanceof AuctionActionError ? err.reason : null);
       setActionError(err instanceof AuctionActionError ? err.message : "Não foi possível concluir a ação do leilão.");
     } finally {
       setBusy(false);
@@ -135,7 +146,15 @@ export function AuctionPanel({
     await registerEdict(context, process.id, input);
     setEditalOpen(false);
   });
-  const handleAppraisal = (input: AppraisalInput) => void run(() => setAppraisal(context, process.id, input));
+  const handleAppraisal = (input: AppraisalInput) => void run(async () => {
+    await setAppraisal(context, process.id, input);
+    setAppraisalRound(null);
+  });
+  const openDialog = (open: () => void) => {
+    setActionError(null);
+    setActionReason(null);
+    open();
+  };
   const handleDeserted = (input: DesertedAttemptInput) => void run(() => recordDesertedAttempt(context, process.id, input));
   const handleDesertedAfterLot = () => void run(async () => {
     if (!desertedAfterLotInput) return;
@@ -223,7 +242,7 @@ export function AuctionPanel({
           canTransition={canManage}
           canRecycle={auction.directRecyclingEnabled === true}
           busy={busy}
-          error={actionError}
+          error={pageError}
           onMarkEligible={handleMarkEligible}
           onRecycleUnrecoverable={handleRecycleUnrecoverable}
         />
@@ -232,9 +251,9 @@ export function AuctionPanel({
       {stage === "eligible" ? (
         <>
           <Card title="Leilão">
-            {actionError ? (
+            {pageError ? (
               <Alert title="Não foi possível concluir" tone="danger">
-                {actionError}
+                {pageError}
               </Alert>
             ) : null}
             <p style={introStyle}>
@@ -245,7 +264,7 @@ export function AuctionPanel({
               <div style={actionRow}>
                 {canManage ? (
                   <>
-                    <Button type="button" variant="secondary" onClick={() => setEditalOpen(true)} disabled={busy}>
+                    <Button type="button" variant="secondary" onClick={() => openDialog(() => setEditalOpen(true))} disabled={busy}>
                       <Boxes size={15} aria-hidden /> Registrar edital
                     </Button>
                     {roundSelector}
@@ -276,7 +295,7 @@ export function AuctionPanel({
                 appraisalAmount={activeEdict?.appraisalAmount ?? null}
                 minBidAmount={activeEdict?.minBidAmount ?? null}
                 busy={busy}
-                error={actionError}
+                error={pageError}
                 onSubmit={handleAppraisal}
               />
             )
@@ -284,12 +303,12 @@ export function AuctionPanel({
 
           {canRecordResult ? (
             <Card title="Rodada deserta">
-              <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={actionError} onSubmit={handleDeserted} />
+              <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={pageError} onSubmit={handleDeserted} />
             </Card>
           ) : null}
 
           {auction.directRecyclingEnabled ? ( // SCRAP_CARD_ONLY_WHEN_ON
-            <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={actionError} onReclassify={handleScrap} />
+            <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={pageError} onReclassify={handleScrap} />
           ) : (
             <StalledAfterDesertedRounds auction={auction} canManage={canManage} canReclaim={canReclaim} />
           )}
@@ -298,9 +317,9 @@ export function AuctionPanel({
 
       {stage === "prep" ? (
         <Card title="Leilão">
-          {actionError ? (
+          {pageError ? (
             <Alert title="Não foi possível concluir" tone="danger">
-              {actionError}
+              {pageError}
             </Alert>
           ) : null}
           <p style={introStyle}>Processo preparado para o leilão. Lote a rodada para abrir a arrematação.</p>
@@ -331,13 +350,13 @@ export function AuctionPanel({
           {auction.resalePending ? (
             <>
               <Card title="Nova rodada do leilão">
-                {actionError ? <Alert title="Não foi possível concluir" tone="danger">{actionError}</Alert> : null}
+                {pageError ? <Alert title="Não foi possível concluir" tone="danger">{pageError}</Alert> : null}
                 <Alert title="Revenda necessária" tone="warning">
                   O arrematante não pagou. Para vender de novo, registre o edital e a avaliação da nova rodada e coloque o veículo em lote.
                 </Alert>
                 {canManage ? (
                   <div style={actionRow}>
-                    <Button type="button" variant="secondary" onClick={() => setEditalOpen(true)} disabled={busy}>
+                    <Button type="button" variant="secondary" onClick={() => openDialog(() => setEditalOpen(true))} disabled={busy}>
                       <Boxes size={15} aria-hidden /> Registrar edital
                     </Button>
                     {roundSelector}
@@ -353,13 +372,13 @@ export function AuctionPanel({
                   appraisalAmount={activeEdict?.appraisalAmount ?? null}
                   minBidAmount={activeEdict?.minBidAmount ?? null}
                   busy={busy}
-                  error={actionError}
+                  error={pageError}
                   onSubmit={handleAppraisal}
                 />
               ) : null}
             </>
           ) : canRecordResult ? (
-            <SaleForm defaultRound={defaultRound} busy={busy} error={actionError} onSubmit={handleSale} />
+            <SaleForm defaultRound={defaultRound} busy={busy} error={pageError} onSubmit={handleSale} />
           ) : (
             <Card title="Registrar arremate">
               <EmptyState title="Somente leitura" detail="Você não tem permissão para registrar o arremate deste processo." />
@@ -382,7 +401,7 @@ export function AuctionPanel({
           {showDesertedAfterLot ? (
             <Card title="Leilão sem lance">
               <p style={introStyle}>A rodada em lote terminou sem lance? Registre aqui. O veículo volta para o pátio e a diária volta a ser cobrada, até o limite de 180 diárias.</p>
-              <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={actionError} onSubmit={setDesertedAfterLotInput} />
+              <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={pageError} onSubmit={setDesertedAfterLotInput} />
             </Card>
           ) : null}
         </>
@@ -390,9 +409,9 @@ export function AuctionPanel({
 
       {stage === "auctioned" ? (
         <Card title="Leilão">
-          {actionError ? (
+          {pageError ? (
             <Alert title="Não foi possível concluir" tone="danger">
-              {actionError}
+              {pageError}
             </Alert>
           ) : null}
           <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados, ou registre a inadimplência do arrematante (art. 42).</p>
@@ -438,11 +457,49 @@ export function AuctionPanel({
       ) : null}
 
       {stage !== "custody" && stage !== "unavailable" ? (
-        <AuctionStatePanel view={auction} status={process.status} statusLabel={process.statusLabel} canAppraise={canAppraise} />
+        <AuctionStatePanel
+          view={auction}
+          status={process.status}
+          statusLabel={process.statusLabel}
+          canAppraise={canAppraise}
+          publication={
+            stage === "eligible" || stage === "prep" || (stage === "lotted" && auction.resalePending)
+              ? {
+                  round: actionRound,
+                  canRegisterEdict: canManage,
+                  busy,
+                  onRegisterEdict: () => openDialog(() => setEditalOpen(true)),
+                  onAppraise: (round) => openDialog(() => setAppraisalRound(round)),
+                }
+              : undefined
+          }
+        />
       ) : null}
 
       {editalOpen ? (
-        <EditalModal defaultRound={defaultRound} busy={busy} error={actionError} onClose={() => setEditalOpen(false)} onSubmit={handleRegisterEdict} />
+        <EditalModal
+          defaultRound={defaultRound}
+          usedRounds={auction.edicts.map((edict) => edict.roundNumber)}
+          busy={busy}
+          error={actionError}
+          errorReason={actionReason}
+          onClose={() => closeDialog(() => setEditalOpen(false))}
+          onSubmit={handleRegisterEdict}
+        />
+      ) : null}
+
+      {appraisalRound !== null ? (
+        <Modal title="Avaliação sigilosa (art. 28)" open onClose={() => closeDialog(() => setAppraisalRound(null))} size="lg">
+          <AppraisalForm
+            bare
+            defaultRound={appraisalRound}
+            appraisalAmount={auction.edicts.find((edict) => edict.roundNumber === appraisalRound)?.appraisalAmount ?? null}
+            minBidAmount={auction.edicts.find((edict) => edict.roundNumber === appraisalRound)?.minBidAmount ?? null}
+            busy={busy}
+            error={actionError}
+            onSubmit={handleAppraisal}
+          />
+        </Modal>
       ) : null}
 
       {reclaimOpen ? (
