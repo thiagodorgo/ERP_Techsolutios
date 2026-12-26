@@ -3,7 +3,6 @@ import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.j
 import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
 import { assertM03RecordImage, completeM03Record } from "./importers/m03-physical-record.js";
 import { m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput } from "./importers/m03.import.js";
-import { canonicalJson } from "./legacy-row.transformer.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
