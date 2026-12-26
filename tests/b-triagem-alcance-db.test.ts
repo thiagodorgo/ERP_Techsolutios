@@ -166,11 +166,15 @@ if (!databaseUrl) {
     await pedir(m, b, { ...COMPLETO, plate, location: "RUA-B, 99" });
     await pedir(m, c, { ...COMPLETO, plate, location: "RUA-C, 77" });
     const [pedido] = await linhasDa(m, a);
-    const avisos = await m.h.admin.$queryRaw<Array<{ quem: string; message: string }>>`
-      SELECT recipient_user_id::text AS quem, message FROM notifications
-      WHERE tenant_id = ${m.org}::uuid AND source_id::text = ${pedido!.id} AND type = 'authority.removal_new_info'`;
+    const avisos = await m.h.admin.$queryRaw<Array<{ quem: string; message: string; origem: string | null }>>`
+      SELECT recipient_user_id::text AS quem, message, source_id::text AS origem FROM notifications
+      WHERE tenant_id = ${m.org}::uuid AND type = 'authority.removal_new_info'`;
+    const origens = (quem: Pessoa) => [...new Set(avisos.filter((aviso) => aviso.quem === quem.userId).map((aviso) => aviso.origem))];
     const de = (quem: Pessoa) => avisos.filter((aviso) => aviso.quem === quem.userId).map((aviso) => aviso.message).join("\n");
     assert.equal(avisos.filter((aviso) => aviso.quem === doP1.userId).length, 2, "quem alcança o pedido é avisado das duas chegadas");
+    assert.deepEqual(origens(doP1), [pedido!.id], "quem alcança o pedido recebe a referência dele");
+    assert.ok(origens(m.gestor).includes(pedido!.id), "quem vê a empresa inteira recebe a referência do pedido");
+    assert.deepEqual(origens(doP2), [null], "quem só alcança o que chegou não recebe a referência do pedido de outro pátio");
     assert.ok(de(doP1).includes(plate));
     assert.doesNotMatch(de(doP1), /ORGAO-B|RUA-B|ORGAO-C|RUA-C/);
     assert.match(de(doP2), /ORGAO-B[\s\S]*RUA-B/, "quem alcança o pátio do que chegou lê o que chegou");
