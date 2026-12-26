@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { RlsPrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
+import { PrismaFinancialCashSessionUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
 import { FinancialCashSessionService } from "../src/modules/financial-cash-sessions/financial-cash-session.service.js";
 import { YardCashSessionService } from "../src/modules/financial-cash-sessions/yard-cash-session.service.js";
 
@@ -44,4 +45,29 @@ for (const movement of ["cash", "charge", "settlement"] as const) test(`F16 não
   const client = { $transaction: async (fn: any) => fn(tx) };
   const repository = new RlsPrismaYardRepository(client as never);
   await assert.rejects(() => repository.updateYard({ tenantId, yardId, financialAccountId: null, accountLink: { actorUserId: userId, confirmShared: false } }), (error: any) => error.reason === "yard_account_in_use");
+});
+
+for (const additional of [false, true]) test(`caixa genérico relê vínculos após as travas: adicional ${additional}`, async () => {
+  const tenantId = randomUUID(), yardId = randomUUID(), accountId = randomUUID();
+  const calls: string[] = [];
+  const tx: any = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (parts: TemplateStringsArray) => {
+      const sql = parts.join('?');
+      if (sql.includes('cash-yard yard-lock')) { calls.push('yard'); return [{ id: yardId }]; }
+      if (sql.includes('cash-yard account-lock')) { calls.push('account'); return [{ id: accountId }]; }
+      if (sql.includes('financial_account_yards')) {
+        calls.push('links');
+        assert.deepEqual(calls, ['yard', 'account', 'links']);
+        return additional ? [{ yard_id: yardId }] : [];
+      }
+      throw new Error(`consulta inesperada: ${sql}`);
+    },
+    financialAccount: { findFirst: async () => ({ is_active: true }) },
+  };
+  const client: any = { $transaction: async (work: any) => work(tx) };
+  const uow = new PrismaFinancialCashSessionUow(client);
+  const result = await uow.run(tenantId, (ctx) => ctx.findLinkedAccount(tenantId, accountId, yardId));
+  assert.deepEqual(result, additional ? { isActive: true } : undefined);
+  assert.deepEqual(calls, ['yard', 'account', 'links']);
 });
