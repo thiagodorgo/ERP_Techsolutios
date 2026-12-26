@@ -668,6 +668,51 @@ if (!connectionString) {
     assert.equal(await dueCents(processId), 0);
   });
 
+  // T-TP-19 DB complementar: a referência da diária não troca de data ao mudar o fuso do pátio.
+  test("data da diária após chegada usa fuso do pátio de entrada", async () => {
+    const entryZone = "Pacific/Kiritimati";
+    const destinationZone = "America/Adak";
+    const localDate = (instant: Date, zone: string) => {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(instant);
+      const part = (kind: string) => parts.find((item) => item.type === kind)!.value;
+      return `${part("year")}-${part("month")}-${part("day")}`;
+    };
+    let entered = new Date(Date.now() - 49 * 60 * 60 * 1000);
+    let third = new Date(entered.getTime() + 2 * DAY);
+    if (localDate(third, entryZone) === localDate(third, destinationZone)) {
+      entered = new Date(entered.getTime() - 2 * 60 * 60 * 1000);
+      third = new Date(entered.getTime() + 2 * DAY);
+    }
+    assert.notEqual(localDate(third, entryZone), localDate(third, destinationZone), "controle: os fusos precisam produzir datas distintas");
+    const branchId = (await query<{ branch_id: string }>(`SELECT branch_id FROM yards WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, a.yardX))[0]!.branch_id;
+    const yard = async (zone: string) => one(`INSERT INTO yards (tenant_id, branch_id, name, address, timezone, active)
+      VALUES ($1::uuid, $2::uuid, $3, 'Rua', $4, true) RETURNING id`, a.tenantId, branchId, `Fuso ${randomUUID()}`, zone);
+    const fromYard = await yard(entryZone);
+    const toYard = await yard(destinationZone);
+    const processId = await vehicle({ paid: false });
+    await run(`UPDATE impound_processes SET yard_id = $3::uuid, entered_at = $4::timestamptz
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId, fromYard, entered);
+    await spot(fromYard, processId);
+    const toSpot = await spot(toYard);
+    const initial = await (await charges()).accrueProcess(a.tenantId, processId, new Date(), people.admin.userId);
+    assert.equal(initial.errors, 0);
+    assert.equal(initial.accrued, 2);
+    await ok("iniciar", exit(people.admin, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: toYard, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+      AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    await ok("receber", call(people.admin, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
+      { plate_confirmed: true }), 200);
+    const later = await (await charges()).accrueProcess(a.tenantId, processId, new Date(entered.getTime() + 73 * 60 * 60 * 1000), people.admin.userId);
+    assert.equal(later.errors, 0);
+    const rows = await query<{ period_seq: number; ref_date: string }>(`SELECT period_seq, ref_date::text AS ref_date FROM process_charges
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'DAILY' ORDER BY period_seq`, a.tenantId, processId);
+    assert.equal(rows.length, 3);
+    assert.deepEqual(rows.map((row) => row.period_seq), [1, 2, 3]);
+    assert.equal(rows[2]!.ref_date, localDate(third, entryZone));
+    assert.notEqual(rows[2]!.ref_date, localDate(third, destinationZone));
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
