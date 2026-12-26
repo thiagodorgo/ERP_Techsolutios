@@ -4,6 +4,8 @@ import type { AuthTokenUpdate } from "./types";
 export const authSessionStorageKey = "erp-techsolutions.auth-session";
 export const authSessionChangedEvent = "erp-techsolutions.auth-session-changed";
 export const tenantContextClearedEvent = "erp-techsolutions.tenant-context-cleared";
+/** O servidor recusou o pedido porque o prazo dos dados pessoais passou. */
+export const personalDataRestrictedEvent = "session:personal-data-restricted";
 const tenantContextStorageKey = "erp-techsolutions.active-context";
 
 export function getStoredAuthSession(): AuthSession | null {

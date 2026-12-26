@@ -7,6 +7,7 @@ import { getAccountPhotoService, type AccountPhotoService } from "./account-phot
 import { getAccountSessionsService, type AccountSessionActor, type AccountSessionsService } from "./account-sessions.js";
 import { AccountError } from "./account-preferences.js";
 import { getAccountService, type AccountService } from "./account.service.js";
+import { getPersonalDataService, type PersonalDataService } from "./personal-data.service.js";
 
 // B-CONFIGURACOES-USUARIO (F1 e F2) — rotas da própria pessoa. Montadas sob /api/v1 com attachAuthenticatedActor() (app.ts),
 // logo depois do router de `/me`. Nenhuma aceita id de pessoa ou de organização: os dois vêm do token. Sem token (ou com
@@ -15,6 +16,7 @@ import { getAccountService, type AccountService } from "./account.service.js";
 type AccountServiceResolver = () => Promise<AccountService>;
 
 export type AccountRouterOptions = {
+  readonly resolvePersonalDataService?: () => Promise<Pick<PersonalDataService, "patch">>;
   readonly resolvePhotoService?: () => Promise<AccountPhotoService>;
   readonly resolveSessionsService?: () => Promise<AccountSessionsService>;
 };
@@ -34,6 +36,17 @@ export function createAccountRouter(
   const router = Router();
   const resolvePhotoService = options.resolvePhotoService ?? getAccountPhotoService;
   const resolveSessionsService = options.resolveSessionsService ?? getAccountSessionsService;
+
+  router.patch(
+    "/users/me/personal-data",
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireOwnActor(request);
+      const service = await (options.resolvePersonalDataService ?? getPersonalDataService)();
+      const data = await service.patch(actor, request.body);
+      response.setHeader("Cache-Control", "no-store");
+      response.status(200).json({ data });
+    }),
+  );
 
   router.get(
     "/me/account",

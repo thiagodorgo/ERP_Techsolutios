@@ -1,5 +1,5 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
-import { clearStoredAuthSession, getStoredToken } from "../../modules/auth/auth.storage";
+import { clearStoredAuthSession, getStoredToken, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
 import { screenOrganization } from "./screen-organization";
 import { currentPage, reportScreenRefusal } from "./screen-refusal";
@@ -68,6 +68,9 @@ async function buildApiError(response: Response, call: { readonly method: string
   const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
+  }
+  if (response.status === 403 && code === "personal_data_restricted") {
+    window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
   return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict);
 }

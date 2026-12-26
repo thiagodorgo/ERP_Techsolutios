@@ -17,6 +17,7 @@ import {
   type Sessao,
   type SessaoRealHarness,
 } from "./helpers/users-seg-desativado-sessao.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { corpoComAlcance, type EscopoNaCriacao } from "./helpers/alcance-na-criacao.js";
 import { assignableRolesFor } from "../src/modules/core-saas/services/tenant-admin-guard.js";
 
@@ -190,16 +191,16 @@ if (!connectionString) {
 
     await t.test("empresa inteira e filial gravam linha; equipe é recusada", async () => {
       assert.equal((await chamar(adminPessoa, "POST", "/users", {
-        name: `Da empresa ${tag}`, email: `emp-${tag}@example.com`, cpf: CPF, roles: ["viewer"], ...corpoComAlcance(TODA),
+        name: `Da empresa ${tag}`, email: `emp-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["viewer"], ...corpoComAlcance(TODA),
       })).status, 201);
       const daFilial = await chamar(adminPessoa, "POST", "/users", {
-        name: `Da filial ${tag}`, email: `filial-${tag}@example.com`, cpf: CPF, roles: ["viewer"], ...corpoComAlcance(naFilial()),
+        name: `Da filial ${tag}`, email: `filial-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["viewer"], ...corpoComAlcance(naFilial()),
       });
       assert.equal(daFilial.status, 201, daFilial.texto);
       assert.deepEqual(await linhas((daFilial.corpo.data as Json).id), [`BRANCH:${filial}`]);
 
       const comEquipe = await chamar(adminPessoa, "POST", "/users", {
-        name: `Com equipe ${tag}`, email: `equipe-${tag}@example.com`, cpf: CPF, roles: ["viewer"],
+        name: `Com equipe ${tag}`, email: `equipe-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["viewer"],
         scopes: [{ scope_type: "TEAM", resource_id: equipe }],
       });
       assert.deepEqual([comEquipe.status, motivo(comEquipe)], [422, "scope_type_not_allowed"], comEquipe.texto);
@@ -208,7 +209,7 @@ if (!connectionString) {
     await t.test("sem alcance: 422 access_scope_required e a pessoa não nasce", async () => {
       const antes = await contagemDePessoas();
       const resposta = await chamar(adminPessoa, "POST", "/users", {
-        name: `Sem pátio ${tag}`, email: `sem-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        name: `Sem pátio ${tag}`, email: `sem-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"],
       });
       assert.deepEqual([resposta.status, motivo(resposta)], [422, "access_scope_required"], resposta.texto);
       assert.equal(await contagemDePessoas(), antes);
@@ -229,12 +230,22 @@ if (!connectionString) {
       assert.equal(await contagemDePessoas(), antes, "nada nasce sem CPF válido");
     });
 
+    await t.test("CPF de outra pessoa da organização: 409 cpf_already_used, no criar, e a pessoa não nasce", async () => {
+      const antes = await contagemDePessoas();
+      const repetido = await chamar(adminPessoa, "POST", "/users", {
+        name: `CPF repetido ${tag}`, email: `cpfrepetido-${tag}@example.com`, cpf: CPF, roles: ["operator"], ...corpoComAlcance(emA()),
+      });
+      assert.deepEqual([repetido.status, motivo(repetido)], [409, "cpf_already_used"], repetido.texto);
+      assert.equal(repetido.texto.includes(CPF), false, "a recusa não devolve o CPF");
+      assert.equal(await contagemDePessoas(), antes);
+    });
+
     await t.test("pátio de outra organização ou inexistente: 422 scope_not_available, sem vazar", async () => {
       const alheio = await admin.yard.create({ data: { tenant_id: outraOrg, name: `Pátio alheio ${tag}`, address: "Rua" } });
       const antes = await contagemDePessoas();
       for (const resourceId of [alheio.id, randomUUID()]) {
         const resposta = await chamar(adminPessoa, "POST", "/users", {
-          name: `Fora ${tag}`, email: `fora-${resourceId}-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+          name: `Fora ${tag}`, email: `fora-${resourceId}-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"],
           ...corpoComAlcance({ tipo: "YARD", id: resourceId }),
         });
         assert.deepEqual([resposta.status, motivo(resposta)], [422, "scope_not_available"], resposta.texto);
@@ -244,14 +255,14 @@ if (!connectionString) {
 
     await t.test("o gestor do A cria no A, mas criar no B dá 403 scope_not_grantable", async () => {
       const noA = await chamar(gestorA, "POST", "/users", {
-        name: `Operador novo do A ${tag}`, email: `novo-a-${tag}@example.com`, cpf: CPF, roles: ["operator"], ...corpoComAlcance(emA()),
+        name: `Operador novo do A ${tag}`, email: `novo-a-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"], ...corpoComAlcance(emA()),
       });
       assert.equal(noA.status, 201, noA.texto);
       assert.deepEqual(await linhas((noA.corpo.data as Json).id), [`YARD:${patioA}`]);
 
       const antes = await contagemDePessoas();
       const noB = await chamar(gestorA, "POST", "/users", {
-        name: `Operador do B ${tag}`, email: `b-${tag}@example.com`, cpf: CPF, roles: ["operator"], ...corpoComAlcance(emB()),
+        name: `Operador do B ${tag}`, email: `b-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"], ...corpoComAlcance(emB()),
       });
       assert.deepEqual([noB.status, motivo(noB)], [403, "scope_not_grantable"], noB.texto);
       assert.equal(await contagemDePessoas(), antes, "nada fica pela metade");
@@ -263,7 +274,7 @@ if (!connectionString) {
       // pátio passa; o administrador da empresa inteira alcança todas.
       const antes = await contagemDePessoas();
       const filialAlheia = await chamar(gestorA, "POST", "/users", {
-        name: `Filial alheia ${tag}`, email: `filial-alheia-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        name: `Filial alheia ${tag}`, email: `filial-alheia-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"],
         branchIds: [filial2], ...corpoComAlcance(emA()),
       });
       assert.deepEqual([filialAlheia.status, motivo(filialAlheia)], [403, "scope_not_grantable"], filialAlheia.texto);
@@ -271,7 +282,7 @@ if (!connectionString) {
 
       // A filial do próprio pátio do gestor tampouco passa: quem alcança só o pátio não alcança filial nenhuma.
       const daFilialDoA = await chamar(gestorA, "POST", "/users", {
-        name: `Filial do A ${tag}`, email: `filial-a-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        name: `Filial do A ${tag}`, email: `filial-a-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"],
         branchIds: [filial], ...corpoComAlcance(emA()),
       });
       assert.deepEqual([daFilialDoA.status, motivo(daFilialDoA)], [403, "scope_not_grantable"], daFilialDoA.texto);
@@ -279,7 +290,7 @@ if (!connectionString) {
 
       // O administrador da empresa inteira grava qualquer filial.
       const doAdmin = await chamar(adminPessoa, "POST", "/users", {
-        name: `Filial2 do admin ${tag}`, email: `filial2-admin-${tag}@example.com`, cpf: CPF, roles: ["operator"],
+        name: `Filial2 do admin ${tag}`, email: `filial2-admin-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"],
         branchIds: [filial2], ...corpoComAlcance({ tipo: "BRANCH", id: filial2 }),
       });
       assert.equal(doAdmin.status, 201, doAdmin.texto);
@@ -311,25 +322,32 @@ if (!connectionString) {
     // grupo (404), o 422 vem DEPOIS de achar o login da origem, então o pedido usa o mesmo e-mail da origem.
     const antes = await contagemDePessoas();
     const sem = await chamar(adminPessoa, "POST", "/users/access-grants", {
-      name: `Tecnico sem patio ${tag}`, email, cpf: CPF,
+      name: `Tecnico sem patio ${tag}`, email, cpf: cpfDeTeste(),
     });
     assert.deepEqual([sem.status, motivo(sem)], [422, "access_scope_required"], sem.texto);
     assert.equal(await contagemDePessoas(), antes, "nada nasce sem alcance");
 
+    const repetido = await chamar(adminPessoa, "POST", "/users/access-grants", {
+      name: `Tecnico repetido ${tag}`, email, cpf: CPF, ...corpoComAlcance(emA()),
+    });
+    assert.deepEqual([repetido.status, motivo(repetido)], [409, "cpf_already_used"], repetido.texto);
+    assert.equal(await contagemDePessoas(), antes, "nada nasce com CPF de outra pessoa");
+
+    const cpfDoAcesso = cpfDeTeste();
     const noA = await chamar(adminPessoa, "POST", "/users/access-grants", {
-      name: `Tecnico do A ${tag}`, email, cpf: CPF, ...corpoComAlcance(emA()),
+      name: `Tecnico do A ${tag}`, email, cpf: cpfDoAcesso, ...corpoComAlcance(emA()),
     });
     assert.equal(noA.status, 201, noA.texto);
     const criado = noA.corpo.data.user as Json;
     assert.deepEqual(await perfisDe(criado.id), ["field_technician"]);
     assert.deepEqual(await linhas(criado.id), [`YARD:${patioA}`]);
-    assert.equal((await admin.user.findUniqueOrThrow({ where: { id: criado.id } })).document_key, CPF, "o CPF do dar acesso fica gravado");
+    assert.equal((await admin.user.findUniqueOrThrow({ where: { id: criado.id } })).document_key, cpfDoAcesso, "o CPF do dar acesso fica gravado");
     assert.equal("document_key" in criado, false, "a resposta do dar acesso não devolve o CPF");
     const semCpf = await chamar(adminPessoa, "POST", "/users/access-grants", { name: `Sem CPF ${tag}`, email, ...corpoComAlcance(emA()) });
     assert.deepEqual([semCpf.status, motivo(semCpf)], [422, "cpf_required"], semCpf.texto);
 
     const noB = await chamar(gestorA, "POST", "/users/access-grants", {
-      name: `Tecnico do B ${tag}`, email, cpf: CPF, ...corpoComAlcance(emB()),
+      name: `Tecnico do B ${tag}`, email, cpf: cpfDeTeste(), ...corpoComAlcance(emB()),
     });
     assert.deepEqual([noB.status, motivo(noB)], [403, "scope_not_grantable"], noB.texto);
   });

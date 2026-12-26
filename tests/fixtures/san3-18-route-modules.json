@@ -489,6 +489,7 @@
  "PATCH /api/v1/tenant/checklists/:checklistId": "{tenant_checklist}",
  "PATCH /api/v1/tow-drivers/:driverId": "{patios}",
  "PATCH /api/v1/users/:userId": "NUCLEO",
+ "PATCH /api/v1/users/me/personal-data": "NUCLEO",
  "PATCH /api/v1/vehicle-identities/:identityId": "{patios}",
  "PATCH /api/v1/vehicle-types/:vehicleTypeId": "{master_data}",
  "PATCH /api/v1/vehicles/:vehicleId": "{vehicles}",

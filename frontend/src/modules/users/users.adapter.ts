@@ -512,6 +512,7 @@ const GRANT_REASON_MESSAGE: Record<string, string> = {
   // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS).
   cpf_required: "CPF é obrigatório.",
   cpf_invalid: "CPF inválido. Confira os 11 dígitos.",
+  cpf_already_used: "Este CPF já está cadastrado para outra pessoa da organização.",
   access_scope_required: "Marque onde a pessoa trabalha: empresa inteira, filial ou pátio.",
   scope_type_not_allowed: "Ao criar a pessoa, escolha empresa inteira, filial ou pátio. Outros locais podem ser escolhidos depois, na edição.",
   scope_not_available: "O pátio ou a filial marcada não está disponível. Atualize e marque outra.",
@@ -634,6 +635,11 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     reason: "cpf_invalid",
     field: "cpf",
     message: "CPF inválido. Confira os 11 dígitos.",
+  },
+  cpf_already_used: {
+    reason: "cpf_already_used",
+    field: "cpf",
+    message: "Este CPF já está cadastrado para outra pessoa da organização.",
   },
   invalid_user_status: {
     reason: "invalid_user_status",

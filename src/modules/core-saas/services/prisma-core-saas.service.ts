@@ -48,6 +48,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../access-scope/effective-reach.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
+import { isCpfUniqueViolation } from "../../account/personal-data.store.js";
 import { IdentityLinkRepository } from "../../auth/repositories/identity-link.repository.js";
 import { hashPassword } from "../../auth/services/password.service.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
@@ -227,6 +228,10 @@ export class PrismaCoreSaasService {
         throw userEmailConflict();
       }
 
+      if (isCpfUniqueViolation(error)) {
+        throw userCpfConflict();
+      }
+
       if (isCreationBudgetExhausted(error)) {
         throw creationUnavailable();
       }
@@ -269,6 +274,7 @@ export class PrismaCoreSaasService {
       if (error instanceof LoginNotFoundInGroupError) throw loginNotFoundInGroup();
       if (error instanceof LoginAmbiguousInGroupError) throw loginAmbiguousInGroup();
       if (isUserEmailUniqueViolation(error)) throw userEmailConflict();
+      if (isCpfUniqueViolation(error)) throw userCpfConflict();
       if (isCreationBudgetExhausted(error)) throw creationUnavailable();
       throw error;
     }
@@ -991,6 +997,11 @@ export function userEmailConflict(): CoreSaasError {
     "user_email_conflict",
     "A user with this email already exists in this organization.",
   );
+}
+
+// B-CADASTROS-COMPLETOS F11a — CPF de outra pessoa da organização (índice único); a recusa não devolve o CPF.
+export function userCpfConflict(): CoreSaasError {
+  return new CoreSaasError(409, "CONFLICT", "cpf_already_used", "Este CPF já está cadastrado para outra pessoa da organização.");
 }
 
 // P2002 do índice único (tenant_id, email) de `users`. Medido no Postgres 16 do bloco, com o

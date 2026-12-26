@@ -2,6 +2,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { PermissionGuard } from "./guards/PermissionGuard";
+import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
@@ -1171,6 +1172,8 @@ export function App() {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </Suspense>
+      {/* B-CADASTROS-COMPLETOS F11a — dados pessoais que faltam: por cima de qualquer tela logada. */}
+      <PersonalDataGate />
     </AppProviders>
   );
 }

@@ -11,6 +11,7 @@ import {
   getBaseUrl,
 } from "./helpers/auth-identity-fixture.js";
 import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-GRAVE-HIERARQUIA-ACESSO, Fatia B2 — a rota real de usuários sobre o Postgres. O app fala com o
@@ -273,7 +274,7 @@ if (!connectionString) {
           await recusa(
             `criação: ${pedido}`,
             [tenantId],
-            () => chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: [pedido] }),
+            () => chamar("POST", "", actor.headers, { name: "Novo", cpf: cpfDeTeste(), email: `n-${next()}@example.test`, roles: [pedido] }),
             MENSAGEM_SEM_POSICAO,
           );
         }
@@ -291,7 +292,7 @@ if (!connectionString) {
         const x = await patio("destino");
         const y = await patio("origem");
         await mesmoGrupo(x.tenantId, y);
-        const pedido = { name: "Pessoa do grupo", cpf: "11144477735", email: y.email };
+        const pedido = { name: "Pessoa do grupo", cpf: cpfDeTeste(), email: y.email };
 
         for (const roles of [["support"], ["field_technician"], ["operator"]]) {
           const actor = await atorCom(x.tenantId, roles, "concessao");
@@ -331,7 +332,7 @@ if (!connectionString) {
               chamar("PATCH", `/${outro.id}`, gestor.headers, { roles: ["viewer", pedido] }),
             );
             await recusa(`${gestorRole} cria ${pedido}`, [tenantId], () =>
-              chamar("POST", "", gestor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: [pedido] }),
+              chamar("POST", "", gestor.headers, { name: "Novo", cpf: cpfDeTeste(), email: `n-${next()}@example.test`, roles: [pedido] }),
             );
           }
 
@@ -340,7 +341,7 @@ if (!connectionString) {
           assert.deepEqual(await papeisDe(tenantId, outro.id), ["legacy_yard_operator"]);
 
           const criado = await chamar("POST", "", gestor.headers, {
-            cpf: "11144477735", name: "Operador novo",
+            cpf: cpfDeTeste(), name: "Operador novo",
             email: `op-${next()}@example.test`,
             roles: ["legacy_yard_operator"],
             scopes: [{ scope_type: "ORGANIZATION" }],
@@ -357,7 +358,7 @@ if (!connectionString) {
         await recusa(
           "complemento cria",
           [tenantId],
-          () => chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: ["legacy_consultation"] }),
+          () => chamar("POST", "", actor.headers, { name: "Novo", cpf: cpfDeTeste(), email: `n-${next()}@example.test`, roles: ["legacy_consultation"] }),
           MENSAGEM_SEM_POSICAO,
         );
         await recusa(
@@ -386,7 +387,7 @@ if (!connectionString) {
           const outro = await pessoa(x.tenantId, ["viewer"]);
 
           const criado = await chamar("POST", "", actor.headers, {
-            cpf: "11144477735", name: "Consulta",
+            cpf: cpfDeTeste(), name: "Consulta",
             email: `c-${next()}@example.test`,
             roles: ["legacy_consultation"],
             scopes: [{ scope_type: "ORGANIZATION" }],
@@ -398,7 +399,7 @@ if (!connectionString) {
           assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["legacy_yard_operator", "viewer"]);
 
           const concedido = await chamar("POST", "/access-grants", actor.headers, {
-            cpf: "11144477735", name: "Pessoa do grupo",
+            cpf: cpfDeTeste(), name: "Pessoa do grupo",
             email: y.email,
             scopes: [{ scope_type: "ORGANIZATION" }],
           });
@@ -407,7 +408,7 @@ if (!connectionString) {
 
           for (const pedido of ["manager", "legacy_complement_manage_users"]) {
             await recusa(`${caso} cria ${pedido}`, [x.tenantId, y.tenantId], () =>
-              chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: [pedido] }),
+              chamar("POST", "", actor.headers, { name: "Novo", cpf: cpfDeTeste(), email: `n-${next()}@example.test`, roles: [pedido] }),
             );
           }
 
@@ -445,7 +446,7 @@ if (!connectionString) {
           await recusa(
             `${caso} cria`,
             patios,
-            () => chamar("POST", "", actor.headers, { name: "Novo", cpf: "11144477735", email: `n-${next()}@example.test`, roles: ["support"] }),
+            () => chamar("POST", "", actor.headers, { name: "Novo", cpf: cpfDeTeste(), email: `n-${next()}@example.test`, roles: ["support"] }),
             MENSAGEM_SEM_POSICAO,
           );
           await recusa(
@@ -457,7 +458,7 @@ if (!connectionString) {
           await recusa(
             `${caso} dá acesso`,
             patios,
-            () => chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", cpf: "11144477735", email: y.email }),
+            () => chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", cpf: cpfDeTeste(), email: y.email }),
             MENSAGEM_SEM_POSICAO,
           );
 

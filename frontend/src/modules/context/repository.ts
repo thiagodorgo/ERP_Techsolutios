@@ -7,6 +7,7 @@ import {
 } from "../auth/auth.adapter";
 import { getStoredAuthSession, getStoredToken, setStoredAuthSession } from "../auth/auth.storage";
 import type { AuthSession } from "../auth/types";
+import { readPersonalData } from "../personal-data/personal-data";
 import { readSecondFactorChallenge, SecondFactorChallengeError } from "../auth/auth.adapter";
 import type { TenantContext } from "./types";
 
@@ -128,6 +129,8 @@ export async function switchTenantContext(tenantId: string): Promise<AuthSession
       permissions,
     },
     mustChangePassword,
+    // A pendência é do cadastro na organização de destino.
+    personalData: readPersonalData((d as { readonly personalData?: unknown }).personalData),
   };
 
   setStoredAuthSession(nextSession);
