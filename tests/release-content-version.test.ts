@@ -184,8 +184,16 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const mounted = await post("/for-repair/start", { recipient_name: "Pessoa de teste", repair_deadline: new Date(Date.now() + 20 * 86_400_000).toISOString() });
     assert.equal(mounted.status, 201, JSON.stringify(mounted.body));
     const initialVersion = mounted.body.data.version as string;
-    const approved = await post("/approve", { authority_reference: "OFICIO-TESTE", ...(await attachReleaseDocument({ tenantId }, processId)) });
+    const document = await attachReleaseDocument({ tenantId }, processId);
+    const approved = await post("/approve", { authority_reference: "OFICIO-TESTE", ...document });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.equal(approved.body.data.version, initialVersion);
+    const undone = await post("/approve/undo", { reason: "Documento precisa de nova conferência", approved_at: approved.body.data.authorityApprovedAt, client_action_id: randomUUID() });
+    assert.equal(undone.status, 200, JSON.stringify(undone.body));
+    assert.equal(undone.body.data.version, initialVersion);
+    const reapproved = await post("/approve", { authority_reference: "OFICIO-TESTE", ...document });
+    assert.equal(reapproved.status, 200, JSON.stringify(reapproved.body));
+    assert.equal(reapproved.body.data.version, initialVersion);
     const missing = await post("/for-repair/start", {});
     assert.deepEqual([missing.status, missing.body.error.reason], [422, "release_version_required"]);
     // A forma malformada é recusada igualmente nas quatro rotas, sem alcançar a gravação.
