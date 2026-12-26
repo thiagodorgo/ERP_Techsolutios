@@ -4,6 +4,10 @@ import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget }
 import { assertTargetBelowActor, permissionKeysByRole, targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import { withTenantRls } from "../../../database/rls.js";
+import { lockPasswordFamily } from "../services/password-family.js";
+import type { RecoveryPair } from "../services/account-security.service.js";
+import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
+import { lockOpenLinks, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
 import type { EmailChangeRepository } from "../services/email-change.service.js";
 
 type AuthorizeTarget = (tx: Prisma.TransactionClient, tenantId: string, userId: string, actorUserId: string) => Promise<void>;
@@ -34,8 +38,36 @@ const authorizeTarget: AuthorizeTarget = async (tx, tenantId, userId, actorUserI
     changesName: true, changesStatus: false, nextRoles: undefined,
   });
 };
+// A confirmação da troca REUTILIZA as travas e a revogação da conclusão de convite/recuperação — as MESMAS
+// funções (open-link-revocation.js e mfa-login-challenge-revocation.js), nenhuma consulta nova —, na MESMA ordem
+// de `lockPersonPasswordFlow`: trava da família de senha, família lida, travas dos links abertos. Com isso a
+// corrida inversa fica serializada: aceitar convite ou concluir recuperação AO MESMO TEMPO que a confirmação ou
+// acha os links abertos (e termina antes, legitimamente) ou os acha revogados por ela (e não grava senha nenhuma).
+// O guard é injetável para os testes sem banco medirem a ordem; o padrão é o reuso real.
+export type EmailChangeLinkGuard = {
+  lockFamilyAndOpenLinks(tx: Prisma.TransactionClient, own: RecoveryPair): Promise<readonly RecoveryPair[]>;
+  revokeFamilyLinks(tx: Prisma.TransactionClient, own: RecoveryPair, family: readonly RecoveryPair[], now: Date): Promise<void>;
+};
+
+export const defaultEmailChangeLinkGuard: EmailChangeLinkGuard = {
+  async lockFamilyAndOpenLinks(tx, own) {
+    await lockPasswordFamily(tx, own.tenantId, own.userId);
+    const family = await readFamilyPairs(tx, own);
+    await lockOpenLinks(tx, family, ["invitation", "recovery"]);
+    return family;
+  },
+  async revokeFamilyLinks(tx, own, family, now) {
+    await revokeOpenLoginChallengesForPairs(tx, family, now);
+    await revokeOpenLinks(tx, own, family, ["invitation", "recovery"]);
+  },
+};
+
 export class PrismaEmailChangeRepository implements EmailChangeRepository {
-  constructor(private readonly client: PrismaClient, private readonly authorize: AuthorizeTarget = authorizeTarget) {}
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly authorize: AuthorizeTarget = authorizeTarget,
+    private readonly links: EmailChangeLinkGuard = defaultEmailChangeLinkGuard,
+  ) {}
 
   async replace(input: Parameters<EmailChangeRepository["replace"]>[0]): Promise<string> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
@@ -62,6 +94,11 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
   async confirm(input: Parameters<EmailChangeRepository["confirm"]>[0]): Promise<boolean> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(tenant_id::text || ':' || user_id::text || ':email-change', 0)) FROM user_email_changes WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash}`;
+      const seed = await tx.$queryRaw<Array<{ user_id: string }>>`SELECT user_id FROM user_email_changes WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL`;
+      if (!seed[0]) return false;
+      const own: RecoveryPair = { tenantId: input.tenantId, userId: seed[0].user_id };
+      // As MESMAS travas da conclusão de convite/recuperação, na MESMA ordem, ANTES de consumir o pedido.
+      const family = await this.links.lockFamilyAndOpenLinks(tx, own);
       const rows = await tx.$queryRaw<Array<{ user_id: string; new_email: string }>>`UPDATE user_email_changes SET used_at = ${input.now} WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${input.now} AND EXISTS (SELECT 1 FROM users account JOIN tenants organization ON organization.id = account.tenant_id WHERE account.id = user_email_changes.user_id AND account.tenant_id = user_email_changes.tenant_id AND account.status = 'active' AND organization.status = 'active') RETURNING user_id, new_email`;
       const row = rows[0];
       if (!row) return false;
@@ -75,6 +112,9 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
         }
         throw error;
       }
+      // Na mesma transação: desafios de segundo fator abertos e links abertos (convites e recuperações) da
+      // FAMÍLIA inteira caem; depois as sessões (a ordem de `applyPersonPassword`: 2º fator antes de sessão).
+      await this.links.revokeFamilyLinks(tx, own, family, input.now);
       await tx.authSession.updateMany({ where: { tenant_id: input.tenantId, user_id: row.user_id, revoked_at: null }, data: { revoked_at: input.now } });
       await tx.auditLog.create({ data: { tenant_id: input.tenantId, action: "auth.email_change.confirmed", entity: "user", entity_id: row.user_id } });
       return true;

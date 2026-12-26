@@ -24,6 +24,10 @@ test("confirmação inválida não altera usuário nem revoga sessões", async (
   assert.deepEqual(operations, []);
 });
 
+// A confirmação toma as travas da família e revoga os links abertos pelo guard injetado (o padrão reutiliza as
+// funções reais da conclusão de convite/recuperação); a ordem completa é provada em n5trocaemaild-repositorio-guarda.
+const guard = { lockFamilyAndOpenLinks: async () => [{ tenantId: "00000000-0000-4000-8000-000000000001", userId: "person" }], revokeFamilyLinks: async () => {} };
+
 test("confirmação válida altera conta, revoga sessões e registra auditoria", async () => {
   const calls: string[] = [];
   const tx = {
@@ -35,7 +39,7 @@ test("confirmação válida altera conta, revoga sessões e registra auditoria",
     auditLog: { create: async () => { calls.push("audit"); } },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {}, guard);
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), true);
   assert.deepEqual(calls, ["user", "credential", "sessions", "audit"]);
 });
@@ -56,10 +60,10 @@ test("confirmação só consome pedido de conta e organização ativas", async (
   let sql = "";
   const tx = {
     $executeRaw: async () => 1,
-    $queryRaw: async (parts: TemplateStringsArray) => { sql = parts.join("?"); return []; },
+    $queryRaw: async (parts: TemplateStringsArray) => { sql = parts.join("?"); return sql.includes("SET used_at") ? [] : [{ user_id: "person" }]; },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {}, guard);
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
   assert.match(sql, /account\.status\s*=\s*'active'/);
   assert.match(sql, /organization\.status\s*=\s*'active'/);
@@ -69,10 +73,10 @@ test("confirmação obtém a mesma trava por usuário antes de consumir o pedido
   const sql: string[] = [];
   const tx = {
     $executeRaw: async (parts: TemplateStringsArray) => { sql.push(parts.join("?")); return 1; },
-    $queryRaw: async (parts: TemplateStringsArray) => { sql.push(parts.join("?")); return []; },
+    $queryRaw: async (parts: TemplateStringsArray) => { const s = parts.join("?"); sql.push(s); return s.includes("SET used_at") ? [] : [{ user_id: "person" }]; },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {}, guard);
   await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() });
   const lock = sql.findIndex((s) => s.includes("pg_advisory_xact_lock") && s.includes("user_email_changes"));
   const consume = sql.findIndex((s) => s.includes("UPDATE user_email_changes SET used_at"));
@@ -139,7 +143,7 @@ test("confirmação de endereço ocupado retorna conflito sem expor o titular", 
     user: { updateMany: async () => { throw Object.assign(new Error("unique constraint"), { code: "P2002", meta: { target: ["tenant_id", "email"] } }); } },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {}, guard);
   await assert.rejects(repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), (error: any) => error.statusCode === 409 && error.reason === "email_already_used" && !error.message.includes("used@example.test"));
 });
 
@@ -147,10 +151,10 @@ test("consumo exige pedido ainda não utilizado", async () => {
   let consume = "";
   const tx = {
     $executeRaw: async () => 1,
-    $queryRaw: async (parts: TemplateStringsArray) => { consume = parts.join("?"); return []; },
+    $queryRaw: async (parts: TemplateStringsArray) => { consume = parts.join("?"); return consume.includes("SET used_at") ? [] : [{ user_id: "person" }]; },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {}, guard);
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
   assert.match(consume, /used_at IS NULL/);
 });
