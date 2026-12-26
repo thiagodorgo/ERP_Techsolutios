@@ -58,7 +58,7 @@ test("T-12 DB: recebedor e auditoria confirmam juntos e falhas revertem ambos", 
 
     const actor = { tenantId, userId };
     const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } });
-    await service.confirmRecipientAccount(actor, recipient.id);
+    await service.confirmRecipientAccount(actor, recipient.id, undefined, undefined, "2026-01-01T00:00:00.000Z");
     const draft1 = await service.createDraftRule(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, scope: "YARD", recipientId: recipient.id, percentage: "10", reason: "senha=segredo-sintetico-criacao" });
     const first = await service.activateDraftRule(actor, draft1.id, { reason: "senha=segredo-sintetico-ativacao" });
     const draft2 = await service.createDraftRule(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, scope: "YARD", recipientId: recipient.id, percentage: "12", reason: "troca" });
