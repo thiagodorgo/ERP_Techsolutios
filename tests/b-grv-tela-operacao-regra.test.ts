@@ -338,16 +338,6 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/exit-aggregates": "patios.judicialRemovals,patios.otherDestinations",
     "GET /api/v1/impound-processes/yard-transfers": "patios.processes",
     "GET /api/v1/impound-processes/:processId/inspection": "patios.processDetail,patios.processes,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/charges/settle": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/approve": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/checks": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/consume": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/for-repair/return": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/for-repair/start": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/recipient": "patios.processDetail,patios.releases,patios.yardDetail",
-    "POST /api/v1/impound-processes/:processId/release/start": "patios.processDetail,patios.releases,patios.yardDetail",
-    "GET /api/v1/impound-processes/:processId/release": "patios.processDetail,patios.releases,patios.yardDetail",
-    "GET /api/v1/impound-processes/:processId/release/term": "patios.processDetail,patios.releases,patios.yardDetail",
     "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
@@ -408,4 +398,44 @@ test("F2 vistoria mantém permissão de leitura na rota real", () => {
   const rota = todas.find((item) => item.operacao === "GET /api/v1/impound-processes/:processId/inspection");
   assert.ok(rota, "rota real da vistoria ausente");
   assert.ok(rota.portoes.some((portao) => portao.permissoes.includes("impound:read")), "permissão impound:read ausente da rota de vistoria");
+});
+
+// D-DONO-2612-TELA-DESLIGADA: desligar o Detalhe do processo ou o Detalhe do pátio de uma pessoa tira só aquela tela.
+const LIBERAR_E_QUITAR = [
+  "GET /api/v1/impound-processes/:processId/release",
+  "GET /api/v1/impound-processes/:processId/release/term",
+  "POST /api/v1/impound-processes/:processId/charges/settle",
+  "POST /api/v1/impound-processes/:processId/release/approve",
+  "POST /api/v1/impound-processes/:processId/release/approve/undo",
+  "POST /api/v1/impound-processes/:processId/release/checks",
+  "POST /api/v1/impound-processes/:processId/release/consume",
+  "POST /api/v1/impound-processes/:processId/release/for-repair/return",
+  "POST /api/v1/impound-processes/:processId/release/for-repair/start",
+  "POST /api/v1/impound-processes/:processId/release/recipient",
+  "POST /api/v1/impound-processes/:processId/release/start",
+];
+const DETALHES = ["screen:patios.processDetail", "screen:patios.yardDetail"];
+
+test("tela desligada: sem os detalhes e com Liberações, a pessoa libera, aprova e quita; sem Liberações, 403", async () => {
+  const operaram = new Set<string>();
+  for (const papel of ANTIGOS) {
+    const inteiro = ator([papel]);
+    if (!inteiro.permissoes.has("screen:patios.releases")) continue;
+    for (const operacao of LIBERAR_E_QUITAR) {
+      const rota = rotas.find((item) => item.operacao === operacao);
+      assert.ok(rota, operacao);
+      if (!temAsPermissoes(rota, inteiro)) continue;
+      for (const negadas of [[DETALHES[0]!], [DETALHES[1]!], DETALHES]) {
+        assert.equal(await respostaDaRota(rota, ator([papel], negadas)), null, `${papel} ${operacao} sem ${negadas.join(",")}`);
+      }
+      operaram.add(operacao);
+      // Liberações desligada, com os detalhes ligados ou não: 403. Também sem negação, só por não ter a tela.
+      for (const negadas of [["screen:patios.releases"], ["screen:patios.releases", ...DETALHES]]) {
+        assert.equal(await respostaDaRota(rota, ator([papel], negadas)), "screen_permission_required", `${papel} ${operacao} sem ${negadas.join(",")}`);
+      }
+      const semTela: Ator = { ...inteiro, permissoes: new Set([...inteiro.permissoes].filter((chave) => chave !== "screen:patios.releases")) };
+      assert.equal(await respostaDaRota(rota, semTela), "screen_permission_required", `${papel} ${operacao} sem ter Liberações`);
+    }
+  }
+  assert.deepEqual([...operaram].sort(), [...LIBERAR_E_QUITAR].sort(), "toda operação foi exercida por algum perfil real");
 });
