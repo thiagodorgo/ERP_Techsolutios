@@ -19,7 +19,7 @@ export type ServiceQuoteYardScope = {
 export function quoteScopeLateralJoins(): Prisma.Sql {
   return Prisma.sql`
     LEFT JOIN LATERAL (
-      SELECT MIN(ip.yard_id)::uuid AS yard_id, COUNT(*)::int AS with_yard
+      SELECT MIN(ip.yard_id::text)::uuid AS yard_id, COUNT(*)::int AS with_yard
         FROM impound_processes ip
        WHERE ip.tenant_id = q.tenant_id
          AND ip.service_order_id = q.work_order_id
