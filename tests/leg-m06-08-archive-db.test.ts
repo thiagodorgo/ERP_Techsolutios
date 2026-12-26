@@ -41,11 +41,11 @@ test("T-03: acervo, espera, mapa e replay sem efeito vivo", async () => {
   const repo = new PrismaLegacyImportRepository(role.client);
   const rows = {
     leilao_nome: Array.from({ length: 55 }, (_, i) => ({ ...row("leilao_nome", String(i + 1)), le_data: i === 0 ? "2026-02-30" : "2026-01-01" })),
-    leilao_veiculos: Array.from({ length: 6 }, (_, i) => row("leilao_veiculos", String(i + 1))),
+    leilao_veiculos: Array.from({ length: 6 }, (_, i) => ({ ...row("leilao_veiculos", String(i + 1)), lv_id_veic: String(i + 1) })),
     leilao_classificacao: Array.from({ length: 5 }, (_, i) => row("leilao_classificacao", String(i + 1))),
     classificacao_veiculos: Array.from({ length: 5 }, (_, i) => row("classificacao_veiculos", String(i + 1))),
   };
-  const input = { sourceSystem, importBatchId: batchId, inventory, rows };
+  const input = { sourceSystem, importBatchId: batchId, inventory, rows, vehicleItems: [{ vei_id: "10", vei_id_veic: "1", vei_travado: "2020-01-02" }] };
   const counts = async () => Promise.all([
     admin.historicalRecord.count({ where: { tenant_id: tenantId } }), admin.legacyRecordMap.count({ where: { tenant_id: tenantId } }),
     admin.legacyImportIssue.count({ where: { tenant_id: tenantId } }), admin.auctionEvent.count({ where: { tenant_id: tenantId } }),
@@ -62,6 +62,11 @@ test("T-03: acervo, espera, mapa e replay sem efeito vivo", async () => {
   const map = await admin.legacyRecordMap.findFirstOrThrow({ where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "leilao_nome", source_key: "1" } });
   const record = await admin.historicalRecord.findFirstOrThrow({ where: { id: map.target_id, tenant_id: tenantId } });
   assert.equal((record.payload as { le_data: string }).le_data, "2026-02-30");
+  const lotMap = await admin.legacyRecordMap.findFirstOrThrow({ where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "leilao_veiculos", source_key: "1" } });
+  assert.equal(lotMap.target_model, "HistoricalRecord");
+  const lotRecord = await admin.historicalRecord.findFirstOrThrow({ where: { id: lotMap.target_id, tenant_id: tenantId } });
+  assert.deepEqual((lotRecord.payload as { veiculos_itens: unknown }).veiculos_itens, [{ vei_id: "10", vei_travado: "2020-01-02" }]);
+  assert.equal(saved[6], before[6]);
   assert.equal((await repo.projectM06Archive(tenantId, input)).archived, 0);
   assert.deepEqual(await counts(), saved);
   await assert.rejects(repo.projectM06Archive(tenantId, { ...input, sourceOrganizationMap: { foreign: randomUUID() } }), /legacy_import_branch_outside_tenant/);

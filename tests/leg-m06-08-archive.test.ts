@@ -47,3 +47,17 @@ test("M06 repete sem criar outro histórico e não descarta lotes sem correspond
   assert.ok([...pending.values()].some(item => item.issueCode === "AUC_LOTE_SEM_EVENTO"));
   assert.ok([...pending.values()].some(item => item.issueCode === "AUC_LOTE_SEM_PROCESSO"));
 });
+
+test("M06 fotografa itens por veículo e envia item órfão à espera", async () => {
+  const records: LegacyHistoricalRecordInput[] = [];
+  const issues: LegacyImportIssueDraft[] = [];
+  const lot = Object.fromEntries(inventory.filter(x => x.itemId.startsWith("leilao_veiculos.")).map(x => [x.itemId.split(".")[1]!, null]));
+  Object.assign(lot, { lv_id: "6", lv_id_leilao: "1", lv_id_veic: "42" });
+  await archiveLegacyM06({ sourceSystem: "synthetic", importBatchId: "batch", inventory,
+    rows: { leilao_veiculos: [lot] }, vehicleItems: [{ vei_id: "10", vei_id_veic: "42", vei_travado: "2020-01-02" }, { vei_id: "11", vei_id_veic: "99", vei_travado: "sim" }] }, {
+    archive: async record => { records.push(record); return true; }, hold: async issue => { issues.push(issue); }, hasMap: async () => true,
+  });
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0]!.payload.veiculos_itens, [{ vei_id: "10", vei_travado: "2020-01-02" }]);
+  assert.ok(issues.some(issue => issue.sourceTable === "veiculos_itens" && issue.issueCode === "AUC_LOTE_SEM_PROCESSO"));
+});

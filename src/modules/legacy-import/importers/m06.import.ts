@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft, LegacyImportIssueCode } from "../legacy-import-issues.types.js";
@@ -11,6 +12,7 @@ export type M06ArchiveInput = {
   readonly actorUserId?: string | null;
   readonly inventory: readonly LegacyColumnInventoryRow[];
   readonly rows: Readonly<Partial<Record<LegacyM06Table, readonly LegacySourceRow[]>>>;
+  readonly vehicleItems?: readonly LegacySourceRow[];
   readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
 };
 export type M06ArchiveTarget = {
@@ -22,6 +24,21 @@ export type M06ArchiveCounters = { readonly archived: number; readonly held: num
 
 export async function archiveLegacyM06(input: M06ArchiveInput, target: M06ArchiveTarget): Promise<M06ArchiveCounters> {
   const columns = compileLegacyM06ColumnPlan(input.inventory);
+  const itemsByVehicle = new Map<string, { vei_id: string; vei_travado: string | number | boolean | null }[]>();
+  const itemKeys = new Set<string>();
+  for (const item of input.vehicleItems ?? []) {
+    const id = String(item.vei_id ?? "").trim();
+    const vehicle = String(item.vei_id_veic ?? "").trim();
+    const raw = item.vei_travado;
+    if (!id || itemKeys.has(id)) throw new Error("legacy_m06_vehicle_item_key_invalid");
+    itemKeys.add(id);
+    if (!(raw === null || typeof raw === "string" || typeof raw === "boolean" || (typeof raw === "number" && Number.isFinite(raw)))) throw new Error("legacy_m06_vehicle_item_freeze_invalid");
+    const items = itemsByVehicle.get(vehicle) ?? [];
+    items.push({ vei_id: id, vei_travado: raw });
+    itemsByVehicle.set(vehicle, items);
+  }
+  for (const items of itemsByVehicle.values()) items.sort((a, b) => a.vei_id.localeCompare(b.vei_id));
+  const matchedVehicles = new Set<string>();
   let archived = 0;
   let held = 0;
   for (const table of LEGACY_M06_TABLES) {
@@ -52,10 +69,22 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
         const vehicle = String(row.lv_id_veic ?? "").trim();
         if (!vehicle || !await target.hasMap("veiculos", vehicle)) issue("AUC_LOTE_SEM_PROCESSO", "Processo sem correspondência.");
       }
-      const record: LegacyHistoricalRecordInput = { ...transformed.record, branchId,
+      const vehicle = table === "leilao_veiculos" ? String(row.lv_id_veic ?? "").trim() : "";
+      const items = vehicle ? itemsByVehicle.get(vehicle) : undefined;
+      if (items) matchedVehicles.add(vehicle);
+      const payload = items ? { ...transformed.record.payload, veiculos_itens: items } : transformed.record.payload;
+      const integritySha256 = items ? createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.entries(payload).sort(([a], [b]) => a.localeCompare(b)))), "utf8").digest("hex") : transformed.record.integritySha256;
+      const record: LegacyHistoricalRecordInput = { ...transformed.record, payload, integritySha256, branchId,
         recordMaps: [{ sourceTable: table, sourceKey, relationType: "1:1" }, ...transformed.record.recordMaps] };
       if (await target.archive(record)) archived += 1;
       for (const item of issues) { await target.hold(item); held += 1; }
+    }
+  }
+  for (const [vehicle, items] of itemsByVehicle) {
+    if (vehicle && matchedVehicles.has(vehicle)) continue;
+    for (const item of items) {
+      await target.hold({ sourceTable: "veiculos_itens", sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, "veiculos_itens", item.vei_id), issueCode: "AUC_LOTE_SEM_PROCESSO", severity: "review", reason: "Item de veículo sem lote correspondente." });
+      held += 1;
     }
   }
   return { archived, held };
