@@ -47,7 +47,8 @@ export type AuthorityRemovalDetailRow = AuthorityRemovalQueueRow & {
   readonly agent_name: string | null;
   readonly registration_number: string | null;
   readonly raw_input: { readonly fields?: Readonly<Record<string, string>>; readonly truncated?: readonly string[] } | null;
-  readonly joined_entries: readonly JoinedRemovalEntry[];
+  readonly joined_entries: readonly JoinedRemovalEntry[]; // só os que quem pede alcança
+  readonly credential_id: string;
 };
 
 export type RemovalCompleteness = {
@@ -157,6 +158,7 @@ export function toAuthorityRemovalDetail(
       registrationNumber: row.registration_number,
     },
     original: row.raw_input ? toContent(row.raw_input, actor) : null,
+    joinedHiddenCount: Math.max(0, row.joined_count - row.joined_entries.length),
     joined: row.joined_entries.map((entry) => ({
       ...toContent(entry, actor),
       id: entry.id,

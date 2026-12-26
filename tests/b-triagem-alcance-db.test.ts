@@ -64,6 +64,29 @@ if (!databaseUrl) {
     assert.deepEqual([(await linha(m, alvo.id)).status, (await linha(m, alvo.id)).city, (await linha(m, outro.id)).yard_id], ["OPEN", null, m.p2]);
   });
 
+  test("TRI alcance: pedido juntado de outro pátio é contado, nunca mostrado, a quem não alcança aquele pátio", async () => {
+    const m = await mundo();
+    const plate = novaPlaca();
+    const doP1 = await pessoa(m, "operator", { patios: [m.p1] });
+    const dosDois = await pessoa(m, "operator", { patios: [m.p1, m.p2] });
+    const primeiro = await novaCredencial(m, m.unidade);
+    const segundo = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2));
+    assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate, freeText: "complemento do mesmo órgão" })).status, 200);
+    assert.equal((await pedir(m, segundo, { ...COMPLETO, plate, freeText: "texto só do segundo pátio" })).status, 200);
+    const principal = (await linhasDa(m, primeiro))[0]!;
+    const abrir = async (quem: Pessoa) => (await noConsole(m, quem, "GET", `/${principal.id}`)).body.data;
+    const visto = await abrir(doP1);
+    assert.deepEqual([visto.joinedCount, visto.joined.length, visto.joinedHiddenCount], [2, 1, 1]);
+    assert.ok(JSON.stringify(visto).includes("complemento do mesmo órgão"));
+    assert.ok(!JSON.stringify(visto).includes("texto só do segundo pátio"));
+    for (const quem of [dosDois, m.gestor]) {
+      const tudo = await abrir(quem);
+      assert.deepEqual([tudo.joined.length, tudo.joinedHiddenCount], [2, 0]);
+      assert.ok(JSON.stringify(tudo).includes("texto só do segundo pátio"));
+    }
+  });
+
   test("TRI alcance: quem é do pátio vê, e só escolhe pátio que alcança; pedido sem pátio é só da empresa inteira", async () => {
     const m = await mundo();
     const alvo = await entrar(m, m.unidade);
