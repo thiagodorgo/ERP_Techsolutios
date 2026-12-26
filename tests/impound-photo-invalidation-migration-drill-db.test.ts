@@ -88,7 +88,7 @@ if (!connectionString) {
     }
 
     // Prefixo 1 aplicado na tabela REAL e quebrado: a regra da tabela real volta intacta (nunca fica sem regra).
-    // Sob a trava comum do catálogo: o GRANT de outra suíte na mesma tabela disputaria a linha dela (XX000).
+    // Sob a trava comum do catálogo: a concessão de permissão feita por outra suíte na mesma tabela disputaria a linha dela (XX000).
     const realBefore = await statusCheckDefinition("attachments");
     await assert.rejects(
       withRoleCatalogLock(db, async (tx) => {
