@@ -279,7 +279,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const yardFilter = query.scopeYardIds === null
         ? Prisma.empty
         : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
-      const statusFilter = query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
+      const statusFilter = query.status === "PROCESSING" ? Prisma.sql`AND status IN ('PROCESSING', 'DRAFT', 'UNKNOWN')` : query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
       const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
       const issuedFilter = query.issuedFrom && query.issuedTo ? Prisma.sql`AND issued_at >= ${query.issuedFrom} AND issued_at <= ${query.issuedTo}` : Prisma.empty;
       // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
@@ -326,9 +326,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         summary: {
           total: summary?.total ?? 0,
           byStatus: {
-            DRAFT: summary?.draft ?? 0,
-            PROCESSING: summary?.processing ?? 0,
-            UNKNOWN: summary?.unknown ?? 0,
+            DRAFT: 0,
+            PROCESSING: (summary?.processing ?? 0) + (summary?.draft ?? 0) + (summary?.unknown ?? 0),
+            UNKNOWN: 0,
             CONFIRMED: summary?.confirmed ?? 0,
             REJECTED: summary?.rejected ?? 0,
             CANCELLING: summary?.cancelling ?? 0,

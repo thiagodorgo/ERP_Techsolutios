@@ -151,11 +151,11 @@ test("T-02 memória: paginação, filtros, Decimal canônico e summary sob o uni
   assert.equal(page1.summary.totalAmount, "230.00", "soma canônica com 2 casas, nunca Number");
   assert.equal(page1.summary.stuck, 1, "só PROCESSING emitida há >= 2 dias");
   assert.deepEqual(page1.summary.byStatus, {
-    DRAFT: 1, PROCESSING: 2, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 1, CANCELLING: 0, CANCELLED: 0,
+    DRAFT: 0, PROCESSING: 3, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 1, CANCELLING: 0, CANCELLED: 0,
   });
 
   const processing = await service.listFiscalDocuments(who, { status: "PROCESSING" });
-  assert.equal(processing.pagination.totalItems, 2);
+  assert.equal(processing.pagination.totalItems, 3);
   assert.ok(processing.items.every((item) => item.status === "PROCESSING"));
   const recent = processing.items.find((item) => item.totalAmount === "50.00")!;
   const old = processing.items.find((item) => item.totalAmount === "150.00")!;
@@ -254,5 +254,23 @@ test("T-02 M07-07: período completo filtra limites e rejeita data inexistente",
   assert.equal(result.pagination.totalItems, 2);
   assert.equal(result.totalAmountCents, 300);
   await assert.rejects(service.listFiscalDocuments(who, { issued_from: "2026-02-30T00:00:00.000Z", issued_to: "2026-03-05T00:00:00.000Z" }));
+});
+
+test("T-04f M07-07: rascunho e estado desconhecido contam como processamento", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (const status of ["DRAFT", "UNKNOWN", "PROCESSING", "CONFIRMED"]) {
+    repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status, totalAmount: "1.00" }) as never);
+  }
+  const service = serviceScoped([yardId]);
+  const all = await service.listFiscalDocuments(actor(tenantId), {});
+  assert.equal(all.pagination.totalItems, 4);
+  assert.equal(all.summary.byStatus.PROCESSING, 3);
+  const processing = await service.listFiscalDocuments(actor(tenantId), { status: "PROCESSING" });
+  assert.equal(processing.pagination.totalItems, 3);
+  assert.ok(processing.items.every((item) => item.status === "PROCESSING"));
 });
 

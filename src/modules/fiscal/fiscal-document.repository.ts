@@ -243,7 +243,7 @@ export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalD
     chargeId: row.chargeId,
     yardId: row.yardId,
     documentType: row.documentType,
-    status: row.status,
+    status: row.status === "DRAFT" || row.status === "UNKNOWN" ? "PROCESSING" : row.status,
     isStuck: isStuckFiscalDocument(row.status, row.issuedAt, now),
     totalAmount: row.totalAmount,
     currency: row.currency,
@@ -262,11 +262,11 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   let stuck = 0;
   const amounts: string[] = [];
   for (const row of universe) {
-    byStatus[row.status] += 1;
+    byStatus[row.status === "DRAFT" || row.status === "UNKNOWN" ? "PROCESSING" : row.status] += 1;
     if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
     amounts.push(row.totalAmount);
   }
-  const filtered = universe.filter((row) => (!query.status || row.status === query.status) && (!query.yardId || row.yardId === query.yardId) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
+  const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
   const ordered = [...filtered].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
   const totalItems = ordered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
