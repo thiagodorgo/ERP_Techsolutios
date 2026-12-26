@@ -19,6 +19,8 @@ export function toFuelLogDto(entry: FuelLogWithEfficiency) {
     station: fuelLog.station ?? null,
     // Ω4C PR-05 — posto interno/externo + fornecedor (§2.8: nunca tenant_id; supplierName = label).
     stationType: fuelLog.stationType,
+    paymentMode: fuelLog.paymentMode ?? "not_informed",
+    paymentDueDate: fuelLog.paymentDueDate ?? null,
     supplierId: fuelLog.supplierId ?? null,
     supplierName: supplierName ?? null,
     // Ω4C PR-08b — item de estoque baixado no abastecimento INTERNO (id no MESMO tenant; §2.8: sem tenant externo).
@@ -47,6 +49,8 @@ export function toFuelLogListDto(result: ListFuelLogsWithEfficiencyResult) {
       odometer: entry.fuelLog.odometer,
       station: entry.fuelLog.station ?? null,
       stationType: entry.fuelLog.stationType,
+      paymentMode: entry.fuelLog.paymentMode ?? "not_informed",
+      paymentDueDate: entry.fuelLog.paymentDueDate ?? null,
       supplierId: entry.fuelLog.supplierId ?? null,
       supplierName: entry.supplierName ?? null,
       kmPerLiter: entry.kmPerLiter,

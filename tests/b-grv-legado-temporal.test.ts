@@ -88,7 +88,8 @@ test("B-GRV-LEGADO-TEMPORAL T-02 hora no vão é reconhecida e o instante fica n
 
 test("B-GRV-LEGADO-TEMPORAL T-04 M01 entrada com hora inexistente vira data sem hora do mesmo dia", () => {
   const decision = decideM01VehicleRow(
-    { ...fx().vehicles[0], status: "5", entryDate: "2018-11-04", entryTime: "00:30" },
+    // Sem data de saída: situação aberta com saída registrada vai à espera antes de a entrada ser lida.
+    { ...fx().vehicles[0], status: "5", entryDate: "2018-11-04", entryTime: "00:30", exitDate: null },
     m01Context(),
   );
   assert.equal(decision.kind, "work");

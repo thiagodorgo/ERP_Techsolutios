@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -144,7 +145,7 @@ function conference(ctx: Ctx, check: Check | null, origin: "mapped" | "promoted"
     legacyBilledThrough: check.through ? new Date(`${check.through}T00:00:00.000Z`) : null,
     otherCharges: check.otherCharges === undefined ? "none" : check.otherCharges,
   };
-  getMemoryChargeRepositoryForTests().setLegacyConferenceForTests(ctx.tenantId, ctx.processId, { legacyMapped: origin === "mapped", latest });
+  getMemoryChargeRepositoryForTests().setLegacyConferenceForTests(ctx.tenantId, ctx.processId, { legacyMapped: origin === "mapped", promotedFromArchive: origin === "promoted", latest });
   getMemoryReleaseRepositoryForTests().setLegacyBilledPeriodForTests(ctx.tenantId, ctx.processId, {
     legacyMapped: origin === "mapped", promotedFromArchive: origin === "promoted", latest,
   });
@@ -234,9 +235,8 @@ test("conferencia: processo comum igual a antes", async () => {
   // A etiqueta com franquia, sem o antigo, segue como era.
   assert.deepEqual(dates(params("ROLLING_24H", undefined, { dailyFreeAllowance: 2 })), days("2026-06-10", 8));
 
-  for (const origin of ["common", "promoted"] as const) {
+  for (const origin of ["common"] as const) {
     const ctx = await setup(ENTRY);
-    if (origin === "promoted") conference(ctx, null, "promoted");
     const loaded = await getMemoryChargeRepositoryForTests().loadAccrualContext(ctx.tenantId, ctx.processId);
     assert.equal("legacyHold" in loaded!, false, origin);
     assert.equal("legacyBilledThrough" in loaded!, false, origin);
@@ -254,7 +254,7 @@ test("conferencia: libera quem pagou tudo no antigo", async () => {
     if (check !== "common") conference(ctx, check);
     const release = createMemoryReleaseService();
     const who = actor(ctx.tenantId);
-    await release.start(who, ctx.processId, { recipient_name: "Quem retira" });
+    await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "Quem retira" });
     await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
     await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     return { ctx, consume: () => release.consume(who, ctx.processId) };
@@ -287,7 +287,7 @@ test("conferencia: sem resposta continua pendente", async () => {
   conference(ctx, { status: "confirmed", through: "2026-06-14", otherCharges: null });
   const { service } = engine();
   assert.equal((await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT)).errors, 1);
-  await assert.rejects(createMemoryReleaseService().start(actor(ctx.tenantId), ctx.processId, { recipient_name: "Quem retira" }), reasonIs("legacy_billed_period_unconfirmed"));
+  await assert.rejects(createMemoryReleaseService().start(actor(ctx.tenantId), ctx.processId, { ...recipientForStart, recipient_name: "Quem retira" }), reasonIs("legacy_billed_period_unconfirmed"));
   assert.deepEqual(await lines(ctx), []);
 });
 
@@ -335,11 +335,10 @@ test("conferencia: sem data de entrada tambem fica parado, e nao sai por recicla
     await assert.rejects(recycle(), reasonIs("auction_daily_charges_unpostable"));
     assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
   }
-  // O só promovido do arquivo (P2 aberta) não fica preso.
   conference(ctx, null, "promoted");
-  assert.deepEqual(await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT), { examined: false, accrued: 0, errors: 0 });
-  await recycle();
-  assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))?.status, "DIRECT_RECYCLING");
+  assert.deepEqual(await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT), { examined: true, accrued: 0, errors: 1 });
+  await assert.rejects(recycle(), reasonIs("auction_daily_charges_unpostable"));
+  assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
 });
 
 test("conferencia: quem decide saida ou total nao recebe estado do livro", async () => {
@@ -359,8 +358,8 @@ test("conferencia: quem decide saida ou total nao recebe estado do livro", async
       assert.equal((await service.getSettleableDueCents(ctx.tenantId, ctx.processId, EXIT))?.overAccruedUnreconciled, true);
     }
     conference(ctx, null, "promoted");
-    assert.ok(await service.getReleaseChargeState(ctx.tenantId, ctx.processId, EXIT));
-    assert.ok(await service.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, EXIT));
+    assert.equal(await service.getReleaseChargeState(ctx.tenantId, ctx.processId, EXIT), undefined);
+    assert.equal(await service.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, EXIT), undefined);
   }
 });
 
@@ -387,7 +386,7 @@ test("conferencia: venda recusada quando a conferencia vira divergente antes de 
   const state = await auction.getState(ctx.tenantId, ctx.processId);
   assert.deepEqual([state?.status, state?.attempts.length], ["LOTTED", 0], "nada foi gravado");
   conference(ctx, null, "promoted");
-  assert.equal((await sell()).status, "AUCTIONED", "o só promovido não fica preso");
+  await assert.rejects(sell(), reasonIs("auction_gate_unresolved"));
 });
 
 test("conferencia: quem so mostra diz em conferencia", async () => {
@@ -421,10 +420,10 @@ test("conferencia: quem so mostra diz em conferencia", async () => {
     }
     conference(ctx, null, "promoted");
     const { portal, dossier, statement } = await show();
-    assert.match(portal, /150,00/);
-    assert.match(dossier[1]!, /150,00/);
-    assert.equal("underReviewLabel" in statement, false);
-    assert.equal("projectionBlockedBy" in statement, false);
+    assert.equal(portal, "Em conferência");
+    assert.deepEqual(dossier, ["Em conferência", "Em conferência"]);
+    assert.equal(statement.underReviewLabel, "Em conferência");
+    assert.equal(statement.projectionBlockedBy, "legacy_billed_period_unconfirmed");
   }
 });
 
@@ -437,4 +436,15 @@ test("conferencia: reboque estornado manda lancar como adicional", async () => {
   await assert.rejects(again(), (error: unknown) => reasonIs("removal_already_charged")(error) && !/estornado/.test((error as Error).message));
   await repo.createManualCharge({ ...removal, kind: "ADJUSTMENT", totalAmount: "-150.00", adjustmentOfChargeId: first.id });
   await assert.rejects(again(), (error: unknown) => reasonIs("removal_already_charged")(error) && /adicional, com a descrição "Reboque"/.test((error as Error).message));
+});
+
+test("promovido: diaria aguarda conferencia e nao repete dia pago", async () => {
+  const ctx = await setup(ENTRY);
+  const { service } = engine();
+  conference(ctx, null, "promoted");
+  assert.deepEqual(await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT), { examined: true, accrued: 0, errors: 1 });
+  assert.equal((await lines(ctx)).length, 0);
+  conference(ctx, { status: "confirmed", through: "2026-06-14" }, "promoted");
+  await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT);
+  assert.deepEqual((await lines(ctx)).map((line) => line.refDate), days("2026-06-15", 5));
 });

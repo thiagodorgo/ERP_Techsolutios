@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 // B-RECICLAGEM-DIRETA-DESLIGA — a reciclagem direta nasce desligada: o servidor recusa as duas formas, para todo papel,
 // antes de ler ou gravar qualquer coisa. Suíte em MEMÓRIA, por HTTP; o banco está em b-fecha-patio-renajud-db.test.ts.
 // Ninguém aqui força a chave para "desligada": vale o padrão do servidor. Só o T-04 a liga, e devolve no fim.
@@ -333,7 +334,7 @@ test("deserto tem saida e reciclado antigo continua igual", async () => {
     assert.equal(again.status, 409, "retirar de novo é recusado");
     assert.equal(again.body?.error?.reason, "invalid_transition");
     assert.equal(await situation(tenantId, paid), "ACTIVE_CUSTODY");
-    ok(await api.as("legacy_yard_supervisor", "POST", `/impound-processes/${paid}/release/start`, {}), "a liberação abre");
+    ok(await api.as("legacy_yard_supervisor", "POST", `/impound-processes/${paid}/release/start`, recipientForStart), "a liberação abre");
     assert.equal(await situation(tenantId, paid), "RELEASE_IN_PROGRESS");
 
     // Quem já estava reciclado: a ficha abre, a diária continua parada, a vaga sai e a saída física segue a regra de antes.

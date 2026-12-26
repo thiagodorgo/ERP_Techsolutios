@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { readMemoryFuelOwner } from "../fleet-finance/fleet-cost-owner.js";
 import type {
   ChequeRepository,
   InMemoryChequeRepository,
@@ -83,6 +84,8 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 // -----------------------------------------------------------------------------------------------
 
 export interface FinancialUowContext {
+  /** Posse da conta, lida na transação corrente, sem conceder acesso à Frota. */
+  isFleetManagedFuelLog(sourceId: string): Promise<boolean>;
   readonly titles: FinancialTitleRepository;
   // B-LEG-M04-02b (§3.4) — o ato de lançar NA MESMA unidade dos títulos: a reivindicação da chave
   // (claim, INSERT ... ON CONFLICT DO NOTHING) e as N parcelas commitam ou morrem juntas.
@@ -112,6 +115,7 @@ export interface FinancialUowContext {
    * é dado montado à mão, e a resposta fecha (false).
    */
   lockCashSessionIfOpen(cashSessionId: string): Promise<boolean>;
+  assertCashDrawerBalance(cashSessionId: string, amount: number): Promise<void>;
   /** B-J4 (ET-3 b) — trava as contas do lote, em ordem de id, com a MESMA reserva do lançamento. */
   reserveLedgerAccounts(accountIds: readonly string[]): Promise<ReadonlyArray<{ readonly is_active: boolean; readonly currency: string }>>;
   /**
@@ -164,6 +168,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
       const ctx: FinancialUowContext = {
+        isFleetManagedFuelLog: (sourceId) => readMemoryFuelOwner(tenantId, sourceId),
         titles: journaledTitles(this.deps.titles, titleJournal),
         launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
         titleChanges:
@@ -180,6 +185,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         customers: journaledCustomers(this.deps.customers, customerJournal),
         suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
         lockCashSessionIfOpen: async () => false,
+        assertCashDrawerBalance: async () => {},
         reserveLedgerAccounts: async () => [], // o lote só existe com banco
         lockActorYardScope: async () => undefined, // memória não recorta
         assertPeriodOpenShared: async (period, onClosed) => {

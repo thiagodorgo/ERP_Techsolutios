@@ -8,6 +8,7 @@ import type {
 
 export interface MaintenanceOrderItemRepository {
   create(input: CreateMaintenanceOrderItemInput): Promise<MaintenanceOrderItem>;
+  findByClientAction(tenantId: string, clientActionId: string): Promise<MaintenanceOrderItem | undefined>;
   /** ATIVOS (deleted_at IS NULL) de UMA ordem, tenant-scoped, ordem estável por created_at. */
   listByOrder(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrderItem[]>;
   /** ATIVOS de VÁRIAS ordens (batch da lista de cabeçalhos), tenant-scoped. */
@@ -29,6 +30,8 @@ export class InMemoryMaintenanceOrderItemRepository implements MaintenanceOrderI
       id: input.id ?? randomUUID(),
       tenantId: input.tenantId,
       maintenanceOrderId: input.maintenanceOrderId,
+      clientActionId: input.clientActionId,
+      clientActionFingerprint: input.clientActionFingerprint,
       itemType: input.itemType,
       description: input.description,
       unitValue: input.unitValue,
@@ -43,6 +46,10 @@ export class InMemoryMaintenanceOrderItemRepository implements MaintenanceOrderI
     };
     this.items.set(item.id, item);
     return item;
+  }
+
+  async findByClientAction(tenantId: string, clientActionId: string): Promise<MaintenanceOrderItem | undefined> {
+    return [...this.items.values()].find((item) => item.tenantId === tenantId && item.clientActionId === clientActionId);
   }
 
   async listByOrder(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrderItem[]> {

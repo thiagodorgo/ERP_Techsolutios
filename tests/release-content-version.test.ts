@@ -83,6 +83,9 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const mounted = await post("/for-repair/start", { recipient_name: "Pessoa de teste", repair_deadline: new Date(Date.now() + 20 * 86_400_000).toISOString() });
     assert.equal(mounted.status, 201, JSON.stringify(mounted.body));
     const initialVersion = mounted.body.data.version as string;
+    const replacedRepair = await post("/for-repair/start", { expected_version: `${randomUUID()}:1` });
+    assert.deepEqual([replacedRepair.status, replacedRepair.body.error.reason], [409, "release_replaced"]);
+    assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
     const document = await attachReleaseDocument({ tenantId }, processId);
     const approved = await post("/approve", { authority_reference: "OFICIO-TESTE", ...document });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
@@ -199,7 +202,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const parties = (await import("../src/modules/parties/process-party.service.js")).createMemoryProcessPartyService();
     const partyActor = { tenantId, userId: user.id, roles: ["tenant_admin"], permissions: ["parties:read", "parties:create", "parties:update", "parties:read_personal", "impound:read", "impound:update"] } as never;
     const owner = await parties.register(partyActor, processId, { role: "OWNER", display_name: "Proprietário sintético", document_type: "CPF", document: "52998224725", contacts: [{ kind: "PHONE", source: "operator", phone: "62999990000" }, { kind: "ADDRESS", source: "operator", street: "Rua Um", number: "1", neighborhood: "Centro", city: "Goiânia", state: "GO", postal_code: "74000000", ibge_code: "5208707" }] });
-    const driver = await parties.register(partyActor, processId, { role: "DRIVER", display_name: "Condutor sintético", document_type: "CPF", document: "11144477735", contacts: [{ kind: "PHONE", source: "operator", phone: "62988880000" }] });
+    const driver = await parties.register(partyActor, processId, { role: "DRIVER", display_name: "Condutor sintético", document_type: "CPF", document: "11144477735", contacts: [{ kind: "PHONE", source: "operator", phone: "62988880000" }, { kind: "ADDRESS", source: "operator", street: "Rua Dois", number: "2", neighborhood: "Centro", city: "Goiânia", state: "GO", postal_code: "74000000", ibge_code: "5208707" }] });
     const selected = await post("/recipient", { expected_version: version, recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
     assert.equal(selected.status, 200, JSON.stringify(selected.body));
     const note = await post("/recipient", { expected_version: selected.body.data.version, invoice_recipient: "DRIVER" }, other.id);
@@ -459,4 +462,11 @@ test("ReleaseVersionConflictError expõe versão e nomes de campo, nunca valor",
     assert.equal(error.currentVersion.includes("(11) 99999-9999"), false, "valor não pode vazar no token");
     assert.equal(error.reason, "release_version_stale");
   }
+});
+test("expected_authorized_until recusa tipos e texto vazio", async () => {
+  const { parseExpectedAuthorizedUntil } = await import("../src/modules/provider-vehicles/provider-vehicle.validators.js");
+  for (const value of [123, false, {}, [], ""]) {
+    assert.throws(() => parseExpectedAuthorizedUntil({ expected_authorized_until: value }), (error: any) => error.statusCode === 400 && error.reason === "invalid_date");
+  }
+  assert.equal(parseExpectedAuthorizedUntil({ expected_authorized_until: null }), null);
 });

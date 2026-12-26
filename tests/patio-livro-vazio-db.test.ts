@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { abrirCaixa, limparMontagem } from "./helpers/financeiro-montagem.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const connectionString = process.env.DATABASE_URL;
 const MS_PER_DAY = 86_400_000;
@@ -376,7 +377,7 @@ if (!connectionString) {
     const release = await createDefaultReleaseService();
     try {
       await assert.rejects(
-        () => release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" }),
+        () => release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" }),
         (error: unknown) => (error as { reason?: string }).reason === "release_daily_charges_unpostable",
       );
       assert.equal(await processStatus(ctx.tenantId, ctx.processId), "ACTIVE_CUSTODY");
@@ -394,7 +395,7 @@ if (!connectionString) {
     const charge = await createDefaultChargeService();
     try {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
-      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 3);
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
@@ -454,7 +455,7 @@ if (!connectionString) {
     try {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await addRemoval(ctx.tenantId, ctx.processId, false);
-      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await assert.rejects(
@@ -474,7 +475,7 @@ if (!connectionString) {
     try {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await addRemoval(ctx.tenantId, ctx.processId, true);
-      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId), 4);
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
@@ -497,7 +498,7 @@ if (!connectionString) {
     const ctx = await seedActiveCustody(`D-${Date.now()}`, new Date(Date.now() - 3_600_000));
     const release = await createDefaultReleaseService();
     try {
-      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await assert.rejects(
@@ -521,7 +522,7 @@ if (!connectionString) {
     const charge = await createDefaultChargeService();
     try {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
-      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 30);
       await addRemoval(ctx.tenantId, ctx.processId, true);
@@ -572,7 +573,7 @@ if (!connectionString) {
       await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), undefined);
       await addRemoval(ctx.tenantId, ctx.processId, true);
       await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
-      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal((await latestFrozenAt(ctx.tenantId, ctx.processId))?.getTime(), frozenAt.getTime());
     } finally {
@@ -783,7 +784,7 @@ if (!connectionString) {
       try {
         await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
         const [startOutcome] = await Promise.allSettled([
-          release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" }),
+          release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { ...recipientForStart, recipient_name: "R" }),
           charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), undefined),
         ]);
         assert.equal(startOutcome.status, "fulfilled", "F1: o start passa na corrida");

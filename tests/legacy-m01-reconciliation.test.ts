@@ -112,8 +112,11 @@ test("T-04 base: as 18 tabelas fecham por chave, situação, pátio e destino, e
   assert.deepEqual([nullStatus.sourceCount, nullStatus.targetCount], [2, 2], "situação nula e vazia caem no mesmo eixo");
   assert.ok(report.dimensions.some((dimension) => dimension.axis === "destination" && dimension.ref === "test"));
   const valid = report.declaredValue.filter((group) => group.valueClass === "valid");
-  assert.equal(valid.reduce((total, group) => total + BigInt(group.sourceCents), 0n), 1_500_051n);
-  assert.deepEqual(report.declaredValue.map((group) => group.valueClass).sort(), ["absent", "held", "invalid", "valid"]);
+  assert.equal(valid.reduce((total, group) => total + BigInt(group.sourceCents), 0n), 1_500_050n);
+  // O R$ 0,01 é do veículo com saída registrada e situação aberta: vai à espera (ve_status@2) e segue somado lá.
+  const held = report.declaredValue.filter((group) => group.valueClass === "held");
+  assert.equal(held.reduce((total, group) => total + BigInt(group.sourceCents), 0n), 10_001n);
+  assert.deepEqual([...new Set(report.declaredValue.map((group) => group.valueClass))].sort(), ["absent", "held", "invalid", "valid"]);
 });
 
 test("T-04 chave ausente: status blocked com COUNT_UNEXPLAINED do motor M14", () => {

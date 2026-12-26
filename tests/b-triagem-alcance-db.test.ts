@@ -75,6 +75,10 @@ if (!databaseUrl) {
     assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate, freeText: "complemento do mesmo órgão" })).status, 200);
     assert.equal((await pedir(m, segundo, { ...COMPLETO, plate, freeText: "texto só do segundo pátio" })).status, 200);
     const principal = (await linhasDa(m, primeiro))[0]!;
+    // O complemento da mesma credencial continua visível mesmo sem pátio próprio.
+    await m.h.admin.$executeRaw`UPDATE authority_removal_requests
+      SET joined_entries = jsonb_set(joined_entries, '{0,yardId}', 'null'::jsonb)
+      WHERE tenant_id = ${m.org}::uuid AND id = ${principal.id}::uuid`;
     const abrir = async (quem: Pessoa) => (await noConsole(m, quem, "GET", `/${principal.id}`)).body.data;
     const visto = await abrir(doP1);
     assert.deepEqual([visto.joinedCount, visto.joined.length, visto.joinedHiddenCount], [2, 1, 1]);

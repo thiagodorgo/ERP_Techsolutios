@@ -141,7 +141,7 @@ function isSessionIdClaim(value: unknown): value is string {
 }
 
 function parseAccessTokenPayload(payload: JWTPayload): AuthenticatedTokenPayload {
-  if (payload.scope !== undefined && payload.scope !== "password_change") {
+  if (payload.scope !== undefined && payload.scope !== "password_change" && payload.scope !== "personal_data_restricted") {
     throw new Error("Invalid access token scope.");
   }
 
@@ -167,7 +167,7 @@ function parseAccessTokenPayload(payload: JWTPayload): AuthenticatedTokenPayload
     tenant_id: payload.tenant_id,
     email: payload.email,
     roles: payload.roles,
-    ...(payload.scope === "password_change" ? { scope: payload.scope } : {}),
+    ...(payload.scope === "password_change" || payload.scope === "personal_data_restricted" ? { scope: payload.scope } : {}),
     type: "access",
     iat: payload.iat,
     exp: payload.exp,

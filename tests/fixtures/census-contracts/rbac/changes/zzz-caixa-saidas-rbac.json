@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "zzz-caixa-saidas-rbac",
+  "reason": "Registra as permissões da saída de caixa para administrador da organização, gestor e perfis do balcão; super_admin e platform_admin seguem sem as duas chaves.",
+  "decisionRef": "B-CAIXA-SAIDAS / D-DONO-2312-CAIXA-TAMBEM-PAGA",
+  "operations": [
+    {
+      "kind": "catalog-only",
+      "key": "charging:cash_out",
+      "after": "charging:settle"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "charging:cash_out_approve",
+      "after": "charging:cash_out"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "charging:cash_out",
+      "after": "charging:settle"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "charging:cash_out_approve",
+      "after": "charging:cash_out"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "charging:cash_out",
+      "after": "charging:settle"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "charging:cash_out_approve",
+      "after": "charging:reverse_settlement"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "charging:cash_out",
+      "after": "charging:settle"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "charging:cash_out",
+      "after": "charging:settle"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "charging:cash_out_approve",
+      "after": "charging:cash_out"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "charging:cash_out",
+      "after": "charging:settle"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "charging:cash_out_approve",
+      "after": "charging:cash_out"
+    }
+  ]
+}

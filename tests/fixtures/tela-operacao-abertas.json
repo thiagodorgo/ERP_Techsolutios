@@ -40,6 +40,14 @@
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
+    "GET /api/v1/yard-cash-sessions/cash-out-limit": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "GET /api/v1/yard-cash-sessions/cash-outs/pending": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "GET /api/v1/yard-cash-sessions/history": [
       "legacy_release_operator",
       "legacy_unit_manager",
@@ -53,6 +61,10 @@
     "PATCH /api/v1/yard-areas/:areaId": [
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
+    ],
+    "PATCH /api/v1/yard-cash-sessions/cash-out-limit": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
     ],
     "PATCH /api/v1/yard-spots/:spotId": [
       "legacy_unit_authority_manager",
@@ -139,7 +151,25 @@
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
     ],
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse": [
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -172,6 +202,8 @@
     "GET /api/v1/tariffs/:tariffId",
     "GET /api/v1/yard-cash-sessions",
     "GET /api/v1/yard-cash-sessions/:cashSessionId",
+    "GET /api/v1/yard-cash-sessions/cash-out-limit",
+    "GET /api/v1/yard-cash-sessions/cash-outs/pending",
     "GET /api/v1/yard-cash-sessions/history",
     "GET /api/v1/yard-cash-sessions/movements",
     "PATCH /api/v1/financial-institutions/:financialInstitutionId",
@@ -184,6 +216,7 @@
     "PATCH /api/v1/work-orders/:workOrderId",
     "PATCH /api/v1/work-orders/:workOrderId/status",
     "PATCH /api/v1/yard-areas/:areaId",
+    "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
     "PATCH /api/v1/yard-spots/:spotId",
     "PATCH /api/v1/yards/:yardId",
     "POST /api/v1/financial-institutions",
@@ -208,7 +241,11 @@
     "POST /api/v1/tenant/checklists",
     "POST /api/v1/work-orders/:workOrderId/assign",
     "POST /api/v1/yard-areas/:areaId/spots",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
     "POST /api/v1/yard-cash-sessions/open",
     "POST /api/v1/yards",
     "POST /api/v1/yards/:yardId/areas"
@@ -318,6 +355,8 @@
     "GET /api/v1/yard-areas/:areaId/spots",
     "GET /api/v1/yard-cash-sessions",
     "GET /api/v1/yard-cash-sessions/:cashSessionId",
+    "GET /api/v1/yard-cash-sessions/cash-out-limit",
+    "GET /api/v1/yard-cash-sessions/cash-outs/pending",
     "GET /api/v1/yard-cash-sessions/history",
     "GET /api/v1/yard-cash-sessions/movements",
     "GET /api/v1/yards",
@@ -348,6 +387,7 @@
     "PATCH /api/v1/work-orders/:workOrderId",
     "PATCH /api/v1/work-orders/:workOrderId/status",
     "PATCH /api/v1/yard-areas/:areaId",
+    "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
     "PATCH /api/v1/yard-spots/:spotId",
     "PATCH /api/v1/yards/:yardId",
     "POST /api/v1/approvals/:approvalId/approve",
@@ -412,7 +452,11 @@
     "POST /api/v1/work-orders",
     "POST /api/v1/work-orders/:workOrderId/assign",
     "POST /api/v1/yard-areas/:areaId/spots",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
     "POST /api/v1/yard-cash-sessions/open",
     "POST /api/v1/yards",
     "POST /api/v1/yards/:yardId/areas"

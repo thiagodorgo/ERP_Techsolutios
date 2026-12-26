@@ -9736,3 +9736,32 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .caixa-patio__recebimentos b { flex: none; font-variant-numeric: tabular-nums; }
 .caixa-patio__quem { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* fim B-FECHA-BALCAO-QUITACAO-TELA (C1b) */
+
+/* B-CADASTROS-COMPLETOS F11a — janela em paisagem dos dados pessoais: duas colunas e o botão à vista sem rolar. */
+.ui-modal--lg:has(> .ui-modal__body > .dados-pessoais) { width: min(720px, 96vw); }
+.dados-pessoais { display: grid; gap: var(--space-12); padding-top: var(--space-12); }
+.dados-pessoais__prazo { margin: 0; color: var(--text-secondary); line-height: 1.45; }
+.dados-pessoais__salvo { margin: 0; color: var(--color-status-success); font-weight: 700; }
+.dados-pessoais__campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-12) var(--space-16); align-items: start; }
+.dados-pessoais__campo { display: grid; gap: var(--space-6); align-content: start; }
+.dados-pessoais .ui-input { min-height: 44px; }
+.dados-pessoais .ui-input[readonly] { background: var(--surface-panel-muted); }
+.dados-pessoais .ui-input[aria-invalid="true"] { border-color: var(--border-critical); }
+.dados-pessoais__ajuda { font-size: var(--text-sm); color: var(--text-secondary); }
+.dados-pessoais__erro { margin: 0; font-size: var(--text-sm); font-weight: 700; color: var(--color-status-danger); }
+.dados-pessoais__rodape { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-8); }
+.dados-pessoais__rodape .ui-button { min-height: 44px; }
+@media (max-width: 560px) { .dados-pessoais__campos { grid-template-columns: minmax(0, 1fr); } }
+
+/* Pedidos das autoridades: em tela estreita, órgão e proprietário ficam só no detalhe da linha. */
+@media (max-width: 1100px) {
+  .pedidos-table col:nth-child(4), .pedidos-table col:nth-child(5) { width: 0 !important; }
+  .pedidos-table col:nth-child(1) { width: 21% !important; }
+  .pedidos-table col:nth-child(2) { width: 17% !important; }
+  .pedidos-table col:nth-child(3), .pedidos-table col:nth-child(6) { width: 16% !important; }
+  .pedidos-table col:nth-child(7) { width: 10% !important; }
+  .pedidos-table col:nth-child(8) { width: 16% !important; }
+  .pedidos-table .pat-ab-table > thead th:nth-child(4), .pedidos-table .pat-ab-table > thead th:nth-child(5),
+  .pedidos-table .pat-ab-row > td:nth-child(4), .pedidos-table .pat-ab-row > td:nth-child(5) { padding: 0; font-size: 0; overflow: hidden; }
+  .pedidos-table .pat-ab-table > thead th, .pedidos-table .pat-ab-row > td { padding-inline: 6px; }
+}

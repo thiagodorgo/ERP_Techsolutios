@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 
 import { chooseThemeColor, readPersonalThemeColor } from "../appearance/theme.storage";
 import { patchAccountPreferences, type SidebarStart } from "./account.service";
+import { setPreferredPageSize } from "./page-size";
 import { useAccount } from "./useAccount";
 
 export function useAccountShell(setCollapsed: (collapsed: boolean) => void) {
@@ -34,6 +35,10 @@ export function useAccountShell(setCollapsed: (collapsed: boolean) => void) {
     appliedStart.current = { key, value };
     if (value) setCollapsed(value === "collapsed");
   }, [preferences, key, setCollapsed]);
+
+  useEffect(() => {
+    setPreferredPageSize(preferences?.pageSize);
+  }, [preferences]);
 
   return { nickname: account?.nickname ?? null, photoUrl };
 }

@@ -107,12 +107,12 @@ if (!url) {
       divergent: await seed("mapped", { status: "divergent", through: "2026-06-14" }),
       unanswered: await seed("mapped", { status: "confirmed", through: "2026-06-14", other: null }),
       reopened: await seed("mapped", { status: "confirmed", through: "2026-06-14" }),
+      promoted: await seed("promoted"),
     };
     await check(parked.reopened, { status: "divergent" }); // o último registro vale
     const running = {
       confirmed: await seed("mapped", { status: "confirmed", through: "2026-06-14" }),
       nothing: await seed("mapped", { status: "confirmed" }),
-      promoted: await seed("promoted"),
       common: await seed("common"),
     };
     const candidates = await repo.listAccrualCandidates(tenantId, 500);
@@ -124,10 +124,10 @@ if (!url) {
       assert.equal((await dailies(id)).length, 0, label);
     }
     const run = await service.accrueTenantScan(tenantId, EXIT);
-    assert.deepEqual({ processed: run.processed, accrued: run.accrued, errors: run.errors }, { processed: 4, accrued: 35, errors: 0 });
+    assert.deepEqual({ processed: run.processed, accrued: run.accrued, errors: run.errors }, { processed: 3, accrued: 25, errors: 0 });
     const erp = await dailies(running.confirmed);
     assert.deepEqual(erp.map((line) => line.ref_date?.toISOString().slice(0, 10)), ["2026-06-15", "2026-06-16", "2026-06-17", "2026-06-18", "2026-06-19"]);
-    for (const id of [running.nothing, running.promoted, running.common]) assert.equal((await dailies(id)).length, 10);
+    for (const id of [running.nothing, running.common]) assert.equal((await dailies(id)).length, 10);
 
     // Outra organização não enxerga o processo, nem a conferência dele.
     assert.equal(await repo.loadAccrualContext(randomUUID(), running.confirmed), undefined);

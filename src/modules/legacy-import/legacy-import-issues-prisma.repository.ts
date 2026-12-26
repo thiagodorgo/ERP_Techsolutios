@@ -1,6 +1,6 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
@@ -19,14 +19,28 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
 
   list(tenantId: string, filters: LegacyImportIssueListFilters) {
     return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.findMany({
-      where: {
-        tenant_id: tenantId,
-        ...(filters.batchId ? { import_batch_id: filters.batchId } : {}),
-        ...(filters.issueCode ? { issue_code: filters.issueCode } : {}),
-        ...(filters.state ? { state: filters.state } : {}),
-      },
+      where: issueWhere(tenantId, filters),
       orderBy: [{ created_at: "asc" }, { id: "asc" }],
     }));
+  }
+
+  summary(tenantId: string, filters: LegacyImportIssueListFilters) {
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      return summarize(tx, tenantId, filters);
+    }, { isolationLevel: "RepeatableRead", timeout: 60000 });
+  }
+
+  listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters) {
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      const data = await tx.legacyImportIssue.findMany({
+        where: issueWhere(tenantId, filters),
+        orderBy: [{ created_at: "asc" }, { id: "asc" }],
+      });
+      const summary = await summarize(tx, tenantId, filters);
+      return { data, summary };
+    }, { isolationLevel: "RepeatableRead", timeout: 60000 });
   }
 
   countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
@@ -73,4 +87,41 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       return tx.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenantId, id: issueId } });
     });
   }
+}
+
+function issueWhere(tenantId: string, filters: LegacyImportIssueListFilters): Prisma.LegacyImportIssueWhereInput {
+  return {
+    tenant_id: tenantId,
+    ...(filters.batchId ? { import_batch_id: filters.batchId } : {}),
+    ...(filters.issueCode ? { issue_code: filters.issueCode } : {}),
+    ...(filters.state ? { state: filters.state } : {}),
+  };
+}
+
+async function summarize(tx: Prisma.TransactionClient, tenantId: string, filters: LegacyImportIssueListFilters) {
+  const grouped = await tx.legacyImportIssue.groupBy({
+    by: ["issue_code"], where: issueWhere(tenantId, filters),
+    _count: { _all: true }, orderBy: { issue_code: "asc" },
+  });
+  let after: string | undefined;
+  let unidentifiedVehicles = 0;
+  for (;;) {
+    const maps = await tx.legacyRecordMap.groupBy({
+      by: ["target_id"],
+      where: {
+        tenant_id: tenantId, target_model: "ImpoundProcess",
+        ...(filters.batchId ? { import_batch_id: filters.batchId } : {}),
+        ...(after ? { target_id: { gt: after } } : {}),
+      },
+      orderBy: { target_id: "asc" }, take: 5000,
+    });
+    if (maps.length === 0) break;
+    unidentifiedVehicles += await tx.impoundProcess.count({
+      where: { tenant_id: tenantId, vehicle_unidentified: true, id: { in: maps.map((map) => map.target_id) } },
+    });
+    after = maps[maps.length - 1]!.target_id;
+    if (maps.length < 5000) break;
+  }
+  const byCode = grouped.map((group) => ({ issueCode: group.issue_code, count: group._count._all }));
+  return { total: byCode.reduce((sum, group) => sum + group.count, 0), byCode, unidentifiedVehicles };
 }

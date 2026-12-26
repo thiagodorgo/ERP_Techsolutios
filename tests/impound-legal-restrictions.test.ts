@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -725,11 +726,11 @@ test("T-26-A: só o Renajud trava a liberação; as outras restrições seguem a
   assert.equal(row?.restrictionAlerts?.length, 4, "as quatro restrições ativas aparecem como alerta em texto");
 
   // Mesma aresta autorizada de antes: start funciona com restrição ativa (M22-A mata este teste).
-  const started = await release.start(releaseActor, restricted, {});
+  const started = await release.start(releaseActor, restricted, recipientForStart);
   assert.equal(started.release.processId, restricted);
   assert.equal((await service.get(a, restricted)).status, "RELEASE_IN_PROGRESS");
 
-  const controlStarted = await release.start(releaseActor, control, {});
+  const controlStarted = await release.start(releaseActor, control, recipientForStart);
   assert.equal(controlStarted.release.status, started.release.status, "comportamento idêntico ao processo sem restrição");
   assert.equal((await service.get(a, control)).status, "RELEASE_IN_PROGRESS");
 
@@ -748,7 +749,7 @@ test("T-26-A: só o Renajud trava a liberação; as outras restrições seguem a
       tenantId, processId, type: "RENAJUD", reason: "Restrição de trânsito", origin: "MANUAL", validFrom: from,
       ...(to ? { validTo: to, closureReason: "Baixa" } : {}), createdBy: releaseActor.userId,
     } as Parameters<ReturnType<typeof getMemoryImpoundRepositoryForTests>["createLegalRestriction"]>[0]);
-    const outcome = await release.start(releaseActor, processId, {}).then(() => "abriu", (error: { reason?: string }) => error.reason);
+    const outcome = await release.start(releaseActor, processId, recipientForStart).then(() => "abriu", (error: { reason?: string }) => error.reason);
     assert.equal(outcome, blocks ? "release_renajud_active" : "abriu", `Renajud ${label}`);
     assert.equal((await service.get(a, processId)).status, blocks ? "ACTIVE_CUSTODY" : "RELEASE_IN_PROGRESS", `Renajud ${label}`);
   }
@@ -758,7 +759,7 @@ test("T-26-A: só o Renajud trava a liberação; as outras restrições seguem a
   getMemoryImpoundRepositoryForTests().seedProcessForTests(held);
   await service.createLegalRestriction(a, held.id, restrictionBody({ type: "JUDICIAL_CASE" }));
   await assert.rejects(
-    () => release.start(releaseActor, held.id, {}),
+    () => release.start(releaseActor, held.id, recipientForStart),
     (error: unknown) => error instanceof Error && /transition|guard/i.test(error.message + JSON.stringify(error)),
   );
   assert.equal((await service.get(a, held.id)).status, "JUDICIAL_HOLD");

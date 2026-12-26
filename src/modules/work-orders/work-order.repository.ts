@@ -405,7 +405,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
   }
 
   // B-SAN3-23 (EM1-04) — a OS viva do Map, síncrona: os escritores com CAS leem, comparam e gravam no MESMO tique.
-  private liveWorkOrder(tenantId: string, workOrderId: string): WorkOrder | undefined {
+  liveWorkOrder(tenantId: string, workOrderId: string): WorkOrder | undefined {
     const workOrder = this.workOrders.get(workOrderId);
     return workOrder?.tenantId === tenantId ? workOrder : undefined;
   }

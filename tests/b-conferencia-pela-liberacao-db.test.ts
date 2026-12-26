@@ -24,6 +24,7 @@ import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prism
 import { ReleaseService } from "../src/modules/release/release.service.js";
 import { createReleaseRouter } from "../src/modules/release/release.routes.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-CONFERENCIA-PELA-LIBERACAO — o dev mediu (C1) e atravessou: quem tem charging:settle E release:process são
 // exatamente estes perfis de banco; a lista é escrita à mão e não deriva do catálogo. platform_admin não existe no
@@ -617,7 +618,7 @@ if (!url) {
     // Volta com a conferência PENDENTE; a definitiva recusa e, conferida, sai.
     await release.returnFromRepair(who, repairable);
     assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: repairable } })).status, "ACTIVE_CUSTODY");
-    await assert.rejects(release.start(who, repairable, {}), reasonIs("legacy_billed_period_unconfirmed"));
+    await assert.rejects(release.start(who, repairable, recipientForStart), reasonIs("legacy_billed_period_unconfirmed"));
     await service.register(own.actor, repairable, confirmed("2026-06-14"));
     await settle(repairable);
     assert.equal(await leave(repairable), "COMPLETED");

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME } from "../brand/patiosul";
+import { resolveStartRoute } from "../modules/account/start-page";
 import { listAvailableContexts, switchTenantContext } from "../modules/context/repository";
 import { SecondFactorChallengeError } from "../modules/auth/auth.adapter";
 import { holdSecondFactorChallenge } from "../modules/auth/auth.service";
@@ -56,8 +57,14 @@ export function ContextSelectionPage() {
         clearContext(); // SEM-TELA
         throw new Error("Seu perfil não possui telas associadas.");
       }
+      // A tela inicial escolhida em Minhas configurações; sem escolha (ou sem acesso a ela), a mais indicada.
+      const start = await resolveStartRoute(
+        { token: nextSession.accessToken, tenantId: context.tenantId },
+        nextSession.user,
+        landing,
+      );
       setActiveContext({ ...context, permissions });
-      navigate(landing);
+      navigate(start);
     } catch (err) {
       if (err instanceof SecondFactorChallengeError) {
         holdSecondFactorChallenge(err.challenge);

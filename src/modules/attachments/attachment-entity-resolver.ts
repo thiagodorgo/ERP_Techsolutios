@@ -164,6 +164,23 @@ function buildDefaultResolver(): AttachmentEntityResolver {
       }),
   });
 
+  // O comprovante é enviado para a sessão já existente, com o MESMO portão e alcance do balcão.
+  registry.set("financial_cash_session", {
+    permRead: "charging:settle",
+    permCreate: "charging:settle",
+    permUpdate: "charging:settle",
+    additionalReadPermissions: ["screen:impound_settlement"],
+    additionalWritePermissions: ["screen:impound_settlement"],
+    get: (actor, entityId) => resolveVia(async () => {
+      const { createDefaultYardCashSessionService } = await import("../financial-cash-sessions/yard-cash-session.service.js");
+      return (await createDefaultYardCashSessionService()).attachmentTarget(actor, entityId, false);
+    }),
+    assertWritable: async (actor, entityId) => {
+      const { createDefaultYardCashSessionService } = await import("../financial-cash-sessions/yard-cash-session.service.js");
+      await (await createDefaultYardCashSessionService()).attachmentTarget(actor, entityId, true);
+    },
+  });
+
   // B-LEG-M12-11b — LOGO DA FILIAL (entity_type 'branch'). Mapeamento fora do padrão `<ent>:create` para
   // upload: enviar/trocar/remover o logo é ATUALIZAÇÃO da filial (`branches:update`), não criação de uma
   // filial nova; leitura/download do binário fica em `branches:read`. A posse é a filial na organização do

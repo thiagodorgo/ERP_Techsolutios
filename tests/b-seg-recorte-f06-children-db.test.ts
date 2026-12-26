@@ -57,21 +57,23 @@ if (!connectionString) {
     const b = await process(tenant, profile, yardB, "B");
     const other = await process(otherTenant, profileOther, yardOther, "C");
     const rbacRole = await one("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F06','TENANT') RETURNING id::text", tenant);
+    // Administrador sem alcance gravado vê a empresa inteira: quem é restrito sem linha gravada usa o gestor.
+    const managerRole = await one("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'manager','Gestor F06','TENANT') RETURNING id::text", tenant);
     const permission = async (key: string) => (await ensurePermission(admin as never, key)).id;
     for (const key of ["impound:read", "impound:notify", "release:process"]) {
-      await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", rbacRole, await permission(key));
+      for (const role of [rbacRole, managerRole]) await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", role, await permission(key));
     }
     const printPermission = await permission("screen:patios:termos:imprimir");
-    async function user(name: string) {
+    async function user(name: string, roleId = rbacRole) {
       const id = await one("INSERT INTO users (tenant_id,name,email,status) VALUES ($1::uuid,$2,$3,'active') RETURNING id::text", tenant, name, `f06-${name}-${tag}@example.invalid`);
-      await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant, id, rbacRole);
+      await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant, id, roleId);
       // A chave de impressão é só por concessão individual (nenhum papel a herda).
       await q("INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,expires_at,reason,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3::uuid,'allow',now() + interval '30 days','Concessão F06',$2::uuid,$2::uuid)", tenant, id, printPermission);
       return id;
     }
     const userA = await user("a");
     const userOrg = await user("org");
-    const userNone = await user("none");
+    const userNone = await user("none", managerRole);
     await q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)", tenant, userA, yardA);
     await q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid)", tenant, userOrg);
     return { tenant, otherTenant, userA, userOrg, userNone, a: a.id, b: b.id, other: other.id, documentA: a.document, documentB: b.document, receivedA: a.received, receivedB: b.received };

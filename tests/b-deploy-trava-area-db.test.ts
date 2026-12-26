@@ -9,11 +9,13 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 
 import { getBaseUrl } from "./helpers/auth-identity-fixture.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { JPEG_BYTES, PDF_BYTES } from "./helpers/upload-fixtures.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-DEPLOY-ACESSOS-INICIAIS (F6) — a trava por área, com login de verdade, app de produção e PostgreSQL sob papel sem
 // superusuário e sem bypass de RLS. A classe de cada rota vem de `src/modules/navigation/yard-areas.ts`.
@@ -249,8 +251,9 @@ if (!connectionString) {
 
   test("T-23 cada área trancada recusa quem é restrito e aceita a empresa inteira", async (t) => {
     const fechadas = areas.YARD_AREAS.filter((linha) => linha.class === "FECHADA");
-    // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA, depois senhas, sessões e trilha (6) e a elegibilidade do leilão (1): restam 141.
-    assert.ok(fechadas.length >= 141, `rotas trancadas: ${fechadas.length}`);
+    // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA, depois senhas, sessões e trilha (6) e a elegibilidade do leilão (1): restaram 141.
+    // Criar e anular reapresentação (POST .../presentations e .../presentations/:presentationId/void) passaram a SEPARA, com o recorte por pátio provado abaixo: restam 139.
+    assert.ok(fechadas.length >= 139, `rotas trancadas: ${fechadas.length}`);
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
@@ -356,12 +359,24 @@ if (!connectionString) {
       }
     });
 
+    await t.test("criar e anular reapresentação respeita o pátio da sessão", async () => {
+      const quem = restritos["só do pátio A"]!;
+      await admin.impoundRelease.updateMany({ where: { tenant_id: org, process_id: a.processo }, data: { kind: "FOR_REPAIR", status: "AUTHORIZED", repair_deadline: new Date("2027-01-10T12:00:00Z") } });
+      const criar = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations`);
+      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro" });
+      assert.equal((await criar(b)).status, 404);
+      assert.equal((await anular(b)).status, 404);
+      const criada = await criar(a);
+      assert.equal(criada.status, 201, criada.texto);
+      const anulada = await anular(a);
+      assert.equal(anulada.status, 200, anulada.texto);
+    });
     await t.test("áreas provadas aqui (apresentações e equipes): recurso do pátio B = inexistente, e nenhuma leitura o traz", async () => {
       const quem = restritos["só do pátio A"]!;
       const erros: string[] = [];
       let comparadas = 0;
       for (const linha of outras.filter((item) => item.evidence === ESTE_ARQUIVO)) {
-        const corpo = linha.method === "GET" ? undefined : {};
+        const corpo = linha.method === "GET" ? undefined : linha.pattern.endsWith("/presentations/:presentationId/void") ? { reason: "Correção de registro" } : {};
         const deB = await chamar(quem, linha.method, preencher(linha, b), corpo);
         if (linha.method === "GET" && [b.sinal, b.processo, b.patio].some((marca) => deB.texto.includes(marca))) {
           erros.push(`mostra o pátio B · ${linha.pattern}: ${deB.texto.slice(0, 200)}`);
@@ -450,7 +465,7 @@ if (!connectionString) {
       await passo(quem, "GET", `${processo}/charges`);
 
       // Liberação. O reboque de terceiro está sem validade, e quem atende a informa ali.
-      await passo(quem, "POST", `${processo}/release/start`, { recipient_name: "Pessoa que retira" });
+      await passo(quem, "POST", `${processo}/release/start`, { ...recipientForStart, recipient_name: "Pessoa que retira" });
       await passo(quem, "POST", `${processo}/release/recipient`, { recipient_name: "Pessoa que retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
       if (reboqueDeTerceiro) {
         const placaDoReboque = "RBQ1A23";
@@ -525,8 +540,8 @@ if (!connectionString) {
     const deB = await pessoa("pessoa-b", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
     const deA = await cadastrar("pessoa-a", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: a.patio });
     const acoes = (rotulo: string): ReadonlyArray<readonly [string, string, string, Json]> => [
-      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, cpf: "11144477735", roles: ["operator"], branchIds: [b.filial], scopes: [{ scope_type: "BRANCH", resource_id: b.filial }] }],
-      ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com`, cpf: "11144477735" }],
+      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"], branchIds: [b.filial], scopes: [{ scope_type: "BRANCH", resource_id: b.filial }] }],
+      ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com`, cpf: cpfDeTeste() }],
       ["editar", "PATCH", `/users/${deB.userId}`, { name: "Nome trocado" }],
       ["liberar uma tela", "POST", `/users/${deB.userId}/permission-grants`, { permission: "customers:read", effect: "allow", reason: "motivo do teste", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }],
       ["redefinir a senha", "POST", `/auth/users/${deB.userId}/reset-password`, {}],
@@ -584,7 +599,7 @@ if (!connectionString) {
       // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): o segundo administrador NÃO nasce
       // mais sem critério — a tela o cria já com a empresa inteira. O "sem alcance gravado vale empresa inteira" de
       // LEITURA segue valendo para quem já está sem linha (logo abaixo, via `pessoa`), mas a CRIAÇÃO exige o alcance.
-      const criado = await chamar(amplo, "POST", "/users", { name: "Segundo administrador", email: `segundo-${tag}@example.com`, cpf: "11144477735", roles: ["tenant_admin"], scopes: [{ scope_type: "ORGANIZATION", resource_id: null }] });
+      const criado = await chamar(amplo, "POST", "/users", { name: "Segundo administrador", email: `segundo-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["tenant_admin"], scopes: [{ scope_type: "ORGANIZATION", resource_id: null }] });
       assert.equal(criado.status, 201, criado.texto);
       const linhas = (userId: string) => admin.userAccessScope.count({ where: { tenant_id: org, user_id: userId } });
       assert.equal(await linhas(criado.corpo.data.id), 1, "o segundo administrador nasce COM o alcance de empresa inteira");
@@ -595,7 +610,7 @@ if (!connectionString) {
         const resposta = await chamar(segundo, "GET", caminho);
         assert.equal(resposta.status, 200, `${caminho}: ${resposta.texto}`);
       }
-      const nova = await chamar(segundo, "POST", "/users", { name: "Criada pelo segundo", email: `criada-segundo-${tag}@example.com`, cpf: "11144477735", roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION", resource_id: null }] });
+      const nova = await chamar(segundo, "POST", "/users", { name: "Criada pelo segundo", email: `criada-segundo-${tag}@example.com`, cpf: cpfDeTeste(), roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION", resource_id: null }] });
       assert.equal(nova.status, 201, nova.texto);
       const senha = await chamar(segundo, "POST", `/auth/users/${nova.corpo.data.id}/reset-password`, {});
       assert.equal(senha.status, 200, senha.texto);

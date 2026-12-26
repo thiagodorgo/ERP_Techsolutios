@@ -13,6 +13,7 @@ import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { buildApplicationName, captureSettled, countBlockedStatements, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const connectionString = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("pagou-para");
@@ -238,7 +239,7 @@ if (!connectionString) {
 
     await age(w, p, 14);
     assert.equal(await sweep(w, p), 0);
-    await release.start(actor(w), p, { recipient_name: "Quem Retira" });
+    await release.start(actor(w), p, { ...recipientForStart, recipient_name: "Quem Retira" });
     await release.approve(actor(w), p, { authority_reference: "AUT", ...(await attachReleaseDocument(w.org, p, admin)) });
     await release.setRecipient(actor(w), p, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     assert.equal((await release.consume(actor(w), p)).release.status, "COMPLETED", "sai duas semanas depois, sem pagar mais");
@@ -366,7 +367,7 @@ if (!connectionString) {
   test("quitado com a liberacao aberta e depois revogada: a diaria nao volta", async () => {
     const w = await seedWorld();
     const v = await parked(w);
-    await release.start(actor(w), v, { recipient_name: "Quem Retira" });
+    await release.start(actor(w), v, { ...recipientForStart, recipient_name: "Quem Retira" });
     await release.approve(actor(w), v, { authority_reference: "AUT", ...(await attachReleaseDocument(w.org, v, admin)) });
     await pay(w, v, "700.00");
     const [frozen] = await rows(`SELECT frozen_at FROM impound_processes WHERE id = $1::uuid`, v);

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { cleanupIdentityFixture, createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -89,7 +90,7 @@ if (!connectionString) {
       const response = await fetch(`${baseUrl}/api/v1/users`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ cpf: "11144477735", name: email.split("@")[0], email, roles: [ROLE_KEY], scopes: [{ scope_type: "ORGANIZATION" }] }),
+        body: JSON.stringify({ cpf: cpfDeTeste(), name: email.split("@")[0], email, roles: [ROLE_KEY], scopes: [{ scope_type: "ORGANIZATION" }] }),
       });
       return { status: response.status, body: await response.json() };
     };

@@ -15,6 +15,7 @@ import type { ReleaseActorContext } from "../src/modules/release/release.types.j
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { contatoEmail } from "./helpers/pessoa-completa.js";
 
 // B-LEG-M01-06a — contato de quem retira e data informada (T-09, T-10), no serviço real em memória. A mesma recusa pela
@@ -81,7 +82,7 @@ async function quitarEAprovar(ctx: Awaited<ReturnType<typeof emCustodia>>): Prom
 test("recipient phone and informed release date validate the answered option A", async () => {
   relogio("2026-12-28T15:00:00.000Z");
   const { who, processId, service } = await emCustodia();
-  await service.start(who, processId, { recipient_name: "Quem Retira" });
+  await service.start(who, processId, recipientForStart);
   const gravar = (body: Json) => service.setRecipient(who, processId, body);
 
   for (const phone of ["1234567", "123456789012", "11 9876A-4321", "11#98765#4321", "+55 1234567", 11987654321]) {
@@ -104,7 +105,7 @@ test("recipient phone and informed release date validate the answered option A",
   // "Hoje" é o dia no fuso do pátio: 23:30 de 28/12 em Manaus já é 29/12 em São Paulo.
   relogio("2026-12-29T03:30:00.000Z");
   const manaus = await emCustodia("America/Manaus");
-  await manaus.service.start(manaus.who, manaus.processId, { recipient_name: "Quem Retira" });
+  await manaus.service.start(manaus.who, manaus.processId, recipientForStart);
   await assert.rejects(manaus.service.setRecipient(manaus.who, manaus.processId, { release_date_informed: "2026-12-29" }), recusa(422, "release_date_informed_future"));
   assert.ok((await manaus.service.setRecipient(manaus.who, manaus.processId, { release_date_informed: "2026-12-28" })).releaseDateInformed);
 });
@@ -118,7 +119,12 @@ test("consume requires recipient phone and street and snapshots current Party co
     [{ recipient_phone: "11987654321", recipient_street: "Rua Um" }, true],
   ] as Array<[Json, boolean]>) {
     const ctx = await emCustodia();
-    await ctx.service.start(ctx.who, ctx.processId, { recipient_name: "Quem Retira" });
+    await ctx.service.start(ctx.who, ctx.processId, recipientForStart);
+    // Retrato anterior à virada: o registro persistido ainda não tinha contatos.
+    const repo = getMemoryReleaseRepositoryForTests() as unknown as { releases: Array<{ recipientPhone?: string; recipientStreet?: string }> };
+    const legacy = repo.releases[repo.releases.length - 1];
+    legacy.recipientPhone = undefined;
+    legacy.recipientStreet = undefined;
     await ctx.service.setRecipient(ctx.who, ctx.processId, body);
     await quitarEAprovar(ctx);
     if (passa) {
@@ -139,7 +145,7 @@ test("consume requires recipient phone and street and snapshots current Party co
     { kind: "ADDRESS", source: "cadastro", street: "Rua do Cadastro", number: "10", neighborhood: "Centro", city: "Recife", state: "PE", postal_code: "50000000", ibge_code: "2611606" },
   ]);
   const semTelefone = await registrar("DRIVER", "Condutor Sintético", "11144477735", [contatoEmail()]);
-  await ctx.service.start(ctx.who, ctx.processId, {});
+  await ctx.service.start(ctx.who, ctx.processId, recipientForStart);
   const retrato = await ctx.service.setRecipient(ctx.who, ctx.processId, { recipient_party_id: dono.party.id });
   assert.deepEqual([retrato.recipientPhone, retrato.recipientStreet, retrato.recipientNumber, retrato.recipientNeighborhood, retrato.recipientCity, retrato.recipientState, retrato.recipientPostalCode],
     ["(81) 3333-4444", "Rua do Cadastro", "10", "Centro", "Recife", "PE", "50000000"]);
@@ -147,10 +153,9 @@ test("consume requires recipient phone and street and snapshots current Party co
   assert.deepEqual([explicito.recipientPhone, explicito.recipientStreet], ["11987654321", "Rua do Cadastro"]);
 
   // Trocar a pessoa não carrega o contato da anterior: sem telefone no cadastro novo, o gate volta a cobrar.
-  const trocada = await ctx.service.setRecipient(ctx.who, ctx.processId, { recipient_party_id: semTelefone.party.id });
-  assert.deepEqual([trocada.recipientName, trocada.recipientPhone, trocada.recipientStreet], ["Condutor Sintético", undefined, undefined]);
-  await quitarEAprovar(ctx);
-  await assert.rejects(ctx.service.consume(ctx.who, ctx.processId), recusa(409, "recipient_contact_missing", "IMPOUND_GUARD_FAILED"));
+  await assert.rejects(ctx.service.setRecipient(ctx.who, ctx.processId, { recipient_party_id: semTelefone.party.id }), recusa(422, "release_recipient_incomplete"));
+  const intacta = await ctx.service.get(ctx.who, ctx.processId);
+  assert.deepEqual([intacta.release.recipientPhone, intacta.release.recipientStreet], ["11987654321", "Rua do Cadastro"]);
 
   // Corpo inválido não deixa rastro: o terceiro de fora do processo não é registrado quando o telefone é recusado.
   const terceiro = await createMemoryPartyService().create(ctx.who as never, { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [contatoEmail()], kinds: [] });

@@ -1,7 +1,7 @@
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import {
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -485,7 +485,7 @@ export class ImpoundChecklistLinkService {
 
   private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) return ORGANIZATION_WIDE_SCOPE;
-    return resolveActorAccessScope(this.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
   // Ω-VID PR-04 (§Parte D) — vínculo MANUAL. impound:update REUSADA (gate na rota) — a junta de arquitetura

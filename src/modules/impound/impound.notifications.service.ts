@@ -7,7 +7,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -348,7 +348,7 @@ export class NotificationService {
   }
 
   private async resolveAccessScope(actor: NotificationActorContext): Promise<EffectiveUserAccessScope> {
-    return resolveActorAccessScope(this.requireScopeReader(), { userId: actor.userId, tenantId: actor.tenantId });
+    return resolveEffectiveActorAccessScope(this.requireScopeReader(), { userId: actor.userId, tenantId: actor.tenantId });
   }
 
   // F07a — portão do processo (pátio ou autoridade), o mesmo predicado do dossiê e dos envios.

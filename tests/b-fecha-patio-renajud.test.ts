@@ -3,6 +3,7 @@
 // por ordem judicial e a do veículo leiloado. Suíte em MEMÓRIA (lógica, HTTP e ordem das recusas); a prova da regra no
 // banco (SQL cru, papel sem bypass, corrida) mora em b-fecha-patio-renajud-db.test.ts.
 import assert from "node:assert/strict";
+import { releaseRecipientStart } from "./helpers/f22-start-fixture.js";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
@@ -162,7 +163,7 @@ test("RENAJUD-01: abrir liberação com Renajud ativo dá 409 release_renajud_ac
 
   // Controle: o MESMO arranjo, sem Renajud, abre e lança as diárias vencidas (senão a igualdade acima não provaria nada).
   const control = await seedReleasable(tenantId);
-  assert.equal((await release.start(releaseActor(tenantId), control, {})).release.status, "IN_PROGRESS");
+  assert.equal((await release.start(releaseActor(tenantId), control, releaseRecipientStart)).release.status, "IN_PROGRESS");
   assert.ok((await fingerprint(tenantId, control)).charges.includes("DAILY"), "o controle lança diária na abertura");
 });
 
@@ -171,7 +172,7 @@ test("RENAJUD-03: consumar com Renajud registrado depois da abertura é recusado
   const tenantId = randomUUID();
   const who = releaseActor(tenantId);
   const processId = await seedReleasable(tenantId);
-  await createMemoryReleaseService().start(who, processId, {});
+  await createMemoryReleaseService().start(who, processId, releaseRecipientStart);
   await restrict(tenantId, processId);
   const before = await fingerprint(tenantId, processId);
   assert.equal(before.status, "RELEASE_IN_PROGRESS");

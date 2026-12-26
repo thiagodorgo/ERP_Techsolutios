@@ -43,6 +43,7 @@ const LOTE_OS = "/api/v1/mobile/sync/work-order-actions";
 // B-APP-ACEITE-DESPACHO — a resposta do técnico ao despacho (aceitar ou recusar) pelo app.
 const LOTE_DESPACHO = "/api/v1/mobile/sync/dispatch-actions";
 const PAR_DECISAO = `PAR ${LOTE_DESPACHO} · field_dispatch_decision`;
+const PAR_ETAPA = `PAR ${LOTE_OS} · field_dispatch.status_change`;
 const CONFLITO = "assignment_changed_pending_review";
 // B-SAN3-26 (só fixture) — o "No local" do técnico confere os 2 últimos caracteres da placa da OS.
 const PLACA_ARNES = "ABC1D23";
@@ -63,9 +64,9 @@ const ENTRADAS_G = Object.entries(INSTANTANEO)
   .map(([chave, v]) => ({ chave, classe: v.classe }))
   .sort((a, b) => a.chave.localeCompare(b.chave));
 
-// 24 do 07c-b1 + 1 do B-APP-ACEITE-DESPACHO (a decisão do técnico, `DESPACHO·ALVO`).
-test("laço G — o instantâneo tem as 25 vias de escopo (24 do 07c-b1 + a decisão do técnico) nas três classes (nunca vazio, nunca a menos)", () => {
-  assert.equal(ENTRADAS_G.length, 25, ENTRADAS_G.map((e) => e.chave).join("\n"));
+// 24 vias anteriores, a decisão do técnico e a etapa offline do despacho: 26 vias.
+test("laço G — o instantâneo tem as 26 vias de escopo (incluindo decisão e etapa offline do despacho) nas três classes (nunca vazio, nunca a menos)", () => {
+  assert.equal(ENTRADAS_G.length, 26, ENTRADAS_G.map((e) => e.chave).join("\n"));
   for (const classe of CLASSES_07CB1) {
     assert.ok(ENTRADAS_G.some((e) => e.classe === classe), `nenhuma entrada ${classe}`);
   }
@@ -113,7 +114,7 @@ for (const entrada of ENTRADAS_G) {
         const neg = await executar(ctx, entrada.chave, seed.tecnicoB, "field_technician", await ctx.semente(seed.tecnicoA));
         if (neg.lote) {
           assert.equal(neg.status, 200, `G-NEG ${entrada.chave}: o lote responde 200 (recusa é POR AÇÃO)`);
-          assert.equal(neg.acao, "rejected", `G-NEG ${entrada.chave}: ação ${neg.acao} ${neg.reason}`);
+          assert.equal(neg.acao, entrada.chave === PAR_ETAPA ? "conflict" : "rejected", `G-NEG ${entrada.chave}: ação ${neg.acao} ${neg.reason}`);
         } else {
           assert.equal(neg.status, 403, `G-NEG ${entrada.chave}: status ${neg.status} ${neg.reason}`);
         }
@@ -129,7 +130,7 @@ for (const entrada of ENTRADAS_G) {
       });
       if (ex.lote) {
         assert.equal(ex.acao, "conflict", `G-EX ${entrada.chave}: ação ${ex.acao} ${ex.reason}`);
-        assert.equal(ex.conflictType, CONFLITO, `G-EX ${entrada.chave}: conflict_type ${ex.conflictType}`);
+        assert.equal(ex.conflictType, entrada.chave === PAR_ETAPA ? "not_assigned_to_actor" : CONFLITO, `G-EX ${entrada.chave}: conflict_type ${ex.conflictType}`);
         assert.equal(ex.reason, "not_assigned_to_actor");
       } else if (entrada.chave === "ROTA POST /api/v1/mobile/evidence-uploads") {
         assert.equal(ex.status, 409, `G-EX upload: status ${ex.status} ${ex.reason}`);
@@ -142,6 +143,7 @@ for (const entrada of ENTRADAS_G) {
       // G-POS: o técnico A, atribuído pelo despacho, não é recusado por escopo.
       const pos = await executar(ctx, entrada.chave, seed.tecnicoA, "field_technician", await ctx.semente(seed.tecnicoA));
       assert.notEqual(pos.reason, "not_assigned_to_actor", `G-POS ${entrada.chave}: o atribuído foi recusado`);
+      if (entrada.chave === PAR_ETAPA) assert.equal(pos.acao, "accepted", `G-POS ${entrada.chave}: ação ${pos.acao} ${pos.reason}`);
       if (entrada.chave === PAR_DECISAO) assert.equal(pos.acao, "applied", `G-POS ${entrada.chave}: ação ${pos.acao} ${pos.reason}`);
       // Conflito de ESTADO (ex.: dar ciência numa vistoria que não pede ciência) é regra da vistoria, não escopo.
       assert.notEqual(pos.conflictType, CONFLITO, `G-POS ${entrada.chave}: o atribuído caiu no conflito de troca de técnico`);
@@ -161,6 +163,7 @@ for (const entrada of ENTRADAS_G) {
           provado = true;
           break;
         }
+        if (entrada.chave === PAR_ETAPA) assert.equal(wide.acao, "accepted", `G-WIDE ${entrada.chave} (${papel}): ação ${wide.acao} ${wide.reason}`);
         assert.notEqual(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave} (${papel}): caiu no escopo`);
         assert.notEqual(wide.conflictType, CONFLITO, `G-WIDE ${entrada.chave} (${papel}): caiu no conflito de troca de técnico`);
         provado = true;
@@ -1017,6 +1020,12 @@ async function executar(
     const up = await ctx.upload(h, ctx.seed.tenantA, cliente, { omitirWorkOrderId: true });
     return { lote: false, status: up.status, reason: up.body?.error?.reason };
   }
+  if (chave === `PAR ${LOTE_OS} · field_dispatch.status_change`) {
+    const aceito = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}/status`, { method: "PATCH", headers: ctx.h(ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" } });
+    assert.equal(aceito.status, 200, JSON.stringify(aceito.body));
+    await antes?.();
+    return ctx.lote(LOTE_OS, h, "field_dispatch.status_change", { dispatch_id: s.dispatchId, status: "arrived" });
+  }
   await antes?.();
   if (chave.startsWith("ROTA ")) {
     const [, metodo, caminho] = chave.split(" ");
@@ -1124,6 +1133,18 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     await evidenceUpload.resetMobileEvidenceUploadRuntimeForTests();
   };
   await resetAll();
+  // O repositório em memória não implementa recibo; este duplo conserva o despacho real do arnês.
+  const repo = fieldDispatch.getMemoryFieldDispatchRepositoryForTests() as any;
+  const recibos = new Map<string, any>();
+  const chaveRecibo = (r: any) => `${r.tenantId}:${r.actorUserId}:${r.clientActionId}`;
+  repo.findMobileStageReceipt = async (r: any) => recibos.get(chaveRecibo(r));
+  repo.transitionMobileStage = async (input: any, receipt: any, workOrderId: string) => {
+    const resultado = await repo.transitionWithEvent(input);
+    if (resultado.kind !== "ok" && resultado.kind !== "noop") throw new Error(`transição ${resultado.kind}`);
+    const aceito = { kind: "accepted", dispatchId: input.dispatchId, workOrderId };
+    recibos.set(chaveRecibo(receipt), aceito);
+    return aceito;
+  };
 
   const modulos = ["work_orders", "field_operations", "tenant_checklist", "checklists"];
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -1336,6 +1357,18 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
   } finally {
     await closeServer(server);
     await resetAll();
+  // O repositório em memória não implementa recibo; este duplo conserva o despacho real do arnês.
+  const repo = fieldDispatch.getMemoryFieldDispatchRepositoryForTests() as any;
+  const recibos = new Map<string, any>();
+  const chaveRecibo = (r: any) => `${r.tenantId}:${r.actorUserId}:${r.clientActionId}`;
+  repo.findMobileStageReceipt = async (r: any) => recibos.get(chaveRecibo(r));
+  repo.transitionMobileStage = async (input: any, receipt: any, workOrderId: string) => {
+    const resultado = await repo.transitionWithEvent(input);
+    if (resultado.kind !== "ok" && resultado.kind !== "noop") throw new Error(`transição ${resultado.kind}`);
+    const aceito = { kind: "accepted", dispatchId: input.dispatchId, workOrderId };
+    recibos.set(chaveRecibo(receipt), aceito);
+    return aceito;
+  };
   }
 }
 

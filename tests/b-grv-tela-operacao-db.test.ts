@@ -15,6 +15,7 @@ import {
   portador,
   type SessaoRealHarness,
 } from "./helpers/users-seg-desativado-sessao.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-GRV-TELA-OPERACAO-PATIO (F1) — servidor real, login real, perfis e negações lidos do Postgres sob papel sem superusuário
 // e sem bypass de RLS. Duas organizações e dois pátios. Nada depende do seed: o que falta no catálogo nasce aqui.
@@ -147,7 +148,7 @@ if (!connectionString) {
     // para chegar ao recorte/404 sem fabricar um token nem alterar os processos observados na matriz.
     const fixtureProcesso = await novoProcesso(h, org, base.a);
     const fixture = await requestJson(h.baseUrl, `/api/v1/impound-processes/${fixtureProcesso}/release/start`, {
-      method: "POST", headers: { ...pessoas.get("legacy_unit_manager")!.headers, "x-screen-path": "/patios/liberacoes" }, body: {},
+      method: "POST", headers: { ...pessoas.get("legacy_unit_manager")!.headers, "x-screen-path": "/patios/liberacoes" }, body: recipientForStart,
     });
     const releaseVersion = (fixture.body.data as { version?: unknown } | undefined)?.version;
     if (fixture.status !== 201 || typeof releaseVersion !== "string") throw new Error(`Falha abrindo liberação da fixture: ${fixture.status}`);
@@ -181,7 +182,7 @@ if (!connectionString) {
   const p = "/impound-processes";
   // As 17 operações abertas pela F1 que têm pátio, processo ou filial (o acervo não tem; tarifas seguem fechadas).
   const OPERACOES: readonly Operacao[] = [
-    { nome: "liberação: abrir", metodo: "POST", permissoes: ["impound:transition"], pagina: () => "/patios/liberacoes", caminho: (l) => `${p}/${l.processo}/release/start`, corpo: () => ({}), recursoProprio: "processo", sucesso: 201 },
+    { nome: "liberação: abrir", metodo: "POST", permissoes: ["impound:transition"], pagina: () => "/patios/liberacoes", caminho: (l) => `${p}/${l.processo}/release/start`, corpo: () => recipientForStart, recursoProprio: "processo", sucesso: 201 },
     { nome: "liberação: quem retira", metodo: "POST", permissoes: ["release:process"], pagina: dossie, caminho: (l) => `${p}/${l.processo}/release/recipient`, corpo: () => ({ recipient_name: "Pessoa Sintética" }) },
     { nome: "liberação: requisito", metodo: "POST", permissoes: ["release:process"], pagina: dossie, caminho: (l) => `${p}/${l.processo}/release/checks`, corpo: () => ({ code: "DEBTS_SETTLED", satisfied: true }) },
     { nome: "liberação: concluir", metodo: "POST", permissoes: ["impound:transition"], pagina: dossie, caminho: (l) => `${p}/${l.processo}/release/consume`, corpo: () => ({}) },
@@ -233,7 +234,7 @@ if (!connectionString) {
       const quem = m.pessoas.get(papel)!;
       assert.ok(quem.permissoes.has("screen:patios.releases") && quem.permissoes.has("impound:transition"));
       const processo = await novoProcesso(m.h, m.org, m.a);
-      const resposta = await chamar(m, quem, "POST", `${p}/${processo}/release/start`, {}, "/patios/liberacoes");
+      const resposta = await chamar(m, quem, "POST", `${p}/${processo}/release/start`, recipientForStart, "/patios/liberacoes");
       assert.equal(resposta.status, 201, resposta.texto);
       assert.equal(await m.h.admin.impoundRelease.count({ where: { process_id: processo } }), 1, "a liberação foi gravada");
     });
@@ -319,7 +320,7 @@ if (!connectionString) {
     const processo = await novoProcesso(m.h, m.org, m.a);
     await negar(m, quem, "screen:patios.releases");
     for (const pagina of ["/patios/liberacoes", dossie({ ...m.a, processo }), undefined, "/patios/processos"]) {
-      const resposta = await chamar(m, quem, "POST", `${p}/${processo}/release/start`, {}, pagina);
+      const resposta = await chamar(m, quem, "POST", `${p}/${processo}/release/start`, recipientForStart, pagina);
       assert.deepEqual([resposta.status, resposta.reason], [403, "screen_permission_required"], `${pagina}: ${resposta.texto}`);
     }
     assert.equal(await m.h.admin.impoundRelease.count({ where: { process_id: processo } }), 0);

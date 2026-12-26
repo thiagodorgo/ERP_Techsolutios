@@ -217,6 +217,8 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       return "Escolha como o veículo sai: transporte conveniado ou por terceiro.";
     case "recipient_contact_missing":
       return "Informe o telefone e a rua de quem retira antes de concluir a liberação.";
+    case "release_recipient_incomplete":
+      return "Faltam dados de quem retira: nome, telefone, rua, número, cidade e UF.";
     case "recipient_phone_invalid":
       return "Telefone inválido: informe de 8 a 11 números, com o DDD.";
     case "release_date_informed_future":

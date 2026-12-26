@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { deriveBusinessDate } from "../../config/business-time.js";
+import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
+import { parseBusinessDate } from "../../config/business-time.js";
+import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
 import { env } from "../../config/env.js";
 import { stockBaixaReversedError } from "../inventory/inventory.types.js";
@@ -72,6 +78,9 @@ export type FuelLogStockExitInput = {
 /** B-FROTA-INTERLIGADA F0a — o que um ato de abastecimento pode fazer, tudo na mesma transação. */
 export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
+  readonly finance?: FinancialUowContext;
+  /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
+  readonly createBeforeStock?: boolean;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
   /** Devolve o combustível ao tanque. Sem baixa ativa, não faz nada. */
   readonly reverseExit: (fuelLogId: string) => Promise<void>;
@@ -106,11 +115,69 @@ export type FuelLogReferenceResolvers = {
   readonly maxTraccarOdometer?: (actor: FuelLogActorContext, vehicleId: string) => Promise<number | undefined>;
 };
 
+function toFuelCost(log: FuelLog, supplierName?: string, options?: { readonly launchLegacy?: boolean; readonly yardId?: string }): FleetCost {
+  return {
+    sourceType: "fuel_log", sourceId: log.id, active: log.isActive, amount: log.totalValue,
+    eligible: log.stationType !== "internal" && log.paymentMode !== "internal" && log.paymentMode !== "expense_report",
+    legacy: log.paymentMode === undefined || log.paymentMode === "not_informed",
+    partyId: log.supplierId, partyName: supplierName ?? "Posto não informado",
+    incurredAt: log.fueledAt, dueDate: parseBusinessDate(log.paymentDueDate ?? log.fueledAt),
+    description: "Abastecimento da frota", launchLegacy: options?.launchLegacy, yardId: options?.yardId,
+  };
+}
+
 export class FuelLogService {
   constructor(
     private readonly repository: FuelLogRepository,
     private readonly references: FuelLogReferenceResolvers = {},
   ) {}
+
+  /** Dublê transacional em memória; concorrência e rollback do banco são testados em -db. */
+  async runMemoryUnit<T>(actor: FuelLogActorContext, work: (unit: FuelLogUnit) => Promise<T>, financeEnabled: boolean): Promise<T> {
+    if (!financeEnabled || !(this.repository instanceof InMemoryFuelLogRepository)) return this.unitWithoutTransaction.run(actor, work);
+    const repo = this.repository;
+    const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+    const financial = await createDefaultFinancialUnitOfWork();
+    return financial.run(actor.tenantId, async (ctx) => {
+      const before = new Map<string, FuelLog | undefined>();
+      const { getMemoryInventoryRepositoryForTests } = await import("../inventory/inventory.service.js");
+      const inventory = getMemoryInventoryRepositoryForTests();
+      const stockBefore = new Map<string, ReturnType<typeof inventory.snapshotSourceForUow>>();
+      const captureStock = (sourceId: string) => {
+        if (!stockBefore.has(sourceId)) stockBefore.set(sourceId, inventory.snapshotSourceForUow(actor.tenantId, "fuel_log", sourceId));
+      };
+      try {
+        return await this.unitWithoutTransaction.run(actor, (unit) => {
+          const fuelLogs = new Proxy(unit.fuelLogs, { get(target, key) {
+            if (key === "create") return async (input: CreateFuelLogInput) => {
+              if (input.clientActionId) {
+                const existing = await target.list({ tenantId: input.tenantId, clientActionId: input.clientActionId, limit: 1, offset: 0 });
+                if (existing.items.length) throw new FuelLogActionTakenError();
+              }
+              const old = input.id ? await target.findById(input.tenantId, input.id) : undefined;
+              const created = await target.create(input);
+              if (!before.has(created.id)) before.set(created.id, old);
+              return created;
+            };
+            if (key === "update") return async (input: UpdateFuelLogInput) => {
+              if (!before.has(input.fuelLogId)) before.set(input.fuelLogId, await target.findById(input.tenantId, input.fuelLogId));
+              return target.update(input);
+            };
+            const value: unknown = target[key as keyof typeof target];
+            return typeof value === "function" ? value.bind(target) : value;
+          } });
+          return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true,
+            postExit: async (input) => { captureStock(input.sourceId); await unit.postExit(input); },
+            reverseExit: async (sourceId) => { captureStock(sourceId); await unit.reverseExit(sourceId); },
+          });
+        });
+      } catch (error) {
+        for (const [sourceId, snapshot] of stockBefore) inventory.restoreSourceForUow(actor.tenantId, "fuel_log", sourceId, snapshot);
+        for (const [id, row] of [...before.entries()].reverse()) repo.restoreOneForUow(actor.tenantId, id, row);
+        throw error;
+      }
+    });
+  }
 
   async list(actor: FuelLogActorContext, query: RawRecord): Promise<ListFuelLogsWithEfficiencyResult> {
     const input: ListFuelLogsInput = {
@@ -139,6 +206,11 @@ export class FuelLogService {
     return (await this.createOrReplay(actor, body)).entry;
   }
 
+  /** Entrada interna usada pelo lançamento originado de um relatório de despesas. */
+  async createFromExpenseReport(actor: FuelLogActorContext, body: RawRecord): Promise<FuelLogWithEfficiency> {
+    return this.createNew(actor, body, undefined, "expense_report");
+  }
+
   /**
    * B-FROTA-INTERLIGADA F0a — com `client_action_id`, o mesmo pedido enviado de novo (em sequência, em corrida ou depois de
    * a resposta se perder) devolve o abastecimento já gravado e não baixa o estoque outra vez. Mesma chave com outro
@@ -146,6 +218,14 @@ export class FuelLogService {
    * abastecimento.
    */
   async createOrReplay(actor: FuelLogActorContext, body: RawRecord): Promise<CreateFuelLogOutcome> {
+    const due = body.payment_due_date ?? body.paymentDueDate;
+    if (due !== undefined && (typeof due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(`${due}T00:00:00Z`)) || new Date(`${due}T00:00:00Z`).toISOString().slice(0, 10) !== due)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_due_date", "Vencimento inválido.");
+    }
+    const paymentMode = body.payment_mode ?? body.paymentMode;
+    if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
+    }
     const key = readClientActionKey(actor, body);
 
     // A repetição vem ANTES das demais validações: o pedido já gravado não volta a ser julgado pelo hodômetro de agora.
@@ -181,6 +261,7 @@ export class FuelLogService {
     actor: FuelLogActorContext,
     body: RawRecord,
     key: ClientActionKey | undefined,
+    internalPaymentMode?: "expense_report",
   ): Promise<FuelLogWithEfficiency> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
@@ -219,19 +300,26 @@ export class FuelLogService {
     const liters = parseLiters(body.liters);
 
     const fuelLogId = randomUUID();
+    const fueledAt = parseFueledAt(body.fueled_at ?? body.fueledAt);
+    const effectivePaymentMode = (internalPaymentMode ?? body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode;
+    if (!internalPaymentMode && ((resolved.stationType === "external" && effectivePaymentMode === "internal") || (resolved.stationType === "internal" && effectivePaymentMode !== "internal"))) {
+      throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
+    }
     const input: CreateFuelLogInput = {
       id: fuelLogId,
       tenantId: actor.tenantId,
       vehicleId,
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
-      fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
+      fueledAt,
       fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
       liters,
       totalValue: parseTotalValue(body.total_value ?? body.totalValue),
       odometer,
       station: parseOptionalStation(body.station),
       stationType: resolved.stationType,
+      paymentMode: effectivePaymentMode,
+      paymentDueDate: effectivePaymentMode === "paid_now" ? deriveBusinessDate(fueledAt) : (body.payment_due_date ?? body.paymentDueDate ?? deriveBusinessDate(fueledAt)) as string,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,
       ...key,
@@ -250,9 +338,13 @@ export class FuelLogService {
       ? this.references.unit.run(actor, async (unit) => {
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
+          const precreated = unit.createBeforeStock ? await unit.fuelLogs.create(input) : undefined;
           if (exit) await unit.postExit(exit);
 
-          return unit.fuelLogs.create(input);
+          const created = precreated ?? await unit.fuelLogs.create(input);
+          const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
+          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name));
+          return created;
         })
       : this.createWithCompensation(actor, input, exit));
 
@@ -286,6 +378,39 @@ export class FuelLogService {
    * by the maintenance module (F2 R1.2) so the odometer stays monotonic across
    * BOTH fuel_logs and maintenance_orders.
    */
+  /** Lançamento da rota antiga: origem e conta sob as mesmas travas e com dados da origem. */
+  async launchPayable(actor: FuelLogActorContext, fuelLogId: string, amount: number, dueDate: string, yardId?: string) {
+    const observed = await this.getEntity(actor, fuelLogId);
+    const { deriveCompetencia } = await import("../../config/business-time.js");
+    const { periodClosedError, sourceAlreadyLaunchedError } = await import("../financial-titles/financial-title.repository.js");
+    const { FinancialTitleError } = await import("../financial-titles/financial-title.types.js");
+    const { roundMoney } = await import("../financial-titles/financial-title.validators.js");
+    const work = async (unit: FuelLogUnit) => {
+      if (!unit.finance) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+      const period = deriveCompetencia(observed.fueledAt);
+      await unit.finance.assertPeriodOpenShared(period, periodClosedError);
+      const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, fuelLogId);
+      if (!locked) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
+      if (deriveCompetencia(locked.fueledAt) !== period) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+      if (await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable")) throw sourceAlreadyLaunchedError();
+      if (roundMoney(locked.totalValue) !== roundMoney(amount)) throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "payable_amount_mismatch", "O valor deve ser o do abastecimento.");
+      if (!locked.isActive || locked.stationType === "internal" || locked.paymentMode === "internal" || locked.paymentMode === "expense_report" || locked.totalValue <= 0) {
+        throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "fuel_log_not_payable", "Este abastecimento não gera conta.");
+      }
+      const saved = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId, paymentDueDate: locked.paymentMode === "paid_now" ? deriveBusinessDate(locked.fueledAt) : dueDate, updatedBy: actor.userId });
+      if (!saved) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
+      const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
+      await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name, { launchLegacy: true, yardId }));
+      const title = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable");
+      if (!title) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "source_not_launched", "Conta não criada.");
+      return title;
+    };
+    if (this.references.unit) return this.references.unit.run(actor, work);
+    const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+    const financial = await createDefaultFinancialUnitOfWork();
+    return financial.run(actor.tenantId, (ctx) => this.unitWithoutTransaction.run(actor, (unit) => work({ ...unit, finance: ctx })));
+  }
+
   async getMaxOdometerForVehicle(actor: FuelLogActorContext, vehicleId: string): Promise<number | undefined> {
     return this.repository.maxOdometerForVehicle(actor.tenantId, vehicleId);
   }
@@ -313,29 +438,75 @@ export class FuelLogService {
     if (odometer !== undefined) {
       await this.assertOdometerMonotonic(actor, existing.vehicleId, odometer, false);
     }
+    const due = body.payment_due_date ?? body.paymentDueDate;
+    if (due !== undefined && (typeof due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(`${due}T00:00:00Z`)) || new Date(`${due}T00:00:00Z`).toISOString().slice(0, 10) !== due)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_due_date", "Vencimento inválido.");
+    }
+    const paymentMode = body.payment_mode ?? body.paymentMode;
+    if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
+    }
+    if (existing.paymentMode === "expense_report" && paymentMode !== undefined) {
+      throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_payment_mode_reserved", "A forma de pagamento pertence ao relatório de despesas.");
+    }
+    const stationChanged = stationType !== undefined && stationType !== existing.stationType;
+    const inferredMode = stationChanged && existing.paymentMode !== "expense_report" && existing.paymentMode !== "not_informed"
+      ? (stationType === "internal" ? "internal" : "on_account") : undefined;
+    const effectiveMode = (paymentMode ?? inferredMode ?? existing.paymentMode) as import("./fuel-log.types.js").FuelPaymentMode | undefined;
+    const effectiveStation = stationType ?? existing.stationType;
+    if ((paymentMode !== undefined || stationType !== undefined) && effectiveMode !== "expense_report" && effectiveMode !== "not_informed" &&
+        ((effectiveStation === "external" && effectiveMode === "internal") || (effectiveStation === "internal" && effectiveMode !== "internal"))) {
+      throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
+    }
+    const rawFueledAt = body.fueled_at ?? body.fueledAt;
+    const changedFueledAt = rawFueledAt === undefined ? undefined : parseFueledAt(rawFueledAt);
     const input: UpdateFuelLogInput = {
       tenantId: actor.tenantId,
       fuelLogId: parseRequiredUuid(fuelLogId, "fuelLogId"),
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
       fuelType: parseOptionalFuelType(body.fuel_type ?? body.fuelType),
+      fueledAt: changedFueledAt,
       liters: parseOptionalLiters(body.liters),
       totalValue: parseOptionalTotalValue(body.total_value ?? body.totalValue),
       odometer,
       station: parseOptionalStation(body.station),
       stationType,
       supplierId,
+      paymentMode: (paymentMode ?? inferredMode) as import("./fuel-log.types.js").FuelPaymentMode | undefined,
+      paymentDueDate: effectiveMode === "paid_now" && (due !== undefined || paymentMode !== undefined || changedFueledAt !== undefined)
+        ? deriveBusinessDate(changedFueledAt ?? existing.fueledAt) : due as string | undefined,
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
     const updated = await unitOfWork.run(actor, async (unit) => {
+      // O período precede a linha do gasto nas alterações que podem afetar a conta.
+      const financialChange = input.fueledAt !== undefined || input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined;
+      const lockedPeriods = new Set<string>();
+      if (unit.finance && financialChange) {
+        const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
+        const mode = input.paymentMode ?? existing.paymentMode;
+        const couldCreate = (input.isActive ?? existing.isActive) && (input.stationType ?? existing.stationType) === "external" && mode !== "internal" && mode !== "expense_report" && mode !== "not_informed" && (input.totalValue ?? existing.totalValue) > 0;
+        if (activeTitle || couldCreate) {
+          const { deriveCompetencia } = await import("../../config/business-time.js");
+          const { periodClosedError } = await import("../financial-titles/financial-title.repository.js");
+          for (const period of [...new Set([deriveCompetencia(existing.fueledAt), deriveCompetencia(input.fueledAt ?? existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])])].sort()) {
+            await unit.finance.assertPeriodOpenShared(period, periodClosedError);
+            lockedPeriods.add(period);
+          }
+        }
+      }
       // Trava a linha antes de decidir: quem desativa e quem reativa ao mesmo tempo passam um de cada vez, e o segundo já
       // enxerga a devolução do primeiro.
       // (Grava quem editou porque uma edição sem campo nenhum vira só leitura no Prisma, e leitura não trava.)
       const locked = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId: existing.id, updatedBy: actor.userId });
       if (!locked) return undefined;
+      if (unit.finance && lockedPeriods.size > 0) {
+        const { deriveCompetencia } = await import("../../config/business-time.js");
+        if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+      }
 
       // O combustível devolvido não volta a sair pelo mesmo abastecimento: reativar deixaria um lançamento ativo com o
       // combustível ainda no tanque. O caminho é lançar um novo abastecimento.
@@ -344,8 +515,11 @@ export class FuelLogService {
 
       const saved = await unit.fuelLogs.update(input);
       // Ω4C PR-08b (RN-BAIXA-05) — desativar devolve a baixa, no mesmo ato (idempotente; no-op se não houver baixa ativa).
-      if (saved && deactivating) await unit.reverseExit(existing.id);
-
+      if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
+      if (saved && unit.finance && financialChange) {
+        const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
+        await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name));
+      }
       return saved;
     });
 
@@ -616,6 +790,12 @@ function clientActionConflictError(): FuelLogError {
 function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): ClientActionKey | undefined {
   const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
   if (clientActionId === undefined) return undefined;
+  const dueDate = body.payment_due_date ?? body.paymentDueDate;
+  const rawFueledAt = body.fueled_at ?? body.fueledAt;
+  const fingerprintFueledAt = rawFueledAt === undefined || rawFueledAt === null || rawFueledAt === "" ? undefined : parseFueledAt(rawFueledAt);
+  const defaultDueDate = fingerprintFueledAt ? deriveBusinessDate(fingerprintFueledAt) : undefined;
+  const paymentMode = body.payment_mode ?? body.paymentMode;
+  const defaultPaymentMode = parseStationType(body.station_type ?? body.stationType, DEFAULT_STATION_TYPE) === "internal" ? "internal" : "on_account";
 
   return {
     clientActionId: clientActionId.toLowerCase(),
@@ -624,7 +804,7 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       vehicleId: parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId"),
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
-      fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
+      fueledAt: fingerprintFueledAt,
       fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
       liters: parseLiters(body.liters),
       totalValue: parseTotalValue(body.total_value ?? body.totalValue),
@@ -636,6 +816,8 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       stockItemId: parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId"),
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+      paymentMode: paymentMode === defaultPaymentMode ? undefined : paymentMode as string | undefined,
+      paymentDueDate: dueDate === defaultDueDate ? undefined : dueDate as string | undefined,
     }),
   };
 }
@@ -659,19 +841,31 @@ function bodyHasField(body: RawRecord, ...keys: string[]): boolean {
 }
 
 const memoryRepository = new InMemoryFuelLogRepository();
+registerMemoryFuelOwnerReader(async (tenantId, sourceId) => {
+  const fuel = await memoryRepository.findById(tenantId, sourceId);
+  return !!fuel && fuel.isActive && fuel.paymentMode !== undefined && fuel.paymentMode !== "not_informed";
+});
 let defaultServicePromise: Promise<FuelLogService> | undefined;
 
-export function createMemoryFuelLogService(): FuelLogService {
-  return new FuelLogService(memoryRepository, createDefaultReferenceResolvers());
+export function createMemoryFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): FuelLogService {
+  let service: FuelLogService;
+  const unit: FuelLogUnitOfWork = { run: async (actor, work) => {
+    const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
+    const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+    const tenant = await (core ?? await createCoreSaasService()).getTenantForActor(actor.tenantId, actor.tenantId);
+    return service.runMemoryUnit(actor, work, normalizeModuleKeys(tenant.modules).includes("finance"));
+  } };
+  service = new FuelLogService(memoryRepository, { ...createDefaultReferenceResolvers(), unit });
+  return service;
 }
 
 export function getMemoryFuelLogRepositoryForTests(): InMemoryFuelLogRepository {
   return memoryRepository;
 }
 
-export async function createDefaultFuelLogService(): Promise<FuelLogService> {
+export async function createDefaultFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): Promise<FuelLogService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFuelLogService();
+    return createMemoryFuelLogService(core);
   }
 
   defaultServicePromise ??= createPrismaFuelLogService();

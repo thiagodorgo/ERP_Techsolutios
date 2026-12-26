@@ -17,6 +17,9 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../../src/modules/tariffs/tariff.service.js";
 import { attachReleaseDocument } from "../helpers/release-approval-document.js";
 import { contatoEmail, contatosDoProprietario } from "../helpers/pessoa-completa.js";
+import { recipientForStart } from "../helpers/release-recipient-start.js";
+
+const { recipient_name: _name, ...recipientContacts } = recipientForStart;
 
 // B-LEG-M08-03 — quem retira entre as pessoas do processo: relação derivada do papel, procuração exigida para
 // procurador, terceiro com autorização explícita, quem recebe a nota, isolamento e cadeia sem PII. Fixtures sintéticas.
@@ -119,14 +122,14 @@ test("quem retira escolhido entre as pessoas do processo: retrato preenchido da 
     const parties = createMemoryProcessPartyService();
     const owner = await parties.register(partyActor(tenantId), processId, ownerInput);
     const release = createMemoryReleaseService();
-    const started = await release.start(who, processId, { recipient_party_id: owner.party.id });
+    const started = await release.start(who, processId, { ...recipientContacts, recipient_party_id: owner.party.id });
     assert.equal(started.release.recipientPartyId, owner.party.id);
     assert.equal(started.release.recipientName, "Proprietário Sintético Alfa");
     assert.equal(started.release.recipientDocument, "52998224725");
     assert.equal(started.release.recipientRelationship, "OWNER");
     // Troca para condutor via setRecipient (papel DRIVER da mesma pessoa em outro processo não vale).
     const driver = await parties.register(partyActor(tenantId), processId, { contacts: [contatoEmail()], role: "DRIVER", display_name: "Condutor Sintético Beta", document_type: "CPF", document: "11144477735" });
-    const updated = await release.setRecipient(who, processId, { recipient_party_id: driver.party.id });
+    const updated = await release.setRecipient(who, processId, { ...recipientContacts, recipient_party_id: driver.party.id });
     assert.equal(updated.recipientRelationship, "DRIVER");
     assert.equal(updated.recipientName, "Condutor Sintético Beta");
     assert.equal(updated.recipientPartyId, driver.party.id);
@@ -140,9 +143,9 @@ test("procurador: procuração no retrato libera; sem procuração o backend rec
     const who = actor(tenantId);
     const parties = createMemoryProcessPartyService();
     const release = createMemoryReleaseService();
-    await release.start(who, processId, {});
+    await release.start(who, processId, recipientForStart);
     const attorney = await parties.register(partyActor(tenantId), processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "11144477735", procuracao_reference: "PROC-2026-0001" });
-    const ok = await release.setRecipient(who, processId, { recipient_party_id: attorney.party.id });
+    const ok = await release.setRecipient(who, processId, { ...recipientContacts, recipient_party_id: attorney.party.id });
     assert.equal(ok.recipientRelationship, "ATTORNEY");
     // Papel ATTORNEY sem procuração no retrato (inserido direto no repositório) → a liberação recusa mesmo assim.
     const bare = await parties.register(partyActor(tenantId), processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sem Procura", document_type: "CPF", document: "39053344705", procuracao_reference: "PROC-X" });
@@ -164,10 +167,10 @@ test("terceiro fora das pessoas do processo exige autorização explícita e vir
     const { processId } = await makeActiveProcess(tenantId);
     const who = actor(tenantId);
     const release = createMemoryReleaseService();
-    await release.start(who, processId, {});
+    await release.start(who, processId, recipientForStart);
     const stranger = await createMemoryPartyService().create(partyActor(tenantId), { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [contatoEmail()], kinds: [] });
     await expectReason(release.setRecipient(who, processId, { recipient_party_id: stranger.id }), "third_party_authorization_required");
-    const ok = await release.setRecipient(who, processId, { recipient_party_id: stranger.id, recipient_authorization: "AUT-2026-0001" });
+    const ok = await release.setRecipient(who, processId, { ...recipientContacts, recipient_party_id: stranger.id, recipient_authorization: "AUT-2026-0001" });
     assert.equal(ok.recipientRelationship, "THIRD_PARTY");
     assert.equal(ok.recipientPartyId, stranger.id);
     const roles = await getMemoryProcessPartyRoleRepositoryForTests().findActiveByParty(tenantId, processId, stranger.id);
@@ -184,15 +187,15 @@ test("quem recebe a nota: exige papel ativo correspondente; valor inválido recu
     const { processId } = await makeActiveProcess(tenantId);
     const who = actor(tenantId);
     const release = createMemoryReleaseService();
-    await release.start(who, processId, {});
+    await release.start(who, processId, recipientForStart);
     await expectReason(release.setRecipient(who, processId, { invoice_recipient: "OWNER" }), "invoice_recipient_role_missing");
     await expectReason(release.setRecipient(who, processId, { invoice_recipient: "PAYER" }), "invalid_invoice_recipient");
     const parties = createMemoryProcessPartyService();
     const owner = await parties.register(partyActor(tenantId), processId, ownerInput);
-    const ok = await release.setRecipient(who, processId, { recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
+    const ok = await release.setRecipient(who, processId, { ...recipientContacts, recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
     assert.equal(ok.invoiceRecipientRole, "OWNER");
     // A escolha sobrevive a um setRecipient seguinte sem o campo.
-    const again = await release.setRecipient(who, processId, { recipient_party_id: owner.party.id });
+    const again = await release.setRecipient(who, processId, { ...recipientContacts, recipient_party_id: owner.party.id });
     assert.equal(again.invoiceRecipientRole, "OWNER");
   } finally { reset(); }
 });
@@ -204,7 +207,7 @@ test("pessoa de outra organização nunca é aceita como quem retira (isolamento
     const { processId } = await makeActiveProcess(tenantId);
     const who = actor(tenantId);
     const release = createMemoryReleaseService();
-    await release.start(who, processId, {});
+    await release.start(who, processId, recipientForStart);
     const other = await createMemoryProcessPartyService().register(partyActor(otherTenant), await makeActiveProcess(otherTenant).then((c) => c.processId), ownerInput);
     await expectReason(release.setRecipient(who, processId, { recipient_party_id: other.party.id }), "recipient_party_not_found");
     await expectReason(release.setRecipient(who, processId, { recipient_party_id: randomUUID() }), "recipient_party_not_found");
@@ -221,7 +224,7 @@ test("consumação com quem retira por pessoa: comprovante persiste e a cadeia N
     const owner = await parties.register(partyActor(tenantId), processId, ownerInput);
     const release = createMemoryReleaseService();
     const charge = createMemoryChargeService();
-    await release.start(who, processId, { recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
+    await release.start(who, processId, { ...recipientContacts, recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
     await release.setRecipient(who, processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await quitFull(charge, tenantId, processId, who);
     await release.approve(who, processId, { authority_reference: "OFICIO-2026-0042", ...(await attachReleaseDocument(who, processId)) });
@@ -246,7 +249,7 @@ test("texto livre continua funcionando (compatibilidade): sem recipient_party_id
     const { processId } = await makeActiveProcess(tenantId);
     const who = actor(tenantId);
     const release = createMemoryReleaseService();
-    const started = await release.start(who, processId, { recipient_name: "Maria Sintética", recipient_document: "***", recipient_relationship: "OWNER" });
+    const started = await release.start(who, processId, { ...recipientContacts, recipient_name: "Maria Sintética", recipient_document: "***", recipient_relationship: "OWNER" });
     assert.equal(started.release.recipientName, "Maria Sintética");
     assert.equal(started.release.recipientRelationship, "OWNER");
     assert.equal(started.release.recipientPartyId, undefined);

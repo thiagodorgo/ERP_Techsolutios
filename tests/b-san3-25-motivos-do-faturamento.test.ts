@@ -74,6 +74,7 @@ const INVOICE_MW_DE_ROTEADOR: Record<string, string> = {
 // (b) Os destinos de importe dos 3 diretórios que saem deles e NÃO estão na varredura, cada um com o porquê (plano v2
 // §2.1(b)). Destino novo sem classificação reprova. Retrato no head da A0 da raiz: 24 destinos, 5 deles avulsos da (a1).
 const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
+  "src/modules/fleet-finance/fleet-cost-owner.ts": "Leitor em memória que responde se o abastecimento é da Frota; devolve booleano, não monta resposta nem cria motivo.",
   "src/config/business-time.ts": "Data e fuso de negócio (deriveCompetencia e afins); não monta resposta nem cria motivo.",
   "src/config/env.ts": "Configuração congelada no import (modo de persistência, tempos); não cria motivo.",
   "src/database/financial-period-lock.ts": "Trava consultiva do período; quem recusa o período fechado é financial-title.repository.ts (422 period_closed), dentro dos diretórios.",
@@ -196,6 +197,10 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
   {
     sitio: "P1 src/modules/financial-titles/financial-title.installments.ts | return new FinancialTitleError(422, \"FINANCIAL_TITLE_UNPROCESSABLE\", reason, message);",
     produz: "fábrica 422 de parcelas: amount_overflow, installment_amount_too_small, installment_sum_mismatch; nasce nas rotas de parcelas e na prévia.",
+  },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.service.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
+    produz: "título de abastecimento da Frota: fleet_cost_linked na retirada pela origem, title_owned_by_fleet ao alterar, cancelar ou excluir o título; nasce nas rotas do título, nunca no faturamento da OS, que só cria título de OS.",
   }
 ];
 

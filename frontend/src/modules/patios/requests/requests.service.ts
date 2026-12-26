@@ -1,0 +1,38 @@
+import { isMockMode } from "../../../config/env";
+import { apiRequest } from "../../../services/api/client";
+import { adaptDetail, adaptOptions, adaptPage } from "./requests.adapter";
+import type { RemovalDetail, RemovalListQuery, RemovalOptions, RemovalPage, RequestsApiContext, TriagePatch } from "./requests.types";
+
+/** O máximo que o servidor entrega por consulta. */
+export const REMOVALS_PAGE_LIMIT = 200;
+
+const path = (id: string, suffix = "") => `/authority-removals/${encodeURIComponent(id)}${suffix}`;
+
+// D-007: sem linha inventada. Modo de demonstração → fila vazia; erro real sobe para a tela mostrar o estado.
+export async function listRemovals(context: RequestsApiContext, query: RemovalListQuery, limit = REMOVALS_PAGE_LIMIT): Promise<RemovalPage> {
+  if (isMockMode()) return { items: [], total: 0 };
+  const params = new URLSearchParams({ limit: String(limit), offset: "0" });
+  if (query.status) params.set("status", query.status);
+  if (query.pending !== undefined) params.set("pending", String(query.pending));
+  return adaptPage(await apiRequest<unknown>(`/authority-removals?${params.toString()}`, context));
+}
+
+export async function getRemoval(context: RequestsApiContext, id: string): Promise<RemovalDetail> {
+  return adaptDetail(await apiRequest<unknown>(path(id), context));
+}
+
+export async function getRemovalOptions(context: RequestsApiContext, id: string): Promise<RemovalOptions> {
+  return adaptOptions(await apiRequest<unknown>(path(id, "/options"), context));
+}
+
+export async function saveTriage(context: RequestsApiContext, id: string, patch: TriagePatch): Promise<RemovalDetail> {
+  return adaptDetail(await apiRequest<unknown>(path(id, "/triage"), { ...context, method: "PATCH", body: patch }));
+}
+
+export async function acceptRemoval(context: RequestsApiContext, id: string): Promise<RemovalDetail> {
+  return adaptDetail(await apiRequest<unknown>(path(id, "/receive"), { ...context, method: "POST", body: {} }));
+}
+
+export async function mergeRemoval(context: RequestsApiContext, id: string, targetCallId: string): Promise<RemovalDetail> {
+  return adaptDetail(await apiRequest<unknown>(path(id, "/merge"), { ...context, method: "POST", body: { targetCallId } }));
+}

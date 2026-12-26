@@ -271,7 +271,9 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   const yardId = "00000000-0000-4000-8000-0000000000e2";
   const actor = { tenantId, userId: "00000000-0000-4000-8000-0000000000e3" };
   const repository = new InMemoryPayoutRepository();
-  const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"));
+  const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"), {
+    async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+  });
   const first = await payouts.createRecipient(actor, { yardId, displayName: "Recebedor solto 1" });
   await payouts.createRecipient(actor, { yardId, displayName: "Recebedor solto 2" });
   const run = async () => {

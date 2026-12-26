@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-excluidos-t13",
+  "reason": "D-T13-2612-LOTE-15: processLegalRestriction.create autorizada na carga do sistema antigo.",
+  "decisionRef": "D-T13-2612-LOTE-15",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.processLegalRestriction\tprocessLegalRestriction.create\tprocess_legal_restrictions\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-LOTE-15: applySlice recebe a transação da carga com a organização já definida; processLegalRestriction.create grava tenant_id da própria organização para o processo que a mesma fatia projetou."
+    }
+  ]
+}

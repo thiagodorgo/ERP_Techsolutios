@@ -91,11 +91,16 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
       continue;
     }
 
-    if (statement.includes("WITH legacy_grants(role_key, permission_key)")) {
+    // A 20261229113500 (saída de caixa) usa `grants` com uma permissão por linha e entra no perfil fixo. As demais com essa forma
+    // concedem suplementos, que ficam fora desta comparação.
+    if (
+      statement.includes("WITH legacy_grants(role_key, permission_key)") ||
+      (statement.includes("WITH grants(role_key, permission_key)") && statement.includes("'charging:cash_out'"))
+    ) {
       const rows = statement.match(
-        /WITH legacy_grants\(role_key, permission_key\) AS \([\s\S]*?VALUES([\s\S]*?)\)\s*INSERT INTO/,
+        /WITH (?:legacy_grants|grants)\(role_key, permission_key\) AS \([\s\S]*?VALUES([\s\S]*?)\)\s*INSERT INTO/,
       )?.[1];
-      assert.ok(rows, "a migração deve declarar a matriz legacy_grants");
+      assert.ok(rows, "a migração deve declarar a matriz de concessões por papel");
       for (const row of rows.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)) {
         if (!legacyRoles.has(row[1])) continue;
         const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();

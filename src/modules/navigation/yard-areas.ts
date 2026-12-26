@@ -49,11 +49,33 @@ export const YARD_AREAS: readonly YardArea[] = [
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
     owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
 
+  { method: "PATCH", pattern: "/users/me/personal-data", area: "dados-pessoais-proprios", class: "DA_ORGANIZACAO",
+    owner: null, reach: ANY_SIGNED_IN, evidence: null },
+
+  // Sugestão de endereço para o cadastro: o texto digitado vai ao provedor de mapas e volta endereço público; a resposta
+  // não traz dado da organização nem de pátio (mesma classe do CEP).
+  { method: "GET", pattern: "/geo/address-suggestions", area: "sugestao-de-endereco", class: "DA_ORGANIZACAO",
+    owner: null, reach: ["geographic:read"], evidence: null },
+
   // B-CADASTROS-COMPLETOS F1 (R0) — o registro de critérios de criação é configuração da organização, sem pátio
   // e sem segredo; a mesma lista para qualquer sessão da organização. A linha de yard-areas era da F10e no plano;
   // antecipada aqui porque F1 monta a rota e `b-deploy-trava-area.test.ts` exige a classe de toda rota montada.
   { method: "GET", pattern: "/creation-requirements", area: "criterios-de-criacao", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
+
+  // B-LEG-M05-01 F2: toda operação confere o pátio do caminho e a organização no servidor.
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:read"],
+    evidence: "tests/leg-m05-01-routes-db.test.ts" }, [
+    "GET /payouts/yards/:yardId/recipients",
+    "GET /payouts/yards/:yardId/rules",
+  ]),
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:manage_rules"],
+    evidence: "tests/leg-m05-01-routes-db.test.ts" }, [
+    "POST /payouts/yards/:yardId/recipients",
+    "POST /payouts/yards/:yardId/recipients/:recipientId/confirm-account",
+    "POST /payouts/yards/:yardId/rules",
+    "POST /payouts/yards/:yardId/rules/:ruleId/activate",
+  ]),
 
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
@@ -90,6 +112,28 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /yard-cash-sessions/movements",
     "GET /yard-cash-sessions/history",
+  ]),
+
+  // Saídas do caixa: escopo validado pelo serviço na mesma transação. Registrar e estornar pedem uma chave; autorizar,
+  // recusar, ver a fila e mexer no limite pedem a outra.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement", "charging:cash_out"],
+    evidence: "tests/b-caixa-saidas-db.test.ts",
+  }, [
+    "POST /yard-cash-sessions/:cashSessionId/cash-outs",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/reverse",
+  ]),
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement", "charging:cash_out_approve"],
+    evidence: "tests/b-caixa-saidas-db.test.ts",
+  }, [
+    "GET /yard-cash-sessions/cash-outs/pending",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/approve",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/reject",
+    "GET /yard-cash-sessions/cash-out-limit",
+    "PATCH /yard-cash-sessions/cash-out-limit",
   ]),
 
   // Títulos e cheques (B-SEG-FINANCEIRO-PATIO, parte A): lista, totais, detalhe e escrita pelo pátio gravado na linha.
@@ -298,6 +342,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/yard-transfers",
     "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
+  ]),
+  ...area({
+    area: "processos", class: "SEPARA", owner: null,
+    reach: ["impound:update"],
+    evidence: "tests/b-leg-m10-03-service-order-link-db.test.ts",
+  }, [
+    "PUT /impound-processes/:processId/service-order-link",
   ]),
   ...area({
     area: "entrada", class: "SEPARA", owner: null,
@@ -955,9 +1006,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /fiscal/service-classifications",
   ]),
   ...area({
-    area: "criar-e-anular-apresentacao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F07b",
+    area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
     reach: ["impound:transition", "presentation:read", "presentation:void", "release:process"],
-    evidence: null,
+    evidence: "tests/b-deploy-trava-area-db.test.ts",
   }, [
     "POST /impound-processes/:processId/presentations",
     "POST /impound-processes/:processId/presentations/:presentationId/void",

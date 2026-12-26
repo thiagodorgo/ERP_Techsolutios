@@ -25,6 +25,17 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
     try {
+      // A verificação anterior ao upload não basta: o fechamento usa a mesma trava da sessão.
+      if (input.entityType === "financial_cash_session") {
+        const sessions = await this.client.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM financial_cash_sessions
+           WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.entityId}::uuid AND status = 'open'
+           FOR UPDATE
+        `;
+        if (sessions.length !== 1) {
+          throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "cash_session_closed", "O caixa está fechado.");
+        }
+      }
       const custodyDocumentType = readCustodyDocumentType(input.entityType, input.metadata);
       if (custodyDocumentType) {
         await lockCustodyProcess(this.client, input.tenantId, input.entityId);
@@ -121,6 +132,21 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
   async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     let current = await this.findById(tenantId, attachmentId);
     if (!current) return undefined;
+    if (current.entityType === "financial_cash_session") {
+      // A saída tranca a mesma linha antes de vinculá-la. Verificar o vínculo depois da trava
+      // impede que descarte e pagamento confirmem juntos com o comprovante apagado.
+      const locked = await this.client.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM attachments WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid
+          AND deleted_at IS NULL FOR UPDATE
+      `;
+      if (locked.length !== 1) return undefined;
+      const linked = await this.client.cashOutRequest.findFirst({
+        where: { tenant_id: tenantId, receipt_id: attachmentId }, select: { id: true },
+      });
+      if (linked) {
+        throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_cash_out", "Comprovante vinculado a uma saída não pode ser apagado.");
+      }
+    }
     const custodyDocumentType = readCustodyDocumentType(current.entityType, current.metadata);
     if (custodyDocumentType) {
       await lockCustodyProcess(this.client, tenantId, current.entityId);
