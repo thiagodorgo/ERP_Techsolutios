@@ -41,10 +41,10 @@ export class PrismaBillingSource {
             ...(where.process ? { process: where.process } : {}),
             OR: [{ paid_at: window }, { reversal: { is: { occurred_at: window } } }],
           },
-          select: { process_id: true, amount: true, paid_at: true, reversal: { select: { occurred_at: true } }, process: { select: { yard_id: true } } },
+          select: { process_id: true, amount: true, paid_at: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } }, process: { select: { yard_id: true } } },
         });
         return projectBillingPaymentEvents(settlements.map((row) => ({
-          processId: row.process_id, yardId: row.process.yard_id, amount: row.amount.toFixed(2), paidAt: row.paid_at, reversalAt: row.reversal?.occurred_at ?? null,
+          processId: row.process_id, yardId: row.process.yard_id, amount: row.amount.toFixed(2), currency: receiptCurrency(row.receipt_snapshot), paidAt: row.paid_at, reversalAt: row.reversal?.occurred_at ?? null,
         })), window.gte, window.lt);
       }
       const rows = await tx.processCharge.findMany({
@@ -59,4 +59,9 @@ export class PrismaBillingSource {
       return rows.map((row) => ({ processId: row.process_id, amount: row.total_amount.toFixed(2), currency: row.currency, yardId: row.process.yard_id }));
     });
   }
+}
+
+function receiptCurrency(snapshot: unknown): string {
+  if (typeof snapshot !== "object" || snapshot === null || !("currency" in snapshot) || typeof snapshot.currency !== "string" || !/^[A-Z]{3}$/.test(snapshot.currency)) throw new Error("INVALID_MONEY");
+  return snapshot.currency;
 }

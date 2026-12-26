@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { projectBillingPaymentEvents } from "../src/modules/reports/billing/billing-payment.js";
 
 test("recebimentos e estornos entram nas respectivas datas, com sinal", () => {
-  const settlements = [{ processId: "p", yardId: "y", amount: "40.00", paidAt: new Date("2026-01-05T15:00:00Z"), reversalAt: new Date("2026-02-03T15:00:00Z") }];
+  const settlements = [{ processId: "p", yardId: "y", amount: "40.00", currency: "BRL", paidAt: new Date("2026-01-05T15:00:00Z"), reversalAt: new Date("2026-02-03T15:00:00Z") }];
   assert.deepEqual(projectBillingPaymentEvents(settlements, new Date("2026-01-01T03:00:00Z"), new Date("2026-02-01T03:00:00Z")), [{ processId: "p", yardId: "y", amount: "40.00", currency: "BRL" }]);
   assert.deepEqual(projectBillingPaymentEvents(settlements, new Date("2026-02-01T03:00:00Z"), new Date("2026-03-01T03:00:00Z")), [{ processId: "p", yardId: "y", amount: "-40.00", currency: "BRL" }]);
 });
@@ -13,10 +13,15 @@ test("fonte usa os atos de recebimento e estorno na janela de pagamento", async 
   const tx = {
     $executeRaw: async () => 1,
     processCharge: { findMany: async () => [] },
-    impoundManualSettlement: { findMany: async () => [{ process_id: "p", amount: { toFixed: () => "40.00" }, paid_at: new Date("2026-01-05T15:00:00Z"), reversal: { occurred_at: new Date("2026-02-03T15:00:00Z") }, process: { yard_id: "y" } }] },
+    impoundManualSettlement: { findMany: async () => [{ process_id: "p", amount: { toFixed: () => "40.00" }, receipt_snapshot: { currency: "BRL" }, paid_at: new Date("2026-01-05T15:00:00Z"), reversal: { occurred_at: new Date("2026-02-03T15:00:00Z") }, process: { yard_id: "y" } }] },
   };
   const client = { $transaction: async (work: (arg: typeof tx) => unknown) => work(tx) };
   const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
   const rows = await new PrismaBillingSource(client as never).list("org", scope, { view: "vehicles", from: "2026-02-01", to: "2026-02-28", orderBy: "payment" });
   assert.deepEqual(rows, [{ processId: "p", yardId: "y", amount: "-40.00", currency: "BRL" }]);
+});
+
+test("projeção preserva a moeda do recibo e não inventa BRL", () => {
+  const rows = projectBillingPaymentEvents([{ processId: "p", yardId: "y", amount: "4.00", currency: "USD", paidAt: new Date("2026-01-05T15:00:00Z"), reversalAt: null } as never], new Date("2026-01-01T03:00:00Z"), new Date("2026-02-01T03:00:00Z"));
+  assert.equal(rows[0].currency, "USD");
 });
