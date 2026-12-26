@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { LetterCadastrosError } from "./letter-cadastros.types.js";
 import type { IssuerContext, OfficialAuctioneer, OfficialAuthoritySeal, OfficialSignatory, ValidSignatory } from "./letter-cadastros.types.js";
 
 export type AuctioneerWrite = Omit<OfficialAuctioneer, "id" | "createdAt" | "updatedAt"> & { readonly actorUserId: string };
@@ -26,7 +27,7 @@ export interface LetterCadastrosRepository {
   deleteSeal(tenantId: string, id: string, actorUserId: string): Promise<OfficialAuthoritySeal | undefined>;
   resolveIssuerContext(tenantId: string, processId: string): Promise<IssuerContext | undefined>;
   loadValidSignatories(tenantId: string, processId: string, documentType: "NOTIFICATION_LETTER", onDate: Date): Promise<{ authority?: ValidSignatory; representative?: ValidSignatory }>;
-  loadAuthoritySeal(tenantId: string, processId: string, onDate: Date): Promise<OfficialAuthoritySeal | undefined>;
+  loadAuthoritySeal(tenantId: string, processId: string, onDate: Date, roleTitle?: string): Promise<OfficialAuthoritySeal | undefined>;
 }
 export class InMemoryLetterCadastrosRepository implements LetterCadastrosRepository {
   private auctioneers = new Map<string, OfficialAuctioneer>(); private assignments = new Map<string, string>();
@@ -56,8 +57,14 @@ export class InMemoryLetterCadastrosRepository implements LetterCadastrosReposit
   registerAuctionEdictForTests(t:string,e:string){this.auctionEdicts.add(`${t}:${e}`);}
   registerIssuerContextForTests(t:string,p:string,c:IssuerContext){this.contexts.set(`${t}:${p}`,c);}
   async loadValidSignatories(t:string,p:string,_d:"NOTIFICATION_LETTER",date:Date){const c=await this.resolveIssuerContext(t,p);if(!c)return{};const out:{authority?:ValidSignatory;representative?:ValidSignatory}={};for(const x of await this.listSignatories(t)){if(x.branchId!==c.branchId||x.status!=="ACTIVE"||date<x.validFrom||date>x.validUntil||!x.attachmentId)continue;const v={id:x.id,fullName:x.fullName,position:x.position,registrationNumber:x.registrationNumber,functionalCard:x.functionalCard,attachmentId:x.attachmentId};if(x.signatoryRole==="AUTHORITY"&&c.authorityUnitId&&x.authorityUnitId===c.authorityUnitId)out.authority=v;if(x.signatoryRole==="REPRESENTATIVE"&&x.authorityUnitId===null)out.representative=v;}return out;}
-  async loadAuthoritySeal(t:string,p:string,date:Date){const c=await this.resolveIssuerContext(t,p);if(!c?.authorityUnitId)return undefined;return (await this.listSeals(t)).find(x=>x.branchId===c.branchId&&x.authorityUnitId===c.authorityUnitId&&x.status==="ACTIVE"&&x.authorizedFrom<=date&&(x.authorizedUntil===null||x.authorizedUntil>=date));}
+  async loadAuthoritySeal(t:string,p:string,date:Date,roleTitle?:string){const c=await this.resolveIssuerContext(t,p);if(!c?.authorityUnitId)return undefined;return selectAuthoritySeal((await this.listSeals(t)).filter(x=>x.branchId===c.branchId&&x.authorityUnitId===c.authorityUnitId&&x.status==="ACTIVE"&&x.authorizedFrom<=date&&(x.authorizedUntil===null||x.authorizedUntil>=date)),roleTitle);}
   listAuditMetadataForTests(){return [...this.audits];}
   private audit(entityClass:string){this.audits.push({entityClass,purpose:"notification_letter"});}
   reset(){this.auctioneers.clear();this.assignments.clear();this.auctionEdicts.clear();this.signatories.clear();this.seals.clear();this.contexts.clear();this.audits=[];}
+}
+
+export function selectAuthoritySeal(seals: readonly OfficialAuthoritySeal[], roleTitle?: string): OfficialAuthoritySeal | undefined {
+  const matches = roleTitle === undefined ? seals : seals.filter(seal => seal.roleTitle === roleTitle);
+  if (matches.length > 1) throw new LetterCadastrosError(409, "LETTER_CADASTROS_CONFLICT", "seal_selection_required", "Há mais de um selo ativo. Escolha o selo para a emissão.");
+  return matches[0];
 }
