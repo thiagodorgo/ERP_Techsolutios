@@ -5,7 +5,6 @@ import test, { after, before } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
-import { AuthorityRemovalQueueService } from "../src/modules/authority/authority-removal-queue.service.js";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { desmontarSessaoReal, montarSessaoReal, novaOrganizacao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
@@ -29,6 +28,7 @@ if (!connectionString) {
   let falhas = 0;
   let h: SessaoRealHarness;
   let admin: PrismaClient;
+  let AuthorityRemovalQueueService: typeof import("../src/modules/authority/authority-removal-queue.service.js").AuthorityRemovalQueueService;
   let org = "";
   let outraOrg = "";
   let filial = "";
@@ -59,6 +59,7 @@ if (!connectionString) {
           },
         }) as unknown as PrismaClient,
     });
+    ({ AuthorityRemovalQueueService } = await import("../src/modules/authority/authority-removal-queue.service.js"));
     admin = h.admin;
     org = (await novaOrganizacao(h, "os-chamado-1")).tenantId;
     outraOrg = (await novaOrganizacao(h, "os-chamado-2")).tenantId;
@@ -114,6 +115,7 @@ if (!connectionString) {
         work_order_id: osId,
         plate: randomUUID().replace(/\W/g, "").slice(0, 7).toUpperCase(),
         status: over.status ?? "OPEN",
+        ...(over.status === "RECEIVED" ? { received_at: new Date(), received_by: empresa.userId } : {}),
         yard_id: over.yardId === undefined ? norte : over.yardId,
       },
       select: { id: true },
