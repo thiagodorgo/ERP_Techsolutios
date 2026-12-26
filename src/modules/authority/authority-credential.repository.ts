@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { AppendPortalAccessLogInput, PortalAccessLogRepository } from "../portal-shared/index.js";
 import {
@@ -564,7 +565,7 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
     const lockKey = `authority-unit-text:${input.tenantId}:${normalizeUnitText(input.authorityName)}`;
     try {
       return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 0))`;
+        await acquireNamedLockExclusive(tx, lockKey);
         const yard = await tx.$queryRaw<Array<{ active: boolean }>>`
           SELECT active FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid FOR SHARE
         `;
