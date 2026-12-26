@@ -4,6 +4,7 @@ import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user
 import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
 import { projectBillingPaymentEvents } from "./billing-payment.js";
 import { projectMonthlyDailies } from "./billing-monthly.js";
+import { sumCanonicalMoney } from "./billing.money.js";
 
 // Os limites do perÃƒÂ­odo sÃƒÂ£o dias civis de SÃƒÂ£o Paulo, inclusive em horÃƒÂ¡rios de verÃƒÂ£o histÃƒÂ³ricos.
 export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery) {
@@ -30,7 +31,8 @@ export class PrismaBillingSource {
   constructor(private readonly client: import("@prisma/client").PrismaClient) {}
 
   async list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery) {
-    if (query.view === "vehicles" && (query.groupBy || (query.situation && query.situation !== "released" && query.situation !== "in_custody" && query.situation !== "auctioned"))) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
+    if (query.view === "vehicles" && (query.groupBy || (query.situation && query.situation !== "released" && query.situation !== "in_custody" && query.situation !== "auctioned" && query.situation !== "settled"))) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
+    if (query.view === "vehicles" && query.situation === "settled" && (query.orderBy === "entry" || query.orderBy === "exit")) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
     if (query.view === "services" && !query.serviceCatalogId) throw new Error("INVALID_BILLING_QUERY");
     const { withTenantRls } = await import("../../../database/rls.js");
     return withTenantRls(this.client, tenantId, async (tx) => {
@@ -73,9 +75,23 @@ export class PrismaBillingSource {
           },
           select: { process_id: true, amount: true, paid_at: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } }, process: { select: { yard_id: true } } },
         });
-        return projectBillingPaymentEvents(settlements.map((row) => ({
+        let events = projectBillingPaymentEvents(settlements.map((row) => ({
           processId: row.process_id, yardId: row.process.yard_id, amount: row.amount.toFixed(2), currency: receiptCurrency(row.receipt_snapshot), paidAt: row.paid_at, reversalAt: row.reversal?.occurred_at ?? null,
         })), window.gte, window.lt);
+        if (query.situation === "settled" && events.length) {
+          const processIds = [...new Set(events.map((row) => row.processId))];
+          const [charges, receipts] = await Promise.all([
+            tx.processCharge.findMany({ where: { tenant_id: tenantId, process_id: { in: processIds }, ...(where.process ? { process: where.process } : {}) }, select: { process_id: true, total_amount: true, currency: true } }),
+            tx.impoundManualSettlement.findMany({ where: { tenant_id: tenantId, process_id: { in: processIds }, ...(where.process ? { process: where.process } : {}), reversal: { is: null } }, select: { process_id: true, amount: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } } } }),
+          ]);
+          const settled = new Set(processIds.filter((processId) => {
+            const debt = charges.filter((row) => row.process_id === processId).map((row) => ({ processId, amount: row.total_amount.toFixed(2), currency: row.currency }));
+            const payments = receipts.filter((row) => row.process_id === processId && !row.reversal).map((row) => ({ processId, amount: row.amount.toFixed(2) === "0.00" ? "0.00" : `-${row.amount.toFixed(2)}`, currency: receiptCurrency(row.receipt_snapshot) }));
+            return debt.length > 0 && sumCanonicalMoney([...debt, ...payments]).total === "0.00";
+          }));
+          events = events.filter((row) => settled.has(row.processId));
+        }
+        return events;
       }
       const rows = await tx.processCharge.findMany({
         where,
