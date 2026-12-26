@@ -37,14 +37,14 @@ const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inven
     return { itemId, table, field, description };
   });
 
-test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas e a coluna promovida uma vez", () => {
+test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas do M14 e as extensões das fontes compartilhadas uma vez", () => {
   assert.equal(inventory.length, 330);
   // B-LEG-M09-01: o censo M14 é derivado do inventário M14 (fonte), não do registro inteiro — o
   // registro também carrega usuarios (M11-02) e as 6 tabelas do M09, cada uma com o seu dono.
   const m14Tables = new Set(inventory.map((row) => row.table));
   const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => m14Tables.has(table));
   assert.equal(m14Schemas.length, 27);
-  const promotedToV2 = new Set(["atendimento", "atendimento_seguradora", "autoridades", "motoristas", "conta_corrente"]);
+  const promotedToV2 = new Set(["atendimento", "atendimento_seguradora", "autoridades", "motoristas", "conta_corrente", "itens_planilha"]);
 
   const documented = new Map<string, string>();
   for (const [table, schema] of m14Schemas) {
@@ -64,11 +64,16 @@ test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas e a coluna promovida
     }
   }
 
-  assert.equal(documented.size, 331);
-  assert.deepEqual(
-    [...documented.keys()].sort(),
-    [...inventory.map((row) => row.itemId), "conta_corrente.cc_tipo_pessoa"].sort(),
-  );
+  const m03SharedColumns = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m03.csv"), "utf8")
+    .trim().split(/\r?\n/).slice(1).map((row) => row.split(";"))
+    .filter(([table]) => m14Tables.has(table!))
+    .map(([table, column]) => `${table}.${column}`);
+  const expected = new Set([
+    ...inventory.map((row) => row.itemId), ...m03SharedColumns,
+    "conta_corrente.cc_tipo_pessoa", "conta_corrente.card_last4", "itens_planilha.it_id",
+  ]);
+  assert.equal(documented.size, expected.size);
+  assert.deepEqual([...documented.keys()].sort(), [...expected].sort());
   assert.deepEqual(
     inventory.filter((row) => row.description.includes("HistoricalAttachment")).map((row) => row.itemId).sort(),
     ["duvidas.dv_obs", "mensagens.ms_mensagem"],

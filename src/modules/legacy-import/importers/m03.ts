@@ -221,3 +221,8 @@ export function classifyM03Row(row: {
   if (row.issues.some((issue) => issue.issueCode === "CREDENTIAL_REMOVED")) return "removed-secret";
   return row.periodState === "open" ? "work" : "archive";
 }
+
+export function hasM03YardCarrier(source: string): boolean {
+  return Object.hasOwn(M03_YARD_CARRIERS, source)
+    && M03_YARD_CARRIERS[source as M03SourceTable].kind !== "organization";
+}

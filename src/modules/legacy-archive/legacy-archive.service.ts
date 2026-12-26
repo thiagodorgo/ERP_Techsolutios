@@ -17,7 +17,7 @@ import { toLegacyArchiveRecordDto, type LegacyArchiveRecordDto } from "./legacy-
 import { PrismaLegacyArchivePeopleRepository, type LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
 import { PrismaLegacyArchiveReadRepository } from "./legacy-archive-prisma.repository.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
-import { M03_YARD_CARRIERS } from "../legacy-import/importers/m03.js";
+import { hasM03YardCarrier, M03_YARD_CARRIERS } from "../legacy-import/importers/m03.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import type {
   LegacyArchiveReadRepository,
@@ -91,7 +91,7 @@ export class LegacyArchiveService {
     const sources = SCREEN_SOURCES[input.screen].filter(
       (source) =>
         (!FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial) &&
-        (scope.organizationWide || Object.hasOwn(M03_YARD_CARRIERS, source) || !FINANCIAL_LEGACY_SOURCES.includes(source)),
+        (scope.organizationWide || hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source)),
     );
     const counts = await this.repository.countBySource(actor.tenantId, sources, scope);
     if (input.screen !== "people") return { screen: input.screen, sources: counts };

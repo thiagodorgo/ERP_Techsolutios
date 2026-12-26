@@ -2,7 +2,7 @@ import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } fro
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
-import { M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
+import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
 import { withTenantRls } from "../../database/rls.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
 import type { LegacyArchiveSourceTable } from "./legacy-archive.types.js";
@@ -67,7 +67,7 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
   countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[], scope?: LegacyArchiveReadScope): Promise<readonly LegacyArchiveSourceCount[]> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const visibleSources = scope?.organizationWide === false
-        ? sources.filter((source) => isM03Source(source) || !FINANCIAL_LEGACY_SOURCES.includes(source))
+        ? sources.filter((source) => hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source))
         : sources;
       const grouped = await tx.historicalRecord.groupBy({
         by: ["source_table"],
@@ -252,7 +252,7 @@ export function legacyArchiveScopeWhere(scope?: LegacyArchiveReadScope): Prisma.
   const link = { target_entity_type: "Yard", relation: "record_yard" };
   return {
     AND: [
-      { source_table: { in: M03_ARCHIVE_FINANCIAL_SOURCES.filter((table) => M03_YARD_CARRIERS[table].kind !== "organization") } },
+      { source_table: { in: M03_ARCHIVE_FINANCIAL_SOURCES.filter(hasM03YardCarrier) } },
       { links: { some: link } },
       { OR: [
         { branch_id: { in: [...(scope?.financialBranchIds ?? scope?.branchIds ?? [])] } },

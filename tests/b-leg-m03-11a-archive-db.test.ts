@@ -252,7 +252,7 @@ test("M03 financial archive reads only the actor yards and answers one 404 elsew
   }
   const summary = await service.summary(actor, { screen: "yard" });
   assert.equal(summary.sources.find(({ key }) => key === "patios_planilha")?.total, 1);
-  assert.equal(summary.sources.find(({ key }) => key === "itens_planilha")?.total, 0);
+  assert.equal(summary.sources.some(({ key }) => key === "itens_planilha"), false);
 });
 
 test("M14 and M03 compose one physical row across module slices", { skip: !url }, async () => {
