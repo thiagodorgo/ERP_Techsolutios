@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../config/business-time.js";
+import { createFuelTitleInUnit } from "../fleet-finance/fleet-cost-link.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
 import { env } from "../../config/env.js";
 import { stockBaixaReversedError } from "../inventory/inventory.types.js";
@@ -73,6 +75,7 @@ export type FuelLogStockExitInput = {
 /** B-FROTA-INTERLIGADA F0a — o que um ato de abastecimento pode fazer, tudo na mesma transação. */
 export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
+  readonly finance?: FinancialUowContext;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
   /** Devolve o combustível ao tanque. Sem baixa ativa, não faz nada. */
   readonly reverseExit: (fuelLogId: string) => Promise<void>;
@@ -263,7 +266,10 @@ export class FuelLogService {
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
           if (exit) await unit.postExit(exit);
 
-          return unit.fuelLogs.create(input);
+          const created = await unit.fuelLogs.create(input);
+          const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
+          if (unit.finance) await createFuelTitleInUnit(unit.finance, actor, created, supplier?.name);
+          return created;
         })
       : this.createWithCompensation(actor, input, exit));
 

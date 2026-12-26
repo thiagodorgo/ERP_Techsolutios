@@ -20,6 +20,7 @@ function fixture() {
   const periods: string[] = [];
   const finance = {
     titles, titleChanges: changes,
+    suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
     assertPeriodOpenShared: async (period: string) => { periods.push(period); },
   } as unknown as FinancialUowContext;
   const unit: FuelLogUnitOfWork = {
