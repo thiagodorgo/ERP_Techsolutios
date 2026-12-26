@@ -55,7 +55,7 @@ test("T-17a migração e catálogo preservam a cadeia até a última recriação
     return source.split(/\r?\n/).filter((line) => !line.trimStart().startsWith("--"))
       .join("\n").includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"');
   });
-  assert.equal(recreations.at(-1), "20261226040100_add_patio_filial_issue_codes");
+  assert.deepEqual(recreations.slice(-2), ["20261225233000_add_cadastros_completos_f12", "20261226040100_add_patio_filial_issue_codes"]);
   const codes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(codes, [...oldCodes, ...newCodes]);
   assert.equal(new Set(codes).size, 28);

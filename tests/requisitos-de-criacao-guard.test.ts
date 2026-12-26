@@ -156,9 +156,9 @@ test("T-01 amostra: critérios ainda não cobrados são identificados com falta 
 
 test("T-01 critério não cobrado sem falta reprova a guarda", () => {
   const registro = JSON.parse(JSON.stringify(lerRegistro()));
-  registro.cadastros.party.falta = null;
+  registro.cadastros.operatorProfile.falta = null;
   const resultado = verificarCobertura({ ...censo, registro });
-  assert.ok(resultado.violacoes.some((v: string) => v.includes("party") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
+  assert.ok(resultado.violacoes.some((v: string) => v.includes("operatorProfile") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
 });
 
 
