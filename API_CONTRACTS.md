@@ -2566,3 +2566,16 @@ Nenhuma rota e nenhuma permissão nova.
     Campo ausente é falta de acesso, não lista vazia. Não dá acesso ao conteúdo do arquivo.
   - `exitAct`: o ato gravado, só para quem registra aquele tipo de saída (a judicial também para
     `impound:read_judicial_removals`), com `document`; `debtOpenAmount` só com `charging:read` (senão o campo não vem).
+
+## Regras de repasse por pátio — B-LEG-M05-01 F2
+
+Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve estar ativo; o servidor exige organização, papel e alcance efetivo do pátio. Pátio ou recurso inexistente, de outra organização ou fora do alcance: 404 `not_found`. Identidades de plataforma são recusadas nesta superfície com 403 `platform_identity_forbidden`, mesmo que tenham uma concessão individual; a configuração da fatia da plataforma não faz parte desta entrega. Campos extras nos corpos e na consulta de regras são recusados com 422 `invalid_request`.
+
+- `GET /recipients` — `payouts:read`; 200 `{ items: [recipient] }` para o pátio solicitado.
+- `POST /recipients` — `payouts:manage_rules`; corpo `{ displayName, paymentAccountRef? }`; 201 `recipient` em estado `PENDING_ACCOUNT`.
+- `POST /recipients/:recipientId/confirm-account` — `payouts:manage_rules`; corpo `{ paymentAccountRef? }`; confirma conta já informada ou fornece a referência e devolve o `recipient` ativo. Sem conta: 422 `payment_account_required`.
+- `GET /rules?scope=YARD|YARD_ITEM` (parâmetros opcionais `yardPriceSheetId` e `priceSheetItemId`) — `payouts:read`; 200 `rule` ativa para o escopo ou `null` quando não há regra ativa.
+- `POST /rules` — `payouts:manage_rules`; corpo `{ scope, recipientId, percentage, reason, yardPriceSheetId?, priceSheetItemId? }`; 201 `rule` em rascunho. `percentage` é texto decimal exato; o escopo por item exige os identificadores correspondentes.
+- `POST /rules/:ruleId/activate` — `payouts:manage_rules`; corpo `{ reason }`; 200 `rule` ativa, com nova versão. O recebedor deve estar ativo e com conta confirmada; a versão anterior do mesmo escopo é arquivada na transação.
+
+`recipient` contém somente `{ id, yardId, displayName, status, accountConfirmed }`; conta e sua referência nunca aparecem na resposta. `rule` contém `{ id, yardId, scope, recipientId, percentage, status, version, yardPriceSheetId?, priceSheetItemId?, profileId? }`. Criação, confirmação e ativação produzem auditoria transacional sem campo explícito de conta na metadata.
