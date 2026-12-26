@@ -60,7 +60,7 @@ export function createRemovalTriageNotice(deps: {
           type: text.type,
           title: text.title,
           message: !contentReaderIds.has(recipientUserId) // TRI:m-13
-            ? `Chegou informação nova no pedido do veículo ${event.plate ?? "sem placa informada"}. ${text.next}`
+            ? `Chegou informação nova no pedido. ${text.next}`
             : `${authorityName ?? "Um órgão"}, ${unitName ?? "sem unidade"}, pediu a remoção do veículo ${event.plate ?? "sem placa informada"}. Endereço informado: ${event.address ?? "não informado"}. ${text.next}`, // TRI:m-09
           severity: "critical" as const,
           sourceType: "authority_removal_request",
