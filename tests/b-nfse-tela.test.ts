@@ -446,3 +446,29 @@ test("T-02 M07-07: filtros de filial e perfil estreitam lista e relatório sob o
   assert.equal(none.pagination.totalItems, 0);
   assert.equal(none.totalAmountCents, 0);
 });
+
+test("T-01 M07-07: empate por ID e emissão nula são estáveis entre páginas e relatório", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  const ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004"];
+  const dates = ["2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", null];
+  for (let i = 0; i < ids.length; i++) {
+    const doc = seedDoc(tenantId, { yardId, status: "CONFIRMED", totalAmount: "1.00", issuedAt: dates[i] ? new Date(dates[i]!) : null });
+    repo.seedDocumentForTests({ ...doc, id: ids[i] } as never);
+  }
+  const service = serviceScoped([yardId]);
+  const who = actor(tenantId);
+  for (const [sort, expected] of [
+    ["issued_at:asc", [ids[1], ids[0], ids[2], ids[3]]],
+    ["issued_at:desc", [ids[2], ids[1], ids[0], ids[3]]],
+  ] as const) {
+    const pages = await Promise.all([1, 2].map((page) => service.listFiscalDocuments(who, { sort, page: String(page), page_size: "2" })));
+    const report = await service.reportFiscalDocuments(who, { sort });
+    assert.deepEqual(pages.flatMap((page) => page.items.map((item) => item.id)), expected);
+    assert.deepEqual(report.items.map((item) => item.id), expected);
+    assert.ok(pages.every((page) => page.pagination.totalItems === 4 && page.totalAmountCents === 400));
+  }
+});

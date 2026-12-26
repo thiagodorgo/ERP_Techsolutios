@@ -385,7 +385,13 @@ if (!connectionString) {
         assert.ok(pages.every((page) => page.pagination.totalItems === 25 && page.totalAmountCents === 25500));
         const ids = pages.flatMap((page) => page.items.map((item) => item.id));
         assert.equal(new Set(ids).size, 25);
-        assert.ok(pages.flatMap((page) => page.items).every((item) => item.yardId === ctx.yardId));
+        const orderedItems = pages.flatMap((page) => page.items);
+        assert.ok(orderedItems.every((item) => item.yardId === ctx.yardId));
+        assert.ok(orderedItems.slice(0, 5).every((item) => item.issuedAt !== null));
+        const nullDates = orderedItems.slice(5);
+        assert.equal(nullDates.length, 20);
+        assert.ok(nullDates.every((item) => item.issuedAt === null));
+        assert.deepEqual(nullDates.map((item) => item.id), nullDates.map((item) => item.id).sort((a, b) => b.localeCompare(a)));
       }
     }
     const atLimit = await service.reportFiscalDocuments(actor, {});
