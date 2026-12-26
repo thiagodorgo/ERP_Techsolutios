@@ -317,3 +317,12 @@ test("linha apagada é preservada e não fica atendida", () => {
   assert.equal(plan.issues.length, 0);
   assert.equal(plan.mapIntents.filter((m) => m.sourceTable === "cidades").length, 1);
 });
+test("linhas geográficas repetidas sem correspondência geram esperas distintas", () => {
+  const plan = planFor({ cidades: [
+    { cid_id: "1", cid_nome: "Ausente", cid_uf: "SP", cid_cod: "", cid_apagado: "N" },
+    { cid_id: "2", cid_nome: "Ausente", cid_uf: "SP", cid_cod: "", cid_apagado: "N" },
+  ] });
+  assert.equal(plan.issues.length, 2);
+  assert.equal(new Set(plan.issues.map((issue) => issue.sourceKeyRef)).size, 2);
+  assert.ok(plan.issues.every((issue) => issue.issueCode === "GEOGRAPHIC_EMPTY_CODE"));
+});
