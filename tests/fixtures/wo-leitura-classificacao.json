@@ -1072,6 +1072,9 @@
   "GET /api/v1/tenant/checklists/:checklistId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/tenant/checklists/applicability": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/tenant/checklists/templates": {
     "classe": "SEM-DADO-DE-OS"
   },

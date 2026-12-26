@@ -1659,6 +1659,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/tenant/checklists/applicability": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/tenant/checklists/templates": {
   "classe": "LEITURA",
   "n": 1
@@ -2084,6 +2088,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/tenant/checklists/applicability/:ruleId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3328,6 +3336,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/tenant/checklists/:checklistId/publish": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/tenant/checklists/applicability": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

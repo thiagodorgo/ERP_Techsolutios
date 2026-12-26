@@ -19,6 +19,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-FECHA-RECEPCAO-TELA (F1a) — concluir a vistoria é UMA vez só, e a revisão do rascunho aparece na leitura e na
 // gravação. Pelas rotas reais do app, com o repositório em memória. A corrida de verdade, a trava e o recorte sob RLS
@@ -152,7 +153,7 @@ async function comApi(callback: (contexto: { url: string; seed: Seed }) => Promi
   const um = registry.createUser({ tenantId: tenant.id, name: "Pessoa Um", email: "um@example.invalid", roles: ["manager"] });
   const dois = registry.createUser({ tenantId: tenant.id, name: "Pessoa Dois", email: "dois@example.invalid", roles: ["manager"] });
   const actor: ImpoundActorContext = { tenantId: tenant.id, userId: um.id, roles: ["manager"], permissions: ["impound:read", "impound:create", "impound:inspect"] };
-  const process = await createMemoryImpoundService().create(actor, {
+  const process = await createMemoryImpoundService().create(actor, withVehicleType(actor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1B23",
@@ -161,7 +162,7 @@ async function comApi(callback: (contexto: { url: string; seed: Seed }) => Promi
     vehicle_color: "Prata",
     removal_document_number: "REM-RECEPCAO-1",
     yard_id: randomUUID(),
-  });
+  }));
   getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(tenant.id, process.profileId, ["FRONT"]);
   const server: Server = createApp(new MemoryCoreSaasAdapter(registry)).listen(0);
   if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));

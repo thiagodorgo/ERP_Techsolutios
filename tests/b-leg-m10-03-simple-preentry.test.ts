@@ -7,13 +7,14 @@ process.env.LOG_LEVEL = "silent";
 
 import { createMemoryImpoundService, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { memoryVehicleTypeId, withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 test("preentrada simples rejeita campo financeiro mesmo com valor zero e nao grava", async () => {
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
   const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), amount: 0 };
-  await assert.rejects(() => service.create(actor, body), (error: unknown) => error instanceof ImpoundError && error.statusCode === 422 && error.reason === "simple_preentry_money_forbidden");
+  await assert.rejects(() => service.create(actor, withVehicleType(actor, body)), (error: unknown) => error instanceof ImpoundError && error.statusCode === 422 && error.reason === "simple_preentry_money_forbidden");
   assert.equal((await service.list(actor, {})).total, 0);
 });
 
@@ -21,7 +22,7 @@ test("recepcao cria preentrada simples sem OS em IN_REMOVAL e evento tecnico", a
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
-  const process = await service.create(actor, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), tenant_id: randomUUID() });
+  const process = await service.create(actor, withVehicleType(actor, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), tenant_id: randomUUID() }));
   assert.equal(process.tenantId, actor.tenantId);
   assert.equal(process.status, "IN_REMOVAL");
   assert.equal(process.serviceOrderId, undefined);
@@ -35,7 +36,7 @@ test("preentrada simples rejeita campos desconhecidos antes de gravar", async ()
   const service = createMemoryImpoundService();
   const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
   const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), extra_field: "x" };
-  await assert.rejects(() => service.create(actor, body), (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "unknown_field");
+  await assert.rejects(() => service.create(actor, withVehicleType(actor, body)), (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "unknown_field");
   assert.equal((await service.list(actor, {})).total, 0);
 });
 
@@ -50,7 +51,7 @@ test("rota web exige permissao e devolve resposta tecnica da preentrada", async 
     const url = `http://127.0.0.1:${address.port}/api/v1/impound-processes`;
     const tenant = randomUUID();
     const headers = (role: string) => ({ "content-type": "application/json", "x-tenant-id": tenant, "x-user-id": randomUUID(), "x-role": role });
-    const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), tenant_id: randomUUID() };
+    const body = { vehicle_type_id: memoryVehicleTypeId(tenant), entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), tenant_id: randomUUID() };
     const denied = await fetch(url, { method: "POST", headers: headers("viewer"), body: JSON.stringify(body) });
     assert.equal(denied.status, 403);
     const response = await fetch(url, { method: "POST", headers: headers("manager"), body: JSON.stringify(body) });
@@ -83,7 +84,7 @@ test("preentrada recusa pátio fora do recorte mesmo quando a autoridade coincid
   ]; } };
   const svc = new ImpoundService(getMemoryImpoundRepositoryForTests(), undefined, scopes);
   const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: profileId, origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: otherYard };
-  await assert.rejects(() => svc.create(actor, body), (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "not_found");
+  await assert.rejects(() => svc.create(actor, withVehicleType(actor, body)), (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "not_found");
   assert.equal((await svc.list(actor, {})).total, 0);
 });
 
@@ -93,7 +94,7 @@ test("campos de itens de cobrança são proibidos mesmo vazios", async () => {
   const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
   const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() };
   for (const key of ["charge_items", "chargeItems", "amount", "currency"]) {
-    await assert.rejects(() => service.create(actor, { ...body, [key]: [] }), (error: unknown) => error instanceof ImpoundError && error.statusCode === 422 && error.reason === "simple_preentry_money_forbidden", key);
+    await assert.rejects(() => service.create(actor, withVehicleType(actor, { ...body, [key]: [] })), (error: unknown) => error instanceof ImpoundError && error.statusCode === 422 && error.reason === "simple_preentry_money_forbidden", key);
   }
   assert.equal((await service.list(actor, {})).total, 0);
 });
@@ -102,7 +103,7 @@ test("T-B09: preentrada sem OS pode seguir para recepcao", async () => {
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read", "impound:transition"] };
-  const process = await service.create(actor, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() });
+  const process = await service.create(actor, withVehicleType(actor, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() }));
   const received = await service.transition(actor, process.id, { to: "RECEPTION" });
   assert.equal(received.status, "RECEPTION");
   assert.ok(received.enteredAt instanceof Date);
@@ -115,10 +116,10 @@ test("preentrada so nasce com proprietario, placa, modelo e cor, e diz tudo o qu
   const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
   const full = { entry_mode: "simple_preentry", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_model: "Modelo", vehicle_color: "Preta", owner_name: "Pessoa Teste" };
   for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color"]) {
-    await assert.rejects(() => service.create(actor, { ...full, [field]: "  " }), (error: unknown) =>
+    await assert.rejects(() => service.create(actor, withVehicleType(actor, { ...full, [field]: "  " })), (error: unknown) =>
       error instanceof ImpoundError && error.statusCode === 422 && error.reason === "creation_requirement_missing" && error.field === field, field);
   }
-  await assert.rejects(() => service.create(actor, { ...full, owner_name: undefined, vehicle_color: undefined }), (error: unknown) =>
+  await assert.rejects(() => service.create(actor, withVehicleType(actor, { ...full, owner_name: undefined, vehicle_color: undefined })), (error: unknown) =>
     error instanceof ImpoundError && JSON.stringify(error.details) === JSON.stringify({ missing: ["owner_name", "vehicle_color"] }));
   assert.equal((await service.list(actor, {})).total, 0);
 });

@@ -1382,6 +1382,7 @@ model ChecklistApplicabilityRule {
   service_type       String?
   customer_id        String?           @db.Uuid
   vehicle_inspection_type String?
+  yard_id            String?           @db.Uuid
   role               String            @default("generic")
   is_active          Boolean           @default(true)
   notes              String?
@@ -1394,6 +1395,7 @@ model ChecklistApplicabilityRule {
   template           ChecklistTemplate @relation(fields: [tenant_id, template_id], references: [tenant_id, id], onDelete: Restrict)
   service_catalog    ServiceCatalog?   @relation(fields: [tenant_id, service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   customer           Customer?         @relation(fields: [tenant_id, customer_id], references: [tenant_id, id], onDelete: Restrict)
+  yard               Yard?             @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   // CHECKLIST P1 PR-04c-A — back-relation da junção: as linhas de vistoria que ESTA regra resolveu.
   work_order_checklists WorkOrderChecklist[]
 
@@ -4761,6 +4763,7 @@ model Yard {
   authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
   work_orders          WorkOrder[]
   provider_vehicles    ProviderVehicle[]
+  checklist_applicability_rules ChecklistApplicabilityRule[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])

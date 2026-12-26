@@ -1,8 +1,17 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma as PrismaTypes, PrismaClient } from "@prisma/client";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
+import { PrismaChecklistApplicabilityRepository } from "./applicability/checklist-applicability-prisma.repository.js";
+import {
+  checklistApplicabilityIncompleteError,
+  checklistApplicabilityTemplateNotPublishedError,
+  type ChecklistApplicabilityRule,
+  type CreateChecklistApplicabilityRuleInput,
+  type UpdateChecklistApplicabilityRuleInput,
+} from "./applicability/checklist-applicability.types.js";
+import { missingApplicabilityRules, type DeclaredApplicabilityRule } from "./checklist.repository.js";
 import {
   appendCloudUsageInTx,
   appendChecklistRunUsageInTx,
@@ -149,6 +158,15 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   }
 
   async createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate> {
+    // O lock dura até o fim da transação RLS e serializa a leitura e inserção deste nome.
+    await this.client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([data.tenantId, data.name])}, 0))`;
+    const existing = await this.client.checklistTemplate.findFirst({
+      where: { tenant_id: data.tenantId, name: data.name, deleted_at: null, status: { notIn: ["inactive", "archived"] } },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+    }
     const record = await this.client.checklistTemplate.create({
       data: {
         tenant_id: data.tenantId,
@@ -405,7 +423,13 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     };
   }
 
-  async publishTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null> {
+  async publishTemplate(
+    tenantId: string,
+    checklistId: string,
+    actorUserId: string,
+    expectedUpdatedAt?: Date,
+    applicability: readonly DeclaredApplicabilityRule[] = [],
+  ): Promise<TemplateMutationResult | null> {
     const locked = await this.lockTemplateForMutation(tenantId, checklistId, expectedUpdatedAt);
     if (!locked) return null;
     if (!locked.token_ok) throw new ChecklistTemplateStaleError();
@@ -413,6 +437,17 @@ export class PrismaChecklistRepository implements ChecklistRepository {
 
     if (!existing) {
       return null;
+    }
+
+    if (existing.components.length === 0) {
+      throw new ChecklistError(422, "CHECKLIST_INVALID", "components_required", "Published checklist requires at least one component.");
+    }
+
+    // Mesma transação do modelo: regra recusada ou publicação falha desfazem as duas.
+    const rules = this.applicabilityRules();
+    const missing = missingApplicabilityRules(await rules.listActive(tenantId), tenantId, checklistId, applicability);
+    for (const rule of missing) {
+      await rules.create({ ...rule, tenantId, templateId: checklistId, createdBy: actorUserId });
     }
 
     const record = await this.client.checklistTemplate.update({
@@ -458,6 +493,42 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       previous: existing,
       activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId),
     };
+  }
+
+  private applicabilityRules(): PrismaChecklistApplicabilityRepository {
+    return new PrismaChecklistApplicabilityRepository(this.client as unknown as PrismaTypes.TransactionClient);
+  }
+
+  listApplicabilityRules(tenantId: string): Promise<readonly ChecklistApplicabilityRule[]> {
+    return this.applicabilityRules().list({ tenantId });
+  }
+
+  async createApplicabilityRule(input: CreateChecklistApplicabilityRuleInput): Promise<ChecklistApplicabilityRule> {
+    // A trava do modelo serializa a criação com a edição de status e com a desativação da última regra.
+    if (!(await this.lockTemplateForMutation(input.tenantId, input.templateId))) {
+      throw new ChecklistError(404, "CHECKLIST_NOT_FOUND", "checklist_not_found", "Checklist not found.");
+    }
+    const template = await this.getTemplate(input.tenantId, input.templateId);
+    if (template?.status !== "published") throw checklistApplicabilityTemplateNotPublishedError();
+    return this.applicabilityRules().create(input);
+  }
+
+  async updateApplicabilityRule(
+    input: UpdateChecklistApplicabilityRuleInput,
+  ): Promise<ChecklistApplicabilityRule | undefined> {
+    const rules = this.applicabilityRules();
+    const current = await rules.findById(input.tenantId, input.ruleId);
+    if (!current || current.deletedAt) return undefined;
+    await this.lockTemplateForMutation(input.tenantId, current.templateId);
+    const published = (await this.getTemplate(input.tenantId, current.templateId))?.status === "published";
+    if (input.isActive === true && !published) throw checklistApplicabilityTemplateNotPublishedError();
+    if (input.isActive === false && published) {
+      const others = (await rules.listActive(input.tenantId)).filter(
+        (rule) => rule.templateId === current.templateId && rule.id !== current.id,
+      );
+      if (others.length === 0) throw checklistApplicabilityIncompleteError();
+    }
+    return rules.update(input);
   }
 
   async listTemplatesByType(tenantId: string): Promise<readonly ChecklistTemplate[]> {
@@ -1301,8 +1372,28 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     return this.withTenant(tenantId, (repository) => repository.archiveTemplate(tenantId, checklistId, actorUserId, expectedUpdatedAt));
   }
 
-  publishTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null> {
-    return this.withTenant(tenantId, (repository) => repository.publishTemplate(tenantId, checklistId, actorUserId, expectedUpdatedAt));
+  publishTemplate(
+    tenantId: string,
+    checklistId: string,
+    actorUserId: string,
+    expectedUpdatedAt?: Date,
+    applicability?: readonly DeclaredApplicabilityRule[],
+  ): Promise<TemplateMutationResult | null> {
+    return this.withTenant(tenantId, (repository) =>
+      repository.publishTemplate(tenantId, checklistId, actorUserId, expectedUpdatedAt, applicability),
+    );
+  }
+
+  listApplicabilityRules(tenantId: string): Promise<readonly ChecklistApplicabilityRule[]> {
+    return this.withTenant(tenantId, (repository) => repository.listApplicabilityRules(tenantId));
+  }
+
+  createApplicabilityRule(input: CreateChecklistApplicabilityRuleInput): Promise<ChecklistApplicabilityRule> {
+    return this.withTenant(input.tenantId, (repository) => repository.createApplicabilityRule(input));
+  }
+
+  updateApplicabilityRule(input: UpdateChecklistApplicabilityRuleInput): Promise<ChecklistApplicabilityRule | undefined> {
+    return this.withTenant(input.tenantId, (repository) => repository.updateApplicabilityRule(input));
   }
 
   listTemplatesByType(tenantId: string): Promise<readonly ChecklistTemplate[]> {

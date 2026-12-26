@@ -10,7 +10,7 @@ import { entryDateInputValue, entryDateToIso } from "../processes.adapter";
 import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", alignItems: "start", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 // B-CORRECAO-DEPOIS-DA-SAIDA — passagem encerrada: a pessoa sabe antes de salvar que a nova data não mexe na cobrança.
@@ -68,6 +68,7 @@ export function EditarProcessoModal({
   const recordOnlyStart = RECORD_ONLY_START[process.status];
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [vehicleTypeError, setVehicleTypeError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -81,6 +82,7 @@ export function EditarProcessoModal({
     event.preventDefault();
     setSaving(true);
     setError(null);
+    setVehicleTypeError(null);
     try {
       const correctedEntry = enteredAt === originalEntry ? undefined : entryDateToIso(enteredAt);
       const typed = {
@@ -111,7 +113,8 @@ export function EditarProcessoModal({
       });
       onSaved();
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 403) setError("Você não tem permissão para corrigir este processo.");
+      if (caught instanceof ApiError && caught.reason === "vehicle_type_required") setVehicleTypeError("Informe o tipo de veículo.");
+      else if (caught instanceof ApiError && caught.status === 403) setError("Você não tem permissão para corrigir este processo.");
       else if (caught instanceof ApiError && caught.status === 409) setError("O processo precisa estar confirmado antes da correção.");
       else if (caught instanceof ApiError && caught.reason === "entry_correction_daily_unpostable") setError("A correção não foi salva: falta diária a lançar e não há tarifa vigente na nova data de entrada. Cadastre a tarifa e corrija de novo.");
       else setError(caught instanceof Error ? caught.message : "Não foi possível salvar a correção.");
@@ -123,12 +126,15 @@ export function EditarProcessoModal({
   return (
     <Modal title="Corrigir dados do processo" open onClose={onClose} size="lg">
       <form onSubmit={submit} noValidate>
-        <div style={gridStyle}>
+        <div className="work-order-form-grid" style={gridStyle}>
           <Input label="Placa" value={plate} maxLength={16} onChange={(event) => setPlate(event.target.value.toUpperCase())} />
-          <Select label="Tipo de veículo" value={vehicleTypeId} onChange={(event) => setVehicleTypeId(event.target.value)}>
-            <option value="">Sem tipo definido</option>
+          <div>
+          <Select label="Tipo de veículo" value={vehicleTypeId} aria-invalid={vehicleTypeError ? true : undefined} onChange={(event) => { setVehicleTypeId(event.target.value); setVehicleTypeError(null); }}>
+            {!opened.vehicleTypeId ? <option value="">Escolha o tipo</option> : null}
             {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
+          {vehicleTypeError ? <small className="form-error" role="alert">{vehicleTypeError}</small> : null}
+          </div>
           <Input label="Chassi" value={chassis} maxLength={40} onChange={(event) => setChassis(event.target.value.toUpperCase())} />
           <Input label="RENAVAM" value={renavam} maxLength={40} onChange={(event) => setRenavam(event.target.value)} />
           <Input label="Fabricante" value={brand} maxLength={80} onChange={(event) => setBrand(event.target.value)} />

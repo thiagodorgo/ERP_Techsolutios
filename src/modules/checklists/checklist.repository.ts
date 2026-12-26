@@ -1,3 +1,15 @@
+import {
+  InMemoryChecklistApplicabilityRepository,
+  applicabilityBucketKey,
+} from "./applicability/checklist-applicability.repository.js";
+import {
+  checklistApplicabilityBucketConflictError,
+  checklistApplicabilityIncompleteError,
+  checklistApplicabilityTemplateNotPublishedError,
+  type ChecklistApplicabilityRule,
+  type CreateChecklistApplicabilityRuleInput,
+  type UpdateChecklistApplicabilityRuleInput,
+} from "./applicability/checklist-applicability.types.js";
 import { createHash, randomUUID } from "node:crypto";
 
 import {
@@ -259,7 +271,18 @@ export interface ChecklistRepository {
   getTemplateForRun(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null>;
   updateTemplate(data: UpdateTemplateData): Promise<TemplateMutationResult | null>;
   archiveTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null>;
-  publishTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null>;
+  /** Publica e grava a aplicabilidade declarada numa só unidade: sem componente ou sem regra viva, nada muda. */
+  publishTemplate(
+    tenantId: string,
+    checklistId: string,
+    actorUserId: string,
+    expectedUpdatedAt?: Date,
+    applicability?: readonly DeclaredApplicabilityRule[],
+  ): Promise<TemplateMutationResult | null>;
+  listApplicabilityRules(tenantId: string): Promise<readonly ChecklistApplicabilityRule[]>;
+  createApplicabilityRule(input: CreateChecklistApplicabilityRuleInput): Promise<ChecklistApplicabilityRule>;
+  /** Devolve `undefined` se a regra não existe; recusa tirar a última regra viva de um modelo publicado. */
+  updateApplicabilityRule(input: UpdateChecklistApplicabilityRuleInput): Promise<ChecklistApplicabilityRule | undefined>;
   listTemplatesByType(tenantId: string): Promise<readonly ChecklistTemplate[]>;
   createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult>;
   listRuns(tenantId: string): Promise<readonly ChecklistRun[]>;
@@ -318,6 +341,7 @@ export interface ChecklistRepository {
 const MEMORY_CHECKLIST_TRANSACTION: ChecklistTransactionToken = { checklistTransaction: null };
 
 export class InMemoryChecklistRepository implements ChecklistRepository {
+  readonly applicability = new InMemoryChecklistApplicabilityRepository();
   private readonly templates = new Map<string, ChecklistTemplate>();
   private readonly runs = new Map<string, ChecklistRun>();
   private readonly answers = new Map<string, ChecklistRunAnswer>();
@@ -343,6 +367,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
   }
 
   async createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate> {
+    if ([...this.templates.values()].some((template) => template.tenantId === data.tenantId && template.name === data.name && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+      throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+    }
     const now = new Date();
     const templateId = randomUUID();
     const components = data.components.map((component, index) =>
@@ -466,7 +493,13 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     return { ...updated, template: updated, previous: template, activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId) };
   }
 
-  async publishTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null> {
+  async publishTemplate(
+    tenantId: string,
+    checklistId: string,
+    actorUserId: string,
+    expectedUpdatedAt?: Date,
+    applicability: readonly DeclaredApplicabilityRule[] = [],
+  ): Promise<TemplateMutationResult | null> {
     const template = await this.getTemplate(tenantId, checklistId);
 
     if (!template) {
@@ -474,6 +507,18 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     }
 
     assertExpectedUpdatedAt(template, expectedUpdatedAt);
+
+    if (template.components.length === 0) {
+      throw new ChecklistError(422, "CHECKLIST_INVALID", "components_required", "Published checklist requires at least one component.");
+    }
+
+    // Tudo é conferido antes da primeira escrita: a unidade em memória não tem rollback.
+    const active = await this.applicability.listActive(tenantId);
+    const missing = missingApplicabilityRules(active, tenantId, checklistId, applicability);
+
+    for (const rule of missing) {
+      await this.applicability.create({ ...rule, tenantId, templateId: checklistId, createdBy: actorUserId });
+    }
 
     const now = nextTimestamp(template.updatedAt);
     const updated: ChecklistTemplate = {
@@ -489,6 +534,36 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId) };
+  }
+
+  listApplicabilityRules(tenantId: string): Promise<readonly ChecklistApplicabilityRule[]> {
+    return this.applicability.list({ tenantId });
+  }
+
+  async createApplicabilityRule(input: CreateChecklistApplicabilityRuleInput): Promise<ChecklistApplicabilityRule> {
+    const template = await this.getTemplate(input.tenantId, input.templateId);
+    if (!template || template.deletedAt) {
+      throw new ChecklistError(404, "CHECKLIST_NOT_FOUND", "checklist_not_found", "Checklist not found.");
+    }
+    if (template.status !== "published") throw checklistApplicabilityTemplateNotPublishedError();
+    return this.applicability.create(input);
+  }
+
+  async updateApplicabilityRule(
+    input: UpdateChecklistApplicabilityRuleInput,
+  ): Promise<ChecklistApplicabilityRule | undefined> {
+    const current = await this.applicability.findById(input.tenantId, input.ruleId);
+    if (!current || current.deletedAt) return undefined;
+    const template = await this.getTemplate(input.tenantId, current.templateId);
+    const published = template?.status === "published" && !template.deletedAt;
+    if (input.isActive === true && !published) throw checklistApplicabilityTemplateNotPublishedError();
+    if (input.isActive === false && published) {
+      const others = (await this.applicability.listActive(input.tenantId)).filter(
+        (rule) => rule.templateId === current.templateId && rule.id !== current.id,
+      );
+      if (others.length === 0) throw checklistApplicabilityIncompleteError();
+    }
+    return this.applicability.update(input);
   }
 
   async listTemplatesByType(tenantId: string): Promise<readonly ChecklistTemplate[]> {
@@ -955,6 +1030,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
   }
 
   reset(): void {
+    this.applicability.reset();
     this.templates.clear();
     this.runs.clear();
     this.answers.clear();
@@ -1096,4 +1172,35 @@ function buildSchema(
         visibilityRules: component.visibilityRules,
       })),
   };
+}
+
+export type DeclaredApplicabilityRule = Pick<
+  CreateChecklistApplicabilityRuleInput,
+  "role" | "vehicleInspectionType" | "yardId" | "serviceType" | "serviceCatalogId" | "customerId"
+>;
+
+/**
+ * As regras declaradas que ainda precisam nascer. A que o próprio modelo já tem é dispensada (republicar não
+ * conflita consigo mesmo); a de outro modelo é conflito. Sem nenhuma regra viva ao fim, a publicação é recusada.
+ */
+export function missingApplicabilityRules(
+  active: readonly ChecklistApplicabilityRule[],
+  tenantId: string,
+  templateId: string,
+  declared: readonly DeclaredApplicabilityRule[],
+): readonly DeclaredApplicabilityRule[] {
+  const owners = new Map(active.map((rule) => [applicabilityBucketKey(rule), rule.templateId]));
+  const missing: DeclaredApplicabilityRule[] = [];
+  for (const rule of declared) {
+    const key = applicabilityBucketKey({ ...rule, tenantId });
+    const owner = owners.get(key);
+    if (owner === templateId) continue;
+    if (owner !== undefined) throw checklistApplicabilityBucketConflictError();
+    owners.set(key, templateId);
+    missing.push(rule);
+  }
+  if (missing.length === 0 && !active.some((rule) => rule.templateId === templateId)) {
+    throw checklistApplicabilityIncompleteError();
+  }
+  return missing;
 }

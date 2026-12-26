@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
@@ -963,6 +964,8 @@ export class ImpoundService {
     const entryDate = await this.resolveDeclaredEntryDate(actor, body, now);
     // §3.3.3 — categoria do veículo derivada do tipo quando não informada (a diária e a prévia dependem dela).
     const vehicleTypeId = parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId");
+    if (!vehicleTypeId) throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
+    assertCreationRequirements("impoundProcess", { vehicle_type_id: vehicleTypeId });
     const vehicleCategory = await this.resolveEntryVehicleCategory(
       actor.tenantId,
       parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
@@ -1640,6 +1643,12 @@ export class ImpoundService {
         : rawFinancialInstitution === null || rawFinancialInstitution === ""
           ? null
           : await this.resolveOptionalFinancialInstitution(actor.tenantId, rawFinancialInstitution);
+    const rawVehicleTypeId = Object.prototype.hasOwnProperty.call(body, "vehicle_type_id")
+      ? body.vehicle_type_id : body.vehicleTypeId;
+    const vehicleTypeId = parseNullableUuid(rawVehicleTypeId, "vehicleTypeId");
+    if (current.vehicleTypeId && vehicleTypeId === null) {
+      throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
+    }
     const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
       vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
@@ -1651,7 +1660,7 @@ export class ImpoundService {
       vehicleCategory: body.vehicle_category === undefined && body.vehicleCategory === undefined
         ? undefined
         : parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory) ?? null,
-      vehicleTypeId: parseNullableUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      vehicleTypeId,
       removalDocumentNumber: nullableString(body.removal_document_number ?? body.removalDocumentNumber, 80),
       driverName: nullableString(body.driver_name ?? body.driverName, 160),
       ownerName: nullableString(body.owner_name ?? body.ownerName, 160),

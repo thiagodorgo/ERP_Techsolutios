@@ -6,6 +6,8 @@ import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists
 
 export type YardChecklistProcessContext = {
   readonly vehicleInspectionType: YardVehicleInspectionType;
+  /** Pátio do processo: a regra daquele pátio prevalece sobre a de todos os pátios. */
+  readonly yardId?: string;
 };
 
 export type YardExitRecipientContext = {
@@ -108,6 +110,7 @@ export interface ImpoundChecklistLinkRepository {
     tenantId: string,
     vehicleInspectionType: YardVehicleInspectionType,
     role: YardChecklistRole,
+    yardId?: string,
   ): Promise<string | undefined>;
   findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined>;
   // Idempotente: repetir o MESMO par (tenant, process, run) retorna o vínculo já existente em vez de duplicar
@@ -193,8 +196,10 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     tenantId: string,
     vehicleInspectionType: YardVehicleInspectionType,
     role: YardChecklistRole,
+    yardId?: string,
   ): Promise<string | undefined> {
-    return this.yardTemplates.get(`${tenantId}:${vehicleInspectionType}:${role}`);
+    const ofYard = yardId ? this.yardTemplates.get(`${tenantId}:${vehicleInspectionType}:${role}:${yardId}`) : undefined;
+    return ofYard ?? this.yardTemplates.get(`${tenantId}:${vehicleInspectionType}:${role}`);
   }
 
   async findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined> {

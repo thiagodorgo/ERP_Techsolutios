@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 test("checklist routes cover tenant templates, runs, divergence and acknowledgement", async () => {
   await withChecklistApi(async ({ baseUrl, seed }) => {
@@ -107,7 +108,7 @@ test("checklist routes cover tenant templates, runs, divergence and acknowledgem
     const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${checklistId}/publish`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA),
-      body: { expectedUpdatedAt: createDraft.body.data.updatedAt },
+      body: { expectedUpdatedAt: createDraft.body.data.updatedAt, applicability: regraSemEfeito() },
     });
     assert.equal(publish.status, 200);
     assert.equal(publish.body.data.status, "published");
@@ -125,7 +126,7 @@ test("checklist routes cover tenant templates, runs, divergence and acknowledgem
       body: {
         checklistId,
         relatedEntityType: "work_order",
-        relatedEntityId: "os_123",
+        relatedEntityId: await createWorkOrder(baseUrl, authHeaders(seed.tenantA, seed.adminA)),
         answers: [
           {
             componentId: render.body.data.components[0].id,
@@ -257,7 +258,7 @@ test("checklist routes enforce tenant context and permission boundaries", async 
     const supervisorPublish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${checklist.id}/publish`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.supervisorA, "manager"),
-      body: { expectedUpdatedAt: checklist.updatedAt },
+      body: { expectedUpdatedAt: checklist.updatedAt, applicability: regraSemEfeito() },
     });
     const operatorRender = await requestJson(baseUrl, `/api/v1/mobile/checklists/${checklist.id}/render`, {
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
@@ -738,9 +739,10 @@ test("checklist P1 PR-03: reabrir cria NOVA versão vinculada e preserva a visto
   await withChecklistApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.adminA);
     const checklist = await createFieldChecklist(baseUrl, seed.tenantA, seed.adminA);
+    const workOrderId = await createWorkOrder(baseUrl, headers);
     const run = await createRun(baseUrl, headers, checklist.id, {
       relatedEntityType: "work_order",
-      relatedEntityId: "os_reabertura",
+      relatedEntityId: workOrderId,
     });
 
     await requestJson(baseUrl, `/api/v1/mobile/checklist-runs/${run.id}`, {
@@ -788,7 +790,7 @@ test("checklist P1 PR-03: reabrir cria NOVA versão vinculada e preserva a visto
     assert.equal(reopened.body.data.previousRunId, run.id);
     assert.notEqual(reopened.body.data.run.id, run.id);
     // Herda o vínculo com a ordem de serviço e o trabalho já feito (não se redigita a vistoria).
-    assert.equal(reopened.body.data.run.relatedEntityId, "os_reabertura");
+    assert.equal(reopened.body.data.run.relatedEntityId, workOrderId);
     assert.equal(reopened.body.data.answers.length, 1);
     assert.equal(reopened.body.data.answers[0].value, "Primeira leitura.");
     assert.equal(reopened.body.data.markers.length, 1);
@@ -934,6 +936,13 @@ test("checklist P1 PR-03: modelo INATIVADO continua servindo quem já está no c
   });
 });
 
+/** A vistoria só nasce em OS que existe (F21). */
+async function createWorkOrder(baseUrl: string, headers: Record<string, string>): Promise<string> {
+  const created = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers, body: { title: "OS da vistoria" } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  return created.body.data.id;
+}
+
 // Modelo de campo completo (observação + foto + avaria + ciência) usado pelos testes do PR-03.
 async function createFieldChecklist(
   baseUrl: string,
@@ -960,7 +969,7 @@ async function createFieldChecklist(
   const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${created.body.data.id}/publish`, {
     method: "POST",
     headers: authHeaders(tenant, user),
-    body: { expectedUpdatedAt: created.body.data.updatedAt },
+    body: { expectedUpdatedAt: created.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(published.status, 200);
 
@@ -1016,7 +1025,7 @@ async function createAndPublishChecklist(
   const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, {
     method: "POST",
     headers: authHeaders(tenant, user),
-    body: { expectedUpdatedAt: create.body.data.updatedAt },
+    body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publish.status, 200, JSON.stringify(publish.body));
 

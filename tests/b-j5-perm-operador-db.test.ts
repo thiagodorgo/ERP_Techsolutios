@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-LEG-M03-03e-a — T-E05: as opções de lançamento pela ROTA real, em Prisma, com autenticação real (JWT) e o RBAC
 // provisionado no banco (papéis de sistema semeados, atribuídos a usuários persistidos). O app roda sob um papel
@@ -59,6 +60,7 @@ if (!connectionString) {
       const marca = randomUUID().slice(0, 8);
       const seedTenant = async (label: string) => {
         const tenant = await admin.tenant.create({ data: { name: `E05 ${label} ${marca}`, slug: `e05-${label}-${marca}`, modules: ["patios"] } });
+        await seedVehicleType(admin, tenant.id);
         tenants.push(tenant.id);
         const owner = await admin.user.create({ data: { tenant_id: tenant.id, name: `E05 ${label}`, email: `e05-${label}-${marca}@example.com` } });
         const profile = await admin.jurisdictionProfile.create({
@@ -68,7 +70,7 @@ if (!connectionString) {
         const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio alheio ${label} ${marca}`, address: "Rua Sintética, 2" } });
         const actor = { tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] };
         const impound = new ImpoundService(new impoundRepoModule.RlsPrismaImpoundRepository(admin));
-        const processo = await impound.create(actor as never, {
+        const processo = await impound.create(actor as never, withSeededVehicleType(actor, {
           profile_id: profile.id,
           origin_authority: "Autoridade solicitante",
           vehicle_unidentified: true,
@@ -78,7 +80,7 @@ if (!connectionString) {
           vehicle_color: "Prata",
           removal_document_number: `REM-E05-${label}`,
           yard_id: yard.id,
-        });
+        }));
         const catalog = new catalogModule.RlsPrismaServiceCatalogRepository(admin);
         const item = await catalog.create({ tenantId: tenant.id, name: `Remoção ${label}`, requiresDestination: false, status: "active" });
         const table = await new priceModule.RlsPrismaPriceTableRepository(admin).create({ tenantId: tenant.id, name: `Tabela ${label} ${marca}`, currency: "BRL", version: 1, status: "published" });

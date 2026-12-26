@@ -136,6 +136,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /yard-cash-sessions/cash-out-limit",
   ]),
 
+  // Qual vistoria vale para qual veículo (F21): a regra de outro pátio não aparece e responde como a inexistente.
+  ...area({
+    area: "aplicabilidade-de-vistoria", class: "SEPARA", owner: null,
+    reach: ["tenant_checklists:read", "tenant_checklists:create", "tenant_checklists:update"],
+    evidence: "tests/b-cadsem-aplicabilidade-rotas-db.test.ts",
+  }, [
+    "GET /tenant/checklists/applicability",
+    "POST /tenant/checklists/applicability",
+    "PATCH /tenant/checklists/applicability/:ruleId",
+  ]),
+
   // Títulos e cheques (B-SEG-FINANCEIRO-PATIO, parte A): lista, totais, detalhe e escrita pelo pátio gravado na linha.
   ...area({
     area: "titulos-do-patio", class: "SEPARA", owner: null,

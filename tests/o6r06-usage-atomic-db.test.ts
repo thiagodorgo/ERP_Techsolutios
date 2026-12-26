@@ -11,6 +11,7 @@ import {
   waitForOwnBlockedStatement,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-06 · Ω6R-DIN-005 — A UNIDADE FATURÁVEL COMMITA COM A RUN, contra o Postgres REAL.
@@ -743,7 +744,7 @@ async function seedScenario(ctx: BootstrapContext): Promise<Scenario> {
       { componentKey: "fotos", type: "photo_upload", label: "Fotos", required: false, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const published = await repo.publishTemplate(tenant.id, template.id, user.id);
+  const published = await repo.publishTemplate(tenant.id, template.id, user.id, undefined, regraSemEfeito());
   assert.ok(published, "o modelo semeado precisa publicar");
 
   const byKey = new Map(published!.components.map((component) => [component.componentKey, component.id]));
@@ -830,6 +831,7 @@ async function teardown(
       await tx.checklistRun.deleteMany({ where: { tenant_id: tenantId } });
       await tx.cloudUsageEvent.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
       await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });

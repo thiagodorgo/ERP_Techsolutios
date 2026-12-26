@@ -68,6 +68,7 @@ async function organizationRuleExists(
      WHERE tenant_id = $1::uuid
        AND vehicle_inspection_type = $2
        AND role = $3
+       AND yard_id IS NULL
        AND is_active = true
        AND deleted_at IS NULL`,
     tenantId,

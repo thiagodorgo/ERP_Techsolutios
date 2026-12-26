@@ -451,6 +451,7 @@ export class ImpoundChecklistLinkService {
       actor.tenantId,
       context.vehicleInspectionType,
       role,
+      context.yardId,
     );
     if (!checklistId) {
       throw new ImpoundChecklistLinkError(

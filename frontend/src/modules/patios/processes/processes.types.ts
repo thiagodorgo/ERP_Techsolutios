@@ -664,6 +664,7 @@ export type ProcessCreateField =
   | "vehicleBrand"
   | "vehicleModel"
   | "vehicleColor"
+  | "vehicleTypeId"
   | "removalDocumentNumber"
   | "yardId"
   | "branchId"

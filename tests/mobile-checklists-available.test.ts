@@ -13,6 +13,7 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 type SeedData = {
   readonly tenantA: Tenant;
@@ -207,7 +208,7 @@ async function publishTemplate(
   const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${created.id}/publish`, {
     method: "POST",
     headers,
-    body: { expectedUpdatedAt: created.updatedAt },
+    body: { expectedUpdatedAt: created.updatedAt, applicability: regraSemEfeito() },
   });
 
   assert.equal(publish.status, 200);

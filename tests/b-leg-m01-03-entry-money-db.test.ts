@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -98,13 +99,13 @@ if (!connectionString) {
         roles: ["manager" as const],
         permissions: ["impound:read", "impound:create", "charging:read", "charging:create"] as const,
       };
-      const process = await impound.create(actor, {
+      const process = await impound.create(actor, withSeededVehicleType(actor, {
         ...minimumEntry,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
         unidentified_reason: "Aguardando vistoria de recepção",
-      });
+      }));
       const originalEntry = new Date("2026-01-01T03:00:00.000Z");
       await client.impoundProcess.updateMany({
         where: { tenant_id: tenant.id, id: process.id },
@@ -184,13 +185,13 @@ if (!connectionString) {
       const replay = await charging.accrueProcess(tenant.id, process.id, sweepAsOf);
       assert.equal(replay.accrued, 0, "replay após a concorrência é idempotente");
 
-      const fallbackProcess = await impound.create(actor, {
+      const fallbackProcess = await impound.create(actor, withSeededVehicleType(actor, {
         ...minimumEntry,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
         unidentified_reason: "Fallback ordinal misto",
-      });
+      }));
       const fallbackEntry = new Date("2026-02-01T03:00:00.000Z");
       const fallbackAsOf = new Date("2026-02-05T03:00:00.000Z");
       await client.impoundProcess.updateMany({
@@ -228,6 +229,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM daily_accrual_runs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
@@ -275,6 +277,7 @@ if (!connectionString) {
 
     try {
       const tenant = await client.tenant.create({ data: { name: `M01-03 AT Tenant ${suffix}`, slug: `m01-03-at-${suffix}` } });
+      await seedVehicleType(client, tenant.id);
       tenantId = tenant.id;
       const requesterUser = await client.user.create({ data: { tenant_id: tenant.id, name: "Operador AT", email: `m01-03-at-req-${suffix}@example.com` } });
       const approverUser = await client.user.create({ data: { tenant_id: tenant.id, name: "Aprovador AT", email: `m01-03-at-apr-${suffix}@example.com` } });
@@ -292,10 +295,10 @@ if (!connectionString) {
       await impound.grantLateEntry(approver as never, { requester_user_id: requesterUser.id, reason: "Documento recebido após conferência" });
 
       async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
-        const process = await impound.create(creator as never, {
+        const process = await impound.create(creator as never, withSeededVehicleType(creator, {
           vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
           yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade solicitante", vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
-        });
+        }));
         await client.impoundProcess.updateMany({ where: { tenant_id: tenant.id, id: process.id }, data: { entered_at: entry, status: "ACTIVE_CUSTODY" } });
         await charging.accrueProcess(tenant.id, process.id, asOf);
         return process.id;
@@ -398,7 +401,7 @@ if (!connectionString) {
       if (tenantId) {
         await client.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "users"]) {
+          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "vehicle_types", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = '${tenantId}'::uuid`);
           }
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);

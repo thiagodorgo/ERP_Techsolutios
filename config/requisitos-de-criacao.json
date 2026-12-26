@@ -83,6 +83,7 @@
     "validity": "Vigência",
     "vehicle_class": "Classe de veículo",
     "vehicle_id": "Veículo",
+    "vehicle_type_id": "Tipo de veículo",
     "work_order_id": "Ordem de serviço",
     "yard_group_id": "Grupo de pátios",
     "yard_id": "Pátio",
@@ -151,6 +152,7 @@
       ],
       "falta": null
     },
+    "impoundProcess": { "classe": "CADASTRO", "exige": ["vehicle_type_id"], "conferidoEm": { "arquivo": "src/modules/impound/impound.service.ts", "funcao": "createOnce" }, "tela": null, "teste": "tests/b-cadsem-processo-tipo-veiculo.test.ts", "rotas": ["POST /api/v1/impound-processes"], "falta": null },
     "tenant": {
       "classe": "CADASTRO",
       "exige": [
@@ -2068,7 +2070,6 @@
     "MODELO impoundPaymentRef",
     "MODELO impoundPresentation",
     "MODELO impoundPresentationVersion",
-    "MODELO impoundProcess",
     "MODELO impoundProcessChecklistLink",
     "MODELO impoundProcessDocument",
     "MODELO impoundReceivedDocument",

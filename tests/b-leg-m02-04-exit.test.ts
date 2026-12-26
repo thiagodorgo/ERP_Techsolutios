@@ -14,6 +14,7 @@ import {
 } from "../src/modules/impound/impound.checklist-link.service.js";
 import { isAutomaticallyManagedReleaseRequirement } from "../src/modules/release/release-document-requirements.js";
 import { ReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const yardActor = () => ({
   tenantId: randomUUID(),
@@ -45,7 +46,7 @@ test("T-01 cria saída custody_exit dos quatro tipos sem OS e preserva versões"
       schema: { vehicleInspectionType: vehicleType },
       components: [{ componentKey: "estado", type: "single_choice", label: "Estado", required: false, config: { options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} }],
     });
-    const template = await checklists.publishTemplate(actor, draft.id);
+    const template = await checklists.publishTemplate(actor, draft.id, undefined, regraSemEfeito());
     const processId = randomUUID();
     links.registerYardProcessForTests(actor.tenantId, processId, vehicleType, { hasServiceOrder: false });
     links.registerYardTemplateForTests(actor.tenantId, vehicleType, "custody_yard", template.id);

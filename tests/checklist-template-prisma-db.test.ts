@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // P-CHK-TEMPLATE-PRISMA-V7 — createTemplate/updateTemplate criavam os componentes aninhados passando `tenant_id`
 // explícito, que o Prisma v7 REJEITA no runtime ("Unknown argument tenant_id") — é relation-scalar compartilhado
@@ -62,7 +63,7 @@ if (!connectionString) {
         components: [{ type: "observation", label: "Obs", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
       });
       const componentId = template.components[0].id;
-      const published = await repo.publishTemplate(ctx.tenantId, template.id, ctx.userId, template.updatedAt);
+      const published = await repo.publishTemplate(ctx.tenantId, template.id, ctx.userId, template.updatedAt, regraSemEfeito());
       assert.ok(published, "o fixture precisa estar publicado antes de criar a vistoria");
 
       // Caminho REST/web: SEM clientRunKey → cai no nested `answers: { create }` (onde vivia o bug irmão).
@@ -261,6 +262,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM checklist_run_answers WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_runs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_template_components WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM checklist_applicability_rules WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
   });
