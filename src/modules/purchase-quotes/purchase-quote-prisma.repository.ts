@@ -88,8 +88,10 @@ export class PrismaPurchaseQuoteStore implements PurchaseQuoteStore {
     });
     if (updated.count === 0) return undefined;
     if (input.items !== undefined) {
+      // A gravação acima já trava o rascunho: os itens lidos aqui são os que valem até o fim da transação.
+      const items = typeof input.items === "function" ? input.items((await this.mustFind(input.tenantId, input.id)).items) : input.items;
       await this.client.purchaseQuoteItem.deleteMany({ where: { tenant_id: input.tenantId, purchase_quote_id: input.id } });
-      await this.writeItems(input.tenantId, input.id, input.items);
+      await this.writeItems(input.tenantId, input.id, items);
     }
     return this.mustFind(input.tenantId, input.id);
   }
