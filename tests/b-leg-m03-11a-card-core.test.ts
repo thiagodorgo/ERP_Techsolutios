@@ -63,3 +63,8 @@ test("sensitive card security code columns are always redacted", () => {
   assert.equal(result.card_number, "[REDACTED]");
 });
 
+
+test("labeled security code is not preserved in neutral text", () => {
+  const result = sanitizeLegacyCardRow({ note: "security code: 123" }, "contas");
+  assert.equal(result.note, "[REDACTED]");
+});

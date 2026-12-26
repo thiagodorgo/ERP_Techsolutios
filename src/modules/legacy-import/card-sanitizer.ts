@@ -25,7 +25,7 @@ export function sanitizeLegacyCardRow(
   const visit = (value: unknown, key: string, depth = 0): unknown => {
     const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
     if (/(card|cartao|cvv|cvc|cccartnum|securitycode|codigoseguranca)/.test(normalized)) return "[REDACTED]";
-    if (typeof value === "string" && /(?:card|cartao|cvv|cvc)/i.test(value)) return "[REDACTED]";
+    if (typeof value === "string" && /(?:card|cartao|cvv|cvc|security[\s_-]*code|c[oó]digo[\s_-]*seguran[cç]a)/i.test(value)) return "[REDACTED]";
     if (typeof value === "string" && !(depth === 1 && IDENTIFIERS.has(`${table}.${key}`))) {
       return value.replace(/\d(?:[ -]?\d){12,18}/g, (candidate) => {
         const digits = candidate.replace(/\D/g, "");
