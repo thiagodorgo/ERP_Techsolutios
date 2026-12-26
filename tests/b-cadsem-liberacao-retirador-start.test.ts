@@ -27,3 +27,9 @@ test("start exige e grava o retirador antes de abrir", async () => {
   assert.equal(result.release.recipientCity, complete.recipient_city);
   assert.equal(result.release.recipientState, complete.recipient_state);
 });
+
+test("edição não remove campo obrigatório de uma liberação nova", async () => {
+  const w = await setup();
+  await w.service.start(w.actor, w.processId, complete);
+  await assert.rejects(w.service.setRecipient(w.actor, w.processId, { recipient_street: "" }), (error: any) => error.statusCode === 422 && error.reason === "release_recipient_incomplete");
+});

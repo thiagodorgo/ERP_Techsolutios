@@ -562,17 +562,33 @@ export class ReleaseService {
     const process = await this.assertWriteScope(scope, actor, processId);
     const view = await this.resolveActiveReleaseView(actor, processId);
     // O corpo inteiro é validado antes; o terceiro é VALIDADO aqui, mas só REGISTRADO na transação da gravação.
+    const requiredKeys = [
+      ["recipient_name", "recipientName"], ["recipient_phone", "recipientPhone"],
+      ["recipient_street", "recipientStreet"], ["recipient_number", "recipientNumber"],
+      ["recipient_city", "recipientCity"], ["recipient_state", "recipientState"],
+    ] as const;
+    const removed = requiredKeys.filter(([snake, camel]) => {
+      const key = Object.hasOwn(body, snake) ? snake : Object.hasOwn(body, camel) ? camel : undefined;
+      return key !== undefined && (body[key] == null || (typeof body[key] === "string" && !(body[key] as string).trim()));
+    }).map(([snake]) => snake);
+    if (removed.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${removed.join(", ")}.`);
     const explicit = parseRecipientContacts(body);
     const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
     const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
     const { recipientRegistration, ...recipient } = fields;
     const partyId = recipient.recipientPartyId;
+    const contacts = await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId);
+    const removedContacts = requiredKeys.slice(1).filter(([, camel]) => {
+      const key = camel as keyof RecipientContactFields;
+      return !!view.release[key] && contacts[key] === null;
+    }).map(([snake]) => snake);
+    if (removedContacts.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${removedContacts.join(", ")}.`);
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       processId: view.release.processId,
       releaseId: view.release.id,
       ...recipient,
-      ...(await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId)),
+      ...contacts,
       releaseDateInformed,
       expectedVersion,
       readsPersonal: actor.permissions?.includes("parties:read_personal") ?? false,
