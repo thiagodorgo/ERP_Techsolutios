@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte PostgreSQL, plano §5.1, §5.2 e Emendas 1 a 10). Cadeia REAL: os serviços de
 // leilão, liquidação e cobrança com CORE_SAAS_PERSISTENCE=prisma, organização nova por caso, cadeia de custódia válida
@@ -1384,7 +1385,7 @@ ${thaw.out}`;
     assert.equal(withdrawn.status, "ACTIVE_CUSTODY");
     assert.equal((await events(ctx)).some((event) => event.payload?.reason === "settled_before_auction"), true, "motivo na cadeia");
     const release = await createDefaultReleaseService();
-    await release.start(actor(ctx) as never, ctx.processId, { recipient_name: "Dono" });
+    await release.start(actor(ctx) as never, ctx.processId, { ...recipientForStart, recipient_name: "Dono" });
     await release.setRecipient(actor(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1", ...(await attachReleaseDocument(actor(ctx), ctx.processId, client)) });
     await release.consume(actor(ctx) as never, ctx.processId);
@@ -1511,7 +1512,7 @@ ${thaw.out}`;
     assert.equal(await count(ctx, "DAILY"), 5, "pré-condição: o legado tem as 5 diárias até o congelamento");
     await (await createDefaultAuctionService()).reclaim(actor(ctx), ctx.processId, await reclaimBody(ctx));
     const afterReclaim = { estado: (await row(ctx)).status, congelado: (await row(ctx)).frozen_at !== null, candidato: await isSweepCandidate(ctx) };
-    const start = await outcome(async () => (await createDefaultReleaseService()).start(actor(ctx) as never, ctx.processId, { recipient_name: "Dono" }));
+    const start = await outcome(async () => (await createDefaultReleaseService()).start(actor(ctx) as never, ctx.processId, { ...recipientForStart, recipient_name: "Dono" }));
     assert.deepEqual(
       { afterReclaim, liberacao: start, diarias: await count(ctx, "DAILY"), totalDiarias: await dailyTotal(ctx) },
       { afterReclaim: { estado: "ACTIVE_CUSTODY", congelado: false, candidato: true }, liberacao: "aceito", diarias: 5, totalDiarias: "200.00" },

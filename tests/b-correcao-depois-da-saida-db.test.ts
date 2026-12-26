@@ -14,6 +14,7 @@ import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-CORRECAO-DEPOIS-DA-SAIDA no PostgreSQL, sob papel NOSUPERUSER NOBYPASSRLS. A correção, as saídas e a volta passam pelas
 // ROTAS, com sessão viva e permissões gravadas no banco. Tudo é semeado aqui: roda em banco só migrado. Remoção R$ 290,00 e
@@ -174,7 +175,7 @@ if (!connectionString) {
   async function openRelease(): Promise<string> {
     const id = await inYard();
     await admin.impoundProcess.update({ where: { id }, data: { frozen_at: EXIT } });
-    await ok(request(boss, "POST", `${id}/release/start`, { recipient_name: "Quem retira" }));
+    await ok(request(boss, "POST", `${id}/release/start`, { ...recipientForStart, recipient_name: "Quem retira" }));
     await ok(request(boss, "POST", `${id}/release/recipient`, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" }));
     await ok(request(boss, "POST", `${id}/release/approve`, { authority_reference: "AUT", ...(await attachReleaseDocument({ tenantId: own.id }, id, admin)) }));
     return id;

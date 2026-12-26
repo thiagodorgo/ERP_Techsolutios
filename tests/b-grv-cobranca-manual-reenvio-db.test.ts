@@ -25,6 +25,7 @@ import {
   withApplicationName,
 } from "./helpers/pg-barrier.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("cobranca-manual-reenvio");
@@ -288,7 +289,7 @@ if (!databaseUrl) {
       const p = await newProcess(w);
       const body = { ...additional(), client_action_id: randomUUID() };
       const first = await post(w.op, p.id, body);
-      const started = await call(w.ao, "POST", `/impound-processes/${p.id}/release/start`, { recipient_name: "Pessoa recebedora" });
+      const started = await call(w.ao, "POST", `/impound-processes/${p.id}/release/start`, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.equal(started.status, 201, JSON.stringify(started.body));
       const before = { stamps: await stamps(p.id), seqs: await seqs(p.id) };
       const second = await post(w.op, p.id, body);
@@ -616,7 +617,7 @@ if (!databaseUrl) {
         for (let i = 0; i < (keyed ? 2 : 1); i += 1) assert.ok((await post(w.op, p.id, body)).status < 300);
       }
       const statement = (await call(w.ao, "GET", `${chargesPath(p.id)}/statement`)).body;
-      const started = await call(w.ao, "POST", `/impound-processes/${p.id}/release/start`, { recipient_name: "Pessoa recebedora" });
+      const started = await call(w.ao, "POST", `/impound-processes/${p.id}/release/start`, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const approved = await call(w.ao, "POST", `/impound-processes/${p.id}/release/approve`, { authority_reference: "AUT-1", ...(await attachReleaseDocument(w.ao, p.id, admin)) });
       assert.equal((await call(w.ao, "POST", `/impound-processes/${p.id}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
       const blocked = await call(w.ao, "POST", `/impound-processes/${p.id}/release/consume`, {});

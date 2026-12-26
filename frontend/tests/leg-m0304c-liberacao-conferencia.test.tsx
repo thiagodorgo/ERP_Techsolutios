@@ -78,6 +78,16 @@ async function mount(status: string) {
 }
 const button = (root: MiniDomNode, label: string) => elements(root, (el) => el.localName === "button" && (el.getAttribute("aria-label") === label || text(el).trim() === label))[0];
 const click = async (el: MiniDomElement) => { await act(async () => el.click()); await settle(); };
+// F22 — a abertura pede quem retira antes de chamar o servidor.
+const sendRetirador = async (root: MiniDomNode) => {
+  for (const [name, value] of [["recipientName", "Pessoa Um"], ["recipientPhone", "81900000000"], ["recipientStreet", "Rua Exemplo"], ["recipientNumber", "1"], ["recipientCity", "Cidade"], ["recipientState", "PE"]] as const) {
+    const input = elements(root, (el) => el.localName === "input" && propsOf(el).name === name)[0]!;
+    await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { value } }));
+  }
+  const form = elements(root, (el) => el.localName === "form" && el.getAttribute("data-retirador") !== null)[0]!;
+  await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault: () => undefined }));
+  await settle();
+};
 
 const FAILED = "Não foi possível confirmar a conferência do período já cobrado no sistema antigo. Tente de novo.";
 const WAITING = "A liberação deste veículo aguarda a conferência do período já cobrado no sistema antigo.";
@@ -142,6 +152,7 @@ test("T-16d recusa do servidor depois do clique vira frase de negocio e a confer
     };
     const view = await mount("ACTIVE_CUSTODY");
     await click(button(view.host, "Iniciar liberação"));
+    await sendRetirador(view.host);
     assert.match(text(view.host), expected);
     assert.equal(text(view.host).includes(reason), false, "sem código cru");
     if (status === 409) assert.equal(button(view.host, "Iniciar liberação"), undefined, "relida: agora está fechada");
