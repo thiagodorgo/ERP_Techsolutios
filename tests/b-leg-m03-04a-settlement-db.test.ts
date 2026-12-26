@@ -489,6 +489,30 @@ if (!connectionString) {
       await teardown(h);
     }
   });
+
+  test("T-04a-15: fonte de faturamento confere recebimento manual no banco", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "relatorio-recebimento", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, s, "150.00");
+      const accountId = await seedAccount(h, s.tenantId);
+      const act = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID(),
+      }), "recebimento");
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(act.receipt.paidAt));
+      const { PrismaBillingSource } = await import("../src/modules/reports/billing/billing.repository.js");
+      const { sumCanonicalMoney } = await import("../src/modules/reports/billing/billing.money.js");
+      const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+      const rows = await new PrismaBillingSource(h.client).list(s.tenantId, scope, { view: "vehicles", from: day, to: day, orderBy: "payment" });
+      const ledger = await h.withTenantRls(h.client, s.tenantId, (tx) => tx.impoundManualSettlement.aggregate({ where: { tenant_id: s.tenantId, process_id: s.processId }, _sum: { amount: true } }));
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].processId, s.processId);
+      assert.equal(sumCanonicalMoney(rows).total, ledger._sum.amount?.toFixed(2));
+      assert.equal(sumCanonicalMoney(rows).total, "150.00");
+    } finally {
+      await teardown(h);
+    }
+  });
 }
 
 // ---------- harness ----------
