@@ -50,3 +50,12 @@ test("T-10A-01: exige prova íntegra e vinculada para cada gate", () => {
     assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: swapped }).blockers.includes("gate_evidence"), key);
   }
 });
+
+test("T-10A-01: até os dezoito hashes fabricados pelo chamador deixam a prontidão bloqueada", () => {
+  const proofs = Object.fromEntries(Array.from({ length: 18 }, (_, i) => {
+    const gate = `gate_${String(i + 1).padStart(2, "0")}`;
+    const payload = { gate, status: "passed", snapshot_sha256: validReadiness.snapshot_sha256, approved_head: validReadiness.approved_head, evidence_ref: `proof-${gate}` };
+    return [gate, { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") }];
+  }));
+  assert.equal(validateCutoverReadiness({ ...validReadiness, gate_evidence: proofs }).status, "blocked");
+});
