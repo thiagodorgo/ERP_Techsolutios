@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 1,
+  "id": "b-seg-financeiro-carimbo-t13",
+  "reason": "Registra no ratchet T13 as 42 pontas L1 do módulo financial-yard-stamps: todas correm no `tx` do callback de withTenantRls/withTenantRlsBudget, cujo setter do GUC da organização é a primeira instrução, e repetem `tenant_id` no WHERE; nenhuma cria acesso por client raiz fora de contexto de organização.",
+  "decisionRef": "B-SEG-FINANCEIRO-CARIMBO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.applyRecords\ttx\tRAW-SQL($executeRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.applyRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.applyRecords\ttx\tRAW-SQL($executeRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.applyRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.applyRecords\ttx\tRAW-SQL($executeRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.applyRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.lockBatch\ttx\tRAW-SQL($queryRaw)\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.lockBatch roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_batches` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.lockBatch\ttx.financialYardStampBatch\tfinancialYardStampBatch.findFirst\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.lockBatch roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_batches` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.lockBatch\ttx.financialYardStampItem\tfinancialYardStampItem.findMany\tfinancial_yard_stamp_items\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.lockBatch roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_items` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.lockFamilyRecords\ttx\tRAW-SQL($executeRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.lockFamilyRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.lockFamilyRecords\ttx\tRAW-SQL($executeRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.lockFamilyRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.lockFamilyRecords\ttx\tRAW-SQL($executeRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.lockFamilyRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.setBatchApplied\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.setBatchApplied roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `audit_logs` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.setBatchApplied\ttx.financialYardStampBatch\tfinancialYardStampBatch.updateMany\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.setBatchApplied roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_batches` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.setBatchUndone\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.setBatchUndone roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `audit_logs` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.setBatchUndone\ttx.financialYardStampBatch\tfinancialYardStampBatch.updateMany\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.setBatchUndone roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_batches` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.undoRecords\ttx\tRAW-SQL($executeRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.undoRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.undoRecords\ttx\tRAW-SQL($executeRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.undoRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.undoRecords\ttx\tRAW-SQL($executeRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.undoRecords roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.updateItemsStatus\ttx.financialYardStampItem\tfinancialYardStampItem.updateMany\tfinancial_yard_stamp_items\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.updateItemsStatus roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_items` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.usedAfter\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.usedAfter roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.usedAfter\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×2",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.usedAfter roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.usedAfter\ttx\tRAW-SQL($queryRaw)\tfinancial_title_changes\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampPrismaRepository.usedAfter roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_title_changes` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.chequeSettlementFamilies\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.chequeSettlementFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.chequeSettlementFamilies\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.chequeSettlementFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualSettlementFamilies\ttx\tRAW-SQL($queryRaw)\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.manualSettlementFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `custody_events` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualSettlementFamilies\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.manualSettlementFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualSettlementFamilies\ttx\tRAW-SQL($queryRaw)\timpound_manual_settlements\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.manualSettlementFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `impound_manual_settlements` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualSettlementFamilies\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.manualSettlementFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `impound_processes` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.propagationByTitle\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.propagationByTitle roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.propagationByTitle\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.propagationByTitle roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.propagationByTitle\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.propagationByTitle roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.reversalFamilies\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.reversalFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.reversalFamilies\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.reversalFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.workOrderTitleFamilies\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.workOrderTitleFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.workOrderTitleFamilies\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.workOrderTitleFamilies roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `impound_processes` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.yardsOfAccount\ttx\tRAW-SQL($queryRaw)\tfinancial_account_yards\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.yardsOfAccount roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_account_yards` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.yardsOfAccount\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): -.yardsOfAccount roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `yards` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.exclude\ttx.financialYardStampItem\tfinancialYardStampItem.updateMany\tfinancial_yard_stamp_items\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.exclude roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_yard_stamp_items` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.listPending roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.listPending roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.listPending roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_titles` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.recordTitleHistory\ttx.financialTitleChange\tfinancialTitleChange.create\tfinancial_title_changes\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.recordTitleHistory roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_title_changes` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.unlinkedAccounts\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.unlinkedAccounts roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `cheques` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.unlinkedAccounts\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-FINANCEIRO-CARIMBO (F1): FinancialYardStampService.unlinkedAccounts roda no `tx` do callback de withTenantRls (o GUC da organização é a 1ª instrução) e repete `tenant_id`; `financial_entries` tem FORCE ROW LEVEL SECURITY. Provado em tests/b-seg-financeiro-carimbo-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+    }
+  ]
+}

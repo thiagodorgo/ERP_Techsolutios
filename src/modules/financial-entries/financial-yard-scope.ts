@@ -28,6 +28,26 @@ export function canReachAccount(scope: EffectiveUserAccessScope, linkedYardIds: 
 }
 
 /**
+ * O pátio do título pode mudar entre a leitura e a trava (marcação do legado e o desfazer dela). Com o título já travado,
+ * vale a mesma regra de quem chega depois: `moneyYardId` foi decidido pelo pátio antigo e só segue se ainda serve.
+ */
+export function assertMoneyYardAfterLock(input: {
+  readonly readTitleYardId: string | undefined;
+  readonly lockedTitleYardId: string | undefined;
+  readonly requestedYardId: string | undefined;
+  readonly moneyYardId: string | undefined;
+  readonly mismatchError: () => Error;
+}): void {
+  if (input.lockedTitleYardId === input.readTitleYardId) return;
+  if (input.lockedTitleYardId === undefined) {
+    if (input.requestedYardId === undefined) throw yardRequiredError(); // o pátio vinha do título, que ficou sem
+    return;
+  }
+  if (input.requestedYardId !== undefined && input.requestedYardId !== input.lockedTitleYardId) throw input.mismatchError();
+  if (input.moneyYardId !== input.lockedTitleYardId) throw accountNotLinkedToYardError(); // conta não serve ao pátio novo
+}
+
+/**
  * O pátio que o dinheiro novo carimba (lançamento e cheque): o pedido ou, na falta dele, o único pátio da conta. Conta de
  * vários pátios nunca decide sozinha. Conta que não serve a pátio nenhum não tem o que carimbar: só quem vê a organização
  * inteira lança nela (os demais não veriam o que gravaram).

@@ -122,6 +122,21 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /cheques/:chequeId/unlink-title",
   ]),
 
+  // B-SEG-FINANCEIRO-CARIMBO (F1) — carimbo do pátio: o dado cobre a organização inteira; só ela decide de que
+  // pátio é o dinheiro que já existia. O alcance é cobrado no serviço (403 organization_scope_required).
+  ...area({
+    area: "carimbo-do-patio", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["financial_titles:update", "financial_entries:update"],
+    evidence: null,
+  }, [
+    "GET /financial-yard-stamps/pending",
+    "POST /financial-yard-stamps/batches",
+    "GET /financial-yard-stamps/batches/:batchId",
+    "POST /financial-yard-stamps/batches/:batchId/exclude",
+    "POST /financial-yard-stamps/batches/:batchId/apply",
+    "POST /financial-yard-stamps/batches/:batchId/undo",
+  ]),
+
   // ---- FORA DA TRAVA: público, sessão própria e console da plataforma ----
   ...area({
     area: "publico", class: "FORA_DA_TRAVA", owner: null,

@@ -93,6 +93,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
   "financial-title-settlement-batches": ["finance"], // B-J4
+  "financial-yard-stamps": ["finance"], // B-SEG-FINANCEIRO-CARIMBO
   "financial-cash-sessions": ["finance"], // B-J4
   "financial-settlements": ["finance"],
   "financial-periods": ["finance"],
