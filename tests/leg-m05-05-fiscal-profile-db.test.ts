@@ -79,9 +79,11 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
   );
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$2::uuid,'2026-01-01')", tenantA, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
+  const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA);
+  const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB);
   await admin.$executeRawUnsafe(
-    "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio sintético A','Endereço sintético A'),($3::uuid,$4::uuid,'Pátio sintético B','Endereço sintético B')",
-    yardA, tenantA, yardB, tenantB,
+    "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$5::uuid,'Pátio sintético A','Endereço sintético A'),($3::uuid,$4::uuid,$6::uuid,'Pátio sintético B','Endereço sintético B')",
+    yardA, tenantA, yardB, tenantB, branchA, branchB,
   );
   const approver = randomUUID();
   const insertRule = async (values: { tenant: string; scope: "YARD" | "GROUP"; yard?: string; level: "MUNICIPAL" | "STATE"; code: string; rate: string; status?: string }) => {

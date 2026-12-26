@@ -60,7 +60,8 @@ async function organization(label: string, options: { readonly profile: "platfor
   await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,$3,$4)", user, tenant, `Usuária ${label}`, `m0505-${label}-${suffix}@example.test`);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')", source, tenant, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
-  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`);
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant);
+  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$4::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`, branchId);
   const approver = randomUUID();
   await admin.$executeRawUnsafe(
     `INSERT INTO fiscal_tax_rules (tenant_id,economic_group_id,yard_id,scope_type,tax_level,tax_code,rate_percent,regime,status,effective_from,approved_by,approved_at,created_by)

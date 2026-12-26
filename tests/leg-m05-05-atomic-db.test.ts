@@ -70,8 +70,9 @@ async function organization() {
   const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
   const actor = { tenantId: tenant, userId: user };
   const profiles: string[] = [];
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant);
   for (const [index, yard] of yards.entries()) {
-    await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio atômico ${index + 1}`);
+    await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$4::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio atômico ${index + 1}`, branchId);
     await admin.legacyRecordMap.create({ data: {
       tenant_id: tenant, source_system: sourceSystem, source_table: "patios", source_key: String(index + 1), source_key_normalized: String(index + 1),
       target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: batch,

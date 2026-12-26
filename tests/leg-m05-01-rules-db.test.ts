@@ -614,18 +614,20 @@ async function seedFixture(db: PrismaClient) {
     "Usuário sintético B",
     `m05-b-${suffix}@example.test`,
   );
+  const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantA);
+  const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantB);
   await db.$executeRawUnsafe(
-    `INSERT INTO yards (id,tenant_id,name,address) VALUES
-      ($1::uuid,$2::uuid,'Pátio A','Endereço A'),
-      ($3::uuid,$2::uuid,'Pátio concorrência','Endereço C'),
-      ($4::uuid,$2::uuid,'Pátio integridade','Endereço I'),
-      ($5::uuid,$2::uuid,'Pátio aptidão','Endereço E'),
-      ($6::uuid,$2::uuid,'Pátio outro','Endereço O'),
-      ($7::uuid,$8::uuid,'Pátio B','Endereço B'),
-      ($9::uuid,$2::uuid,'Pátio corrida inicial','Endereço R1'),
-      ($10::uuid,$2::uuid,'Pátio corrida troca','Endereço R2'),
-      ($11::uuid,$2::uuid,'Pátio ordem de vigência','Endereço V'),
-      ($12::uuid,$2::uuid,'Pátio sem DELETE','Endereço D')`,
+    `INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES
+      ($1::uuid,$2::uuid,$13::uuid,'Pátio A','Endereço A'),
+      ($3::uuid,$2::uuid,$13::uuid,'Pátio concorrência','Endereço C'),
+      ($4::uuid,$2::uuid,$13::uuid,'Pátio integridade','Endereço I'),
+      ($5::uuid,$2::uuid,$13::uuid,'Pátio aptidão','Endereço E'),
+      ($6::uuid,$2::uuid,$13::uuid,'Pátio outro','Endereço O'),
+      ($7::uuid,$8::uuid,$14::uuid,'Pátio B','Endereço B'),
+      ($9::uuid,$2::uuid,$13::uuid,'Pátio corrida inicial','Endereço R1'),
+      ($10::uuid,$2::uuid,$13::uuid,'Pátio corrida troca','Endereço R2'),
+      ($11::uuid,$2::uuid,$13::uuid,'Pátio ordem de vigência','Endereço V'),
+      ($12::uuid,$2::uuid,$13::uuid,'Pátio sem DELETE','Endereço D')`,
     yardA,
     tenantA,
     yardConcurrency,
@@ -638,6 +640,8 @@ async function seedFixture(db: PrismaClient) {
     yardRaceSwap,
     yardOrder,
     yardDelete,
+    branchA,
+    branchB,
   );
   return {
     tenantA,
