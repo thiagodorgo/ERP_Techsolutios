@@ -480,6 +480,33 @@ if (!connectionString) {
     assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
   });
 
+  // T-TP-13 DB complementar: a outra organização usa as rotas com sua própria sessão.
+  test("outra organização não lista, recebe nem cancela a troca", async () => {
+    const processId = await vehicle();
+    await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    await ok("iniciar", exit(people.supervisor, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid
+      AND process_id = $2::uuid AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    const plate = (await query<{ vehicle_plate: string }>(`SELECT vehicle_plate FROM impound_processes
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0]!.vehicle_plate;
+    const visible = await call(people.supervisorY, "GET", "/impound-processes/yard-transfers?status=in_transit");
+    assert.equal(visible.status, 200);
+    assert.ok(JSON.stringify(visible.body).includes(plate), "controle: o destino alcança a troca");
+    const other = await call(people.gestorB, "GET", "/impound-processes/yard-transfers?status=in_transit");
+    assert.equal(other.status, 200);
+    assert.equal(JSON.stringify(other.body).includes(plate), false);
+    assert.equal(JSON.stringify(other.body).includes(transfer.id), false);
+    assert.deepEqual(reason(await call(people.gestorB, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
+      { plate_confirmed: true })), [404, "not_found"]);
+    assert.deepEqual(reason(await call(people.gestorB, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/cancel`,
+      { reason: "Viagem cancelada" })), [404, "not_found"]);
+    assert.deepEqual(await query(`SELECT status FROM yard_transfers WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, transfer.id), [{ status: "IN_TRANSIT" }]);
+    assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+    assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
