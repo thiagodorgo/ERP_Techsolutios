@@ -13,6 +13,7 @@ export type CashOutResult = {
 
 /** Todas as operações deste contrato pertencem à MESMA transação da organização. */
 export interface CashOutPaymentTransaction {
+  lockCashOutLimit(tenantId: string): Promise<void>;
   lockActorScope(tenantId: string, userId: string): Promise<void>;
   lockFinancialPeriod(tenantId: string, period: string): Promise<void>;
   findSessionWithYard(tenantId: string, sessionId: string): Promise<{ readonly session: FinancialCashSession } | undefined>;
@@ -49,6 +50,7 @@ export class CashOutPaymentService {
     const input = parseCashOut(raw);
     const now = new Date();
     return this.uow.run(actor.tenantId, async (ctx) => {
+      await ctx.lockCashOutLimit(actor.tenantId);
       await ctx.lockActorScope(actor.tenantId, actor.userId);
       await ctx.lockFinancialPeriod(actor.tenantId, deriveCompetencia(now));
       const session = await ctx.findOpenForUpdate(actor.tenantId, cashSessionId); // CASH_OUT_SESSION_LOCK

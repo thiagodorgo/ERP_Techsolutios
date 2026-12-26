@@ -11,6 +11,7 @@ const withdrawal = { kind: "withdrawal", amount: "20.00", destination: "Banco", 
 function harness(overrides: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const ctx = {
+    lockCashOutLimit: async () => { calls.push("limit-lock"); },
     lockActorScope: async () => { calls.push("actor-lock"); },
     findSessionWithYard: async () => ({ session }),
     lockFinancialPeriod: async () => { calls.push("period-lock"); },
@@ -35,7 +36,7 @@ test("paga com trava, alcance e lançamento na mesma transação", async () => {
   const { service, calls } = harness();
   const result = await service.register(actor, "session", withdrawal);
   assert.equal(result.status, "paid");
-  assert.deepEqual(calls, ["begin", "actor-lock", "period-lock", "lock", "scope", "yard-lock", "replay", "drawer", "limit", "destination", "request:registered", "entry", "paid", "commit"]);
+  assert.deepEqual(calls, ["begin", "limit-lock", "actor-lock", "period-lock", "lock", "scope", "yard-lock", "replay", "drawer", "limit", "destination", "request:registered", "entry", "paid", "commit"]);
 });
 
 test("soma pendente ultrapassa limite sem inserir lançamento", async () => {

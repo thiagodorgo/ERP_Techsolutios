@@ -1,10 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { acquirePeriodLockShared } from "../../database/financial-period-lock.js";
+import { acquireNamedLockExclusive, acquirePeriodLockShared } from "../../database/financial-period-lock.js";
 import { deriveCompetencia } from "../../config/business-time.js";
 import { accountInactiveError, currencyMismatchError, periodClosedError } from "../financial-entries/financial-entry.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { effectiveCashOutLimit, type CashOutLimitTransaction, type CashOutLimitUow } from "./cash-out-limit.js";
 import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult } from "./cash-out-payment.service.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
@@ -37,6 +38,7 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
       const cash = new PrismaCashSessionRepository(tx).context();
       const fin = createFinancialUowContextForTx(tx, tenantId, this.prisma);
       const ctx: CashOutPaymentTransaction = {
+        lockCashOutLimit: (tenant) => acquireNamedLockExclusive(tx, `cash_out_limit:${tenant}`),
         findOpenForUpdate: cash.findOpenForUpdate,
         findSessionWithYard: cash.findSessionWithYard,
         lockActorScope: async (_tenant, user) => { await fin.lockActorYardScope(user); },
@@ -61,9 +63,7 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
         },
         getCashOutLimit: async (tenant) => {
           const row = await tx.tenantSetting.findUnique({ where: { tenant_id_key: { tenant_id: tenant, key: "cash_out_limit_cents" } } });
-          const text = row?.value ?? "";
-          const value = /^[0-9]+$/.test(text) ? Number(text) : NaN;
-          return Number.isSafeInteger(value) && value >= 100 && value <= 1000000 ? value : 5000;
+          return effectiveCashOutLimit(row?.value);
         },
         sumCashOutsByDestinationDay: async (tenant, yard, destination, start, end) => {
           const rows = await tx.$queryRaw<Array<{ cents: bigint }>>`
@@ -113,6 +113,24 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
       if ((error as { code?: unknown } | null)?.code === "P2002") return attempt();
       throw error;
     }
+  }
+}
+
+/** Configuração por organização; escrita serializa com pagamentos em andamento. */
+export class PrismaCashOutLimitUow implements CashOutLimitUow {
+  constructor(private readonly prisma: PrismaClient) {}
+  run<T>(tenantId: string, work: (ctx: CashOutLimitTransaction) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => work({
+      lockLimit: (tenant) => acquireNamedLockExclusive(tx, `cash_out_limit:${tenant}`),
+      readLimit: async (tenant) => (await tx.tenantSetting.findUnique({ where: { tenant_id_key: { tenant_id: tenant, key: "cash_out_limit_cents" } } }))?.value,
+      writeLimit: async (tenant, user, value) => {
+        await tx.tenantSetting.upsert({
+          where: { tenant_id_key: { tenant_id: tenant, key: "cash_out_limit_cents" } },
+          create: { tenant_id: tenant, key: "cash_out_limit_cents", value: String(value), category: "cash", updated_by: user },
+          update: { value: String(value), category: "cash", updated_by: user },
+        });
+      },
+    }));
   }
 }
 
