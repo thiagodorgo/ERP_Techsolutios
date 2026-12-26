@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaProfessionalStatementRepository } from "../professional-statements/professional-statement-prisma.repository.js";
 import { createProfessionalStatementForSourceInRepository } from "../professional-statements/professional-statement.service.js";
@@ -1259,8 +1260,18 @@ export class RlsPrismaCommissionRepository implements CommissionRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).activePolicyNameExists(tenantId, name));
   }
 
-  createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaCommissionRepository(tx).createPolicy(input));
+  createPolicy(input: CreateCommissionPolicyInput, options?: { readonly requireUniqueActiveName?: boolean }): Promise<CommissionPolicy> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const repository = new PrismaCommissionRepository(tx);
+      // O índice parcial só será decidido após o censo C-55/C-65.
+      if (options?.requireUniqueActiveName && input.status !== "archived") {
+        await acquireNamedLockExclusive(tx, JSON.stringify(["commission-policy-name", input.tenantId.toLowerCase(), input.name]));
+        if (await repository.activePolicyNameExists(input.tenantId, input.name)) {
+          throw new CommissionError(409, "COMMISSION_CONFLICT", "policy_name_exists", "Já existe uma política com este nome.");
+        }
+      }
+      return repository.createPolicy(input);
+    }, { isolationLevel: "ReadCommitted" });
   }
 
   listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {

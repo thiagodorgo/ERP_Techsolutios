@@ -68,7 +68,7 @@ import {
 export interface CommissionRepository {
   policyYardExists(tenantId: string, yardId: string): Promise<boolean>;
   activePolicyNameExists(tenantId: string, name: string): Promise<boolean>;
-  createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy>;
+  createPolicy(input: CreateCommissionPolicyInput, options?: { readonly requireUniqueActiveName?: boolean }): Promise<CommissionPolicy>;
   listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>>;
   createBasisEvent(input: CreateCommissionBasisEventInput): Promise<CommissionBasisEvent>;
   listBasisEvents(input: ListCommissionBasisEventsInput): Promise<ListResult<CommissionBasisEvent>>;
@@ -133,6 +133,10 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     return !!(await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId));
   }
   async activePolicyNameExists(tenantId: string, name: string): Promise<boolean> {
+    return this.hasActivePolicyName(tenantId, name);
+  }
+
+  private hasActivePolicyName(tenantId: string, name: string): boolean {
     return [...this.policies.values()].some((policy) => policy.tenantId === tenantId && policy.name === name && policy.status !== "archived");
   }
   private readonly basisEvents = new Map<string, CommissionBasisEvent>();
@@ -160,7 +164,10 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     set.add(userId);
   }
 
-  async createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy> {
+  async createPolicy(input: CreateCommissionPolicyInput, options?: { readonly requireUniqueActiveName?: boolean }): Promise<CommissionPolicy> {
+    if (options?.requireUniqueActiveName && input.status !== "archived" && this.hasActivePolicyName(input.tenantId, input.name)) {
+      throw new CommissionError(409, "COMMISSION_CONFLICT", "policy_name_exists", "Já existe uma política com este nome.");
+    }
     const now = new Date();
     const policyId = randomUUID();
     const rules: CommissionPolicyRule[] = input.rules.map((rule) => ({

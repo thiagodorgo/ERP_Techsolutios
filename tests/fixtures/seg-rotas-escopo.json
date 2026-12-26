@@ -559,7 +559,7 @@
   "POST /api/v1/cheques/:chequeId/deposit": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "POST /api/v1/cheques/:chequeId/unlink-title": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "POST /api/v1/commissions/basis-events": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "POST /api/v1/commissions/policies": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/commissions/policies": {"escopo":"PATIO","prova":"src/modules/commissions/commission.service.ts#canAccessRequiredYard"},
   "POST /api/v1/commissions/reconcile": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/commissions/settlements": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/cost-centers": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

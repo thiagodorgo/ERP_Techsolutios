@@ -14,7 +14,7 @@ process.env.NODE_ENV = "test";
 process.env.JWT_SECRET ??= "dev-only-change-me";
 process.env.JWT_EXPIRES_IN ??= "15m";
 
-test("rota de comissão usa sessão e alcance efetivo, sem gravar pátios negados", async () => {
+test("T-81 HTTP: política autoriza o próprio pátio e retorna o mesmo 404 nos demais", async () => {
   const admin = createPrismaClient(url);
   const role = await createEphemeralRole(admin, url);
   const tenantId = randomUUID(), foreignTenant = randomUUID(), userId = randomUUID(), yardA = randomUUID(), yardB = randomUUID(), yardForeign = randomUUID(), suffix = randomUUID();
@@ -39,20 +39,25 @@ test("rota de comissão usa sessão e alcance efetivo, sem gravar pátios negado
     try {
       await new Promise<void>((resolve) => server.once("listening", resolve));
       const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email, roles: ["finance"] });
-      const send = async (yardId: string) => {
-        const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/commissions/policies`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ name: "Política", scope: "yard", yardId, vertical: "field_services", effectiveFrom: "2026-01-01" }) });
+      const send = async (policy: { scope: "yard"; yardId: string } | { scope: "tenant" }, name = "Política") => {
+        const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/commissions/policies`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ name, ...policy, vertical: "field_services", effectiveFrom: "2026-01-01" }) });
         return { status: response.status, body: await response.json() as { error?: { reason?: string } } };
       };
-      for (const yardId of [yardA, yardB, yardForeign]) {
-        const response = await send(yardId);
-        assert.equal(response.status, 403);
-        assert.equal(response.body.error?.reason, "area_needs_whole_company");
+      for (const yardId of [yardB, yardForeign, randomUUID()]) {
+        const response = await send({ scope: "yard", yardId });
+        assert.equal(response.status, 404);
+        assert.equal(response.body.error?.reason, "policy_yard_not_found");
       }
+      const companyDenied = await send({ scope: "tenant" });
+      assert.equal(companyDenied.status, 404);
+      assert.equal(companyDenied.body.error?.reason, "policy_scope_not_found");
       assert.equal(await admin.commissionPolicy.count({ where: { tenant_id: tenantId } }), 0);
+      assert.equal((await send({ scope: "yard", yardId: yardA })).status, 201);
+      assert.equal(await admin.commissionPolicy.count({ where: { tenant_id: tenantId, yard_id: yardA } }), 1);
       await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId, user_id: userId } });
       await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
-      assert.equal((await send(yardA)).status, 201);
-      assert.equal(await admin.commissionPolicy.count({ where: { tenant_id: tenantId } }), 1);
+      assert.equal((await send({ scope: "tenant" }, "Política da empresa")).status, 201);
+      assert.equal(await admin.commissionPolicy.count({ where: { tenant_id: tenantId } }), 2);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

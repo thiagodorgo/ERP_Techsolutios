@@ -36,12 +36,12 @@ test("nome é único entre políticas não arquivadas", async () => {
 });
 
 test("política de pátio acessível persiste o pátio", async () => {
-  const yardId = "00000000-0000-4000-8000-000000000004";
+  const yardId = "abcdef00-0000-4000-8000-000000000004";
   const repository = new InMemoryCommissionRepository();
   repository.registerPolicyYardForTests(actor.tenantId, yardId);
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
   const service = new CommissionService(repository);
-  assert.equal((await service.createPolicy(actor, { ...input, scope: "yard", yardId })).yardId, yardId);
+  assert.equal((await service.createPolicy(actor, { ...input, scope: "yard", yardId: yardId.toUpperCase() })).yardId, yardId);
 });
 
 test("pátio existente fora do alcance e pátio de outra organização retornam 404", async () => {

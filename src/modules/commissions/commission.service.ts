@@ -120,9 +120,9 @@ export class CommissionService {
     if (scope === "tenant" && !reach.organizationWide) {
       throw new CommissionError(404, "COMMISSION_NOT_FOUND", "policy_scope_not_found", "Escopo não encontrado.");
     }
-    const yardId = scope === "yard" ? parseRequiredUuid(body.yardId ?? body.yard_id, "yardId") : undefined;
-    if (yardId && (!(await this.repository.policyYardExists(actor.tenantId, yardId)) ||
-      !canAccessRequiredYard(reach, yardId))) {
+    const yardId = scope === "yard" ? parseRequiredUuid(body.yardId ?? body.yard_id, "yardId").toLowerCase() : undefined;
+    if (yardId && (!canAccessRequiredYard(reach, yardId) ||
+      !(await this.repository.policyYardExists(actor.tenantId, yardId)))) {
       throw new CommissionError(404, "COMMISSION_NOT_FOUND", "policy_yard_not_found", "Pátio não encontrado.");
     }
     const vertical = optionalString(body.vertical, 80);
@@ -151,11 +151,10 @@ export class CommissionService {
 
     assertCreationRequirements("commissionPolicy", { name: input.name, scope, vertical, effective_from: effectiveFrom });
 
-
     if (input.status !== "archived" && await this.repository.activePolicyNameExists(actor.tenantId, input.name)) {
       throw new CommissionError(409, "COMMISSION_CONFLICT", "policy_name_exists", "Já existe uma política com este nome.");
     }
-    return this.repository.createPolicy(input);
+    return this.repository.createPolicy(input, { requireUniqueActiveName: true });
   }
 
   listBasisEvents(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionBasisEvent>> {

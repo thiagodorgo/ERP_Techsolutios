@@ -872,9 +872,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /tariffs/:tariffId",
   ]),
   ...area({
+    area: "politicas-de-comissao", class: "SEPARA", owner: null,
+    reach: ["commissions:manage_policy"],
+    evidence: "tests/b-cadsem-patio-organizacao-db.test.ts",
+  }, [
+    "POST /commissions/policies",
+  ]),
+  ...area({
     area: "comissoes-e-extrato", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO",
     reach: [
-      "commissions:calculate", "commissions:manage_policy", "commissions:read", "commissions:settle",
+      "commissions:calculate", "commissions:read", "commissions:settle",
       "professional_statements:create", "professional_statements:read", "professional_statements:update",
       "screen:fleet.statement", "screen:fleet.statementDetail",
     ],
@@ -887,7 +894,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /commissions/payees",
     "GET /commissions/payees/:userId/overview",
     "GET /commissions/policies",
-    "POST /commissions/policies",
     "GET /commissions/rates",
     "PUT /commissions/rates/payees/:userId",
     "GET /commissions/rates/payees/:userId/history",
