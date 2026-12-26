@@ -1348,7 +1348,10 @@ export class WorkOrderService {
     body: RawRecord,
     audit: AuditRequestContext = {},
   ): Promise<ChangeWorkOrderYardResult> {
-    if (actorMutatesAssignedOnly(actor)) throw yardChangeFieldForbiddenError(); // OS-PATIO-F3:campo
+    if (actorMutatesAssignedOnly(actor)) {
+      await this.getForMutation(actor, workOrderId); // a OS de outro técnico recusa como em toda via da OS
+      throw yardChangeFieldForbiddenError(); // OS-PATIO-F3:campo
+    }
     const yardId = parseRequiredUuid(String(body.yard_id ?? ""), "yardId").toLowerCase();
     if (body.expected_yard_id === undefined) throw yardExpectedRequiredError();
     const expected =

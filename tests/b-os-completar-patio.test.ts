@@ -24,18 +24,24 @@ const recusa = (statusCode: number, reason: string) => (error: unknown) => {
   return true;
 };
 
-async function mundo(reach: EffectiveUserAccessScope, over: { yardId?: string | null; status?: string } = {}) {
+async function mundo(reach: EffectiveUserAccessScope, over: { yardId?: string | null; status?: string; assignedOperatorId?: string } = {}) {
   const repositorio = new InMemoryWorkOrderRepository();
   const service = new WorkOrderService(repositorio, { resolveCreationReach: async () => reach, resolveActorOperatorProfileIdStrict: async () => undefined } as never);
   const criada = await repositorio.create({ tenantId, code: "OS-000001", title: "OS sintética", priority: "medium", yardId: over.yardId ?? null } as never);
   const guardada = (repositorio as unknown as { workOrders: Map<string, any> }).workOrders;
+  if (over.assignedOperatorId) guardada.set(criada.id, { ...guardada.get(criada.id), assignedOperatorId: over.assignedOperatorId });
   if (over.status) guardada.set(criada.id, { ...guardada.get(criada.id), status: over.status });
   return { repositorio, service, id: criada.id, patio: () => guardada.get(criada.id).yardId as string | null };
 }
 
 test("F3 recusas: campo, esperado ausente, motivo e OS encerrada; nada é gravado", async () => {
   const aberta = await mundo(alcance(true), { yardId: norte });
-  await assert.rejects(aberta.service.changeYard(ator(["field_technician"]), aberta.id, { yard_id: sul, expected_yard_id: norte, reason: "x" }), recusa(403, "work_order_yard_office_only"));
+  const tecnico = ator(["field_technician"]);
+  const pedido = { yard_id: sul, expected_yard_id: norte, reason: "x" };
+  await assert.rejects(aberta.service.changeYard(tecnico, aberta.id, pedido), recusa(403, "not_assigned_to_actor"));
+  const doTecnico = await mundo(alcance(true), { yardId: norte, assignedOperatorId: tecnico.userId });
+  await assert.rejects(doTecnico.service.changeYard(tecnico, doTecnico.id, pedido), recusa(403, "work_order_yard_office_only"));
+  assert.equal(doTecnico.patio(), norte);
   await assert.rejects(aberta.service.changeYard(gestor, aberta.id, { yard_id: sul, reason: "x" }), recusa(400, "expected_yard_id_required"));
   await assert.rejects(aberta.service.changeYard(gestor, aberta.id, { yard_id: sul, expected_yard_id: norte, reason: "  " }), recusa(422, "yard_change_reason_required"));
   assert.equal(aberta.patio(), norte);
