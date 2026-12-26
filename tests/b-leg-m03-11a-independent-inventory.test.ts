@@ -25,5 +25,6 @@ test("M03 contract rejects missing extra and duplicate source columns", () => {
   assert.doesNotThrow(() => assertM03Inventory(rows));
   assert.throws(() => assertM03Inventory(rows.slice(1)));
   assert.throws(() => assertM03Inventory([...rows, "contas.campo_novo"]));
+  assert.throws(() => assertM03Inventory([...rows.slice(1), "contas.campo_novo"]));
   assert.throws(() => assertM03Inventory([...rows.slice(1), rows[1]!]));
 });
