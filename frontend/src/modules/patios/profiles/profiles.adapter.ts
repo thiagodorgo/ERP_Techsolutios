@@ -131,6 +131,14 @@ export function filterProfiles(items: readonly ProfileItem[], filters: { search:
   });
 }
 
+/** Texto da coluna "Aplica-se a": os nomes dos pátios quando todos são conhecidos; senão, quantos são. */
+export function getYardApplicationLabel(profile: Pick<ProfileItem, "appliesToAllYards" | "yardIds">, names: ReadonlyMap<string, string>): string {
+  if (profile.appliesToAllYards) return "Todos os pátios";
+  if (profile.yardIds.length === 0) return "—";
+  const known = profile.yardIds.map((id) => names.get(id)).filter((name): name is string => Boolean(name));
+  return known.length === profile.yardIds.length ? known.join(", ") : `${profile.yardIds.length} pátio(s)`;
+}
+
 export function validateProfileName(name: string): string | null {
   const trimmed = name.trim();
   if (!trimmed) return "Nome é obrigatório.";
@@ -162,6 +170,8 @@ function adaptProfileItem(input: unknown): ProfileItem | null {
     dailyCapLabel: readString(item, ["dailyCapLabel"]) ?? getDailyCapLabel(dailyCap),
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    appliesToAllYards: readBoolean(item, ["appliesToAllYards", "applies_to_all_yards"]) ?? false,
+    yardIds: (readArray(item.yardIds ?? item.yard_ids) ?? []).filter((id): id is string => typeof id === "string"),
   };
 }
 

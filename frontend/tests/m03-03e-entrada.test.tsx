@@ -119,6 +119,7 @@ async function createWith(model: string, rule: string | null) {
   const view = await mount(h(PerfilFormModal, { profile: null, context: {}, onClose: noop, onSaved: noop }));
   try {
     await change(byId(view.container, "perfil-field-name"), "Convênio por data");
+    await change(byId(view.container, "perfil-field-all-yards"), true);
     await change(byId(view.container, "perfil-field-daily-model"), model);
     if (rule !== null) {
       assert.ok(byId(view.container, "perfil-field-daily-date-rule"), "a regra só aparece no modelo por data");
@@ -170,6 +171,7 @@ test("T-E17 perfil: trocar o modelo para fora de 'Por data' desliga a regra esco
   const view = await mount(h(PerfilFormModal, { profile: null, context: {}, onClose: noop, onSaved: noop }));
   try {
     await change(byId(view.container, "perfil-field-name"), "Convênio");
+    await change(byId(view.container, "perfil-field-all-yards"), true);
     await change(byId(view.container, "perfil-field-daily-model"), "DATE_BASED");
     await change(byId(view.container, "perfil-field-daily-date-rule"), "overnight");
     await change(byId(view.container, "perfil-field-daily-model"), "CALENDAR");
@@ -189,6 +191,7 @@ test("T-E17 perfil: edição lê a regra gravada e envia a troca no PATCH", asyn
     id: "perfil-9", name: "Contrato Norte", scope: "PUBLIC_AGREEMENT", active: true, ownerNotifDays: 30, noticeEdictDay: 45,
     auctionEligibleDay: 60, auctionEdictBusinessDays: 15, dailyModel: "DATE_BASED", dailyModelLabel: "Por data",
     dailyDateMidnightRule: true, dailyDateOvernightRule: false, dailyCap: "SIX_MONTHS", releaseRequirements: [], notes: null,
+    appliesToAllYards: true, yardIds: [],
   } as unknown as Parameters<typeof PerfilFormModal>[0]["profile"];
   const view = await mount(h(PerfilFormModal, { profile, context: {}, onClose: noop, onSaved: noop }));
   try {
@@ -481,6 +484,7 @@ test("T-E17 exigir composição nasce desmarcado e é enviado", async () => {
     assert.equal(propsOf(checkbox).checked, false);
     await change(checkbox, true);
     await change(byId(view.container, "perfil-field-name"), "Perfil com composição");
+    await change(byId(view.container, "perfil-field-all-yards"), true);
     await submit(view.container);
     assert.equal((calls.find((call) => call.method === "POST")!.body as Record<string, unknown>).entryCompositionRequired, true);
   } finally { await view.unmount(); }
