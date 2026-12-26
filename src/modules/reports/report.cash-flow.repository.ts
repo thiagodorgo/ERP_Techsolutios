@@ -36,6 +36,7 @@ export function queryCashFlowProjection(client: PrismaClient, input: CashFlowPro
         SELECT direction, currency, SUM(amount) AS amount FROM financial_entries
         WHERE tenant_id = ${input.tenantId}::uuid AND deleted_at IS NULL
           AND (occurred_at AT TIME ZONE ${BUSINESS_TIMEZONE})::date = ${input.today}::date AND ${yardCondition}
+          AND account_id = ANY(${accounts.map((account) => account.id)}::uuid[])
         GROUP BY direction, currency
       `) : Promise.resolve([]),
       access.consolidated && access.candidates.length ? tx.financialEntry.groupBy({

@@ -163,7 +163,7 @@ if (!connectionString) {
          $fn$`,
       );
       await h.client.$executeRawUnsafe(
-        `CREATE TRIGGER m04_02b_fail_third BEFORE INSERT ON financial_titles FOR EACH ROW EXECUTE FUNCTION m04_02b_fail_third_installment()`,
+        `CREATE TRIGGER m04_02b_fail_third BEFORE INSERT ON financial_titles FOR EACH ROW WHEN (NEW.tenant_id = '${s.tenantId}'::uuid) EXECUTE FUNCTION m04_02b_fail_third_installment()`,
       );
       try {
         await assert.rejects(
