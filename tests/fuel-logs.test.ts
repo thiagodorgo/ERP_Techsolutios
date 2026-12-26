@@ -62,6 +62,13 @@ test("[F1] a forma informada permanece no abastecimento", async () => {
   assert.equal((result.fuelLog as FuelLog & { paymentMode?: string }).paymentMode, "on_account");
 });
 
+test("[F1] reenvio com forma de pagamento diferente é conflito", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", client_action_id: randomUUID() };
+  await service.create(actor, body);
+  await assert.rejects(() => service.create(actor, { ...body, payment_mode: "paid_now" }), (error: any) => error.reason === "client_action_conflict");
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,
