@@ -136,10 +136,15 @@ export type UpdateProviderVehicleInput = Partial<
   readonly actorUserId: string;
   // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.
   readonly authorizedUntil?: Date | null;
-  // Renovação sem atropelar (ER-CRITREB-2212): só grava se a validade no banco ainda for esta (comparação no próprio
-  // UPDATE). Ausente: sem comparação.
-  readonly expectedAuthorizedUntil?: Date;
+  // Sem atropelar (ER-CRITREB-2212 / F2): só grava se a validade no banco ainda for esta (comparação no próprio
+  // UPDATE). Ausente: sem comparação. Nulo: a validade lida era "sem data" — o WHERE exige authorized_until NULL.
+  readonly expectedAuthorizedUntil?: Date | null;
 };
+
+// B-LIBERACAO-VERSAO (F2): a validade lida era de outro dia (data ou "sem data"). Nunca traz o valor do outro.
+export function authorizationChangedError(): ProviderVehicleError {
+  return new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "authorization_changed", "A validade deste reboque mudou depois que você abriu a tela. Confira a data atual e tente de novo.");
+}
 
 // Fora do alcance é respondido como inexistente (não revela que o registro existe).
 export function providerVehicleNotFoundError(): ProviderVehicleError {

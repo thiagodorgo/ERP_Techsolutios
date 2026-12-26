@@ -135,6 +135,38 @@ export function getRelationshipLabel(rel: RecipientRelationship | string | null 
 export const SCREEN_OPERATION_DENIED_MESSAGE =
   "Seu perfil não tem esta operação liberada nesta tela. Nada foi gravado. Peça ao administrador da organização para conferir o acesso.";
 
+// ── A liberação mudou depois de lida ─────────────────────────────────────────────────────────────────────────
+// Quem retira é um dado só para a pessoa: nome, documento e relação aparecem juntos.
+const CHANGED_FIELD_LABELS: Readonly<Record<string, string>> = {
+  recipientPartyId: "Quem retira",
+  recipientName: "Quem retira",
+  recipientDocument: "Quem retira",
+  recipientRelationship: "Quem retira",
+  invoiceRecipientRole: "Quem recebe a nota",
+  releaseDateInformed: "Data da liberação informada",
+  recipientPhone: "Telefone",
+  recipientStreet: "Rua",
+  recipientNumber: "Número",
+  recipientComplement: "Complemento",
+  recipientNeighborhood: "Bairro",
+  recipientCity: "Cidade",
+  recipientState: "UF",
+  recipientPostalCode: "CEP",
+  transportMode: "Como o veículo sai",
+  carrierPlate: "Como o veículo sai",
+};
+
+export function changedFieldLabels(changedFields: readonly string[]): string[] {
+  const changed = new Set(changedFields.map((field) => CHANGED_FIELD_LABELS[field]));
+  return [...new Set(Object.values(CHANGED_FIELD_LABELS))].filter((label) => changed.has(label));
+}
+
+/** Diz o que mudou, sem dizer quem: a gravação pode ter sido desta mesma pessoa, com a resposta perdida no caminho. */
+export function releaseStaleMessage(changedFields: readonly string[]): string {
+  const labels = changedFieldLabels(changedFields);
+  return `Esta liberação foi alterada depois que você abriu a tela${labels.length > 0 ? ` (${labels.join(", ")})` : ""}. Confira e tente de novo.`;
+}
+
 // ── reason 409/403 → PT-BR (white-label) ────────────────────────────────────────────────────────────────────
 // O `reason` vem do corpo do erro do backend ({ error: { code, reason } }). Cobre os 5 reasons do gate de
 // consumação (guardReleaseGate) + os do start (release_already_in_progress / release_freeze_retroactive) + a
@@ -214,6 +246,12 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "legacy_billed_period_unavailable":
       return "Não foi possível consultar a conferência do período cobrado no sistema antigo. Tente de novo em instantes.";
     // Liberação que mudou enquanto a tela estava aberta
+    case "release_version_stale":
+      return releaseStaleMessage([]);
+    case "release_replaced":
+      return "Esta liberação foi encerrada e outra foi aberta. Confira a atual.";
+    case "release_version_required":
+      return "Esta página está desatualizada. Recarregue e tente de novo.";
     case "release_completed":
       return "Esta liberação já foi concluída.";
     case "release_not_active":
@@ -607,6 +645,8 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
   const transportMode = mode && mode in TRANSPORT_MODE_LABELS ? (mode as TransportMode) : null;
   return {
     id,
+    // Sem versão na resposta, a tela manda vazio e o servidor recusa: nunca grava às cegas.
+    version: readString(input, ["version"]) ?? "",
     processId: readString(input, ["processId", "process_id"]) ?? "",
     kind,
     kindLabel: readString(input, ["kindLabel"]) ?? getReleaseKindLabel(kind),

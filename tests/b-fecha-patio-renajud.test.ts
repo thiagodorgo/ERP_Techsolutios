@@ -176,20 +176,28 @@ test("RENAJUD-03: consumar com Renajud registrado depois da abertura é recusado
   const before = await fingerprint(tenantId, processId);
   assert.equal(before.status, "RELEASE_IN_PROGRESS");
 
-  let reconciled = 0;
-  const spied = new ReleaseService(
-    getMemoryReleaseRepositoryForTests(),
-    getMemoryImpoundRepositoryForTests(),
-    async () => undefined,
-    async () => { throw new Error("o fechamento de diárias não pode rodar antes da trava"); },
-    undefined,
-    { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
-    undefined,
-    async () => { reconciled += 1; return { deltaCents: 0 }; },
-  );
-  assert.deepEqual(await rejection(spied.consume(who, processId)), RELEASE_BLOCKED);
-  assert.equal(reconciled, 0, "a remoção não é conciliada antes da recusa");
-  assert.deepEqual(await fingerprint(tenantId, processId), before);
+  let consumed = 0;
+  const repository = getMemoryReleaseRepositoryForTests();
+  const originalConsume = repository.consumeReleaseAtomic;
+  repository.consumeReleaseAtomic = async (...args) => {
+    consumed += 1;
+    return originalConsume.apply(repository, args);
+  };
+  try {
+    const spied = new ReleaseService(
+      repository,
+      getMemoryImpoundRepositoryForTests(),
+      async () => undefined,
+      async () => { throw new Error("o fechamento de diárias não pode rodar antes da trava"); },
+      undefined,
+      { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
+    );
+    assert.deepEqual(await rejection(spied.consume(who, processId)), RELEASE_BLOCKED);
+    assert.equal(consumed, 0, "a remoção não é conciliada antes da recusa");
+    assert.deepEqual(await fingerprint(tenantId, processId), before);
+  } finally {
+    repository.consumeReleaseAtomic = originalConsume;
+  }
 });
 
 test("RENAJUD-04: saída para reparo trava ao montar o dossiê e ao efetuar a saída, inclusive para tenant_admin", async () => {
@@ -197,7 +205,13 @@ test("RENAJUD-04: saída para reparo trava ao montar o dossiê e ao efetuar a sa
     const tenantId = seed.tenantA.id;
     const headers = authHeaders(seed, ["impound:read", "impound:transition", "release:process", "release:approve"]);
     const post = (id: string, route: string, body: unknown) => requestJson(baseUrl, `/api/v1/impound-processes/${id}/release/${route}`, { method: "POST", headers, body });
-    const start = (id: string, body: unknown = {}) => post(id, "for-repair/start", body);
+    const versions = new Map<string, string>();
+    const start = async (id: string, body: unknown = {}) => {
+      const version = versions.get(id);
+      const response = await post(id, "for-repair/start", { ...(body as Record<string, unknown>), ...(version ? { expected_version: version } : {}) });
+      if (typeof response.body?.data?.version === "string") versions.set(id, response.body.data.version);
+      return response;
+    };
     const approve = async (id: string) => post(id, "approve", { authority_reference: "OFICIO-REP-2026-01", ...(await attachReleaseDocument({ tenantId }, id)) });
     const dossier = { repair_deadline: new Date(Date.now() + 20 * DAY).toISOString(), recipient_name: "Transportadora Silva" };
 

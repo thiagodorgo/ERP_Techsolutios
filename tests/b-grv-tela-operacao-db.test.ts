@@ -41,7 +41,7 @@ if (!connectionString) {
 
   type Local = { filial: string; grupo: string; patio: string; area: string; vaga: string; perfil: string; processo: string; notificacao: string; tabela: string; tarifa: string };
   type Pessoa = { readonly userId: string; readonly headers: Record<string, string>; readonly permissoes: ReadonlySet<string> };
-  type Mundo = { h: SessaoRealHarness; org: string; outraOrg: string; a: Local; b: Local; fora: Local; pessoas: Map<string, Pessoa> };
+  type Mundo = { h: SessaoRealHarness; org: string; outraOrg: string; a: Local; b: Local; fora: Local; pessoas: Map<string, Pessoa>; releaseVersion: string };
 
   let mundoPromise: Promise<Mundo> | undefined;
   let harness: SessaoRealHarness | undefined;
@@ -143,11 +143,22 @@ if (!connectionString) {
     const base = { h, org, outraOrg, a: await novoLocal(h, org, "A"), b: await novoLocal(h, org, "B"), fora: await novoLocal(h, outraOrg, "C") };
     const pessoas = new Map<string, Pessoa>();
     for (const papel of PATIO) pessoas.set(papel, await pessoa(base, papel.replace("legacy_", "").replaceAll("_", "-"), [papel]));
-    return { ...base, pessoas };
+    // A matriz consulta processos sem liberação. A versão bem formada vem de uma abertura real separada,
+    // para chegar ao recorte/404 sem fabricar um token nem alterar os processos observados na matriz.
+    const fixtureProcesso = await novoProcesso(h, org, base.a);
+    const fixture = await requestJson(h.baseUrl, `/api/v1/impound-processes/${fixtureProcesso}/release/start`, {
+      method: "POST", headers: { ...pessoas.get("legacy_unit_manager")!.headers, "x-screen-path": "/patios/liberacoes" }, body: {},
+    });
+    const releaseVersion = (fixture.body.data as { version?: unknown } | undefined)?.version;
+    if (fixture.status !== 201 || typeof releaseVersion !== "string") throw new Error(`Falha abrindo liberação da fixture: ${fixture.status}`);
+    return { ...base, pessoas, releaseVersion };
   }
 
   type Resposta = { status: number; reason?: string; texto: string };
   async function chamar(m: Mundo, quem: Pessoa, metodo: string, caminho: string, corpo?: unknown, pagina?: string): Promise<Resposta> {
+    if (metodo === "POST" && /^\/impound-processes\/[^/]+\/release\/(?:recipient|transport|consume)$/.test(caminho)) {
+      corpo = { ...(corpo as Record<string, unknown>), expected_version: m.releaseVersion };
+    }
     const resposta = await requestJson(m.h.baseUrl, `/api/v1${caminho}`, {
       method: metodo,
       headers: { ...quem.headers, ...(pagina ? { "x-screen-path": pagina } : {}) },

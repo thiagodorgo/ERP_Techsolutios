@@ -199,6 +199,13 @@ if (!connectionString) {
   }
 
   async function call(who: Person, method: string, route: string, body?: unknown): Promise<Reply> {
+    const versioned = method === "POST" && /^(\/impound-processes\/[^/]+\/release)\/(recipient|transport|consume|for-repair\/start)$/.exec(route);
+    if (versioned) {
+      const current = await call(who, "GET", versioned[1]!);
+      const version = current.body?.data?.version;
+      if (current.status === 200 && typeof version === "string") body = { ...(body as Record<string, unknown>), expected_version: version };
+      else if (versioned[2] !== "for-repair/start" || current.status !== 404) throw new Error(`Falha lendo versão: ${current.status}`);
+    }
     const form = body instanceof FormData;
     const response = await fetch(`${baseUrl}/api/v1${route}`, {
       method,

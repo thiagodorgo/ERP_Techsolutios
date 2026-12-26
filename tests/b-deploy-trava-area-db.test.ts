@@ -396,6 +396,13 @@ if (!connectionString) {
     await admin.$executeRawUnsafe(`INSERT INTO operator_profiles (tenant_id, user_id) VALUES ($1::uuid, $2::uuid)`, org, tecnico.userId);
 
     const passo = async (quem: Pessoa, metodo: string, caminho: string, corpo?: Json | FormData): Promise<Json> => {
+      const versioned = metodo === "POST" && /^(\/impound-processes\/[^/]+\/release)\/(?:recipient|transport|consume)$/.exec(caminho);
+      if (versioned) {
+        const current = await chamar(quem, "GET", versioned[1]!);
+        const version = current.corpo.data?.version;
+        if (current.status !== 200 || typeof version !== "string") throw new Error(`Falha lendo versão: ${current.status}`);
+        corpo = { ...(corpo as Json), expected_version: version };
+      }
       const resposta = await chamar(quem, metodo, caminho, corpo);
       assert.notEqual(motivo(resposta), MOTIVO, `${metodo} ${caminho} trancou o balcão`);
       assert.ok(resposta.status >= 200 && resposta.status < 300, `${metodo} ${caminho}: ${resposta.status} ${resposta.texto}`);
