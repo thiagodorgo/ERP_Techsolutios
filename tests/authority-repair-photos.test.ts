@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { presentationAct } from "./helpers/presentation-proof.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -174,7 +175,7 @@ test("A-02: envio para reapresentação encerrada responde conflito e grava CONF
     { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process"] },
     process.id,
     presentation.id,
-    { reason: "Reapresentação encerrada no teste" },
+    { ...await presentationAct(tenantId, presentation.id), reason: "Reapresentação encerrada no teste" },
   );
   const result = await service.upload({
     processId: process.id, presentationId: presentation.id, ip: "192.0.2.11", authorization: `Bearer ${session}`,

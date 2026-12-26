@@ -21,6 +21,8 @@ export type ImpoundPresentation = {
   readonly version: number;
   readonly presentedAt?: Date;
   readonly presentedBy?: string;
+  readonly presentedReason?: string;
+  readonly closureProofId?: string;
   readonly voidedAt?: Date;
   readonly voidedBy?: string;
   readonly voidReason?: string;
@@ -83,6 +85,8 @@ export type PresentationListItem = {
     readonly issuedAt?: Date;
     readonly channel?: NotificationChannel;
     readonly note?: string;
+    readonly issuedBy?: string;
+    readonly proofId?: string;
   };
 };
 
@@ -114,7 +118,9 @@ export type CompletePresentationInput = {
   readonly processId: string;
   readonly presentationId: string;
   readonly presentedAt: Date;
-  readonly actorId?: string;
+  readonly reason: string;
+  readonly proofId: string;
+  readonly actorId: string;
 };
 
 export type CorrectPresentationInput = {
@@ -133,8 +139,9 @@ export type VoidPresentationInput = {
   readonly processId: string;
   readonly presentationId: string;
   readonly reason: string;
+  readonly proofId: string;
   readonly occurredAt: Date;
-  readonly actorId?: string;
+  readonly actorId: string;
 };
 
 export class PresentationError extends Error {

@@ -103,15 +103,31 @@ BEGIN
     jsonb_build_object(
       'vehiclePlate', p.vehicle_plate, 'vehicleBrand', p.vehicle_brand, 'vehicleModel', p.vehicle_model,
       'vehicleColor', p.vehicle_color, 'vehicleChassis', p.vehicle_chassis, 'vehicleRenavam', p.vehicle_renavam,
-      'ownerName', p.owner_name, 'ownerPostalCode', p.owner_postal_code, 'ownerStreet', p.owner_street,
-      'ownerNumber', p.owner_number, 'ownerComplement', p.owner_complement, 'ownerNeighborhood', p.owner_neighborhood,
-      'ownerCity', p.owner_city, 'ownerState', p.owner_state,
+      'ownerName', coalesce(owner.snapshot->>'displayName', p.owner_name),
+      'ownerDocument', owner.snapshot->>'documentKey',
+      'ownerCnh', jsonb_path_query_first(owner.snapshot, '$.documents[*] ? (@.type == "CNH")')->>'value',
+      'ownerPhone', jsonb_path_query_first(owner.snapshot, '$.contacts[*] ? (@.kind == "PHONE")')->>'phone',
+      'ownerPostalCode', coalesce(address.value->>'postalCode', p.owner_postal_code),
+      'ownerStreet', coalesce(address.value->>'street', p.owner_street),
+      'ownerNumber', coalesce(address.value->>'number', p.owner_number),
+      'ownerComplement', coalesce(address.value->>'complement', p.owner_complement),
+      'ownerNeighborhood', coalesce(address.value->>'neighborhood', p.owner_neighborhood),
+      'ownerCity', coalesce(address.value->>'city', p.owner_city),
+      'ownerState', coalesce(address.value->>'state', p.owner_state),
       'releasedAt', to_char(r.released_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'dueAt', to_char(NEW.due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
     ),
     NEW.due_at, NEW.due_at, NEW.created_by, NEW.created_at
   FROM impound_processes p
   JOIN impound_releases r ON r.tenant_id = p.tenant_id AND r.process_id = p.id AND r.id = NEW.release_id
+  LEFT JOIN LATERAL (
+    SELECT role.snapshot FROM process_party_roles role
+    WHERE role.tenant_id = p.tenant_id AND role.process_id = p.id AND role.role = 'OWNER' AND role.ended_at IS NULL
+    ORDER BY role.effective_at DESC, role.id DESC LIMIT 1
+  ) owner ON true
+  CROSS JOIN LATERAL (
+    SELECT jsonb_path_query_first(owner.snapshot, '$.contacts[*] ? (@.kind == "ADDRESS")') AS value
+  ) address
   WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.process_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Presentation original requires its process and release';

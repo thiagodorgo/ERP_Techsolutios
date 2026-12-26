@@ -2203,6 +2203,8 @@ model Attachment {
   authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
   authorized_yard_transfers YardTransfer[]
   judicial_order_exits ProcessExit[]   @relation("ProcessExitOrderDocument")
+  presentation_closures ImpoundPresentation[] @relation("PresentationClosureProof")
+  issued_repair_notifications ProcessNotification[] @relation("RepairNoticeProof")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -6859,6 +6861,8 @@ model ProcessNotification {
   recipient_ref String? // destinatário MINIMIZADO (allowlist §2.8: rótulo/máscara, NUNCA PII/endereço)
   reason        String? // WAIVED/FAILED: fundamento (texto livre, sem PII)
   issue_note    String? // observação operacional curta; nunca entra em evento/auditoria
+  issue_proof_id String? @db.Uuid
+  issue_proof Attachment? @relation("RepairNoticeProof", fields: [tenant_id, issue_proof_id], references: [tenant_id, id], onDelete: Restrict, map: "process_notifications_issue_proof_fk")
   created_by    String?        @db.Uuid
   updated_by    String?        @db.Uuid
   created_at    DateTime       @default(now()) @db.Timestamptz(6)
@@ -7004,6 +7008,9 @@ model ImpoundPresentation {
   version      Int       @default(1)
   presented_at DateTime? @db.Timestamptz(6)
   presented_by String?   @db.Uuid
+  presented_reason String?
+  closure_proof_id String? @db.Uuid
+  closure_proof Attachment? @relation("PresentationClosureProof", fields: [tenant_id, closure_proof_id], references: [tenant_id, id], onDelete: Restrict, map: "impound_presentations_closure_proof_fk")
   voided_at    DateTime? @db.Timestamptz(6)
   voided_by    String?   @db.Uuid
   void_reason  String?

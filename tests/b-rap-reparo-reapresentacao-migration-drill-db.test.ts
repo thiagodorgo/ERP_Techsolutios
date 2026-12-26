@@ -127,6 +127,25 @@ if (!connectionString) {
     assert.equal(normalized(trigger.definition), "create trigger impound_presentation_versions_block_mutation before delete or update on public.impound_presentation_versions for each row execute function impound_presentation_versions_block_mutation()");
   });
 
+  test("M05-08a T-M01: índice de versões e vínculos compostos preservam o catálogo", async () => {
+    const [index] = await db.$queryRaw<Array<{ indexdef: string }>>`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
+        AND indexname = 'impound_presentation_versions_tenant_presentation_version_idx'
+    `;
+    assert.equal(normalized(index.indexdef),
+      "create index impound_presentation_versions_tenant_presentation_version_idx on public.impound_presentation_versions using btree (tenant_id, presentation_id, version desc)");
+    const constraints = await db.$queryRaw<Array<{ name: string; definition: string }>>`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = 'impound_presentation_versions'::regclass
+        AND conname IN ('impound_presentation_versions_process_fk', 'impound_presentation_versions_previous_fk')
+      ORDER BY conname
+    `;
+    assert.deepEqual(constraints.map(({ name, definition }) => [name, normalized(definition)]), [
+      ["impound_presentation_versions_previous_fk", "foreign key (tenant_id, presentation_id, previous_version_id) references impound_presentation_versions(tenant_id, presentation_id, id) on update cascade on delete restrict"],
+      ["impound_presentation_versions_process_fk", "foreign key (tenant_id, process_id, presentation_id) references impound_presentations(tenant_id, process_id, id) on update cascade on delete restrict"],
+    ]);
+  });
+
   test("B-RAP-REPARO: todo prefixo quebrado reverte sem perder a migração aplicada", async () => {
     const body = migrationStatements();
     assert.equal(body.length, 8, "o drill acompanha exatamente as oito sentenças da migração");

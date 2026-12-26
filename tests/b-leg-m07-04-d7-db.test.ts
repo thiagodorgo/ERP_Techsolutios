@@ -392,7 +392,7 @@ async function snapshot(tenantId: string, processId: string): Promise<Record<str
 
 const TEARDOWN_TABLES = [
   "release_authority_reversals", "release_authority_decisions", "release_requirement_checks",
-  "impound_presentations", "impound_releases", "impound_manual_settlement_lines", "impound_manual_settlements",
+  "impound_presentation_versions", "impound_presentations", "impound_releases", "impound_manual_settlement_lines", "impound_manual_settlements",
   "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts",
   "fiscal_documents", "process_party_roles", "process_charges", "impound_outbox_events",
   "daily_accrual_runs", "impound_late_entry_grants", "impound_daily_suspensions", "authority_removal_requests",

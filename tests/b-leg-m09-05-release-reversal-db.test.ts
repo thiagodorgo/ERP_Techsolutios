@@ -414,7 +414,18 @@ if (!connectionString) {
   test("T-10 apresentação encerra a obrigação sem reabrir custódia e sem diária", async () => {
     const ctx = await seedRelease(admin, { approved: true });
     try {
-      const [p] = await admin.$queryRaw`UPDATE impound_presentations SET presented_at = now(), presented_by = ${ctx.revokerId}::uuid WHERE tenant_id = ${ctx.tenantId}::uuid AND release_id = ${ctx.releaseId}::uuid RETURNING id`;
+      const [proof] = await admin.$queryRaw`
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, status, metadata)
+        SELECT tenant_id, 'impound_presentation', id, 'https://example.invalid/comprovante', 'stored', '{}'::jsonb
+        FROM impound_presentations WHERE tenant_id = ${ctx.tenantId}::uuid AND release_id = ${ctx.releaseId}::uuid
+        RETURNING id
+      `;
+      const [p] = await admin.$queryRaw`
+        UPDATE impound_presentations
+        SET presented_at = now(), presented_by = ${ctx.revokerId}::uuid,
+            presented_reason = 'Veículo conferido', closure_proof_id = ${proof.id}::uuid
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND release_id = ${ctx.releaseId}::uuid RETURNING id
+      `;
       assert.ok(p?.id, "apresentação registrada");
       const [proc] = await admin.$queryRaw`SELECT status FROM impound_processes WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
       assert.equal(proc.status, "RELEASE_IN_PROGRESS", "custódia não é reaberta");
@@ -659,7 +670,9 @@ async function teardownTenant(admin: any, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe(`DELETE FROM release_authority_reversals WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM release_authority_decisions WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM impound_presentation_versions WHERE tenant_id = ${tenantId}::uuid`;
     await tx.$executeRawUnsafe(`DELETE FROM impound_presentations WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM attachments WHERE tenant_id = ${tenantId}::uuid AND entity_type = 'impound_presentation'`;
     await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_removal_requests WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);

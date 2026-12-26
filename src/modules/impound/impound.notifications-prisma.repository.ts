@@ -42,6 +42,9 @@ import {
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
 
+import { NOTIFICATION_PROOF_ENTITY, requirePresentationActEvidence, requirePresentationAuthor, requireStoredPresentationProofTx } from "./impound.presentation-proof.js";
+import { summarizeDelivery } from "./impound.notification-dispatch.js";
+
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 // B-LEG-M08-05 (E4.5) — situação de entrega da notificação `pn`, no SQL. As MESMAS regras da função pura
@@ -187,6 +190,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    const repair = await this.validateRepairIssue(input);
     // updateMany (escopado por tenant+id+process+status=DUE) — a guarda de status vive no WHERE: 0 linhas ⇒ já
     // ISSUED/WAIVED ou inexistente (409/404). Nunca reescreve uma emissão (projeção DUE→ISSUED, como settled_*).
     const updated = await this.client.processNotification.updateManyAndReturn({
@@ -196,7 +200,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         issued_at: input.issuedAt,
         channel: input.channel,
         recipient_ref: input.recipientRef ?? null,
-        issue_note: input.issueNote ?? null,
+        issue_note: repair?.reason ?? input.issueNote ?? null,
         updated_by: input.actorId ?? null,
       },
     });
@@ -206,9 +210,16 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued.");
     }
     const notification = mapNotification(updated[0]);
+    if (repair) {
+      await this.client.$executeRaw`
+        UPDATE process_notifications SET issue_proof_id = ${repair.proofId}::uuid
+        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+          AND id = ${input.notificationId}::uuid AND status = 'ISSUED'
+      `;
+    }
     // Comprovante OPCIONAL (Attachment polimórfico, entity_type="process_notification"). §2.8: file_url/storage_key
     // ficam SÓ no Attachment; nunca no payload do evento nem no audit.
-    if (input.comprovante) {
+    if (input.comprovante && !repair) {
       await this.client.attachment.create({
         data: {
           tenant_id: input.tenantId,
@@ -260,8 +271,38 @@ export class PrismaNotificationRepository implements NotificationRepository {
         input.occurredAt,
         input.actorId,
       );
+      if (repair) return { ...notification, issueProofId: repair.proofId, delivery: summarizeDelivery([first]) };
     }
-    return notification;
+    return repair ? { ...notification, issueProofId: repair.proofId, delivery: summarizeDelivery([]) } : notification;
+  }
+
+  private async validateRepairIssue(input: IssueNotificationInput) {
+    const [row] = await this.client.$queryRaw<Array<{
+      kind: string; status: string; notice_due_at: Date; presentation_id: string | null;
+      presentation_due_at: Date | null; presented_at: Date | null; voided_at: Date | null;
+    }>>`
+      SELECT n.kind, n.status, n.due_at AS notice_due_at, p.id AS presentation_id,
+             p.due_at AS presentation_due_at, p.presented_at, p.voided_at
+      FROM process_notifications n
+      LEFT JOIN impound_presentations p
+        ON p.tenant_id = n.tenant_id AND p.process_id = n.process_id AND p.notification_id = n.id
+      WHERE n.tenant_id = ${input.tenantId}::uuid AND n.process_id = ${input.processId}::uuid
+        AND n.id = ${input.notificationId}::uuid
+    `;
+    if (input.presentationId && (!row || row.kind !== "REPAIR_PRESENTATION_OVERDUE" || row.presentation_id !== input.presentationId)) {
+      throw repairNoticeConflict();
+    }
+    if (row?.kind !== "REPAIR_PRESENTATION_OVERDUE") return undefined;
+    if (row.status !== "DUE" || row.presented_at || row.voided_at
+        || input.issuedAt <= (row.presentation_due_at ?? row.notice_due_at) || input.issuedAt > input.occurredAt) {
+      throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only an overdue open obligation can receive this notification.");
+    }
+    requirePresentationAuthor(input.actorId);
+    const evidence = requirePresentationActEvidence(input.repairReason, input.repairProofId);
+    await requireStoredPresentationProofTx(this.client, input.tenantId, evidence.proofId, {
+      entityType: NOTIFICATION_PROOF_ENTITY, entityId: input.notificationId,
+    }, row.presentation_id ?? undefined);
+    return evidence;
   }
 
   async loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {

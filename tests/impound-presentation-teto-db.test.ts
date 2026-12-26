@@ -188,7 +188,7 @@ if (!connectionString) {
       for (const tenantId of tenantIds) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["process_notifications", "impound_presentations", "impound_releases", "impound_processes", "jurisdiction_profiles"]) {
+          for (const table of ["process_notifications", "impound_presentation_versions", "impound_presentations", "impound_releases", "custody_events", "impound_processes", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;
@@ -233,8 +233,13 @@ if (!connectionString) {
   });
 
   test("M05-08a T-D08: corrigir o prazo retém os avisos vinculados e reagenda apenas DUE", async () => {
-    const { role: dbRole } = await fixtures();
+    const { admin: db, role: dbRole } = await fixtures();
     const { tenantId, profileId } = await createEscoped("td08");
+    const actorId = randomUUID();
+    await db.$executeRaw`
+      INSERT INTO users (id, tenant_id, name, email, status)
+      VALUES (${actorId}::uuid, ${tenantId}::uuid, 'Operador sintético', ${actorId + "@example.invalid"}, 'active')
+    `;
     const dueAt = new Date("2026-12-01T00:00:00.000Z");
     const issuedAt = new Date("2026-12-05T12:00:00.000Z");
     const now = new Date("2026-12-10T00:00:00.000Z");
@@ -248,7 +253,7 @@ if (!connectionString) {
     for (const { presentation } of [issued, pending]) {
       await repository.correct({
         tenantId, processId: presentation.processId, presentationId: presentation.id,
-        dueAt: future, expectedVersion: 1, reason: "Novo prazo autorizado", actorId: randomUUID(), occurredAt: now,
+        patch: { dueAt: future.toISOString() }, expectedVersion: 1, reason: "Novo prazo autorizado", actorId, occurredAt: now,
       });
     }
     const result = await repository.list({ tenantId, now, limit: 10, offset: 0 });

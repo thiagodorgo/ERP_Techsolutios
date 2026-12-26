@@ -264,5 +264,36 @@ function buildDefaultResolver(): AttachmentEntityResolver {
     }),
   });
 
+  const presentationProof = (entityType: "impound_presentation" | "process_notification"): AttachmentEntityDescriptor => {
+    const isPresentation = entityType === "impound_presentation";
+    const write: Permission = isPresentation ? "presentation:manage" : "impound:notify";
+    const subject = async (actor: AttachmentActorContext, id: string) => {
+      if (isPresentation) {
+        const { createDefaultPresentationService } = await import("../impound/impound.presentation.service.js");
+        return (await createDefaultPresentationService()).findProofSubject(actor, id);
+      }
+      const { createDefaultNotificationService } = await import("../impound/impound.notifications.service.js");
+      return (await createDefaultNotificationService()).findProofSubject(actor, id);
+    };
+    return {
+      permRead: isPresentation ? "presentation:read" : "impound:read_notifications",
+      additionalReadPermissions: ["parties:read_personal"],
+      permCreate: write,
+      permUpdate: write,
+      get: (actor, id) => resolveVia(async () => {
+        const row = await subject(actor, id);
+        if (!row) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "Attachment subject was not found.");
+        return row;
+      }),
+      async assertWritable(actor, id) {
+        if ((await subject(actor, id))?.closed) {
+          throw new AttachmentError(409, "ATTACHMENT_RETAINED", "presentation_act_closed", "This act already has a recorded outcome.");
+        }
+      },
+    };
+  };
+  registry.set("impound_presentation", presentationProof("impound_presentation"));
+  registry.set("process_notification", presentationProof("process_notification"));
+
   return new RegistryAttachmentEntityResolver(registry);
 }

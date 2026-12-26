@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { NOTIFICATION_PROOF_ENTITY, requirePresentationActEvidence, requirePresentationAuthor, requireStoredPresentationProofInMemory } from "./impound.presentation-proof.js";
 import type { InMemoryPresentationRepository } from "./impound.presentation.repository.js";
 
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
@@ -19,6 +20,7 @@ import {
   countDelivery,
   matchesDeliveryFilter,
   summarizeDeliveryByNotification,
+  summarizeDelivery,
   type DeliveryCounts,
 } from "./impound.notification-dispatch.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
@@ -128,7 +130,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">,
     private readonly dispatches?: Pick<NotificationDispatchRepository, "insertFirst"> & Partial<Pick<NotificationDispatchRepository, "listByNotifications">>,
-    private readonly presentations?: () => Pick<InMemoryPresentationRepository, "findRepairNoticeTarget" | "linkRepairNotice">,
+    private readonly presentations?: () => Pick<InMemoryPresentationRepository, "findByLinkedNotice" | "findRepairNoticeTarget" | "linkRepairNotice">,
   ) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
@@ -283,6 +285,29 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     if (this.notifications[index].status !== "DUE") {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued.");
     }
+    const current = this.notifications[index];
+    const presentation = this.presentations?.()?.findByLinkedNotice(input.tenantId, input.processId, input.notificationId);
+    if (input.presentationId && (current.kind !== "REPAIR_PRESENTATION_OVERDUE" || presentation?.id !== input.presentationId)) {
+      throw repairNoticeConflict();
+    }
+    const isRepair = current.kind === "REPAIR_PRESENTATION_OVERDUE";
+    const validateOverdue = () => {
+      const target = this.presentations?.()?.findByLinkedNotice(input.tenantId, input.processId, input.notificationId);
+      if (this.notifications[index].status !== "DUE" || target?.presentedAt || target?.voidedAt
+          || input.issuedAt <= (target?.dueAt ?? current.dueAt) || input.issuedAt > input.occurredAt) {
+        throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only an overdue open obligation can receive this notification.");
+      }
+    };
+    let evidence: ReturnType<typeof requirePresentationActEvidence> | undefined;
+    if (isRepair) {
+      validateOverdue();
+      requirePresentationAuthor(input.actorId);
+      evidence = requirePresentationActEvidence(input.repairReason, input.repairProofId);
+      await requireStoredPresentationProofInMemory(input.tenantId, evidence.proofId, {
+        entityType: NOTIFICATION_PROOF_ENTITY, entityId: input.notificationId,
+      }, presentation?.id);
+      validateOverdue();
+    }
     let firstDispatch: NotificationDispatch | undefined;
     if (input.firstDispatch) {
       if (!this.dispatches) {
@@ -304,7 +329,9 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       issuedAt: input.issuedAt,
       channel: input.channel,
       recipientRef: input.recipientRef,
-      issueNote: input.issueNote,
+      issueNote: evidence?.reason ?? input.issueNote,
+      issueProofId: evidence?.proofId,
+      delivery: isRepair ? summarizeDelivery(firstDispatch ? [firstDispatch] : []) : undefined,
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };

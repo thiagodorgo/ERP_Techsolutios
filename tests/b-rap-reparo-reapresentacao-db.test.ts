@@ -16,7 +16,7 @@ if (!connectionString) {
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
 
-  test("Correção de apresentação é versionada, atômica e isolada", async () => {
+  test("Correção de apresentação é versionada, atômica e isolada", async (t) => {
     const admin = createPrismaClient(connectionString);
     let roleUrl = "";
     const role = await createEphemeralRole(admin, connectionString, (url) => {
@@ -90,6 +90,8 @@ if (!connectionString) {
         dueAt: presentation.due_at.toISOString(),
         version: presentation.version,
         updatedBy: presentation.updated_by,
+        presentedAt: presentation.presented_at,
+        voidedAt: presentation.voided_at,
         versions: versions.map((row) => ({ previousDueAt: row.previous_due_at.toISOString(), dueAt: row.due_at.toISOString(), reason: row.reason, recordedBy: row.recorded_by })),
         events: events.map((row) => row.payload),
         processStatus: process.status,
@@ -172,12 +174,17 @@ if (!connectionString) {
       });
       assert.equal(forbidden.status, 403, JSON.stringify(await forbidden.json()));
 
+      const [proof] = await admin.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, status, metadata)
+        VALUES (${tenantA}::uuid, 'impound_presentation', ${presentationA1}::uuid,
+                'https://example.invalid/comprovante', 'stored', '{}'::jsonb) RETURNING id
+      `;
       const beforeFailure = await snapshot();
       await admin.$executeRawUnsafe(`
         CREATE FUNCTION b_rap_reparo_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF NEW.tenant_id = '${tenantA}'::uuid AND NEW.process_id = '${processA1}'::uuid
-             AND NEW.type = 'PRESENTATION' AND NEW.payload->>'event' = 'due_at_corrected' THEN
+             AND NEW.type = 'PRESENTATION' AND NEW.payload->>'event' IN ('due_at_corrected', 'presented') THEN
             RAISE EXCEPTION 'b_rap_reparo_forced_event_failure';
           END IF;
           RETURN NEW;
@@ -193,6 +200,18 @@ if (!connectionString) {
       assert.equal(failed.status, 400, JSON.stringify(failed.body));
       assert.equal((failed.body as { error?: { reason?: string } }).error?.reason, "invalid_request");
       assert.deepEqual(await snapshot(), beforeFailure, "resposta de erro deixa mestre, versões, eventos e processo idênticos em conexão independente");
+      await t.test("M05-08a T-D03: rota complete reverte a baixa se o evento falhar", async () => {
+        const failedComplete = await request("POST", `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}/complete`, tenantA, userA, {
+          occurredAt: "2026-12-26T11:00:00Z", reason: "Veículo conferido", proofId: proof.id,
+        });
+        assert.equal(failedComplete.status, 400, JSON.stringify(failedComplete.body));
+        assert.deepEqual(await snapshot(), beforeFailure);
+        const [stored] = await admin.$queryRaw<Array<{ closure_proof_id: string | null; presented_reason: string | null }>>`
+          SELECT closure_proof_id, presented_reason FROM impound_presentations
+          WHERE tenant_id = ${tenantA}::uuid AND id = ${presentationA1}::uuid
+        `;
+        assert.deepEqual(stored, { closure_proof_id: null, presented_reason: null });
+      });
       await admin.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events; DROP FUNCTION b_rap_reparo_fail_event()");
       failureTriggerInstalled = false;
 
@@ -245,7 +264,9 @@ if (!connectionString) {
         );
       }
       assert.equal((await snapshot()).versions.length, 1, "UPDATE/DELETE rejeitados preservam a versão append-only");
-      const allowedVoid = await scoped.void(actorA, processA1, presentationA1, { reason: "Duplicidade" });
+      const allowedVoid = await scoped.void(actorA, processA1, presentationA1, {
+        reason: "Duplicidade", occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id,
+      });
       assert.equal(allowedVoid.voidedBy, userA, "anulação no pátio concedido continua funcionando");
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
@@ -255,7 +276,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const tenantId of [tenantA, tenantB]) {
-          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
+          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "attachments", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);

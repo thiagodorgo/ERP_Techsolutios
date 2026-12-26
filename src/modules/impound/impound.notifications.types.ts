@@ -46,6 +46,7 @@ export type ProcessNotification = {
   readonly recipientRef?: string; // MINIMIZADO (§2.8: rótulo/máscara, NUNCA PII/endereço)
   readonly reason?: string;
   readonly issueNote?: string;
+  readonly issueProofId?: string;
   readonly delivery?: DeliverySummary;
   // B-LEG-M12-07 — financeira do processo (preenchida na leitura da trilha de notificações).
   readonly financialInstitutionName?: string;
@@ -86,6 +87,9 @@ export type IssueNotificationInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly notificationId: string;
+  readonly presentationId?: string;
+  readonly repairReason?: unknown;
+  readonly repairProofId?: unknown;
   readonly channel: NotificationChannel;
   readonly recipientRef?: string;
   readonly issueNote?: string;

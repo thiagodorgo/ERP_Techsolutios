@@ -502,8 +502,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-deploy-trava-area-db.test.ts",
   }, [
     "GET /impound-presentations",
+    "GET /impound-processes/:processId/presentations/:presentationId",
+    "GET /impound-processes/:processId/presentations/:presentationId/history",
     "PATCH /impound-processes/:processId/presentations/:presentationId",
     "POST /impound-processes/:processId/presentations/:presentationId/complete",
+    "POST /impound-processes/:processId/presentations/:presentationId/corrections",
+    "POST /impound-processes/:processId/presentations/:presentationId/notify",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,

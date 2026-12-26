@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { PRESENTATION_PROOF_ENTITY, requireStoredPresentationProofInMemory } from "./impound.presentation-proof.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
   canAccessScopedResource,
@@ -51,6 +52,7 @@ export type CloseOpenForReleaseInput = {
 
 export interface PresentationRepository {
   list(input: PresentationListQuery): Promise<PresentationListResult>;
+  findProofSubject(tenantId: string, presentationId: string): Promise<ImpoundPresentation | undefined>;
   history(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined>;
   findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined>;
   createFromForRepairRelease(input: CreatePresentationInput): Promise<ImpoundPresentation>;
@@ -79,7 +81,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   private readonly versions: ImpoundPresentationVersion[] = [];
 
   constructor(
-    private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent">,
+    private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent" | "listEvents">,
     private readonly rescheduleNotification?: (tenantId: string, processId: string, notificationId: string, dueAt: Date) => void,
   ) {}
 
@@ -146,7 +148,11 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       (candidate) => candidate.kind === "REPAIR_PRESENTATION_OVERDUE" && candidate.id === row.notificationId,
     );
     if (!match) return undefined;
-    return { id: match.id, status: match.status, issuedAt: match.issuedAt, channel: match.channel, note: match.issueNote };
+    return { id: match.id, status: match.status, issuedAt: match.issuedAt, channel: match.channel, note: match.issueNote, proofId: match.issueProofId };
+  }
+
+  findByLinkedNotice(tenantId: string, processId: string, notificationId: string): ImpoundPresentation | undefined {
+    return this.rows.find(row => row.tenantId === tenantId && row.processId === processId && row.notificationId === notificationId);
   }
 
   findRepairNoticeTarget(input: MarkDueInput, existingId?: string): ImpoundPresentation | undefined {
@@ -173,13 +179,24 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     if (current && !current.notificationId) this.rows[index] = { ...current, notificationId };
   }
 
+  async findProofSubject(tenantId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
+    return this.rows.find(row => row.tenantId === tenantId && row.id === presentationId);
+  }
+
   async history(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined> {
     const presentation = await this.findById(tenantId, processId, presentationId);
     if (!presentation) return undefined;
     const versions = this.versions.filter(row =>
       row.tenantId === tenantId && row.processId === processId && row.presentationId === presentationId,
     );
-    return { presentation, versions, notification: await this.matchNotification(tenantId, presentation) };
+    const notification = await this.matchNotification(tenantId, presentation);
+    if (notification?.status !== "ISSUED") return { presentation, versions, notification };
+    const event = (await this.impound.listEvents(tenantId, processId)).find(candidate => {
+      if (candidate.type !== "NOTIFICATION" || !candidate.payload || typeof candidate.payload !== "object") return false;
+      const payload = candidate.payload as Record<string, unknown>;
+      return payload.event === "issued" && payload.notificationId === notification.id;
+    });
+    return { presentation, versions, notification: { ...notification, issuedBy: event?.actorId } };
   }
 
   private currentVersion(row: ImpoundPresentation) {
@@ -203,6 +220,12 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     if (!release?.repairDeadline) {
       throw new PresentationError(409, "PRESENTATION_CONFLICT", "for_repair_release_not_found", "No active for-repair release with a deadline was found for this process.");
     }
+    const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../parties/process-party.service.js");
+    const owners = await getMemoryProcessPartyRoleRepositoryForTests().findActiveByRole(input.tenantId, input.processId, "OWNER");
+    const owner = [...owners].sort((left, right) =>
+      right.effectiveAt.getTime() - left.effectiveAt.getTime() || compareUuid(right.id, left.id),
+    )[0]?.snapshot;
+    const address = owner?.contacts.find(contact => contact.kind === "ADDRESS");
     const existing = this.rows.find((row) => row.tenantId === input.tenantId && row.releaseId === release.id);
     if (existing) return existing;
     const now = new Date();
@@ -225,10 +248,16 @@ export class InMemoryPresentationRepository implements PresentationRepository {
         vehiclePlate: process.vehiclePlate, vehicleBrand: process.vehicleBrand,
         vehicleModel: process.vehicleModel, vehicleColor: process.vehicleColor,
         vehicleChassis: process.vehicleChassis, vehicleRenavam: process.vehicleRenavam,
-        ownerName: process.ownerName, ownerPostalCode: process.ownerPostalCode,
-        ownerStreet: process.ownerStreet, ownerNumber: process.ownerNumber,
-        ownerComplement: process.ownerComplement, ownerNeighborhood: process.ownerNeighborhood,
-        ownerCity: process.ownerCity, ownerState: process.ownerState,
+        ownerName: owner?.displayName ?? process.ownerName, ownerDocument: owner?.documentKey,
+        ownerCnh: owner?.documents.find(document => document.type === "CNH")?.value,
+        ownerPhone: owner?.contacts.find(contact => contact.kind === "PHONE")?.phone,
+        ownerPostalCode: address?.postalCode ?? process.ownerPostalCode,
+        ownerStreet: address?.street ?? process.ownerStreet,
+        ownerNumber: address?.number ?? process.ownerNumber,
+        ownerComplement: address?.complement ?? process.ownerComplement,
+        ownerNeighborhood: address?.neighborhood ?? process.ownerNeighborhood,
+        ownerCity: address?.city ?? process.ownerCity,
+        ownerState: address?.state ?? process.ownerState,
         dueAt: release.repairDeadline.toISOString(),
       }),
     });
@@ -237,12 +266,14 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   }
 
   async complete(input: CompletePresentationInput): Promise<ImpoundPresentation> {
-    const index = this.requireOpenIndex(input.tenantId, input.processId, input.presentationId);
+    const index = await this.requireProofForOpenPresentation(input);
     const current = this.rows[index];
     const updated: ImpoundPresentation = {
       ...current,
       presentedAt: input.presentedAt,
       presentedBy: input.actorId,
+      presentedReason: input.reason,
+      closureProofId: input.proofId,
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };
@@ -298,10 +329,11 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   }
 
   async void(input: VoidPresentationInput): Promise<ImpoundPresentation> {
-    const index = this.requireOpenIndex(input.tenantId, input.processId, input.presentationId);
+    const index = await this.requireProofForOpenPresentation(input);
     const current = this.rows[index];
     const updated: ImpoundPresentation = {
       ...current,
+      closureProofId: input.proofId,
       voidedAt: input.occurredAt,
       voidedBy: input.actorId,
       voidReason: input.reason,
@@ -312,7 +344,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     await this.impound.appendEvent({
       tenantId: input.tenantId,
       processId: input.processId,
-      event: { type: "PRESENTATION", payload: { event: "voided", dueAt: current.dueAt.toISOString(), reason: input.reason }, occurredAt: input.occurredAt, actorId: input.actorId },
+      event: { type: "PRESENTATION", payload: { event: "voided", dueAt: current.dueAt.toISOString(), hasNote: true }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return updated;
   }
@@ -349,6 +381,14 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     return versions.slice(1).map(({ snapshot, reason, recordedBy }, index) => ({
       previousDueAt: versions[index].snapshot.dueAt, dueAt: snapshot.dueAt, reason, recordedBy,
     }));
+  }
+
+  private async requireProofForOpenPresentation(input: CompletePresentationInput | VoidPresentationInput): Promise<number> {
+    this.requireOpenIndex(input.tenantId, input.processId, input.presentationId);
+    await requireStoredPresentationProofInMemory(input.tenantId, input.proofId, {
+      entityType: PRESENTATION_PROOF_ENTITY, entityId: input.presentationId,
+    });
+    return this.requireOpenIndex(input.tenantId, input.processId, input.presentationId);
   }
 
   private requireOpenIndex(tenantId: string, processId: string, presentationId: string): number {

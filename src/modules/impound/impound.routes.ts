@@ -190,6 +190,27 @@ export function createImpoundRouter(
       sendResult(response, await presentationController.create(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/presentations/:presentationId",
+    requirePermission(PRESENTATION_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.detail(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/presentations/:presentationId/history",
+    requirePermission(PRESENTATION_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.history(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/presentations/:presentationId/corrections",
+    requirePermission(PRESENTATION_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.correct(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/complete",
     requirePermission(PRESENTATION_PERMISSIONS.manage),
@@ -202,6 +223,13 @@ export function createImpoundRouter(
     requirePermission(PRESENTATION_PERMISSIONS.manage),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.correct(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/presentations/:presentationId/notify",
+    requirePermission(PRESENTATION_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.notify(request));
     }),
   );
   router.post(

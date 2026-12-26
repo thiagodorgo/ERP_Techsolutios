@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
+import { presentationAct } from "./helpers/presentation-proof.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -68,12 +69,12 @@ function processRow(tenantId: string): ImpoundProcess {
   const now = new Date();
   return { id: randomUUID(), tenantId, vehiclePlate: "TST1A23", vehicleUnidentified: false, profileId: randomUUID(), status: "RELEASED_FOR_REPAIR", originAuthority: "Autoridade de teste", custodySeqHead: 0, createdAt: now, updatedAt: now };
 }
-function scene() {
+function scene(repairDeadline = new Date(Date.now() + 86_400_000)) {
   resetPresentationRuntimeForTests(); resetNotificationRuntimeForTests(); resetImpoundRuntimeForTests();
   const tenantId = randomUUID();
   const row = processRow(tenantId);
   getMemoryImpoundRepositoryForTests().seedProcessForTests(row);
-  getMemoryPresentationRepositoryForTests().registerForRepairReleaseForTests({ id: randomUUID(), tenantId, processId: row.id, kind: "FOR_REPAIR", status: "AUTHORIZED", repairDeadline: new Date(Date.now() + 86_400_000) });
+  getMemoryPresentationRepositoryForTests().registerForRepairReleaseForTests({ id: randomUUID(), tenantId, processId: row.id, kind: "FOR_REPAIR", status: "AUTHORIZED", repairDeadline });
   return { tenantId, processId: row.id };
 }
 const base = (processId: string) => `/impound-processes/${processId}/presentations`;
@@ -162,12 +163,12 @@ test("M05-08a T-A10: criação mantém os dois portões antigos E exige presenta
     const made = await call("POST", base(s.processId), headersFor(s.tenantId, "manager"), {});
     assert.equal(made.status, 201, `${role}: preparo`);
     const id = made.json.data?.id ?? made.json.id;
-    const done = await call("POST", `${base(s.processId)}/${id}/complete`, headersFor(s.tenantId, role), {});
+    const done = await call("POST", `${base(s.processId)}/${id}/complete`, headersFor(s.tenantId, role), await presentationAct(s.tenantId, id));
     assert.equal(done.status, complete, `${role}: complete -> ${JSON.stringify(done.json)}`);
     const s2 = scene();
     const made2 = await call("POST", base(s2.processId), headersFor(s2.tenantId, "manager"), {});
     const id2 = made2.json.data?.id ?? made2.json.id;
-    const gone = await call("POST", `${base(s2.processId)}/${id2}/void`, headersFor(s2.tenantId, role), { reason: "Motivo válido de anulação" });
+    const gone = await call("POST", `${base(s2.processId)}/${id2}/void`, headersFor(s2.tenantId, role), await presentationAct(s2.tenantId, id2));
     assert.equal(gone.status, void_, `${role}: void -> ${JSON.stringify(gone.json)}`);
   }
   // leitura: operator lê; auditor e finance não.
@@ -241,4 +242,100 @@ test("M05-08a T-A17: papel misto respeita o born-block absoluto (memória e pers
   const mixed = await call("POST", base(mixedScene.processId), headersFor(mixedScene.tenantId, "tenant_admin,manager"), {});
   assert.equal(mixed.status, 201, JSON.stringify(mixed.json));
   assert.equal((await getMemoryPresentationRepositoryForTests().list({ tenantId: mixedScene.tenantId, limit: 10, offset: 0, now: new Date() })).total, 1);
+});
+
+
+test("M05-08a T-A09/T-A11: detalhe e histórico preservam a ordem e mascaram dados pessoais", async () => {
+  const { tenantId, processId } = scene();
+  const writer = headersFor(tenantId, "manager", ["impound:transition", "release:process", "presentation:read", "presentation:manage", "parties:read_personal"]);
+  const created = await call("POST", base(processId), writer, {});
+  assert.equal(created.status, 201);
+  const path = `${base(processId)}/${created.json.data.id}`;
+  const updated = await call("POST", `${path}/corrections`, writer, {
+    expectedVersion: 1, reason: "Correção cadastrada", patch: { ownerPhone: "00000000000", vehicleColor: "Verde" },
+  });
+  assert.equal(updated.status, 200);
+  const reader = headersFor(tenantId, "operator", ["presentation:read"]);
+  const detail = await call("GET", path, reader);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.json.data.snapshot.vehicleColor, "Verde");
+  assert.equal(detail.json.data.snapshot.ownerPhone, null);
+  const history = await call("GET", `${path}/history`, reader);
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.data.versions.map((item: { version: number; kind: string }) => [item.version, item.kind]), [[1, "ORIGINAL"], [2, "CORRECTION"]]);
+  assert.equal(history.json.data.versions[1].snapshot.ownerPhone, null);
+  assert.equal((await call("GET", `${path}/history`, writer)).json.data.versions[1].snapshot.ownerPhone, "00000000000");
+  assert.equal((await call("GET", `${path}/history`, headersFor(tenantId, "auditor", ["impound:read"]))).status, 403);
+});
+
+
+test("M05-08a T-E14-02: baixa exige comprovante da obrigação e o histórico T-A09 o recupera", async () => {
+  const { tenantId, processId } = scene();
+  const headers = headersFor(tenantId, "manager");
+  const created = await call("POST", base(processId), headers, {});
+  assert.equal(created.status, 201);
+  const id = created.json.data.id;
+  const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
+  const attachments = getMemoryAttachmentRepositoryForTests();
+  const makeProof = (entityId: string) => attachments.createAttachment({
+    tenantId, entityId, entityType: "impound_presentation", fileUrl: "https://example.invalid/documento",
+  });
+  const proof = await makeProof(id);
+  const unrelated = await makeProof(randomUUID());
+  assert.ok(proof && unrelated);
+  const complete = `${base(processId)}/${id}/complete`;
+  const occurredAt = "2026-12-26T11:00:00Z";
+  for (const body of [{ occurredAt }, { occurredAt, reason: " ", proofId: proof.id }, { occurredAt, reason: "Veículo conferido", proofId: unrelated.id }]) {
+    assert.equal((await call("POST", complete, headers, body)).status, 400);
+    assert.equal((await getMemoryPresentationRepositoryForTests().findById(tenantId, processId, id))?.presentedAt, undefined);
+  }
+  const result = await call("POST", complete, headers, { occurredAt, reason: " Veículo conferido ", proofId: proof.id });
+  assert.equal(result.status, 200);
+  assert.equal(result.json.data.presentedAt, "2026-12-26T11:00:00.000Z");
+  const history = await call("GET", `${base(processId)}/${id}/history`, headers);
+  const [act] = history.json.data.acts.filter((entry: { kind: string }) => entry.kind === "PRESENTED");
+  assert.equal(act.reason, "Veículo conferido");
+  assert.equal(act.proofId, proof.id);
+  assert.equal(JSON.stringify(history.json).includes("https://example.invalid"), false);
+});
+
+
+test("M05-08a T-A05: as duas entradas emitem uma vez e alimentam o histórico T-A09", async () => {
+  const { createMemoryPresentationService } = await import("../src/modules/impound/impound.presentation.service.js");
+  const { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } = await import("../src/modules/impound/impound.notifications.service.js");
+  const { storedPresentationProof } = await import("./helpers/presentation-proof.js");
+  for (const usePresentation of [true, false]) {
+    const { tenantId, processId } = scene(new Date("2026-12-01T12:00:00Z"));
+    const manager = headersFor(tenantId, "manager");
+    const created = await call("POST", base(processId), manager, {});
+    assert.equal(created.status, 201);
+    const id = created.json.data.id;
+    const presentations = createMemoryPresentationService(createMemoryNotificationService());
+    await presentations.markOverdueTenant(tenantId, new Date("2026-12-02T12:00:00Z"));
+    const notices = getMemoryNotificationRepositoryForTests();
+    const [notice] = await notices.listNotifications({ tenantId, processId });
+    assert.equal(notice.kind, "REPAIR_PRESENTATION_OVERDUE");
+    const noticePath = `/impound-processes/${processId}/notifications/${notice.id}/issue`;
+    const presentationPath = `${base(processId)}/${id}/notify`;
+    const actor = headersFor(tenantId, "manager", usePresentation ? ["presentation:manage"] : ["impound:notify"]);
+    const path = usePresentation ? presentationPath : noticePath;
+    const otherPath = usePresentation ? noticePath : presentationPath;
+    const issuedAt = "2026-12-03T12:00:00Z";
+    const input = { notificationId: notice.id, channel: "IN_PERSON", occurredAt: issuedAt, issuedAt, reason: "Aviso documentado" };
+    assert.equal((await call("POST", path, actor, input)).status, 400);
+    assert.equal((await notices.findNotificationById(tenantId, notice.id))?.status, "DUE");
+    assert.equal((await call("POST", otherPath, actor, input)).status, 403);
+    const proofId = await storedPresentationProof(tenantId, notice.id, "process_notification");
+    assert.equal((await call("POST", path, actor, { ...input, proofId })).status, 200);
+    assert.equal((await call("POST", path, actor, { ...input, proofId })).status, 409);
+    const current = await notices.findNotificationById(tenantId, notice.id);
+    assert.equal(current?.status, "ISSUED");
+    assert.equal(current?.issueNote, "Aviso documentado");
+    const history = (await call("GET", `${base(processId)}/${id}/history`, manager)).json.data;
+    assert.equal(history.state, "NOTIFIED");
+    assert.deepEqual(history.acts.map((act: { kind: string }) => act.kind), ["NOTIFIED"]);
+    assert.equal(history.acts[0].proofId, proofId);
+    const events = await getMemoryImpoundRepositoryForTests().listEvents(tenantId, processId);
+    assert.equal(events.filter(event => event.type === "NOTIFICATION" && (event.payload as { event: string }).event === "issued").length, 1);
+  }
 });
