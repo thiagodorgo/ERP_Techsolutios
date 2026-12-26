@@ -353,7 +353,7 @@ test("T-B02/T-B03: preentrada simples dispensa a tarifa vigente sem alterar entr
   const ctx = await scenario();
   const legacy = entry(ctx, { vehicle_unidentified: false });
   await assert.rejects(() => service().create(ctx.actor, legacy), isError(422, "entry_charge_items_required"));
-  const created = await service().create(ctx.actor, { ...legacy, entry_mode: "simple_preentry" });
+  const created = await service().create(ctx.actor, { ...legacy, entry_mode: "simple_preentry", owner_name: "Pessoa Teste" });
   assert.equal(created.status, "IN_REMOVAL");
   assert.equal(created.enteredAt, undefined);
   assert.deepEqual(await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id }), []);

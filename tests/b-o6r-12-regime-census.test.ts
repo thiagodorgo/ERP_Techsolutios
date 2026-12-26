@@ -53,6 +53,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
   {
     arquivo: "src/modules/impound/impound-prisma.repository.ts",
     regra: "R2",
+    texto: "this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId }, select: { id: true } }),",
+    motivo: "pré-entrada simples: só confere que o perfil é da organização antes de abrir; não lê regra dele",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
     texto: "const profile = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: tenantId, id: profileId } });",
     motivo: "requireProfileRegime: lê o perfil para o create da abertura; quem grava o retrato é o gatilho",
     pendencia: null,
