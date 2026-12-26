@@ -1,3 +1,4 @@
+import { LEGACY_CARD_POLICY, screenLegacyImportInput } from "./card-sanitizer.js";
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
@@ -108,35 +109,36 @@ export class LegacyImportBatchRunner {
 
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
-    assertManifest(input.columns, input.tables, input.manifest);
-    assertGeographicProjectionChannel(input);
-    if (input.geographicProjection && !this.repository.projectGeographicCatalog) {
+    const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
+    assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
+    assertGeographicProjectionChannel(safeInput);
+    if (safeInput.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
     }
     await assertAndClaimLegacyImportBranch(
-      this.repository, input.tenantId, input.sourceOrganizationMap, input.m01Projection?.branchMap);
-    const cutoverDate = await this.assertM01Preconditions(input);
+      this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap, safeInput.m01Projection?.branchMap);
+    const cutoverDate = await this.assertM01Preconditions(safeInput);
 
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
-    if (input.existingBatchId) {
-      lease = await this.acquireLeaseForBatch(input.tenantId, input.existingBatchId);
-      batch = await this.requireBatch(input.tenantId, input.existingBatchId);
-      if (batch.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
+    if (safeInput.existingBatchId) {
+      lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId);
+      batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
+      if (batch.source_organization_map_version !== (safeInput.sourceOrganizationMapVersion ?? null)) {
         throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
       }
     } else if (this.repository.createBatchAndAcquireLease) {
-      const acquired = await this.repository.createBatchAndAcquireLease(input.tenantId, input);
+      const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, safeInput);
       batch = acquired.batch;
       lease = acquired.lease;
     } else {
-      batch = await this.repository.createBatch(input.tenantId, input);
-      lease = await this.acquireLeaseForBatch(input.tenantId, batch.id);
+      batch = await this.repository.createBatch(safeInput.tenantId, safeInput);
+      lease = await this.acquireLeaseForBatch(safeInput.tenantId, batch.id);
     }
 
     const heartbeat = lease
       ? startLegacyImportLeaseHeartbeat(
-          () => this.heartbeatLease(input.tenantId, lease!),
+          () => this.heartbeatLease(safeInput.tenantId, lease!),
           LEGACY_IMPORT_HEARTBEAT_SECONDS * 1000,
         )
       : null;
@@ -146,15 +148,15 @@ export class LegacyImportBatchRunner {
       const checkpoint = checkpointIndex(batch.checkpoint);
       let counters = countersFromBatch(batch);
 
-      for (let tableIndex = checkpoint; tableIndex < input.tables.length; tableIndex += 1) {
-        const table = input.tables[tableIndex]!;
-        requireOrganizationMap(input, table);
-        const columns = input.columns.filter((column) => column.table === table.name);
+      for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
+        const table = safeInput.tables[tableIndex]!;
+        requireOrganizationMap(safeInput, table);
+        const columns = safeInput.columns.filter((column) => column.table === table.name);
         if (columns.length === 0) throw new Error(`legacy_table_plan_missing:${table.name}`);
-        const map = input.sourceOrganizationMap ?? {};
+        const map = safeInput.sourceOrganizationMap ?? {};
         const transformed = table.rows.map((row) => {
           const item = transformLegacyRow({
-            sourceSystem: input.sourceSystem,
+            sourceSystem: safeInput.sourceSystem,
             table: table.name,
             keyColumns: table.keyColumns,
             businessDateColumn: table.businessDateColumn,
@@ -172,8 +174,8 @@ export class LegacyImportBatchRunner {
           rowsHeld: counters.rowsHeld + held,
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
-        const committed = await this.repository.commitTable(input.tenantId, {
-          ...input,
+        const committed = await this.repository.commitTable(safeInput.tenantId, {
+          ...safeInput,
           batchId: batch.id,
           table: table.name,
           nextTableIndex: tableIndex + 1,
@@ -185,7 +187,7 @@ export class LegacyImportBatchRunner {
       }
 
       const previousDepartments = departmentCheckpointOf(batch.checkpoint);
-      const departmentResult = await this.projectDepartmentTeams(input, batch.id, lease);
+      const departmentResult = await this.projectDepartmentTeams(safeInput, batch.id, lease);
       if (departmentResult) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(departmentResult.total - (previousDepartments?.total ?? 0)),
@@ -197,9 +199,9 @@ export class LegacyImportBatchRunner {
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
       }
-      await this.projectBranches(input, batch.id, lease);
+      await this.projectBranches(safeInput, batch.id, lease);
       const previousGeographic = geographicCheckpointOf(batch.checkpoint);
-      const geographicResult = await this.projectGeographicCatalog(input, batch.id, lease);
+      const geographicResult = await this.projectGeographicCatalog(safeInput, batch.id, lease);
       if (geographicResult) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(geographicResult.total - (previousGeographic?.total ?? 0)),
@@ -210,15 +212,15 @@ export class LegacyImportBatchRunner {
             BigInt(geographicResult.structureOnly - (previousGeographic?.structureOnly ?? 0)),
         };
       }
-      await this.projectM09Foundation(input, batch.id, lease);
-      await this.projectM05Archive(input, batch.id, lease);
-      if (input.m06Projection) {
+      await this.projectM09Foundation(safeInput, batch.id, lease);
+      await this.projectM05Archive(safeInput, batch.id, lease);
+      if (safeInput.m06Projection) {
         if (!this.repository.projectM06Archive) throw new Error("legacy_m06_archive_target_missing");
-        await this.repository.projectM06Archive(input.tenantId, { ...input.m06Projection, sourceSystem: input.sourceSystem, importBatchId: batch.id, actorUserId: input.actorUserId, sourceOrganizationMap: input.sourceOrganizationMap }, lease);
+        await this.repository.projectM06Archive(safeInput.tenantId, { ...safeInput.m06Projection, sourceSystem: safeInput.sourceSystem, importBatchId: batch.id, actorUserId: safeInput.actorUserId, sourceOrganizationMap: safeInput.sourceOrganizationMap }, lease);
       }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
-      const m01Result = await this.projectM01Processes(input, batch.id, cutoverDate, lease);
+      const m01Result = await this.projectM01Processes(safeInput, batch.id, cutoverDate, lease);
       if (m01Result) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(m01Result.total - (previousM01?.total ?? 0)),
@@ -228,12 +230,12 @@ export class LegacyImportBatchRunner {
         };
       }
 
-      await this.projectM03ConferenceEvidence(input, batch.id, lease);
+      await this.projectM03ConferenceEvidence(safeInput, batch.id, lease);
 
       // D9 — contadores do M02 por DELTA contra o checkpoint anterior do lote: retomar o mesmo lote
       // não conta duas vezes. A chave `m02` só entra no checkpoint final quando a projeção rodou.
       const previousM02 = m02CheckpointOf(batch.checkpoint);
-      const m02Result = await this.projectM02Inspections(input, batch.id, lease);
+      const m02Result = await this.projectM02Inspections(safeInput, batch.id, lease);
       if (m02Result) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(m02Result.total - (previousM02?.total ?? 0)),
@@ -248,13 +250,13 @@ export class LegacyImportBatchRunner {
       // B-LEG-M10-06a — DELTA contra o checkpoint anterior (mesmo padrão D9 do M02): retomar o lote
       // não conta o acervo M10 duas vezes. A reconciliação roda em memória ANTES do `commitTable`.
       const previousM10 = m10CheckpointOf(batch.checkpoint);
-      const m10Result = await this.projectM10PaymentsFiscal(input, batch.id, counters, previousM10, lease);
+      const m10Result = await this.projectM10PaymentsFiscal(safeInput, batch.id, counters, previousM10, lease);
       if (m10Result) {
         counters = m10Result.counters;
       }
 
       reconcileLegacyImportCounters(counters);
-      if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
+      if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id)) {
         throw new Error("legacy_import_blocking_issues_open");
       }
       const nextCheckpoint: {
@@ -265,7 +267,7 @@ export class LegacyImportBatchRunner {
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
-      } = { nextTableIndex: input.tables.length, complete: true };
+      } = { nextTableIndex: safeInput.tables.length, complete: true };
       if (departmentResult) nextCheckpoint.departments = departmentResult;
       else if (previousDepartments) nextCheckpoint.departments = previousDepartments;
       if (m01Result) nextCheckpoint.m01 = m01Result;
@@ -286,10 +288,10 @@ export class LegacyImportBatchRunner {
       // Para o batimento ANTES de liberar a lease no `finish`, evitando a corrida de um batimento
       // tardio enxergar a lease já deletada.
       await heartbeat?.stop();
-      finished = await this.finishBatch(input.tenantId, batch.id, input, nextCheckpoint, counters, lease);
+      finished = await this.finishBatch(safeInput.tenantId, batch.id, safeInput, nextCheckpoint, counters, lease);
     } catch (error) {
       if (heartbeat) await heartbeat.stop().catch(() => {});
-      await this.failBatchBestEffort(input.tenantId, batch.id, lease);
+      await this.failBatchBestEffort(safeInput.tenantId, batch.id, lease);
       throw error;
     }
     return finished;

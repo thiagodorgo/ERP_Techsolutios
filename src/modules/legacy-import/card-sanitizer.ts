@@ -1,50 +1,121 @@
-/** Remove objetos de cartão antes de qualquer persistência. Núcleo inicial, ainda não integrado. */
-const IDENTIFIERS = new Set([
-  "conta_corrente.cc_idtransaction", "conta_corrente.cc_bloq_digitableline",
-  "conta_corrente.cc_bloq_barcode", "conta_corrente.cc_bloq_codegateway",
-  "contas.ct_idtransaction", "contas.ct_bloq_digitableline",
-  "contas.ct_bloq_barcode", "contas.ct_bloq_codegateway",
-]);
+import { isLegacyPaymentCredential, sanitizeLegacyCardRow as screenRow } from "./card-screening.mjs";
+import type { LegacyImportTableInput, RunLegacyImportInput } from "./import-batch.runner.js";
+import type { RunLegacyFiscalArchiveInput } from "./importers/fiscal-documents.js";
+import type { LegacySourceRow } from "./legacy-row.transformer.js";
 
-function isCardNumber(digits: string): boolean {
-  if (digits.length < 13 || digits.length > 19 || !(/^(4|5[1-5]|2(?:2[2-9]|[3-6]\d|7[01]|720)|3[47]|6(?:011|5))/.test(digits) || (digits.length === 14 && /^3[68]/.test(digits)))) return false;
-  let sum = 0;
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let digit = Number(digits[i]);
-    if ((digits.length - 1 - i) % 2 === 1) { digit *= 2; if (digit > 9) digit -= 9; }
-    sum += digit;
+type Occurrence = { table: string; column: string };
+type Carrier = "rows" | "metadata";
+
+export const CC_JSON_DERIVED_FIELDS = ["card_last4"] as const;
+export type LegacyCardPolicy = {
+  readonly screenRow: (row: LegacySourceRow, table: string, occurrences: Occurrence[]) => Record<string, unknown>;
+};
+
+export const LEGACY_CARD_POLICY: LegacyCardPolicy = { screenRow };
+export { isLegacyPaymentCredential };
+
+const metadata = {
+  tenantId: "metadata",
+  sourceSystem: "metadata",
+  manifest: "metadata",
+  actorUserId: "metadata",
+  existingBatchId: "metadata",
+  sourceOrganizationMapVersion: "metadata",
+  sourceOrganizationMap: "metadata",
+  sourceSnapshot: "metadata",
+  extractorVersion: "metadata",
+  transformerVersion: "metadata",
+  dictionaryVersion: "metadata",
+  scope: "metadata",
+} as const;
+
+const FISCAL_INPUT_ROW_CARRIERS = {
+  ...metadata,
+  tables: "rows",
+} satisfies Record<keyof RunLegacyFiscalArchiveInput, Carrier>;
+
+const LEGACY_INPUT_ROW_CARRIERS = {
+  ...FISCAL_INPUT_ROW_CARRIERS,
+  columns: "metadata",
+  departmentProjection: "rows",
+  branchProjection: "rows",
+  geographicProjection: "rows",
+  m09Projection: "rows",
+  m06Projection: "rows",
+  m05Projection: "rows",
+  m03ConferenceProjection: "rows",
+  m01Projection: "metadata",
+  m02Projection: "rows",
+  m10Projection: "rows",
+} satisfies Record<keyof RunLegacyImportInput, Carrier>;
+
+const screenedOccurrences = new WeakMap<LegacySourceRow, readonly Occurrence[]>();
+
+export function legacyCardOccurrences(row: LegacySourceRow): readonly Occurrence[] {
+  return screenedOccurrences.get(row) ?? [];
+}
+
+export function sanitizeLegacyCardRow(row: LegacySourceRow, table = "", occurrences: Occurrence[] = []): Record<string, unknown> {
+  return LEGACY_CARD_POLICY.screenRow(row, table, occurrences);
+}
+
+function screen(row: LegacySourceRow, table: string, policy: LegacyCardPolicy, protectedColumns: readonly string[] = []): LegacySourceRow {
+  const occurrences: Occurrence[] = [];
+  const safe = policy.screenRow(row, table, occurrences);
+  if (protectedColumns.some((column) => row[column] !== safe[column])) {
+    throw new Error("legacy_import_sensitive_source_key");
   }
-  return sum % 10 === 0;
+  if (occurrences.length > 0) screenedOccurrences.set(safe, occurrences);
+  return safe;
 }
 
-export function sanitizeLegacyCardRow(
-  row: Readonly<Record<string, unknown>>,
-  table = "",
-  occurrences: Array<{ table: string; column: string }> = [],
-): Record<string, unknown> {
-  const visit = (value: unknown, key: string, depth = 0): unknown => {
-    const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (/(card|cartao|cvv|cvc|cccartnum|securitycode|codigoseguranca|verificationvalue)/.test(normalized)) return "[REDACTED]";
-    if (typeof value === "string" && /"verification[_-]?value"\s*:/i.test(value)) {
-      try {
-        const parsed: unknown = JSON.parse(value);
-        if (parsed && typeof parsed === "object") return JSON.stringify(visit(parsed, "", depth + 1));
-      } catch { /* Treat malformed JSON as text. */ }
+export function sanitizeLegacyCardTable(table: LegacyImportTableInput, policy: LegacyCardPolicy): LegacyImportTableInput {
+  return { ...table, rows: table.rows.map((row) => screen(row, table.name, policy, table.keyColumns)) };
+}
+
+function screenTables<T extends { readonly name: string; readonly rows: readonly LegacySourceRow[] }>(
+  tables: readonly T[], policy: LegacyCardPolicy, keys: Readonly<Partial<Record<T["name"], readonly string[]>>>,
+): T[] {
+  return tables.map((table) => ({ ...table, rows: table.rows.map((row) => screen(row, table.name, policy, keys[table.name as T["name"]])) }));
+}
+
+function screenProjection(value: unknown, policy: LegacyCardPolicy, table = ""): unknown {
+  if (Array.isArray(value)) return value.map((entry) => screenProjection(entry, policy, table));
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const object = value as Record<string, unknown>;
+  const source = typeof object.source === "string" ? object.source
+    : typeof object.name === "string" && Array.isArray(object.rows) ? object.name : table;
+  if (Array.isArray(object.rows) && source) {
+    return { ...object, rows: (object.rows as LegacySourceRow[]).map((row) => screen(row, source, policy)) };
+  }
+  const children = Object.entries(object).map(([key, child]) => {
+    if (Array.isArray(child) || (child && typeof child === "object")) {
+      return [key, screenProjection(child, policy, key)] as const;
     }
-    if (typeof value === "string" && /(?:card|cartao|cvv|cvc|security[\s_-]*code|verification[\s_-]*value["'\s]*:[\s"']*\d|c[oó]digo[\s_-]*seguran[cç]a)/i.test(value)) return "[REDACTED]";
-    if (typeof value === "string" && !(depth === 1 && IDENTIFIERS.has(`${table}.${key}`))) {
-      return value.replace(/\d(?:[ -]?\d){12,18}/g, (candidate) => {
-        const digits = candidate.replace(/\D/g, "");
-        if (!isCardNumber(digits)) return candidate;
-        occurrences.push({ table, column: key });
-        return `************${digits.slice(-4)}`;
-      });
-    }
-    if (Array.isArray(value)) return value.map((entry) => visit(entry, "", depth + 1));
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, k, depth + 1)]));
-    return value;
+    return [key, child] as const;
+  });
+  // A folha pode ser linha lateral. Preserva as estruturas de metadados e o hash das linhas benignas.
+  return screen(Object.fromEntries(children), source, policy);
+}
+
+export function screenLegacyImportInput(input: RunLegacyImportInput, policy: LegacyCardPolicy): RunLegacyImportInput {
+  const projections = Object.entries(input).filter(([key, value]) => key !== "tables" && value !== undefined
+    && LEGACY_INPUT_ROW_CARRIERS[key as keyof RunLegacyImportInput] === "rows");
+  return {
+    ...input,
+    ...Object.fromEntries(projections.map(([key, value]) => [key, screenProjection(value, policy)])),
+    tables: input.tables.map((table) => sanitizeLegacyCardTable(table, policy)),
   };
-  return visit(row, "") as Record<string, unknown>;
 }
 
-// O núcleo permanece isolado até que todos os portadores e formatos sejam cobertos.
+export function screenLegacyFiscalArchiveInput(input: RunLegacyFiscalArchiveInput, policy: LegacyCardPolicy, keys: Readonly<Record<RunLegacyFiscalArchiveInput["tables"][number]["name"], readonly string[]>>): RunLegacyFiscalArchiveInput {
+  const carrier: keyof RunLegacyFiscalArchiveInput = "tables";
+  return { ...input, [carrier]: screenTables(input[carrier], policy, keys) };
+}
+
+export function legacyCardDerivative(row: LegacySourceRow): Partial<Record<(typeof CC_JSON_DERIVED_FIELDS)[number], string>> {
+  const body = row.cc_json;
+  const fromBody = body && typeof body === "object" && "card_last4" in body ? body.card_last4 : undefined;
+  const numbers = [fromBody, row.cc_cart_num].filter((value): value is string => typeof value === "string" && /^\*{12}\d{4}$/.test(value));
+  return numbers.length > 0 && numbers.every((number) => number === numbers[0]) ? { card_last4: numbers[0] } : {};
+}
