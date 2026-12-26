@@ -80,6 +80,7 @@ export type FakePromotionExecution = { readonly tenantId: string } & PromotionEx
  * sobre o mesmo registro histórico é conflito explícito (409), nunca uma cópia silenciosa.
  */
 export class FakeLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository {
+  yardExists: (tenantId: string, yardId: string) => Promise<boolean> = async () => true;
   readonly executions: FakePromotionExecution[] = [];
   readonly outcomes: Array<{ readonly tenantId: string; readonly approvalId?: string; readonly outcome: string; readonly metadata: Prisma.InputJsonObject }> = [];
   failNext: Error | null = null;

@@ -141,6 +141,7 @@ export class LegacyArchivePromotionService {
   // Escopo do ator (B-LEG-M11-04) respeitado como no lançamento normal de processo: perfil/pátio fora
   // do escopo responde o MESMO 404 de inexistente (não vira oráculo de recurso alheio).
   private async assertTargetInScope(actor: AuthenticatedActor, target: LegacyPromotionTarget): Promise<void> {
+    if (!await this.promotionRepository.yardExists(actor.tenantId, target.yardId!)) throw promotionNotFound();
     const scope = this.accessScopes ? await resolveActorAccessScope(this.accessScopes, actor) : ORGANIZATION_WIDE_SCOPE;
     if (!canAccessScopedResource(scope, { yardId: target.yardId, authorityId: target.profileId })) {
       throw promotionNotFound();

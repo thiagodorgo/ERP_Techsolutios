@@ -24,6 +24,7 @@ export type PromotionExecutionInput = {
 export type PromotionExecutionResult = { readonly processId: string; readonly reused: boolean };
 
 export interface LegacyArchivePromotionRepository {
+  yardExists(tenantId: string, yardId: string): Promise<boolean>;
   executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult>;
   recordPromotionOutcome(tenantId: string, input: { approvalId?: string; actorUserId: string; outcome: "denied" | "expired" | "failed"; metadata: Prisma.InputJsonObject }): Promise<void>;
 }
@@ -34,6 +35,12 @@ export function legacyArchivePromotionLockKey(tenantId: string, historicalRecord
 
 export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository {
   constructor(private readonly client: PrismaClient = prisma) {}
+
+  yardExists(tenantId: string, yardId: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => Boolean(await tx.yard.findFirst({
+      where: { tenant_id: tenantId, id: yardId }, select: { id: true },
+    })));
+  }
 
   executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult> {
     return withTenantRls(this.client, tenantId, async (tx) => {
