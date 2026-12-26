@@ -81,6 +81,7 @@ async function openReceptionWithInspection(
     vehicle_plate: "TST1A23",
     // B-LEG-M12-12 — mínimo da entrada manual.
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
@@ -230,6 +231,7 @@ if (!connectionString) {
         origin_authority: "Autoridade de teste",
         vehicle_plate: "TST2B34",
         vehicle_brand: "Fiat",
+        owner_name: "Proprietario de teste",
         vehicle_model: "Uno",
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0002",
@@ -278,6 +280,7 @@ if (!connectionString) {
         origin_authority: "Autoridade de teste",
         vehicle_plate: "TST6C78",
         vehicle_brand: "Fiat",
+        owner_name: "Proprietario de teste",
         vehicle_model: "Uno",
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0006",
