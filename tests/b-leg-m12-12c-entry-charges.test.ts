@@ -368,7 +368,7 @@ test("entrada aceita tarifa geral nova para serviço selecionado e congela o pre
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId: ctx.actor.tenantId, name: `Geral ${randomUUID()}`, currency: "BRL", version: 1, status: "published" });
   const general = await getMemoryTariffRepositoryForTests().create({ tenantId: ctx.actor.tenantId, priceTableId: table.id, appliesToAllServices: true, unitPrice: 35.5, currency: "BRL", origin: "test", status: "active", billingMode: "UNIT" });
   const resolver: TariffResolver = async (input) => getMemoryTariffRepositoryForTests().findById(input.tenantId, input.serviceCatalogId === ctx.additionalCatalogId ? general.id : ctx.removalTariffId);
-  const created = await service(resolver).create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx, { tariff_id: general.id })] }));
+  const created = await service(resolver).create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx, { tariff_id: general.id })] })));
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
   const additional = charges.find((charge) => charge.kind === "ADDITIONAL");
   assert.equal(additional?.tariffId, general.id);

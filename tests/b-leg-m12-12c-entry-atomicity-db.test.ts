@@ -175,6 +175,7 @@ if (!connectionString) {
       vehicle_model: "Modelo",
       vehicle_color: "Cor",
       removal_document_number: "REM-0001",
+      vehicle_type_id: org.carTypeId,
       ...overrides,
     };
   }
