@@ -173,7 +173,11 @@ type ServiceDetailsFields = Pick<
 >;
 
 // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado (o `buildServiceDetails` tira os vazios).
-export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields): Record<string, string> {
+export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields, opensCustody = false): Record<string, string> {
+  if (opensCustody && serviceType === "residencial") {
+    return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor, access_code: fields.detailAccessCode, object: fields.detailObject, description: fields.detailDescription };
+  }
+  if (opensCustody) return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
   if (serviceType === "socorro" || serviceType === "reboque") {
     return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
   }
@@ -207,6 +211,8 @@ export function WorkOrderForm({
   const selectedService = state.serviceCatalogId ? services.find((service) => service.id === state.serviceCatalogId) : undefined;
   const requiresDestination = selectedService?.requiresDestination ?? false;
   const serviceType = selectedService?.serviceType ?? null;
+  const opensCustody = Boolean(selectedService?.custodyProfileId);
+  const requiresVehicle = serviceType === "reboque" || opensCustody;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -214,7 +220,7 @@ export function WorkOrderForm({
     if (!state.requestSource) nextErrors.push("Informe a origem do chamado.");
     if ((state.requestSource === "whatsapp" || state.requestSource === "telefone") && !state.requesterPhone.trim()) nextErrors.push("Informe o telefone de quem pediu.");
     if (state.requestSource === "outro" && !state.requestSourceDescription.trim()) nextErrors.push("Descreva a origem do chamado.");
-    if (serviceType === "reboque" && ((!customerLinked && !state.customerName.trim()) || !state.detailPlate.trim() || !state.detailVehicle.trim() || !state.detailColor.trim())) nextErrors.push("Informe proprietário, placa, modelo e cor.");
+    if (requiresVehicle && ((!customerLinked && !state.customerName.trim()) || !state.detailPlate.trim() || !state.detailVehicle.trim() || !state.detailColor.trim())) nextErrors.push("Informe proprietário, placa, modelo e cor.");
     const missingYard = yard.yardId ? null : WORK_ORDER_YARD_REQUIRED_MESSAGE;
     setYardError(missingYard);
     if (missingYard) nextErrors.unshift(missingYard); // OS-PATIO-CRIA:tela
@@ -222,7 +228,7 @@ export function WorkOrderForm({
     if (nextErrors.length > 0) return;
 
     // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado, só valores preenchidos.
-    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state));
+    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state, opensCustody));
 
     const outcome = await onSubmit({
       yard_id: yard.yardId || undefined,
@@ -402,7 +408,7 @@ export function WorkOrderForm({
             </Card>
           ) : null}
           {/* B-SAN3-26 — a placa do veículo atendido nos tipos sem cartão próprio (reboque, outro, sem tipo, sem serviço). */}
-          {showsVehiclePlateField(serviceType) && serviceType !== "socorro" ? (
+          {(showsVehiclePlateField(serviceType) || (opensCustody && serviceType === "residencial")) && serviceType !== "socorro" ? (
             <Card title="Veículo atendido">
               <div className="form-section">
                 <Input
@@ -412,7 +418,7 @@ export function WorkOrderForm({
                   maxLength={10}
                   helper="O operador de campo confirma os 2 últimos dígitos ao chegar ao local."
                 />
-                {serviceType === "reboque" ? <><Input label="Modelo do veículo" value={state.detailVehicle} onChange={(event) => setState({ ...state, detailVehicle: event.target.value })} /><Input label="Cor do veículo" value={state.detailColor} onChange={(event) => setState({ ...state, detailColor: event.target.value })} /></> : null}
+                {requiresVehicle ? <><Input label="Modelo do veículo" value={state.detailVehicle} onChange={(event) => setState({ ...state, detailVehicle: event.target.value })} /><Input label="Cor do veículo" value={state.detailColor} onChange={(event) => setState({ ...state, detailColor: event.target.value })} /></> : null}
               </div>
             </Card>
           ) : null}
