@@ -943,6 +943,15 @@
   "GET /api/v1/reference-documents/:documentId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/reports/billing": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/billing/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/billing/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/cash-flow-projection": {
     "classe": "NAO-ALCANCADA"
   },

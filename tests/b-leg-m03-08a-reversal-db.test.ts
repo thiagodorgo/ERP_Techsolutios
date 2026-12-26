@@ -858,6 +858,52 @@ if (!connectionString) {
     }
   });
 
+  test("T-04a-10/11/15: faturamento e Financeiro reconhecem recebimento e estorno em seus dias", async () => {
+    const w = await seedWorld("relatorio-estorno");
+    const processId = await newProcess(w, new Date(Date.now() - 3 * DAY));
+    await addCharge(w, processId, "150.00");
+    const act = await pay(w, processId, "150.00", {
+      occurred_at: new Date(Date.now() - 2 * DAY).toISOString(),
+      payment_method: "pix",
+    });
+    assert.equal((await undo(w.org, processId, act.id)).status, 201);
+    const [counter] = await rows(`
+      SELECT r.occurred_at, e.amount::text AS amount, e.direction FROM impound_settlement_reversals r
+      JOIN financial_entries e ON e.tenant_id = r.tenant_id AND e.id = r.counter_entry_id
+      WHERE r.tenant_id = $1::uuid AND r.settlement_id = $2::uuid
+    `, w.tenantId, act.id);
+    assert.equal(counter?.direction, "out");
+    const { deriveBusinessDate } = await import("../src/config/business-time.js");
+    const { PrismaBillingSource } = await import("../src/modules/reports/billing/billing.repository.js");
+    const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    assert.ok(role);
+    const service = new BillingReportService(new PrismaBillingSource(role.client), new RlsUserAccessScopeRepository(role.client));
+    const paid = deriveBusinessDate(new Date(act.paidAt));
+    const reversed = deriveBusinessDate(new Date(counter.occurred_at));
+    assert.notEqual(paid, reversed);
+    const query = (date: string) => ({ view: "vehicles" as const, from: date, to: date });
+    const receipts = await service.list(w.org, query(paid));
+    const reversals = await service.list(w.org, query(reversed));
+    assert.equal(receipts.totals.total, "150.00");
+    assert.equal(reversals.totals.total, "-150.00");
+    assert.equal(reversals.totals.total, `-${counter.amount}`);
+    assert.deepEqual(receipts.items[0]?.lines?.map((line) => [line.date, line.eventKind]), [[paid, "receipt"]]);
+    assert.deepEqual(reversals.items[0]?.lines?.map((line) => [line.date, line.eventKind]), [[reversed, "reversal"]]);
+    assert.equal((await service.list(w.org, { ...query(paid), situation: "settled" })).total, 0);
+    assert.equal((await service.list(w.ax, query(reversed))).totals.total, "-150.00");
+    const outside = await service.list(w.ay, query(reversed));
+    assert.equal(outside.total, 0);
+    assert.equal(outside.totals.total, "0.00");
+    assert.equal(outside.series12Months.length, 12);
+    assert.ok(outside.series12Months.every((month) => month.total === "0.00"));
+    const other = await seedWorld("relatorio-outra-organizacao");
+    const tenantControl = await service.list(other.org, query(reversed));
+    assert.equal(tenantControl.total, 0);
+    assert.equal(tenantControl.totals.total, "0.00");
+    assert.deepEqual(tenantControl.series12Months, outside.series12Months);
+  });
+
   // ── o Financeiro e os dois lançamentos do estorno ────────────────────────────────────────────────────────────────
 
   const reconcile = async (w: World, entryId: string, reconciled: boolean): Promise<Reply> => {

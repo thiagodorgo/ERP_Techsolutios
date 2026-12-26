@@ -552,6 +552,62 @@ if (!connectionString) {
       await teardown(h);
     }
   });
+
+  test("T-04a-15: fonte de faturamento confere recebimento manual no banco", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "relatorio-recebimento", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, s, "150.00");
+      const accountId = await seedAccount(h, s.tenantId);
+      const act = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID(),
+      }), "recebimento");
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(act.receipt.paidAt));
+      const { PrismaBillingSource } = await import("../src/modules/reports/billing/billing.repository.js");
+      const { sumCanonicalMoney } = await import("../src/modules/reports/billing/billing.money.js");
+      const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+      const rows = await new PrismaBillingSource(h.client).list(s.tenantId, scope, { view: "vehicles", from: day, to: day, orderBy: "payment" });
+      const ledger = await h.withTenantRls(h.client, s.tenantId, (tx) => tx.impoundManualSettlement.aggregate({ where: { tenant_id: s.tenantId, process_id: s.processId }, _sum: { amount: true } }));
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].processId, s.processId);
+      const finance = await h.withTenantRls(h.client, s.tenantId, (tx) => tx.financialEntry.aggregate({
+        where: { tenant_id: s.tenantId, direction: "in", deleted_at: null, manual_settlements: { some: { process_id: s.processId, paid_at: new Date(act.receipt.paidAt) } } },
+        _sum: { amount: true },
+      }));
+      assert.equal(sumCanonicalMoney(rows).total, ledger._sum.amount?.toFixed(2));
+      assert.equal(sumCanonicalMoney(rows).total, finance._sum.amount?.toFixed(2));
+      assert.equal(sumCanonicalMoney(rows).total, "150.00");
+
+      const historicalDay = new Date(Date.parse(day) - 2 * MS_PER_DAY).toISOString().slice(0, 10);
+      const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+      const archive = {
+        tenant_id: s.tenantId, source_system: "legacy", record_class: "historical", period_state: "historical",
+      };
+      try {
+        await h.withTenantRls(h.client, s.tenantId, (tx) => tx.historicalRecord.createMany({ data: [
+          { ...archive, source_table: "veiculos", source_key: "62", payload_schema_version: "veiculos@2",
+            payload: { ve_id: 62, ve_empresa: 2, ve_data_pagto: historicalDay, ve_apagado: "N" } },
+          { ...archive, source_table: "veiculos_itens", source_key: "63", payload_schema_version: "veiculos_itens@1",
+            payload: { vei_id_veic: 62, vei_empresa: 2, vei_apagado: "N", vei_selecionado: "S",
+              vei_quant_cobrada: 1, vei_valunit: "25.00", vei_valtotal: "25.00", vei_descricao: "Guarda", vei_tipo_cobranca: "Diária" } },
+        ] }));
+        const service = new BillingReportService(new PrismaBillingSource(h.client, day), {
+          async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+        });
+        const unified = await service.list({ tenantId: s.tenantId, userId: s.userId }, {
+          view: "vehicles", from: historicalDay, to: day, orderBy: "payment",
+        });
+        assert.equal(unified.total, 2);
+        assert.equal(unified.totals.total, "175.00");
+        assert.equal(unified.pendingReviewCount, 0);
+        assert.deepEqual(unified.items.map((item) => [item.source, item.amount]), [["historical", "25.00"], ["erp", "150.00"]]);
+      } finally {
+        await h.withTenantRls(h.client, s.tenantId, (tx) => tx.historicalRecord.deleteMany({ where: { tenant_id: s.tenantId, source_system: "legacy" } }));
+      }
+    } finally {
+      await teardown(h);
+    }
+  });
 }
 
 // ---------- harness ----------
