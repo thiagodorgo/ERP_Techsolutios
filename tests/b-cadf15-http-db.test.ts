@@ -18,7 +18,7 @@ test("service and tariff HTTP routes validate before writing to Postgres", { tim
       import("../src/modules/core-saas/store/prisma-core-saas.store.js"), import("../src/modules/auth/services/jwt.service.js"),
     ]);
     const suffix = randomUUID();
-    const tenant = await db.tenant.create({ data: { name: "F15", slug: `f15-${suffix}`, modules: ["patios"] } });
+    const tenant = await db.tenant.create({ data: { name: "F15", slug: `f15-${suffix}`, modules: ["patios", "master_data"] } });
     const user = await db.user.create({ data: { tenant_id: tenant.id, name: "Admin", email: `${suffix}@example.test`, status: "active" } });
     const role = await ensureSharedGlobalRole(db, { key: "tenant_admin", scope: "tenant" });
     await db.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: role.id } });

@@ -77,7 +77,11 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
   }
 
   async list(input: ListServiceCatalogInput): Promise<ListServiceCatalogResult> {
-    const where = buildWhere(input);
+    const blankIds = input.incomplete ? await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM service_catalog WHERE tenant_id = ${input.tenantId}::uuid
+        AND (category ~ '^[[:space:]]*$' OR service_type ~ '^[[:space:]]*$')
+    ` : [];
+    const where = buildWhere(input, blankIds.map((row) => row.id));
     const [items, total, activeCustodyCount] = await Promise.all([
       this.client.serviceCatalog.findMany({
         where,
@@ -241,12 +245,12 @@ export async function createPrismaServiceCatalogRepository(): Promise<RlsPrismaS
   return new RlsPrismaServiceCatalogRepository(prisma);
 }
 
-function buildWhere(input: ListServiceCatalogInput): Prisma.ServiceCatalogWhereInput {
+function buildWhere(input: ListServiceCatalogInput, blankIds: string[] = []): Prisma.ServiceCatalogWhereInput {
   return {
     tenant_id: input.tenantId,
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.incomplete ? { AND: [{ OR: [
-      { category: null }, { category: "" }, { service_type: null }, { service_type: "" },
+      { category: null }, { category: "" }, { service_type: null }, { service_type: "" }, { id: { in: blankIds } },
       { is_vehicle_service: null }, { pricing_mode: null }, { pricing_mode: { notIn: ["fixed", "on_estimate"] } },
       { AND: [{ pricing_mode: "fixed" }, { OR: [{ base_price: null }, { base_price: { lte: 0 } }] }] },
       { AND: [{ pricing_mode: "on_estimate" }, { base_price: { not: null } }] },
