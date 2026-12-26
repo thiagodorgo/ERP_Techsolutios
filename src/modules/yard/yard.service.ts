@@ -15,7 +15,7 @@ import type {
   YardSpot,
 } from "./yard.types.js";
 import { YardError } from "./yard.types.js";
-import type { YardGroupResolver } from "./yard-group.service.js";
+import { yardGroupReachOf, type YardGroupResolver } from "./yard-group.service.js";
 import {
   parseAddress,
   parseCode,
@@ -79,7 +79,7 @@ export class YardService {
     const scope = await this.resolveScope(actor);
     const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
     // B-CADASTROS-COMPLETOS (F3) — grupo ATIVO da organização DEPOIS da filial. Em memória (sem resolver) não trava.
-    const yardGroupId = await this.requireYardGroup(actor, body.yard_group_id ?? body.yardGroupId);
+    const yardGroupId = await this.requireYardGroup(actor, scope, body.yard_group_id ?? body.yardGroupId);
     const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
@@ -340,11 +340,13 @@ export class YardService {
 
   // B-CADASTROS-COMPLETOS (F3) — grupo na criação do pátio: obrigatório, ativo e da própria organização,
   // uniforme (não diz qual dos três falhou). Em memória, sem resolver, a trava não existe (espelho da F7).
-  private async requireYardGroup(actor: YardActorContext, raw: unknown): Promise<string | undefined> {
+  // Quem não vê a empresa inteira só usa grupo dos pátios que alcança (o mesmo conjunto que o GET lhe mostra).
+  private async requireYardGroup(actor: YardActorContext, scope: EffectiveUserAccessScope, raw: unknown): Promise<string | undefined> {
     if (!this.resolveYardGroup) return undefined;
     if (raw === undefined || raw === null || raw === "") throw yardGroupRequired();
     const groupId = parseRequiredUuid(raw, "yardGroupId");
-    if (!(await this.resolveYardGroup(actor.tenantId, groupId))) throw yardGroupNotAvailable();
+    const reach = scope.organizationWide ? undefined : yardGroupReachOf(scope);
+    if (!(await this.resolveYardGroup(actor.tenantId, groupId, reach))) throw yardGroupNotAvailable();
     return groupId;
   }
 

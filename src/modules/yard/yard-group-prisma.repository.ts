@@ -5,6 +5,7 @@ import type {
   CreateYardGroupInput,
   DeactivateOutcome,
   YardGroup,
+  YardGroupReach,
   YardGroupRepository,
   YardGroupResolver,
 } from "./yard-group.service.js";
@@ -50,8 +51,11 @@ function mapYardGroup(record: YardGroupRow): YardGroup {
 export class PrismaYardGroupRepository implements YardGroupRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
-  async list(tenantId: string): Promise<readonly YardGroup[]> {
-    const rows = await this.client.yardGroup.findMany({ where: groupWhere(tenantId), orderBy: [{ name: "asc" }] });
+  async list(tenantId: string, reach?: YardGroupReach): Promise<readonly YardGroup[]> {
+    const reachable: Prisma.YardGroupWhereInput = reach
+      ? { active: true, yards: { some: { tenant_id: tenantId, OR: [{ id: { in: [...reach.yardIds] } }, { branch_id: { in: [...reach.branchIds] } }] } } }
+      : {};
+    const rows = await this.client.yardGroup.findMany({ where: groupWhere(tenantId, reachable), orderBy: [{ name: "asc" }] });
     return rows.map(mapYardGroup);
   }
 
@@ -107,8 +111,8 @@ export class PrismaYardGroupRepository implements YardGroupRepository {
 export class RlsYardGroupRepository implements YardGroupRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  list(tenantId: string): Promise<readonly YardGroup[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaYardGroupRepository(tx).list(tenantId));
+  list(tenantId: string, reach?: YardGroupReach): Promise<readonly YardGroup[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaYardGroupRepository(tx).list(tenantId, reach));
   }
 
   findById(tenantId: string, groupId: string): Promise<YardGroup | undefined> {
@@ -141,10 +145,12 @@ export async function createPrismaYardGroupRepository(): Promise<RlsYardGroupRep
 // Esta leitura antecipa a recusa; a trava decisiva é refeita na transação que grava o pátio.
 export async function createPrismaYardGroupResolver(): Promise<YardGroupResolver> {
   const { prisma } = await import("../../database/prisma.js");
-  return (tenantId: string, groupId: string) =>
-    withTenantRls(prisma, tenantId, async (tx) => {
+  return async (tenantId: string, groupId: string, reach?: YardGroupReach) => {
+    if (reach && !(await new RlsYardGroupRepository(prisma).list(tenantId, reach)).some((group) => group.id === groupId)) return false;
+    return withTenantRls(prisma, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<{ active: boolean }>>`
         SELECT active FROM yard_groups WHERE tenant_id = ${tenantId}::uuid AND id = ${groupId}::uuid FOR SHARE`;
       return rows.length > 0 && rows[0]!.active;
     });
+  };
 }

@@ -71,12 +71,16 @@ export function YardFormModal({
   yard,
   context,
   groups = [],
+  groupsLoading = false,
+  groupsError = null,
   onClose,
   onSaved,
 }: {
   readonly yard: YardItem | null;
   readonly context: YardsApiContext;
   readonly groups?: readonly YardGroup[];
+  readonly groupsLoading?: boolean;
+  readonly groupsError?: string | null;
   readonly onClose: () => void;
   readonly onSaved: (saved?: YardItem) => void;
 }) {
@@ -292,6 +296,8 @@ export function YardFormModal({
             value={yardGroupId}
             onChange={setYardGroupId}
             groups={groups}
+            loading={groupsLoading}
+            loadError={groupsError}
             currentGroupId={yard?.yardGroupId ?? null}
             error={fieldErrors.yardGroupId}
           />
@@ -561,6 +567,8 @@ function GroupSelect({
   value,
   onChange,
   groups,
+  loading,
+  loadError,
   currentGroupId,
   error,
 }: {
@@ -568,6 +576,8 @@ function GroupSelect({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly groups: readonly YardGroup[];
+  readonly loading: boolean;
+  readonly loadError: string | null;
   readonly currentGroupId: string | null;
   readonly error?: string;
 }) {
@@ -593,7 +603,12 @@ function GroupSelect({
           </option>
         ))}
       </Select>
-      <small style={helperStyle}>Grupo a que o pátio pertence.</small>
+      <small style={helperStyle}>{loading ? "Carregando grupos…" : "Grupo a que o pátio pertence."}</small>
+      {loadError ? (
+        <small className="form-error" role="alert">
+          {loadError}
+        </small>
+      ) : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}

@@ -145,6 +145,7 @@
     "GET /api/v1/vehicles/:vehicleId",
     "GET /api/v1/yard-areas/:areaId",
     "GET /api/v1/yard-areas/:areaId/spots",
+    "GET /api/v1/yard-groups",
     "GET /api/v1/yard-spots/:spotId",
     "GET /api/v1/yards",
     "GET /api/v1/yards/:yardId",

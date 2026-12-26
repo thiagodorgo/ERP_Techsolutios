@@ -550,13 +550,19 @@ export class RlsPrismaYardRepository implements YardRepository {
 
   updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
-      // Grupo só vem no input quando há mudança; sem mudança, grupo legado inativo continua editável.
-      if (input.yardGroupId) {
+      const exigirGrupoAtivo = async (groupId: string): Promise<void> => {
         const groups = await tx.$queryRaw<Array<{ active: boolean }>>`
-          SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid FOR SHARE`;
+          SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${groupId}::uuid FOR SHARE`;
         if (!groups[0]?.active) throw new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
-      }
-      return withAccountCheck(tx, input, { yardId: input.yardId }, () => new PrismaYardRepository(tx).updateYard(input));
+      };
+      // Grupo só vem no input quando há mudança: trava o grupo ANTES de gravar. Sem mudança, grupo legado inativo segue editável.
+      if (input.yardGroupId) await exigirGrupoAtivo(input.yardGroupId);
+      return withAccountCheck(tx, input, { yardId: input.yardId }, async () => {
+        const updated = await new PrismaYardRepository(tx).updateYard(input);
+        // Reativar também exige grupo ativo: conferido com o pátio já preso pela escrita; a recusa desfaz tudo.
+        if (!input.yardGroupId && input.active === true && updated?.yardGroupId) await exigirGrupoAtivo(updated.yardGroupId);
+        return updated;
+      });
     });
   }
 

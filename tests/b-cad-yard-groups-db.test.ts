@@ -48,7 +48,7 @@ if (!connectionString) {
     return { status: resposta.status, corpo: (texto ? JSON.parse(texto) : {}) as Json };
   }
 
-  async function pessoa(nome: string, papel: string, alcance?: { tipo: "ORGANIZATION" } | { tipo: "YARD"; patio: string }) {
+  async function pessoa(nome: string, papel: string, alcance?: { tipo: "ORGANIZATION" } | { tipo: "YARD"; patio: string } | { tipo: "BRANCH"; filial: string }) {
     const admin = h!.admin;
     const novo = await novoUsuario(h!, org, nome, papel);
     const role = (await admin.role.findFirst({ where: { tenant_id: org, key: papel } }))!;
@@ -65,6 +65,7 @@ if (!connectionString) {
         data: {
           tenant_id: org, user_id: novo.userId, scope_type: alcance.tipo, created_by: novo.userId, updated_by: novo.userId,
           ...(alcance.tipo === "YARD" ? { yard_id: alcance.patio } : {}),
+          ...(alcance.tipo === "BRANCH" ? { branch_id: alcance.filial } : {}),
         },
       });
     }
@@ -137,17 +138,60 @@ if (!connectionString) {
     assert.equal(apagar.status, 404);
   });
 
-  test("ator restrito a um pátio não cria, lista nem edita grupos (403 org_wide_required)", async () => {
+  test("ator restrito não cria nem edita grupos (403 org_wide_required)", async () => {
     const criado = await chamar(deA, "POST", "/yard-groups", { name: "Proibido" });
     assert.equal(criado.status, 403, JSON.stringify(criado.corpo));
     assert.equal(criado.corpo.error.reason, "org_wide_required");
 
-    const lista = await chamar(deA, "GET", "/yard-groups");
-    assert.equal(lista.status, 403, JSON.stringify(lista.corpo));
-    assert.equal(lista.corpo.error.reason, "org_wide_required");
-
     const editado = await chamar(deA, "PATCH", `/yard-groups/${grupoB}`, { name: "Proibido" });
     assert.equal(editado.status, 403, JSON.stringify(editado.corpo));
     assert.equal(editado.corpo.error.reason, "org_wide_required");
+  });
+
+  test("restrito (pátio ou filial) lê só os grupos dos pátios dele, e só com eles cria pátio", async () => {
+    // Pátio de OUTRA filial, em outro grupo: fora do alcance dos dois.
+    const outraFilial = (await h!.admin.branch.create({ data: { tenant_id: org, name: "Outra", code: `F-${randomUUID().slice(0, 8)}` } })).id;
+    const grupoAlheio = (await novoGrupo({ name: "De outra filial" })).id;
+    await h!.admin.yard.create({ data: { tenant_id: org, branch_id: outraFilial, name: "Pátio C", address: "x", yard_group_id: grupoAlheio } });
+    const daFilial = (await pessoa("de-filial", "manager", { tipo: "BRANCH", filial })).headers;
+
+    for (const quem of [deA, daFilial]) {
+      const lista = await chamar(quem, "GET", "/yard-groups");
+      assert.equal(lista.status, 200, JSON.stringify(lista.corpo));
+      assert.deepEqual((lista.corpo.data as Json[]).map((g) => g.id), [grupoComPatio]);
+    }
+
+    const corpo = { name: "Pátio D", address: "Rua Um, 1", branch_id: filial };
+    for (const grupo of [grupoAlheio, grupoB]) {
+      const fora = await chamar(daFilial, "POST", "/yards", { ...corpo, yard_group_id: grupo });
+      assert.equal(fora.status, 422, JSON.stringify(fora.corpo));
+      assert.equal(fora.corpo.error.reason, "yard_group_not_available");
+    }
+    const dentro = await chamar(daFilial, "POST", "/yards", { ...corpo, yard_group_id: grupoComPatio });
+    assert.equal(dentro.status, 201, JSON.stringify(dentro.corpo));
+  });
+
+  test("pedido que não dá para aplicar é erro, e nada muda", async () => {
+    const emUso = await chamar(amplo, "PATCH", `/yard-groups/${grupoComPatio}`, { name: "Novo nome", active: false });
+    assert.equal(emUso.status, 409, JSON.stringify(emUso.corpo));
+    assert.equal((await h!.admin.yardGroup.findFirstOrThrow({ where: { id: grupoComPatio } })).name, "Com pátio");
+
+    const reativar = await chamar(amplo, "PATCH", `/yard-groups/${grupoVazio}`, { active: true });
+    assert.equal(reativar.status, 422, JSON.stringify(reativar.corpo));
+    assert.equal(reativar.corpo.error.reason, "yard_group_reactivation_unsupported");
+  });
+
+  test("grupo só com pátio inativo desativa; o pátio não reativa em grupo inativo", async () => {
+    const grupo = (await novoGrupo({ name: "Só inativo" })).id;
+    const patio = (await h!.admin.yard.create({
+      data: { tenant_id: org, branch_id: filial, name: "Pátio parado", address: "x", yard_group_id: grupo, active: false },
+    })).id;
+    const desativado = await chamar(amplo, "PATCH", `/yard-groups/${grupo}`, { active: false });
+    assert.equal(desativado.status, 200, JSON.stringify(desativado.corpo));
+
+    const reativar = await chamar(amplo, "PATCH", `/yards/${patio}`, { active: true });
+    assert.equal(reativar.status, 422, JSON.stringify(reativar.corpo));
+    assert.equal(reativar.corpo.error.reason, "yard_group_not_available");
+    assert.equal((await h!.admin.yard.findFirstOrThrow({ where: { id: patio } })).active, false);
   });
 }

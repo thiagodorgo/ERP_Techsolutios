@@ -48,7 +48,7 @@ export function PatiosPage() {
   const { appearance } = useScreenAppearance("patios");
   // B-CADASTROS-COMPLETOS (F4) — grupos de pátios: a janela (criar/renomear) e o filtro "Sem grupo" consomem a
   // MESMA lista, carregada UMA vez. Modo mock/erro → lista vazia honesta (useYardGroups).
-  const { groups, refresh: refreshGroups } = useYardGroups();
+  const { groups, loading: groupsLoading, error: groupsError, refresh: refreshGroups } = useYardGroups();
 
   const [editing, setEditing] = useState<YardItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -195,6 +195,8 @@ export function PatiosPage() {
           yard={editing}
           context={context}
           groups={groups}
+          groupsLoading={groupsLoading}
+          groupsError={groupsError}
           onClose={closeModal}
           onSaved={() => {
             closeModal();

@@ -200,3 +200,18 @@ test("Grupos e Sem grupo aparecem só com alcance da empresa inteira e permissã
     dom.doc.body.removeChild(container);
   }
 });
+
+test("o formulário mostra que a lista de grupos está carregando e o erro dela", async () => {
+  const { YardFormModal } = await import("../src/modules/patios/yards/components/YardFormModal");
+  const modal = (extra: { groupsLoading?: boolean; groupsError?: string }) => (
+    <YardFormModal yard={null} context={{}} groups={[]} onClose={() => undefined} onSaved={() => undefined} {...extra} />
+  );
+
+  const carregando = await mount(modal({ groupsLoading: true }));
+  assert.ok(text(carregando.container).includes("Carregando grupos…"), text(carregando.container));
+  await carregando.unmount();
+
+  const falha = await mount(modal({ groupsError: "Não foi possível carregar os grupos." }));
+  assert.ok(text(falha.container).includes("Não foi possível carregar os grupos."), text(falha.container));
+  await falha.unmount();
+});

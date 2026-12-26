@@ -205,7 +205,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /yard-spots/:spotId",
   ]),
   // B-CADASTROS-COMPLETOS (F3) — grupo de pátios é dado da empresa (criar/mover grupo é de empresa inteira:
-  // régua da filial, decisoes-dono.md:2623); as permissões da rota decidem. Sem pátio na linha.
+  // régua da filial, decisoes-dono.md:2623); as permissões da rota decidem. Sem pátio na linha. Na leitura o serviço
+  // entrega a quem é restrito só os grupos ativos dos pátios que alcança.
   ...area({
     area: "grupos-de-patios", class: "DA_ORGANIZACAO", owner: null,
     reach: ["yard:read", "yard:create", "yard:update"],

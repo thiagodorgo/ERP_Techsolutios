@@ -34,6 +34,9 @@ export type UpdateYardGroupInput = {
   readonly updatedBy?: string;
 };
 
+/** Alcance de quem não vê a empresa inteira: só os grupos ATIVOS dos pátios destas filiais/pátios. */
+export type YardGroupReach = { readonly branchIds: readonly string[]; readonly yardIds: readonly string[] };
+
 export type DeactivateOutcome =
   | { readonly status: "deactivated"; readonly group: YardGroup }
   | { readonly status: "in_use" }
@@ -41,7 +44,7 @@ export type DeactivateOutcome =
 
 /** Primitivas do repositório. A versão Prisma faz o FOR UPDATE + contagem em SEGUNDO comando (TOCTOU). */
 export type YardGroupRepository = {
-  readonly list: (tenantId: string) => Promise<readonly YardGroup[]>;
+  readonly list: (tenantId: string, reach?: YardGroupReach) => Promise<readonly YardGroup[]>;
   readonly findById: (tenantId: string, groupId: string) => Promise<YardGroup | undefined>;
   readonly findActiveByName: (tenantId: string, name: string) => Promise<YardGroup | undefined>;
   readonly create: (input: CreateYardGroupInput) => Promise<YardGroup>;
@@ -51,7 +54,8 @@ export type YardGroupRepository = {
 
 // B-CADASTROS-COMPLETOS (F3) — disponibilidade do grupo para o PÁTIO (POST /yards): mesmo tenant, existente e ativo.
 // A versão Prisma lê com FOR SHARE (trava o desativar FOR UPDATE até a criação terminar).
-export type YardGroupResolver = (tenantId: string, groupId: string) => Promise<boolean>;
+// Com `reach`, o grupo também precisa estar entre os dos pátios que a pessoa alcança.
+export type YardGroupResolver = (tenantId: string, groupId: string, reach?: YardGroupReach) => Promise<boolean>;
 
 type RawRecord = Record<string, unknown>;
 
@@ -61,9 +65,11 @@ export class YardGroupService {
     private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
+  // Quem é restrito lê só os grupos dos pátios que alcança, para conseguir criar pátio; criar e editar grupo não.
   async list(actor: YardActorContext): Promise<readonly YardGroup[]> {
-    await this.requireOrganizationWide(actor);
-    return this.repository.list(actor.tenantId);
+    const scope = await this.resolveScope(actor);
+    if (scope.organizationWide) return this.repository.list(actor.tenantId);
+    return this.repository.list(actor.tenantId, yardGroupReachOf(scope));
   }
 
   async create(actor: YardActorContext, body: RawRecord): Promise<YardGroup> {
@@ -79,27 +85,29 @@ export class YardGroupService {
     const existing = await this.repository.findById(actor.tenantId, groupId);
     if (!existing) throw yardGroupNotFound();
 
-    if (hasOwn(body, "name")) {
-      const name = parseYardGroupName(body.name);
-      if (name !== existing.name) {
-        const clash = await this.repository.findActiveByName(actor.tenantId, name);
-        if (clash && clash.id !== groupId) throw yardGroupDuplicateName();
-        const renamed = await this.repository.rename(actor.tenantId, groupId, name, actor.userId);
-        if (!renamed) throw yardGroupNotFound();
-        return renamed;
-      }
+    // Tudo o que pode recusar vem antes da primeira escrita: pedido que não dá para aplicar inteiro é erro, não 200.
+    const name = hasOwn(body, "name") ? parseYardGroupName(body.name) : existing.name;
+    const active = hasOwn(body, "active") ? body.active : undefined;
+    if (active !== undefined && typeof active !== "boolean") throw yardGroupActiveInvalid();
+    if (active === true && !existing.active) throw yardGroupReactivationUnsupported();
+    if (name !== existing.name) {
+      const clash = await this.repository.findActiveByName(actor.tenantId, name);
+      if (clash && clash.id !== groupId) throw yardGroupDuplicateName();
     }
 
-    if (hasOwn(body, "active") && body.active === false) {
+    let result = existing;
+    if (active === false) {
       const outcome = await this.repository.deactivateIfNoActiveYards(actor.tenantId, groupId, actor.userId);
       if (outcome.status === "not_found") throw yardGroupNotFound();
       if (outcome.status === "in_use") throw yardGroupInUse();
-      return outcome.group;
+      result = outcome.group;
     }
-
-    const unchanged = await this.repository.findById(actor.tenantId, groupId);
-    if (!unchanged) throw yardGroupNotFound();
-    return unchanged;
+    if (name !== existing.name) {
+      const renamed = await this.repository.rename(actor.tenantId, groupId, name, actor.userId);
+      if (!renamed) throw yardGroupNotFound();
+      result = renamed;
+    }
+    return result;
   }
 
   private async requireOrganizationWide(actor: YardActorContext): Promise<void> {
@@ -111,6 +119,10 @@ export class YardGroupService {
     if (!this.accessScopes) return resolveUserAccessScopeForLegacyRuntime();
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+export function yardGroupReachOf(scope: EffectiveUserAccessScope): YardGroupReach {
+  return { branchIds: [...scope.branchIds], yardIds: [...scope.yardIds] };
 }
 
 function hasOwn(body: RawRecord, key: string): boolean {
@@ -134,6 +146,14 @@ function yardGroupNotFound(): YardError {
 
 function yardGroupDuplicateName(): YardError {
   return new YardError(409, "YARD_GROUP_CONFLICT", "duplicate_name", "A yard group with this name already exists.");
+}
+
+function yardGroupActiveInvalid(): YardError {
+  return new YardError(400, "YARD_GROUP_INVALID", "invalid_active", "active must be true or false.");
+}
+
+function yardGroupReactivationUnsupported(): YardError {
+  return new YardError(422, "YARD_GROUP_UNPROCESSABLE", "yard_group_reactivation_unsupported", "An inactive yard group cannot be reactivated.");
 }
 
 // M-06 — âncora de mutação (1 ocorrência no arquivo).
@@ -181,7 +201,9 @@ export class InMemoryYardGroupRepository implements YardGroupRepository {
 
   constructor(private readonly countActiveYards: (tenantId: string, groupId: string) => Promise<number> = async () => 0) {}
 
-  async list(tenantId: string): Promise<readonly YardGroup[]> {
+  async list(tenantId: string, reach?: YardGroupReach): Promise<readonly YardGroup[]> {
+    // Em memória não há pátio ligado ao grupo: quem é restrito não vê nenhum (fail-closed).
+    if (reach) return [];
     return [...this.groups.values()].filter((entry) => entry.tenantId === tenantId).map((entry) => entry.group);
   }
 

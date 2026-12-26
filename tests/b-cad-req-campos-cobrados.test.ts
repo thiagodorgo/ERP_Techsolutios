@@ -154,6 +154,10 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/yards", corpo: { name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: await filial() } }),
     campos: { branch_id: ["branch_id"], yard_group_id: [], financial_account_id: [] },
   },
+  yardGroup: {
+    monta: async () => ({ rota: "/yard-groups", corpo: { name: `Grupo ${n()}` } }),
+    campos: { name: ["name"] },
+  },
   yardArea: {
     monta: async () => ({ rota: `/yards/${await patio()}/areas`, corpo: { name: `Área ${n()}`, code: `A${n()}`, kind: "BLOCK" } }),
     campos: { yard_id: "no-endereco", kind: ["kind"] },
