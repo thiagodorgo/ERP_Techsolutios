@@ -92,6 +92,32 @@ test("T-08 data civil em São Paulo agrupa instante antes da virada local", asyn
   assert.equal(result.days[1]?.confirmedIn, "0.00");
 });
 
+test("filtro por um pátio não soma o saldo da conta que também serve a outro", async () => {
+  const repo = new InMemoryReportRepository();
+  const entry = (id: string, accountId: string, yardId: string, amount: string) => ({ id, accountId, yardId, occurredAt: new Date("2026-12-26T15:00:00Z"), direction: "in", amount, currency: "BRL" });
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }, { id: yardB, branchId: null }],
+    accounts: [{ id: "shared", currency: "BRL", openingBalance: "100.00", yardIds: [yardA, yardB] }],
+    entries: [entry("a", "shared", yardA, "5.00"), entry("b", "shared", yardB, "900.00")], titles: [],
+  });
+  const query = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+  const twoYards = new ReportService(repo, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardA }, { scope_type: "YARD", yard_id: yardB }]; } });
+  for (const [service, filter] of [[new ReportService(repo), { yardId: yardA }], [new ReportService(repo), { branchId: branch }], [twoYards, { yardId: yardA }]] as const) {
+    const result = await service.listCashFlowProjection(actor, { ...query, ...filter }, now);
+    assert.equal(result.consolidated, false); assert.equal(result.openingConfirmedBalance, null);
+    assert.equal(result.days[0]?.projectedBalance, null); assert.equal(result.totals.confirmedIn, "5.00");
+  }
+  const whole = await twoYards.listCashFlowProjection(actor, query, now);
+  assert.equal(whole.openingConfirmedBalance, "1005.00"); assert.equal(whole.totals.confirmedIn, "905.00");
+});
+
+test("lançamento de conta desativada não entra no realizado, como o saldo dela não entra", async () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, { yards: [{ id: yardA, branchId: branch }], accounts: [], entries: [{ id: "off", accountId: "inactive", yardId: yardA, occurredAt: now, direction: "in", amount: "50.00", currency: "BRL" }], titles: [] });
+  const result = await new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL" }, now);
+  assert.equal(result.totals.confirmedIn, "0.00"); assert.equal(result.openingConfirmedBalance, "0.00");
+});
+
 test("conta legada sem pátio pertence ao saldo de quem tem organização inteira", async () => {
   const repo = new InMemoryReportRepository();
   repo.setProjectionData(tenant, { yards: [], accounts: [{ id: "legacy", currency: "BRL", openingBalance: "11.00", yardIds: [] }], entries: [{ id: "e", accountId: "legacy", yardId: null, occurredAt: now, direction: "in", amount: "0.40", currency: "BRL" }], titles: [] });
