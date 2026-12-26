@@ -54,6 +54,7 @@ if (!url) {
   let actorOrg: Actor;
   let actorY: Actor;
   let actorSemEscopo: Actor;
+  let adminSemLinha: Actor;
   let falharConsulta = false;
 
   const sentTo = (email: string) =>
@@ -158,7 +159,15 @@ if (!url) {
     yardXA = await yardOf("XA");
     yardXB = await yardOf("XB");
 
-    actorSemEscopo = await administradorDe(h, X);
+    // Administrador sem alcance gravado vale como empresa inteira (effective-reach.ts); qualquer outro perfil, não.
+    adminSemLinha = await administradorDe(h, X);
+    const gestor = await novoUsuario(h, X, "f3-gestor-sem-alcance", "manager");
+    const papel = await h.admin.role.findFirstOrThrow({ where: { tenant_id: X, key: "manager" } });
+    const permissao = await h.admin.permission.findUniqueOrThrow({ where: { key: "users.manage" } });
+    await h.admin.rolePermission.create({ data: { role_id: papel.id, permission_id: permissao.id } });
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const tokenGestor = await signAccessToken({ user_id: gestor.userId, tenant_id: X, email: gestor.email, roles: [papel.key] });
+    actorSemEscopo = { userId: gestor.userId, headers: { authorization: `Bearer ${tokenGestor}` } };
     actorYardA = await administradorDe(h, X);
     await scopeRows(X, actorYardA.userId, [{ type: "YARD", id: yardXA }]);
     actorOrg = await administradorDe(h, X);
@@ -188,6 +197,10 @@ if (!url) {
     assert.equal(parcialmenteFora.status, 403, JSON.stringify(parcialmenteFora.body));
     assert.equal(await allInvitationsOf([dentro.userId, outro.userId, misto.userId]), 0);
     for (const alvo of [dentro, outro, misto]) assert.equal(sentTo(alvo.email), 0);
+    const doAdministrador = await plainUser(X, "f3-admin-sem-linha", [{ type: "YARD", id: yardXB }]);
+    const administrador = await invite(adminSemLinha, doAdministrador.userId);
+    assert.equal(administrador.status, 202, JSON.stringify(administrador.body));
+    assert.equal(await invitationsOf(doAdministrador.userId), 1);
     const permitido = await invite(actorOrg, dentro.userId);
     assert.equal(permitido.status, 202, JSON.stringify(permitido.body));
     assert.equal(await invitationsOf(dentro.userId), 1);
