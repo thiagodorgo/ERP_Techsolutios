@@ -13,9 +13,11 @@
 // o conteúdo vem montado de fora (`MembershipAuditBuilder`, F6, já pela allowlist) e o repositório só o grava.
 
 import { SubscriptionBillingError } from "../plans/plan-types.js";
+import { GroupManagerRepositoryError } from "./economic-group-managers.repository.js";
 import {
   GroupNameCheckError,
   GroupNameTakenError,
+  ManagerNotEligibleError,
   MembershipConflictError,
   MembershipNotFoundError,
   MembershipRangeError,
@@ -109,8 +111,36 @@ export class EconomicGroupsService {
     return groups.map((group) => viewOf(group, memberships, today));
   }
 
-  /** R5: 201; 409 `group_name_exists`; 422 `name_invalid`. */
-  async createGroup(input: { readonly name: string; readonly notes?: string | null; readonly actorId: string | null }): Promise<GroupView> {
+  /**
+   * R5 + F20 (CA-F20-2): 201; 422 `manager_required` sem gestor (nada grava); 422 `manager_not_eligible` quando a
+   * identidade não existe, não tem conta ativa ou só tem organização inativa (nada grava, sem revelar qual caso é);
+   * 409 `group_name_exists`; 422 `name_invalid`. O grupo, a marca do gestor e as trilhas nascem na mesma transação
+   * (o repositório garante; falha em qualquer ponto desfaz tudo).
+   */
+  async createGroup(input: {
+    readonly name: string;
+    readonly notes?: string | null;
+    readonly actorId: string | null;
+    readonly managerIdentityId?: string | null;
+  }): Promise<GroupView> {
+    const managerIdentityId = typeof input.managerIdentityId === "string" ? input.managerIdentityId.trim() : "";
+    if (!managerIdentityId) throw managerRequired();
+    const name = normalizeName(input.name);
+    try {
+      const group = await this.repository.createGroupWithManager({ name, notes: normalizeNotes(input.notes), createdBy: input.actorId, managerIdentityId });
+      return viewOf(group, [], todayBusinessDate(this.clock()));
+    } catch (error) {
+      throw translateGroupError(error);
+    }
+  }
+
+  /**
+   * F20 (CA-F20-2, item 5 do orquestrador de 26/12) — porta EXCLUSIVA da criação de organização: o grupo que nasce
+   * junto com a organização, na mesma transação do provisionamento, recebe como gestor o admin criado com ela,
+   * nomeado logo em seguida (a marca e as trilhas, na transação da concessão). Organização que entra em grupo JÁ
+   * EXISTENTE não nomeia ninguém. A porta da plataforma (`createGroup`) exige sempre `managerIdentityId`.
+   */
+  async createGroupAtBirth(input: { readonly name: string; readonly notes?: string | null; readonly actorId: string | null }): Promise<GroupView> {
     const name = normalizeName(input.name);
     try {
       const group = await this.repository.createGroup({ name, notes: normalizeNotes(input.notes), createdBy: input.actorId });
@@ -369,7 +399,31 @@ function translateGroupError(error: unknown): unknown {
     return new SubscriptionBillingError(409, "CONFLICT", "group_name_exists", "Já existe um grupo com esse nome.");
   }
   if (error instanceof GroupNameCheckError) return nameInvalid();
+  if (error instanceof ManagerNotEligibleError) return managerNotEligible();
+  if (error instanceof GroupManagerRepositoryError && error.reason === "platform_organization_missing") {
+    return new SubscriptionBillingError(503, "SUBSCRIPTION_BILLING_GROUP_MANAGER", "platform_organization_missing", "A organização da plataforma não está provisionada.");
+  }
   return error;
+}
+
+/** F20 (CA-F20-2): o grupo econômico nasce com gestor responsável; sem ele, nada grava. */
+function managerRequired(): SubscriptionBillingError {
+  return new SubscriptionBillingError(
+    422,
+    "SUBSCRIPTION_BILLING_INVALID",
+    "manager_required",
+    "O grupo econômico nasce com gestor responsável: informe managerIdentityId.",
+  );
+}
+
+/** F20 (CA-F20-2): recusa clara e única para identidade inexistente, sem conta ativa ou só com organização inativa — sem revelar qual caso é nem dados de outra organização. */
+function managerNotEligible(): SubscriptionBillingError {
+  return new SubscriptionBillingError(
+    422,
+    "SUBSCRIPTION_BILLING_INVALID",
+    "manager_not_eligible",
+    "O gestor indicado não é elegível: é preciso uma identidade com conta ativa em organização ativa.",
+  );
 }
 
 function nameInvalid(): SubscriptionBillingError {

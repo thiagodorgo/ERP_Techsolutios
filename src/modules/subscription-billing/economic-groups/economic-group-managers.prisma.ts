@@ -93,7 +93,12 @@ export class PrismaEconomicGroupManagersRepository implements EconomicGroupManag
   }
 }
 
-async function writeOrganizationAudit(tx: Prisma.TransactionClient, input: { tenantId: string; action: string; groupId: string }): Promise<void> {
+/**
+ * F20 (CA-F20-2) — exportada para o nascimento do grupo com gestor (`economic-groups.prisma.ts`): a criação com
+ * gestor grava as MESMAS duas trilhas da concessão, na mesma ordem e nos mesmos contextos de RLS, sem duplicar a
+ * ocorrência de `new AuditLogRepository(tx)` (o censo T13 conta uma por arquivo).
+ */
+export async function writeOrganizationAudit(tx: Prisma.TransactionClient, input: { tenantId: string; action: string; groupId: string }): Promise<void> {
   const [{ EnterpriseAuditLogService }, { AuditLogRepository }] = await Promise.all([
     import("../../core-saas/audit/audit-log.service.js"),
     import("../../core-saas/repositories/audit-log.repository.js"),
@@ -104,7 +109,8 @@ async function writeOrganizationAudit(tx: Prisma.TransactionClient, input: { ten
   });
 }
 
-async function writePlatformAudit(tx: Prisma.TransactionClient, input: { action: string; managerId: string; groupId: string; originTenantId: string; actorUserId: string | null }): Promise<void> {
+/** F20 (CA-F20-2) — exportada pelos mesmos motivos da `writeOrganizationAudit`. */
+export async function writePlatformAudit(tx: Prisma.TransactionClient, input: { action: string; managerId: string; groupId: string; originTenantId: string; actorUserId: string | null }): Promise<void> {
   await tx.platformAuditLog.create({ data: {
     actor_user_id: uuidOrNull(input.actorUserId), action: input.action, entity: "economic_group_manager",
     entity_id: input.managerId, tenant_id: input.originTenantId, metadata: { group_id: input.groupId },

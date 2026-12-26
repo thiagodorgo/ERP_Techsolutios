@@ -3,11 +3,11 @@
 // renomear e excluir grupo gravam a trilha de plataforma; entrar e sair gravam a trilha da organização dentro da troca
 // (o serviço recebe o montador pela fábrica). Tudo pela allowlist (§4.3): o nome do grupo nunca entra.
 
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { resolveRequestActor } from "../../auth/middleware/authenticated-actor.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../../core-saas/routes/http.js";
-import { requirePlatformPermission } from "../../platform/platform-permissions.js";
+import { requirePlatformPermission, type PlatformGate } from "../../platform/platform-permissions.js";
 import { createDefaultOverviewRuntime } from "../overview/overview.factory.js";
 import { trailMetadata } from "../overview/overview.trail.js";
 import { SubscriptionBillingError } from "../plans/plan-types.js";
@@ -22,11 +22,13 @@ export function createEconomicGroupsPlatformRouter(): Router {
     response.status(200).json({ data: (await runtime.groups.listGroups()).map(groupDto) });
   }));
 
-  router.post("/economic-groups", requirePlatformPermission("platform:billing:manage"), handleAsyncRoute(async (request, response) => {
+  router.post("/economic-groups", requireGroupCreationPermissions(), handleAsyncRoute(async (request, response) => {
     const runtime = await createDefaultOverviewRuntime();
     const body = bodyOf(request);
     const actorId = actorOf(request);
-    const group = await runtime.groups.createGroup({ name: textOf(body.name), notes: notesOf(body.notes), actorId });
+    // F20 (CA-F20-2): o corpo passa a levar `managerIdentityId`; sem ele o serviço recusa 422 `manager_required` e
+    // nada grava. O grupo, a marca do gestor e as trilhas nascem na mesma transação (o repositório garante).
+    const group = await runtime.groups.createGroup({ name: textOf(body.name), notes: notesOf(body.notes), actorId, managerIdentityId: textOf(body.managerIdentityId) });
     await recordGroupTrail(runtime.platformAudit, "economic_group.created", group, actorId);
     response.status(201).json({ data: groupDto(group) });
   }));
@@ -83,6 +85,24 @@ export function createEconomicGroupsPlatformRouter(): Router {
   }));
 
   return router;
+}
+
+/**
+ * F20 (CA-F20-2, item 2 do orquestrador de 26/12) — criar grupo COM gestor exige AS DUAS permissões: a do grupo
+ * (`platform:billing:manage`, desta rota desde a F6) e a de nomear gestor (`platform:users:create_admin`, a mesma do
+ * POST de gestores existente). Nenhuma permissão nova, nenhum papel ampliado; quem tem só uma recebe 403
+ * `platform_permission_required` e nada grava. É UM portão (o censo R1 exige "uma rota, um portão"): confere a
+ * primeira e, só se ela passa, a segunda — cada 403 nomeia a permissão que falta, falha fechada. A propriedade lida
+ * pelo censo expõe a permissão primária, a que o instantâneo registra desde o B-ASS-09.
+ */
+function requireGroupCreationPermissions(): PlatformGate {
+  const billing = requirePlatformPermission("platform:billing:manage");
+  const managers = requirePlatformPermission("platform:users:create_admin");
+  const handler = (request: Request, response: Response, next: NextFunction): void => {
+    billing(request, response, () => managers(request, response, next));
+  };
+  Object.defineProperty(handler, "platformPermission", { value: "platform:billing:manage", enumerable: true, writable: false, configurable: false });
+  return handler as PlatformGate;
 }
 
 /**

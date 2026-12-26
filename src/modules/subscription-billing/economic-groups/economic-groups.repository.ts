@@ -46,6 +46,28 @@ export type CreateGroupRecord = {
   readonly createdBy: string | null;
 };
 
+/**
+ * F20 (CA-F20-2) — o grupo nasce COM o gestor responsável: o registro do grupo e a marca do gestor
+ * (`economic_group_managers`) saem da MESMA transação, com as duas trilhas da concessão (a da organização de origem e a
+ * da plataforma), nos mesmos contextos de RLS do `grant` existente. `managerIdentityId` é a identidade
+ * (`auth_identities`) com ao menos uma conta ATIVA em organização ATIVA (resposta do orquestrador de 26/12 sobre a
+ * elegibilidade no nascimento); o grupo vazio não dá alcance a nada — quando uma organização entra, o gestor só alcança
+ * o que a leitura vigente já dá.
+ */
+export type CreateGroupWithManagerRecord = CreateGroupRecord & {
+  readonly managerIdentityId: string;
+};
+
+/** A marca de gestor nascida com o grupo (leitura do dublê em memória; o caminho oficial é `economic-group-managers`). */
+export type GroupBirthManager = {
+  readonly groupId: string;
+  readonly identityId: string;
+  readonly organizationId: string;
+  readonly userId: string;
+  readonly grantedBy: string | null;
+  readonly grantedAt: Date;
+};
+
 export type UpdateGroupRecord = {
   readonly name?: string;
   readonly notes?: string | null;
@@ -94,6 +116,11 @@ export type MembershipChangesResult = {
 
 export interface EconomicGroupsRepository {
   createGroup(input: CreateGroupRecord): Promise<EconomicGroup>;
+  /**
+   * F20 (CA-F20-2): o grupo e a marca do gestor nascem juntos, tudo ou nada; identidade inexistente, sem conta ativa
+   * ou só com organização inativa → `ManagerNotEligibleError` e NADA é gravado.
+   */
+  createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup>;
   /** O grupo pelo id, inclusive o excluído (o serviço decide o que fazer com `deletedAt`). */
   getGroup(id: string): Promise<EconomicGroup | null>;
   /** Os grupos não excluídos, por nome. */
@@ -167,6 +194,20 @@ export class GroupNameTakenError extends Error {
   }
 }
 
+/**
+ * F20 (CA-F20-2) — a identidade indicada não é elegível para gestora: não existe, não tem conta ativa ou só tem conta
+ * em organização inativa. Um erro só para os três casos, de propósito: a recusa não revela se a identidade existe nem
+ * dados de outra organização. A rota responde 422 `manager_not_eligible`.
+ */
+export class ManagerNotEligibleError extends Error {
+  readonly code = "manager_not_eligible";
+
+  constructor() {
+    super("manager_not_eligible: a identidade não tem conta ativa em organização ativa.");
+    this.name = "ManagerNotEligibleError";
+  }
+}
+
 /** 23514 no CHECK do nome (1 a 120 caracteres depois do `btrim`). */
 export class GroupNameCheckError extends Error {
   readonly code = "name_invalid";
@@ -205,10 +246,41 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
   private readonly groups = new Map<string, EconomicGroup>();
   private memberships: EconomicGroupMembership[] = [];
   private auditEvents: MembershipAuditEvent[] = [];
+  private readonly eligibleManagers = new Map<string, { readonly organizationId: string; readonly userId: string }>();
+  private readonly birthManagers: GroupBirthManager[] = [];
 
   /** A trilha gravada pelas trocas que valeram (para o teste ler). */
   listAuditEvents(): readonly MembershipAuditEvent[] {
     return this.auditEvents;
+  }
+
+  /**
+   * F20 (CA-F20-2) — o registro de elegibilidade do dublê, espelho de "identidade com conta ATIVA em organização
+   * ATIVA" (o que o caminho Prisma varre no banco, organização por organização, sob RLS). Sem registro, a criação é
+   * recusada (falha fechada), como a varredura real que não acha conta.
+   */
+  addEligibleManager(input: { readonly identityId: string; readonly organizationId: string; readonly userId: string }): void {
+    this.eligibleManagers.set(input.identityId, { organizationId: input.organizationId, userId: input.userId });
+  }
+
+  /** As marcas de gestor nascidas com cada grupo (para o teste ler). */
+  listBirthManagers(groupId: string): readonly GroupBirthManager[] {
+    return this.birthManagers.filter((row) => row.groupId === groupId);
+  }
+
+  async createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup> {
+    const origin = this.eligibleManagers.get(input.managerIdentityId);
+    if (!origin) throw new ManagerNotEligibleError();
+    const group = await this.createGroup(input);
+    this.birthManagers.push({
+      groupId: group.id,
+      identityId: input.managerIdentityId,
+      organizationId: origin.organizationId,
+      userId: origin.userId,
+      grantedBy: input.createdBy,
+      grantedAt: new Date(),
+    });
+    return group;
   }
 
   async createGroup(input: CreateGroupRecord): Promise<EconomicGroup> {

@@ -13,17 +13,21 @@
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { assertRowsBelongToTenant, forEachTenantRls } from "../../../database/rls.js";
+import { assertRowsBelongToTenant, forEachTenantRls, setTenantRlsContext } from "../../../database/rls.js";
+import { writeOrganizationAudit, writePlatformAudit } from "./economic-group-managers.prisma.js";
+import { GroupManagerRepositoryError, PLATFORM_ORGANIZATION_SLUG } from "./economic-group-managers.repository.js";
 import {
   assertAuditTenants,
   GroupNameCheckError,
   GroupNameTakenError,
+  ManagerNotEligibleError,
   MembershipAuditTenantError,
   MembershipConflictError,
   MembershipNotFoundError,
   MembershipRangeError,
   type CloseMembershipRecord,
   type CreateGroupRecord,
+  type CreateGroupWithManagerRecord,
   type EconomicGroup,
   type EconomicGroupMembership,
   type EconomicGroupsRepository,
@@ -84,6 +88,40 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
       });
       return mapGroup(row);
     } catch (error) {
+      throw mapGroupError(error);
+    }
+  }
+
+  /**
+   * F20 (CA-F20-2) — o grupo e a marca do gestor nascem numa transação só, com as duas trilhas da concessão, nos
+   * mesmos contextos de RLS e na mesma ordem do `PrismaEconomicGroupManagersRepository.grant`: a varredura da
+   * elegibilidade (identidade com conta ativa em organização ativa, organização por organização sob RLS, como a
+   * leitura de contas do gestor), o grupo (tabela GLOBAL), a trilha da organização de origem (RLS dela), a marca e a
+   * trilha da plataforma (RLS da plataforma). Falhou em qualquer ponto: nada fica — inclusive a recusa de elegibilidade
+   * não revela se a identidade existe (um erro só para os três casos).
+   */
+  async createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup> {
+    try {
+      const row = await this.client.$transaction(async (tx) => {
+        const origin = await findManagerOrigin(tx, input.managerIdentityId);
+        if (!origin) throw new ManagerNotEligibleError();
+        const platform = await tx.tenant.findUnique({ where: { slug: PLATFORM_ORGANIZATION_SLUG }, select: { id: true } });
+        if (!platform) throw new GroupManagerRepositoryError("platform_organization_missing");
+        const group = await tx.economicGroup.create({
+          data: { name: input.name, notes: input.notes, created_by: actorColumn(input.createdBy), updated_by: actorColumn(input.createdBy) },
+        });
+        await setTenantRlsContext(tx, origin.organizationId);
+        await writeOrganizationAudit(tx, { tenantId: origin.organizationId, action: "economic_group.manager_granted", groupId: group.id });
+        await setTenantRlsContext(tx, platform.id);
+        const manager = await tx.economicGroupManager.create({
+          data: { tenant_id: platform.id, group_id: group.id, identity_id: input.managerIdentityId, granted_by: actorColumn(input.createdBy) },
+        });
+        await writePlatformAudit(tx, { action: "economic_group.manager_granted", managerId: manager.id, groupId: group.id, originTenantId: origin.organizationId, actorUserId: input.createdBy });
+        return group;
+      });
+      return mapGroup(row);
+    } catch (error) {
+      if (error instanceof ManagerNotEligibleError || error instanceof GroupManagerRepositoryError) throw error;
       throw mapGroupError(error);
     }
   }
@@ -225,6 +263,28 @@ export function sqlStateOf(error: unknown): string | null {
 function errorText(error: unknown): string {
   const e = error as { message?: unknown; meta?: { driverAdapterError?: { cause?: { originalMessage?: unknown } } } } | null;
   return `${String(e?.message ?? "")} ${String(e?.meta?.driverAdapterError?.cause?.originalMessage ?? "")}`;
+}
+
+/**
+ * F20 (CA-F20-2) — a elegibilidade do gestor no nascimento, lida DENTRO da transação da criação: a identidade precisa
+ * de ao menos uma conta ATIVA em organização ATIVA (resposta do orquestrador de 26/12). A varredura é organização por
+ * organização sob RLS (o mesmo modo de `accountsForIdentity` da concessão): `auth_identity_links` e `users` só são
+ * legíveis no contexto do próprio tenant. A primeira organização ativa com a conta vinculada é a origem da trilha da
+ * concessão. Identidade inexistente, sem vínculo ou só com conta/organização inativa devolve `null` — a recusa é uma
+ * só (`manager_not_eligible`), sem revelar qual caso é nem dado de outra organização.
+ */
+async function findManagerOrigin(tx: Prisma.TransactionClient, identityId: string): Promise<{ readonly organizationId: string; readonly userId: string } | null> {
+  if (!UUID_PATTERN.test(identityId)) return null;
+  const tenants = await tx.tenant.findMany({ where: { status: "active" }, orderBy: { created_at: "asc" }, select: { id: true } });
+  for (const tenant of tenants) {
+    await setTenantRlsContext(tx, tenant.id);
+    const link = await tx.authIdentityLink.findFirst({
+      where: { identity_id: identityId },
+      select: { user_id: true, user: { select: { status: true } } },
+    });
+    if (link && link.user.status === "active") return { organizationId: tenant.id, userId: link.user_id };
+  }
+  return null;
 }
 
 function mapGroupError(error: unknown): unknown {

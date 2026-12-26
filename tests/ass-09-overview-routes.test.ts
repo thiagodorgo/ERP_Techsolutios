@@ -117,10 +117,16 @@ function capturingLogger(): { readonly logger: OverviewLogger; readonly lines: A
   return { lines, logger: { error: (obj, msg) => lines.push({ obj, msg }) } };
 }
 
+/** F20 (CA-F20-2): a identidade elegível que os casos de criação de grupo pela rota nomeiam como gestora. */
+const MANAGER_IDENTITY = "00000000-0000-4000-8000-0000000000e1";
+
 function freshRuntime(clock: Date): void {
   resetOverviewRuntimeForTests();
   resetStatementRuntimeForTests();
   resetCloudCostAllocationRuntimeForTests();
+  // F20 (CA-F20-2): o grupo nasce com gestor — o dublê reiniciado recebe a identidade elegível para que os casos
+  // destas rotas voltem a medir as próprias regras (vínculos, histórico, exclusão), não a elegibilidade.
+  getMemoryOverviewEconomicGroupsForTests().addEligibleManager({ identityId: MANAGER_IDENTITY, organizationId: "org-manager-f20", userId: "usr-manager-f20" });
   setOverviewRuntimeOverridesForTests({ clock: () => clock });
 }
 
@@ -398,13 +404,13 @@ test("T-GRP-HTTP · os grupos pela rota: criar, nome repetido, membros, históri
   await seedAllocation("2026-11", "BRL", [["a", 30], ["b", 20]]);
   setOverviewRuntimeOverridesForTests({ clock: () => DEC_2 });
   await withApi(async (baseUrl) => {
-    const created = await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo 1", notes: "nota sintética" } });
+    const created = await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: "Grupo 1", notes: "nota sintética" } });
     assert.equal(created.status, 201, created.text);
     const id = created.body.data.id as string;
     assert.deepEqual([created.body.data.name, created.body.data.memberCount], ["Grupo 1", 0]);
-    const twin = await call(baseUrl, "POST", "/economic-groups", { body: { name: "  grupo 1 " } });
+    const twin = await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: "  grupo 1 " } });
     assert.deepEqual([twin.status, twin.body.error.reason], [409, "group_name_exists"]);
-    assert.deepEqual((await call(baseUrl, "POST", "/economic-groups", { body: { name: "" } })).body.error.reason, "name_invalid");
+    assert.deepEqual((await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: "" } })).body.error.reason, "name_invalid");
 
     const notArray = await call(baseUrl, "PUT", `/economic-groups/${id}/members`, { body: { tenantIds: "a" } });
     assert.deepEqual([notArray.status, notArray.body.error.reason], [400, "invalid_tenant_ids"]);
@@ -443,8 +449,8 @@ test("T-GRP-HTTP-2 · o 422 tenant_in_another_group leva a lista (tenantIds) no 
   seedTenant("b");
   seedTenant("c");
   await withApi(async (baseUrl) => {
-    const g1 = (await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo 1" } })).body.data.id as string;
-    const g2 = (await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo 2" } })).body.data.id as string;
+    const g1 = (await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: "Grupo 1" } })).body.data.id as string;
+    const g2 = (await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: "Grupo 2" } })).body.data.id as string;
     const inG1 = await call(baseUrl, "PUT", `/economic-groups/${g1}/members`, { body: { tenantIds: ["a", "c"] } });
     assert.equal(inG1.status, 200, inG1.text);
 
@@ -508,6 +514,7 @@ test("T-GRP-HTTP-3 · 40P01 no INSERT do vínculo (impasse na checagem da EXCLUD
     const prisma = new PrismaEconomicGroupsRepository(prismaClientWhoseInsertThrows(deadlock));
     const racing: EconomicGroupsRepository = {
       createGroup: (input) => memory.createGroup(input),
+      createGroupWithManager: (input) => memory.createGroupWithManager(input),
       getGroup: (id) => memory.getGroup(id),
       listGroups: () => memory.listGroups(),
       updateGroup: (id, patch) => memory.updateGroup(id, patch),
@@ -517,7 +524,7 @@ test("T-GRP-HTTP-3 · 40P01 no INSERT do vínculo (impasse na checagem da EXCLUD
     };
     setOverviewRuntimeOverridesForTests({ clock: () => NOV_2, groupsRepository: racing });
     await withApi(async (baseUrl) => {
-      const created = await call(baseUrl, "POST", "/economic-groups", { body: { name: `Grupo ${label}` } });
+      const created = await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: `Grupo ${label}` } });
       assert.equal(created.status, 201, created.text);
       const response = await call(baseUrl, "PUT", `/economic-groups/${created.body.data.id}/members`, { body: { tenantIds: ["a"] } });
       assert.equal(response.status, 409, `${label}: ${response.text}`);
@@ -542,7 +549,7 @@ test("T-ACC-3 · a trilha do câmbio e dos grupos só leva as chaves da allowlis
   const groups = getMemoryOverviewEconomicGroupsForTests();
   await withApi(async (baseUrl) => {
     assert.equal((await call(baseUrl, "PUT", "/fx-rates/2026-11", { body: { currencyFrom: "USD", rate: "5.1" } })).status, 200);
-    const created = await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo Sintético Ômega", notes: "nota" } });
+    const created = await call(baseUrl, "POST", "/economic-groups", { body: { managerIdentityId: MANAGER_IDENTITY, name: "Grupo Sintético Ômega", notes: "nota" } });
     const id = created.body.data.id as string;
     assert.equal((await call(baseUrl, "PATCH", `/economic-groups/${id}`, { body: { name: "Grupo Sintético Ípsilon" } })).status, 200);
     assert.equal((await call(baseUrl, "PUT", `/economic-groups/${id}/members`, { body: { tenantIds: ["a"] } })).status, 200);
@@ -601,6 +608,10 @@ class OverlappingGroupsRepository implements EconomicGroupsRepository {
   }
 
   async createGroup(): Promise<EconomicGroup> {
+    throw new Error("não usado");
+  }
+
+  async createGroupWithManager(): Promise<EconomicGroup> {
     throw new Error("não usado");
   }
 
