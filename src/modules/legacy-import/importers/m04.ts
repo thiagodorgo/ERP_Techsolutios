@@ -36,7 +36,7 @@ export function compileLegacyM04ColumnPlan(rows: readonly LegacyM04InventoryRow[
     seen.add(row.itemId);
     counts.set(match[1]!, (counts.get(match[1]!) ?? 0) + 1);
     origins.set(row.origin, (origins.get(row.origin) ?? 0) + 1);
-    const destination = row.usage === "sempre_vazia" ? "structure_only" : row.description.startsWith("correspondencia") ? "record_map" : "historical_record";
+    const destination = row.usage === "sempre_vazia" ? "structure_only" : row.description.startsWith("correspondencia") ? "record_map" : row.itemId === "contas.ct_valor" ? "money_transport" : "historical_record";
     return Object.freeze({ ...row, table: match[1]!, column: match[2]!, destination } as LegacyColumnPlan);
   });
   for (const [table, count] of Object.entries(COUNTS)) if (counts.get(table) !== count) throw new Error(`legacy_m04_table_count:${table}`);

@@ -54,3 +54,12 @@ test("M04 valida manifesto nominal de entradas e saídas", async () => {
   assert.throws(() => validateLegacyM04Entries([...LEGACY_M04_ENTRY_IDS.slice(0, -1), "E-999"]), /legacy_m04_entry/);
   assert.throws(() => validateLegacyM04Entries([...LEGACY_M04_ENTRY_IDS.slice(0, -1), LEGACY_M04_ENTRY_IDS[0]!]), /legacy_m04_entry/);
 });
+
+test("M04 plano identifica destinos do valor e da chave", async () => {
+  const { compileLegacyM04ColumnPlan } = await import("../src/modules/legacy-import/importers/m04.js");
+  const plan = compileLegacyM04ColumnPlan(rows);
+  const amount = plan.find((row) => row.itemId === "contas.ct_valor");
+  assert.equal(amount?.destination, "money_transport");
+  const key = plan.find((row) => row.itemId === "contas.ct_id");
+  assert.equal(key?.destination, "record_map");
+});
