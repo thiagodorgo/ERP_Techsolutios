@@ -192,6 +192,7 @@ export type ListYardInput = {
   readonly active?: boolean;
   readonly search?: string;
   readonly missingFiscal?: boolean;
+  readonly missingComplete?: boolean;
   readonly limit: number;
   readonly offset: number;
 };

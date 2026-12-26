@@ -69,6 +69,7 @@ export class YardService {
         : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
       active: readOptionalBoolean(query.active),
       missingFiscal: readOptionalBoolean(query.missing_fiscal ?? query.missingFiscal),
+      missingComplete: readOptionalBoolean(query.missing_complete ?? query.missingComplete),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),

@@ -648,6 +648,14 @@ function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
       ],
     });
   }
+  if (input.missingComplete) {
+    conditions.push({ OR: [
+      { financial_account_id: null },
+      { city_ibge_code: null }, { city_ibge_code: "" },
+      { zip_code: null }, { zip_code: "" },
+      { timezone: "" },
+    ] });
+  }
   if (input.search) {
     conditions.push({
       OR: [

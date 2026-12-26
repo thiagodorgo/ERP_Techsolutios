@@ -144,6 +144,7 @@ export class InMemoryYardRepository implements YardRepository {
       )
       .filter((yard) => input.active === undefined || yard.active === input.active)
       .filter((yard) => input.missingFiscal !== true || isYardMissingFiscal(yard))
+      .filter((yard) => input.missingComplete !== true || !yard.financialAccountId || !yard.cityIbgeCode || !yard.zipCode || !yard.timezone)
       .filter((yard) => matchesYardSearch(yard, input.search))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
 
