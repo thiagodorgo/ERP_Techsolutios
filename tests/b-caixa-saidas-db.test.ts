@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { RlsPrismaAttachmentRepository } from "../src/modules/attachments/attachment-prisma.repository.js";
 import { PrismaCashOutLimitUow, PrismaCashOutPaymentUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
 import { CashOutLimitService } from "../src/modules/financial-cash-sessions/cash-out-limit.js";
 import { CashOutReviewService } from "../src/modules/financial-cash-sessions/cash-out-review.service.js";
@@ -99,4 +100,43 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   assert.equal(receiptRace.filter((x) => x.status === "fulfilled").length, 1);
   assert.equal(receiptRace.filter((x) => x.status === "rejected" && x.reason.reason === "cash_out_receipt_not_found").length, 1);
   assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: receipt.id } }), 1);
+
+  // Mesma resposta para ausente, organização, sessão ou usuário incorretos, sem gravar pedido/lançamento.
+  const otherSlug = `cashout-other-${randomUUID()}`;
+  const other = await createOrgWithUser(admin, { name: "Outra org", slug: otherSlug, email: `${otherSlug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
+  tenants.push(other.tenantId);
+  const foreignReceipt = await admin.attachment.create({ data: { tenant_id: other.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId } });
+  const wrongSession = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session3.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId } });
+  const wrongUser = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: randomUUID() } });
+  const nonStored = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId, status: "pending_review" } });
+  const beforeRequests = await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId } });
+  const beforeEntries = await admin.financialEntry.count({ where: { tenant_id: org.tenantId } });
+  for (const badId of [randomUUID(), foreignReceipt.id, wrongSession.id, wrongUser.id, nonStored.id, receipt.id]) {
+    await assert.rejects(service.register(actor, session2.id, { ...expense(randomUUID()), receipt: badId }), (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 404 && (error as { reason?: string }).reason === "cash_out_receipt_not_found");
+  }
+  assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId } }), beforeRequests);
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId } }), beforeEntries);
+
+  // Delete e vínculo disputam a MESMA linha; jamais devem confirmar juntos.
+  const concurrentReceipt = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId } });
+  const attachments = new RlsPrismaAttachmentRepository(role.client);
+  const concurrent = await Promise.allSettled([
+    service.register(actor, session2.id, { ...expense(randomUUID()), receipt: concurrentReceipt.id }),
+    attachments.deleteAttachment(org.tenantId, concurrentReceipt.id),
+  ]);
+  const payment = concurrent[0];
+  const deletion = concurrent[1];
+  assert.ok(payment && deletion);
+  if (payment.status === "fulfilled") {
+    assert.equal(deletion.status, "rejected");
+    if (deletion.status === "rejected") assert.equal(deletion.reason.reason, "attachment_retained_by_cash_out");
+    assert.equal((await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } })).deleted_at, null);
+    assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: concurrentReceipt.id } }), 1);
+  } else {
+    assert.equal(payment.reason.reason, "cash_out_receipt_not_found");
+    assert.equal(deletion.status, "fulfilled");
+    assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: concurrentReceipt.id } }), 0);
+    assert.ok((await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } })).deleted_at);
+  }
+
 });

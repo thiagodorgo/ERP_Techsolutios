@@ -138,6 +138,18 @@ export class YardCashSessionService {
     return this.inner.close(actor, cashSessionId, raw);
   }
 
+  /** Anexos herdam a mesma posse por organização e alcance do detalhe do balcão. */
+  async attachmentTarget(actor: FinancialCashSessionActor, rawCashSessionId: string, requireOpen: boolean): Promise<{ id: string }> {
+    const cashSessionId = uuid(rawCashSessionId, "cash_session_id");
+    return this.uow.run(actor.tenantId, async (ctx) => {
+      const session = await this.guardSession(ctx, actor, cashSessionId);
+      if (requireOpen && session.status !== "open") {
+        throw counterError(409, "cash_session_closed", "O caixa está fechado.");
+      }
+      return { id: session.id };
+    });
+  }
+
   async detail(
     actor: FinancialCashSessionActor,
     rawCashSessionId: string,
