@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
 import { CUTOVER_DECISION_REFS, CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC, evaluateCutoverOrigins, isCutoverStage, matchesCutoverIdentity, type BoundCutoverOrigin, type CutoverFlowResult, type CutoverGateId, type CutoverGateReport, type CutoverIdentity, type CutoverOrigins, type GateEvidence, type ReadCutoverOrigins } from "./cutover-origins.js";
 
 export type { CutoverGateReport } from "./cutover-origins.js";
@@ -28,7 +29,14 @@ export function createCutoverReadinessVerifier(readOrigins: ReadCutoverOrigins) 
 
 function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<CutoverGateId, GateEvidence>> {
   const { identity, flowInventory, flowResults, screenAcceptance, restoreDrill, rollbackReceipts, rehearsalTimings, areaRoster, approvalRegister, publicEvidence } = origins;
-  const evidence: Partial<Record<CutoverGateId, GateEvidence>> = {};
+  const evidence = collectIntakeEvidence(origins);
+  if (origins.acceptanceRehearsal) evidence.gate_13 = checkOrigin(identity, origins.acceptanceRehearsal, (rehearsal) => {
+    if (rehearsal.kind !== "acceptance" || !acceptanceDateValid(rehearsal.started_at_utc, rehearsal.evaluated_at_utc)
+      || !compareIntegralRehearsals(rehearsal.first_rehearsal, rehearsal.second_rehearsal).consistent
+      || !isRecord(rehearsal.second_rehearsal) || !matchesRehearsalSnapshot(rehearsal.second_rehearsal, identity)
+      || inspectCapabilityReceipts({ ...identity, receipts: rehearsal.receipts }).length !== 0) return;
+    return rehearsal.receipts.map((receipt) => (receipt as Record<string, unknown>).integrity_sha256).sort();
+  });
   if (flowInventory && flowResults) evidence.gate_09 = checkOrigin(identity, flowResults, (results) => {
     if (!matchesCutoverIdentity(flowInventory.identity, identity) || !validFlowResults(flowInventory.content, results)) return;
     return [...flowInventory.content].sort();
@@ -72,6 +80,54 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
     return artifacts.map(sanitizeCutoverEvidence);
   });
   return evidence;
+}
+
+function collectIntakeEvidence(origins: CutoverOrigins): Partial<Record<CutoverGateId, GateEvidence>> {
+  const { identity, snapshotFiles, mediaManifest, optionalMediaRequests, issueRegister } = origins;
+  const evidence: Partial<Record<CutoverGateId, GateEvidence>> = {};
+  if (snapshotFiles) evidence.gate_02 = checkOrigin(identity, snapshotFiles, (files) => {
+    if (!(files.snapshot instanceof Uint8Array) || !files.snapshot.length || !(files.manifest instanceof Uint8Array) || !files.manifest.length
+      || files.approved_head !== identity.approved_head || files.contract_version !== identity.contract_version || files.transformer_version !== identity.transformer_version) return;
+    const snapshot = createHash("sha256").update(files.snapshot).digest("hex");
+    const manifest = createHash("sha256").update(files.manifest).digest("hex");
+    if (snapshot === identity.snapshot_sha256 && manifest === identity.manifest_sha256) return [snapshot, manifest];
+  });
+  if (mediaManifest) evidence.gate_06 = checkOrigin(identity, mediaManifest, (media) => {
+    if (!validMediaManifest(media) || media.some(({ indispensable, status }) => indispensable && status !== "stored")) return;
+    return media.map(({ reference_id, status }) => [reference_id, status]);
+  });
+  if (mediaManifest && optionalMediaRequests) evidence.gate_07 = checkOrigin(identity, optionalMediaRequests, (register) => {
+    const media = mediaManifest.content;
+    if (!matchesCutoverIdentity(mediaManifest.identity, identity) || !validMediaManifest(media) || !isUtcTimestamp(register.evaluated_at_utc)) return;
+    const pending = media.filter(({ indispensable, status }) => !indispensable && status !== "stored").map(({ reference_id }) => reference_id);
+    if (!hasAcceptedPending({ count: pending.length, ids: pending, approvals: register.requests, evaluated_at_utc: register.evaluated_at_utc }, "count", "ids", "approvals")
+      || register.requests.length !== pending.length || !register.requests.every(({ request_ref }) => validOpaqueCode(request_ref))) return;
+    return [pending, register.requests];
+  });
+  if (issueRegister) evidence.gate_08 = checkOrigin(identity, issueRegister, (register) => {
+    const { issues, approvals, evaluated_at_utc } = register;
+    if (!isUtcTimestamp(evaluated_at_utc) || new Set(issues.map(({ id }) => id)).size !== issues.length || !issues.every(({ id, severity, state }) => (
+      validOpaqueCode(id) && LEGACY_IMPORT_ISSUE_SEVERITIES.includes(severity) && LEGACY_IMPORT_ISSUE_STATES.includes(state)
+    )) || issues.some(({ severity, state }) => severity === "blocking" && (state === "open" || state === "accepted"))) return;
+    const pending = issues.filter(({ severity, state }) => severity !== "blocking" && (state === "open" || state === "accepted")).map(({ id }) => id);
+    if (!hasAcceptedPending({ count: pending.length, ids: pending, approvals, evaluated_at_utc }, "count", "ids", "approvals")) return;
+    return [issues.map(({ id, severity, state }) => [id, severity, state]), approvals];
+  });
+  return evidence;
+}
+
+function validMediaManifest(media: NonNullable<CutoverOrigins["mediaManifest"]>["content"]): boolean {
+  const statuses = new Set(["stored", "missing", "quarantine", "scan_failed", "pending_review", "pending_ingestion"]);
+  return new Set(media.map(({ reference_id }) => reference_id)).size === media.length
+    && media.every(({ reference_id, indispensable, status }) => validOpaqueCode(reference_id) && typeof indispensable === "boolean" && statuses.has(status));
+}
+
+function validOpaqueCode(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(value);
+}
+
+function matchesRehearsalSnapshot(record: Record<string, unknown>, identity: CutoverIdentity): boolean {
+  return record.snapshot_sha256 === identity.snapshot_sha256 && record.contract_version === identity.contract_version && record.transformer_version === identity.transformer_version;
 }
 
 function checkOrigin<T>(identity: CutoverIdentity, origin: BoundCutoverOrigin<T>, measure: (content: T) => unknown): GateEvidence {
@@ -153,7 +209,9 @@ export function compareIntegralRehearsals(first: unknown, second: unknown): Rehe
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function isAggregate(value: unknown): value is Record<string, string> {
@@ -194,7 +252,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
   if (!Number.isSafeInteger(input.approved_flow_count) || (input.approved_flow_count as number) < 89) blockers.push("approved_flow_count");
   if (!hasAcceptedPending(input, "optional_media_pending", "optional_media_ids", "optional_media_approvals")) blockers.push("optional_media_pending");
   if (!hasAcceptedPending(input, "non_blocking_issues", "non_blocking_issue_ids", "non_blocking_approvals")) blockers.push("non_blocking_issues");
-  if (!hasValidRollbackProofs(input.rollback_proofs, input)) blockers.push("rollback_proofs");
+  if (!hasValidRollbackProofs(input.rollback_proofs, { snapshot_sha256: input.snapshot_sha256, approved_head: input.approved_head, batch_ref: input.batch_ref })) blockers.push("rollback_proofs");
   const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
   if (!countKeys.every((key) => typeof input[key] === "string" && /^(0|[1-9][0-9]*)$/.test(input[key] as string))) {
     blockers.push("invalid_counts");
@@ -206,7 +264,20 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
   } catch { blockers.push("window"); }
   if (!validAreaApprovals(input)) blockers.push("area_approvals");
   if (!validAdministrativeRecord(input.administrative_record, input.evaluated_at_utc)) blockers.push("administrative_record");
-  if (!isUtcTimestamp(input.acceptance_at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(input.acceptance_at_utc) < Date.parse(CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC) || Date.parse(input.acceptance_at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("acceptance_date");
+  if (!acceptanceDateValid(input.acceptance_at_utc, input.evaluated_at_utc)) blockers.push("acceptance_date");
+  blockers.push(...inspectCapabilityReceipts(input));
+  if (typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head) || typeof input.transformer_version !== "string" || !input.transformer_version) blockers.push("versions");
+  return { consistent: blockers.length === 0, blockers };
+}
+
+function acceptanceDateValid(acceptedAt: unknown, evaluatedAt: unknown): boolean {
+  return isUtcTimestamp(acceptedAt) && isUtcTimestamp(evaluatedAt)
+    && Date.parse(acceptedAt) >= Date.parse(CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC) && Date.parse(acceptedAt) <= Date.parse(evaluatedAt);
+}
+
+function inspectCapabilityReceipts(input: Record<string, unknown>): string[] {
+  const blockers: string[] = [];
+  const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
   const expected: readonly string[] = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"];
   const receipts = input.receipts;
   if (Object.hasOwn(input, "expected_capabilities") || !Array.isArray(receipts)) {
@@ -230,8 +301,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
     if (seenCapabilities.size !== expected.length) blockers.push("capabilities_missing");
     for (const ref of CUTOVER_DECISION_REFS) if (!seenDecisions.has(ref)) blockers.push("decision_missing");
   }
-  if (typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head) || typeof input.transformer_version !== "string" || !input.transformer_version) blockers.push("versions");
-  return { consistent: blockers.length === 0, blockers };
+  return blockers;
 }
 
 export function validateRollbackProof(input: unknown, mode: "pre_open" | "post_open"): { readonly status: "passed" | "blocked" } {

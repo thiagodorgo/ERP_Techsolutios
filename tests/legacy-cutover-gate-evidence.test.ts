@@ -87,7 +87,7 @@ const sourceIdentity = {
 const fromOrigin = <T,>(content: T) => ({ identity: sourceIdentity, content });
 
 test("T-10A-09: exige os 89 fluxos do elenco nominal lido na origem", async () => {
-  const inventory = Array.from({ length: 89 }, (_, i) => `flow-${i + 1}`);
+  let inventory = Array.from({ length: 89 }, (_, i) => `flow-${i + 1}`);
   const passed = inventory.map((flow_id) => ({ flow_id, outcome: "passed" as const }));
   let results = passed.slice(0, 88);
   const verify = createCutoverReadinessVerifier(async () => ({
@@ -141,4 +141,63 @@ test("T-10A-11: confere a escala real de áreas e o consolidado posterior aos ac
   assert.equal((await verify({ ...register, area_approvals: register.area_approvals.slice(0, 1) })).gates.gate_15.passed, false);
   assert.equal((await verify({ ...register, administrative_record: { ...register.administrative_record, at_utc: "2026-12-22T03:00:00.000Z" } })).gates.gate_15.passed, false);
   assert.equal((await verify({ ...register, administrative_record: { ...register.administrative_record, responsible_ref: "ops-1" } })).gates.gate_15.passed, false);
+});
+
+
+test("T-10A-08: manifesto confiável distingue mídia indispensável e pedidos formais", async () => {
+  const indispensable = { reference_id: "required-photo", indispensable: true, status: "stored" as const };
+  const optional = { reference_id: "optional-photo", indispensable: false, status: "missing" as const };
+  const approval = { issue_id: "optional-photo", request_ref: "request-1", written: true, responsible_ref: "ops-1", deadline_utc: "2026-12-26T00:00:00.000Z" };
+  const now = "2026-12-22T03:00:00.000Z";
+  const verify = (status: "stored" | "missing" | "quarantine" | "scan_failed" | "pending_review", requests = [approval]) => (
+    createCutoverReadinessVerifier(async () => ({
+      identity: sourceIdentity,
+      mediaManifest: fromOrigin([{ ...indispensable, status }, optional]),
+      optionalMediaRequests: fromOrigin({ evaluated_at_utc: now, requests }),
+    }))({ stage: "T-7", indispensable_media_pending: 0 })
+  );
+  const green = await verify("stored");
+  assert.equal(green.gates.gate_06.passed, true);
+  assert.equal(green.gates.gate_07.passed, true);
+  for (const status of ["missing", "quarantine", "scan_failed", "pending_review"] as const) {
+    assert.equal((await verify(status)).gates.gate_06.passed, false, status);
+  }
+  for (const requests of [[], [{ ...approval, request_ref: "" }], [{ ...approval, deadline_utc: "2026-12-20T00:00:00.000Z" }]]) {
+    assert.equal((await verify("stored", requests)).gates.gate_07.passed, false);
+  }
+});
+
+test("T-10A-01: pendências e versões são verificadas pelos registros da etapa", async () => {
+  const snapshot = new Uint8Array([5, 7]);
+  const manifest = new Uint8Array([1, 4]);
+  const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const identity = { ...sourceIdentity, snapshot_sha256: digest(snapshot), manifest_sha256: digest(manifest) };
+  const files = { snapshot, manifest, approved_head: identity.approved_head, contract_version: identity.contract_version, transformer_version: identity.transformer_version };
+  const verify = (sourceFiles: typeof files, issues: { id: string; severity: "blocking" | "review"; state: "open" | "accepted" }[]) => createCutoverReadinessVerifier(async () => ({
+    identity,
+    snapshotFiles: { identity, content: sourceFiles },
+    issueRegister: { identity, content: { issues, approvals: [], evaluated_at_utc: "2026-12-22T03:00:00.000Z" } },
+  }))({ stage: "T0", blocking_issues: 0, manifest_matches: true });
+  const complete = await verify(files, []);
+  assert.equal(complete.gates.gate_02.passed, true);
+  assert.equal(complete.gates.gate_08.passed, true);
+  assert.equal((await verify({ ...files, manifest: new Uint8Array([4, 1]) }, [])).gates.gate_02.passed, false);
+  assert.equal((await verify({ ...files, transformer_version: "different" }, [])).gates.gate_02.passed, false);
+  assert.equal((await verify(files, [{ id: "p1", severity: "blocking", state: "open" }])).gates.gate_08.passed, false);
+  assert.equal((await verify(files, [{ id: "p1", severity: "review", state: "accepted" }])).gates.gate_08.passed, false);
+});
+
+test("T-10A-02/03/04/14: gate de aceite confronta a série, os recibos e o prazo na origem", async () => {
+  const aggregates = { snapshot_sha256: sourceIdentity.snapshot_sha256, contract_version: "1", transformer_version: "v1", counts: { source: "1" }, totals: { cents: "0" }, rejections: {} };
+  const acceptance = { kind: "acceptance" as const, started_at_utc: "2026-12-22T03:00:00.000Z", evaluated_at_utc: "2026-12-22T04:00:00.000Z", first_rehearsal: aggregates, second_rehearsal: aggregates, receipts: fullReceipts };
+  const verify = (overrides: Partial<Omit<typeof acceptance, "kind">> & { kind?: "acceptance" | "technical_provisional" } = {}) => createCutoverReadinessVerifier(async () => ({
+    identity: sourceIdentity, acceptanceRehearsal: fromOrigin({ ...acceptance, ...overrides }),
+  }))({ stage: "T-7", receipts: fullReceipts, acceptance_rehearsal: true });
+  assert.equal((await verify()).gates.gate_13.passed, true);
+  for (const change of [
+    { kind: "technical_provisional" as const },
+    { receipts: fullReceipts.slice(0, 1) },
+    { started_at_utc: "2026-12-22T02:59:59.000Z" },
+    { second_rehearsal: { ...aggregates, counts: { source: "2" } } },
+  ]) assert.equal((await verify(change)).gates.gate_13.passed, false);
 });

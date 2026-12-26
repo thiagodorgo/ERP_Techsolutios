@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import type { LegacyImportIssueSeverity, LegacyImportIssueState } from "./legacy-import-issues.types.js";
 import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 export const CUTOVER_STAGES = ["T-7", "T0", "opening"] as const;
@@ -79,11 +80,47 @@ export type CutoverApproval = {
   readonly at_utc: string;
 };
 
+export type CutoverFormalAcceptance = {
+  readonly issue_id: string;
+  readonly written: boolean;
+  readonly responsible_ref: string;
+  readonly deadline_utc: string;
+};
+
 export type BoundCutoverOrigin<T> = { readonly identity: CutoverIdentity; readonly content: T };
 
 export type CutoverOrigins = {
   readonly identity: CutoverIdentity;
   readonly reconciliation?: LegacyReconciliationSnapshot;
+  readonly snapshotFiles?: BoundCutoverOrigin<{
+    readonly snapshot: Uint8Array;
+    readonly manifest: Uint8Array;
+    readonly approved_head: string;
+    readonly contract_version: string;
+    readonly transformer_version: string;
+  }>;
+  readonly mediaManifest?: BoundCutoverOrigin<readonly {
+    readonly reference_id: string;
+    readonly indispensable: boolean;
+    readonly status: "stored" | "missing" | "quarantine" | "scan_failed" | "pending_review" | "pending_ingestion";
+  }[]>;
+  readonly optionalMediaRequests?: BoundCutoverOrigin<{
+    readonly evaluated_at_utc: string;
+    readonly requests: readonly (CutoverFormalAcceptance & { readonly request_ref: string })[];
+  }>;
+  readonly issueRegister?: BoundCutoverOrigin<{
+    readonly evaluated_at_utc: string;
+    readonly issues: readonly { readonly id: string; readonly severity: LegacyImportIssueSeverity; readonly state: LegacyImportIssueState }[];
+    readonly approvals: readonly CutoverFormalAcceptance[];
+  }>;
+  readonly acceptanceRehearsal?: BoundCutoverOrigin<{
+    readonly kind: "technical_provisional" | "acceptance";
+    readonly started_at_utc: string;
+    readonly evaluated_at_utc: string;
+    readonly first_rehearsal: unknown;
+    readonly second_rehearsal: unknown;
+    readonly receipts: readonly unknown[];
+  }>;
   readonly flowInventory?: BoundCutoverOrigin<readonly string[]>;
   readonly flowResults?: BoundCutoverOrigin<readonly CutoverFlowResult[]>;
   readonly screenAcceptance?: BoundCutoverOrigin<readonly { readonly screen: "T5" | "T7"; readonly response_status: number; readonly accepted_at_utc: string }[]>;
