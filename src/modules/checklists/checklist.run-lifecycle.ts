@@ -103,8 +103,11 @@ export function assertChecklistRunFieldWritable(run: { readonly status: Checklis
 
 /**
  * A ciência é o ÚNICO caminho que ainda escreve numa vistoria `pending_acknowledgement` — e ela conclui o
- * ciclo levando a run a `completed_with_divergence`. Esta guarda existe para que o repositório distinga esse
- * salto legítimo de um `completeRun` de campo tentando concluir de novo o que já foi assinado.
+ * ciclo levando a run a `completed_with_divergence` ou, na saída ligada SEM divergência (B-LEG-M02-04b-serv,
+ * A-12: o status final segue a divergência), a `completed`. Esta guarda existe para que o repositório
+ * distinga esse salto legítimo de um `completeRun` de campo tentando concluir de novo o que já foi assinado
+ * (o serviço já barra esse segundo antes: `assertChecklistRunFieldWritable` mata a escrita de campo em
+ * `pending_acknowledgement`).
  */
 export function assertChecklistRunCompletionTarget(
   current: ChecklistRunStatus,
@@ -112,6 +115,7 @@ export function assertChecklistRunCompletionTarget(
 ): void {
   if (current !== "pending_acknowledgement") return;
   if (next === "completed_with_divergence") return;
+  if (next === "completed") return;
 
   throw new ChecklistError(
     409,
