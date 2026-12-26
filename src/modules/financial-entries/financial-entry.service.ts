@@ -588,7 +588,7 @@ export class FinancialEntryService {
     // políticas. Mesmas razões, mesma precedência, mesmos códigos — o que muda é que dono novo sem
     // política declarada não COMPILA, em vez de nascer permitido no silêncio entre dois ifs.
     // Precedência integral desta rota:
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
+    // 404 → cash_out → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
     // settlement_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
     //
     // B-O6R-02 ciclo 4 · C1 (P9, Ω6R-DIN-002) — FAST-FAIL fora da unidade: estes pré-checks produzem a
@@ -673,7 +673,7 @@ export class FinancialEntryService {
     // não a unifica. E `title_settlement` é `allow` aqui — `reverse` É o fluxo do agregado título —,
     // o que antes era a AUSÊNCIA de um if e agora é uma linha assinada.
     // Precedência integral desta rota:
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable
+    // 404 → cash_out → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable
     // → already_reversed → period_closed (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele).
     await this.assertUndoAllowed("reverse", REVERSE_UNDO_ORDER, actor, original, this.poolUndoReaders());
     // FAST-FAIL (precedência de erros preservada); a defesa que decide é o re-check DENTRO da unidade.

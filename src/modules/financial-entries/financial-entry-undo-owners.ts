@@ -219,7 +219,7 @@ export type UndoOwnerPolicyTable = ReturnType<typeof buildUndoOwnerPolicies>;
 //
 // A ordem VIGENTE (contrato `financial_entry_undo@2026-12-22.b-grv-estorno-quitacao`):
 //   delete : 404 -> entry_reconciled -> reversal_pair -> cheque_link -> yard_settlement -> title_settlement -> período
-//   reverse: 404 -> entry_reconciled -> reversal_pair -> cheque_link -> yard_settlement -> already_reversed -> período
+//   reverse: 404 -> cash_out -> entry_reconciled -> reversal_pair -> cheque_link -> yard_settlement -> already_reversed -> período
 // No `delete`, `yard_settlement` vem antes de `title_settlement` porque a mensagem deste manda estornar, e o estorno
 // da quitação também é recusado.
 // Os checks que NÃO são vínculo de agregado (404, entry_reconciled, already_reversed, período)
