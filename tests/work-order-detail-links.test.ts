@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -29,7 +30,8 @@ test("[links] detalhe da OS resolve resumo dos quatro cadastros vinculados", asy
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Equipe Guincho Norte" },
+      // Equipe nasce com líder e filial de atuação.
+      body: { name: "Equipe Guincho Norte", leader_user_id: randomUUID(), branch_id: randomUUID() },
     });
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",

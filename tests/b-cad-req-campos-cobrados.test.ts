@@ -109,7 +109,8 @@ const pessoa = () => {
   const k = n();
   return service.createUser({ tenantId, name: `Pessoa ${k}`, email: `pessoa-${k}-${Date.now()}@example.com`, roles: ["operator"] }).id;
 };
-const filial = () => cria("/branches", { name: `Filial ${n()}`, code: `F-${n()}` });
+const filial = () =>
+  cria("/branches", { name: `Filial ${n()}`, code: `F-${n()}`, cnpj: "11222333000181", postalCode: "01000000", street: "Rua Um", city: "Cidade", state: "SP" });
 const patio = async (branch?: string) => cria("/yards", { name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: branch ?? (await filial()) });
 const area = async () => cria(`/yards/${await patio()}/areas`, { name: `Área ${n()}`, code: `A${n()}`, kind: "BLOCK" });
 
@@ -136,7 +137,7 @@ const filialDoPrestador = async () => {
 const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
 const tabela = () => cria("/price-tables", { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" });
 const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow" });
-const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj() });
+const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj(), contacts: [{ kind: "PHONE", source: "OPERATOR", phone: "11999990000" }] });
 const conta = () => cria("/financial-accounts", { name: `Conta ${n()}`, kind: "cash" });
 
 /** Chave vazia = a rota não tem como receber o campo: o corpo completo já vai sem ele. */
@@ -179,7 +180,7 @@ const CASOS: Record<string, Caso> = {
     campos: { leader_user_id: ["leader_user_id"], branch_id: ["branch_id"] },
   },
   teamMember: {
-    monta: async () => ({ rota: `/teams/${await cria("/teams", { name: `Equipe ${n()}` })}/members`, corpo: { user_id: uuid(), role_in_team: "member" } }),
+    monta: async () => ({ rota: `/teams/${await cria("/teams", { name: `Equipe ${n()}`, leader_user_id: uuid(), branch_id: await filial() })}/members`, corpo: { user_id: uuid(), role_in_team: "member" } }),
     campos: { team_id: "no-endereco", user_id: ["user_id"], role_in_team: ["role_in_team"] },
   },
   towDriver: {
@@ -199,9 +200,9 @@ const CASOS: Record<string, Caso> = {
     campos: { document: ["document"], contact: ["phone", "email"] },
   },
   party: {
-    monta: async () => ({ rota: "/parties", corpo: { kind: "PERSON", document_type: "CPF", display_name: `Parte ${n()}`, document: cpf(), phone: "11999990000", email: `p-${n()}@example.com` } }),
+    monta: async () => ({ rota: "/parties", corpo: { kind: "PERSON", document_type: "CPF", display_name: `Parte ${n()}`, document: cpf(), contacts: [{ kind: "PHONE", source: "OPERATOR", phone: "11999990000" }] } }),
     // sem documento, o tipo sai junto: a parte pode nascer com "sem documento".
-    campos: { document: ["document", "document_type"], contact: ["phone", "email"] },
+    campos: { document: ["document", "document_type"], contact: ["contacts"] },
   },
   partyBankAccount: {
     monta: async () => ({ rota: `/parties/${await empresaParte()}/bank-accounts`, corpo: { bank_code: "001", agency: "1234", agency_digit: "5", account: "98765", account_digit: "4", account_type: "CHECKING" } }),

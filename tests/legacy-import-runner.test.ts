@@ -72,6 +72,53 @@ test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depoi
   assert.deepEqual(repository.departmentProjectionCalls[0]?.userRows, [{ us_id: "41", us_id_depto: "7" }]);
 });
 
+test("F12: runner conta vínculos aplicados e retidos sem duplicar na retomada", async () => {
+  const repository = new MemoryRepository();
+  repository.departmentResult = { total: 2, created: 0, existing: 1, held: 1 };
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = {
+    ...syntheticInput(),
+    departmentProjection: {
+      departmentRows: [{ dt_id: "1", dt_descricao: "Equipe 1" }, { dt_id: "2", dt_descricao: "Equipe 2" }],
+      userRows: [{ us_id: "10", us_id_depto: "1" }, { us_id: "10", us_id_depto: "2" }],
+    },
+  };
+  const first = await runner.run(input);
+  assert.equal(first.rows_read, 23n);
+  assert.equal(first.rows_written, 22n);
+  assert.equal(first.rows_held, 1n);
+  assert.deepEqual((first.checkpoint as Record<string, unknown>).departments, repository.departmentResult);
+  const replay = await runner.run({ ...input, existingBatchId: first.id });
+  assert.equal(replay.rows_read, 23n);
+  assert.equal(replay.rows_written, 22n);
+  assert.equal(replay.rows_held, 1n);
+});
+
+test("F12: retomada desconta vínculo que deixou de esperar e preserva o checkpoint", async () => {
+  const repository = new MemoryRepository();
+  repository.departmentResult = { total: 2, created: 0, existing: 1, held: 1 };
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = {
+    ...syntheticInput(),
+    departmentProjection: {
+      departmentRows: [{ dt_id: "1", dt_descricao: "Equipe 1" }, { dt_id: "2", dt_descricao: "Equipe 2" }],
+      userRows: [{ us_id: "10", us_id_depto: "1" }, { us_id: "10", us_id_depto: "2" }],
+    },
+  };
+  const first = await runner.run(input);
+  repository.departmentResult = { total: 2, created: 0, existing: 2, held: 0 };
+  const resumed = await runner.run({ ...input, existingBatchId: first.id });
+  assert.equal(resumed.rows_read, 23n);
+  assert.equal(resumed.rows_written, 23n);
+  assert.equal(resumed.rows_held, 0n);
+  assert.deepEqual((resumed.checkpoint as Record<string, unknown>).departments, repository.departmentResult);
+  const withoutProjection = await runner.run({ ...syntheticInput(), existingBatchId: first.id });
+  assert.equal(withoutProjection.rows_read, 23n);
+  assert.equal(withoutProjection.rows_written, 23n);
+  assert.equal(withoutProjection.rows_held, 0n);
+  assert.deepEqual((withoutProjection.checkpoint as Record<string, unknown>).departments, repository.departmentResult);
+});
+
 test("B-LEG-M12-04: runner projeta setores e UOPs depois de preservar as tabelas", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
@@ -372,6 +419,7 @@ function has403(error: unknown): boolean {
 }
 
 class MemoryRepository implements LegacyImportRepository {
+  departmentResult = { total: 0, created: 0, existing: 0, held: 0 };
   batch?: LegacyImportBatch;
   failOnTable?: string;
   readonly records = new Map<string, HistoricalRecord>();
@@ -437,8 +485,9 @@ class MemoryRepository implements LegacyImportRepository {
   async projectDepartmentTeams(
     _tenantId: string,
     input: { departmentRows: readonly Record<string, unknown>[]; userRows: readonly Record<string, unknown>[] },
-  ): Promise<void> {
+  ) {
     this.departmentProjectionCalls.push(input);
+    return this.departmentResult;
   }
   async projectBranches(
     _tenantId: string,

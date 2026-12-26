@@ -121,6 +121,13 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly actorUserId?: string | null;
 };
 
+export type LegacyDepartmentProjectionCounters = {
+  readonly total: number;
+  readonly created: number;
+  readonly existing: number;
+  readonly held: number;
+};
+
 export type ProjectLegacyDepartmentTeamsInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -287,7 +294,7 @@ export interface LegacyImportRepository {
     lease?: LegacyImportLeaseIdentity,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
   /** Projeção vertical opcional; o repositório Prisma a implementa no caminho real. */
-  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyDepartmentProjectionCounters>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */

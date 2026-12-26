@@ -101,14 +101,7 @@
       "rotas": [
         "POST /api/v1/branches"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "CNPJ+endereço; setor/UOP com pai; UOP com pátio ativo; ainda não cobrados pelo servidor: company_document, address"
-      },
-      "naoCobrados": [
-        "company_document",
-        "address"
-      ]
+      "falta": null
     },
     "yardGroup": {
       "classe": "CADASTRO",
@@ -256,14 +249,7 @@
       "rotas": [
         "POST /api/v1/teams"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "líder + filial/pátio (linha 12); ainda não cobrados pelo servidor: leader_user_id, branch_id"
-      },
-      "naoCobrados": [
-        "leader_user_id",
-        "branch_id"
-      ]
+      "falta": null
     },
     "teamMember": {
       "classe": "FILHO",
@@ -277,17 +263,11 @@
         "funcao": "addMember"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-equipe-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/teams/:teamId/members"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "membro com papel (linha 12); ainda não cobrados pelo servidor: role_in_team"
-      },
-      "naoCobrados": [
-        "role_in_team"
-      ]
+      "falta": null
     },
     "towDriver": {
       "classe": "CADASTRO",
@@ -320,7 +300,7 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-reboque-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/provider-vehicles"
       ],
@@ -379,14 +359,7 @@
         "POST /api/v1/parties",
         "POST /api/v1/parties/authorized-transporters"
       ],
-      "falta": {
-        "bloco": "F12",
-        "nota": "documento-ou-motivo + contato (linha 17); ainda não cobrados pelo servidor: document, contact"
-      },
-      "naoCobrados": [
-        "document",
-        "contact"
-      ]
+      "falta": null
     },
     "partyBankAccount": {
       "classe": "FILHO",

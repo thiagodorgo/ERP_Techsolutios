@@ -22,7 +22,7 @@ export type DepartmentTeamTarget = {
     readonly isActive: boolean;
   }) => Promise<{ readonly id: string }>;
   /** Vincula o usuário à equipe sem duplicar (idempotente). */
-  readonly ensureMember: (input: { readonly teamId: string; readonly userId: string }) => Promise<void>;
+  readonly ensureMember: (input: { readonly teamSourceKey: string; readonly teamId: string; readonly userId: string; readonly userSourceKey: string }) => Promise<"created" | "existing" | "held">;
 };
 
 export type AppliedDepartmentTeam = {
@@ -41,6 +41,8 @@ export type ApplyLegacyDepartmentTeamsResult = {
   readonly members: readonly AppliedDepartmentMember[];
   readonly heldDepartments: readonly HeldDepartment[];
   readonly heldMembers: readonly HeldDepartmentMember[];
+  readonly heldMemberships: readonly (AppliedDepartmentMember & { readonly teamId: string })[];
+  readonly createdMembers: number;
 };
 
 export async function applyLegacyDepartmentTeams(input: {
@@ -66,7 +68,9 @@ export async function applyLegacyDepartmentTeams(input: {
   }
 
   const members: AppliedDepartmentMember[] = [];
+  let createdMembers = 0;
   const heldMembers: HeldDepartmentMember[] = [...membersPlan.held];
+  const heldMemberships: (AppliedDepartmentMember & { teamId: string })[] = [];
   for (const member of membersPlan.members) {
     const teamId = teamIdBySourceKey.get(member.teamSourceKey);
     if (!teamId) continue;
@@ -79,8 +83,13 @@ export async function applyLegacyDepartmentTeams(input: {
       });
       continue;
     }
-    await input.target.ensureMember({ teamId, userId });
-    members.push({ teamSourceKey: member.teamSourceKey, userSourceKey: member.userSourceKey, userId });
+    const status = await input.target.ensureMember({ teamSourceKey: member.teamSourceKey, teamId, userId, userSourceKey: member.userSourceKey });
+    const result = { teamSourceKey: member.teamSourceKey, userSourceKey: member.userSourceKey, userId };
+    if (status === "held") heldMemberships.push({ ...result, teamId });
+    else {
+      members.push(result);
+      if (status === "created") createdMembers += 1;
+    }
   }
 
   return {
@@ -88,5 +97,7 @@ export async function applyLegacyDepartmentTeams(input: {
     members,
     heldDepartments: plan.held,
     heldMembers,
+    heldMemberships,
+    createdMembers,
   };
 }

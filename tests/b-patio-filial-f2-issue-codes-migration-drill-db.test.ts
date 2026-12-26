@@ -21,7 +21,7 @@ const sql = readFileSync(path.join("prisma/migrations", MIGRATION, "migration.sq
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
 const statements = executable.split(/;\s*\n/).map((part) => part.replace(/;\s*$/, "").trim())
   .filter((part) => part && !/^(BEGIN|COMMIT)$/i.test(part));
-const codes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
+const codes = [...executable.matchAll(/'([A-Za-z0-9_]+)'/g)].map((match) => match[1]!);
 const previous = codes.filter((code) => code !== "PATIO_FILIAL_DIVERGENTE");
 
 test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e é a última recriação do CHECK", async () => {
@@ -29,7 +29,7 @@ test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e é
   assert.deepEqual([lines[0], lines.at(-1), statements.length], ["BEGIN;", "COMMIT;", 2]);
   assert.deepEqual(codes, [...LEGACY_IMPORT_ISSUE_CODES]);
   assert.equal(codes.at(-1), "PATIO_FILIAL_DIVERGENTE");
-  assert.deepEqual([codes.length, new Set(codes).size, previous.length], [42, 42, 41]);
+  assert.deepEqual([codes.length, new Set(codes).size, previous.length], [43, 43, 42]);
   const recreations = readdirSync("prisma/migrations").sort().filter((name) => !name.endsWith(".toml") &&
     readFileSync(path.join("prisma/migrations", name, "migration.sql"), "utf8").split(/\r?\n/)
       .filter((line) => !line.trimStart().startsWith("--")).join("\n")

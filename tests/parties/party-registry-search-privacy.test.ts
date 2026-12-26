@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { contatoEmail } from "../helpers/pessoa-completa.js";
 
 type Headers = Record<string, string>;
 type SearchRow = { party: { id: string; displayName: string; document: string | null } };
@@ -44,7 +45,7 @@ async function createParty(base: string, headers: Headers, displayName: string, 
   const response = await fetch(`${base}/parties`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ kind: "PERSON", display_name: displayName, document_type: "CPF", document }),
+    body: JSON.stringify({ kind: "PERSON", display_name: displayName, document_type: "CPF", document, contacts: [contatoEmail()] }),
   });
   assert.equal(response.status, 201);
   return (await response.json()) as { data: { id: string } };

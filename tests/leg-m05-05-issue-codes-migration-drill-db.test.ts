@@ -32,6 +32,8 @@ const auctionIssueCodes = ["AUC_EVENT_SEM_ORGANIZACAO", "AUC_EVENT_SEM_DATA", "A
 // 20261219224708_add_yard_payout_profiles_and_rule_profile. As duas migrações novas são citadas aqui por
 // nome para o G6 do migration-transaction-guard (são NOVAS sob G2: mais de uma sentença com BEGIN;/COMMIT;).
 const m05E07Codes = ["M05_E07"];
+// B-CADASTROS-COMPLETOS (F12) — "falta dado obrigatório" entra por último (migração 20261225233000).
+const f12Codes = ["hold_missing_criteria"];
 // B-PATIO-FILIAL-OBRIGATORIA F2 — entra depois do M05_E07 (migração 20261226040100_add_patio_filial_issue_codes).
 const patioFilialCodes = ["PATIO_FILIAL_DIVERGENTE"];
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
@@ -46,7 +48,7 @@ test("T-17a migração e catálogo preservam a cadeia até a última recriação
   assert.equal(statements.length, 2);
   assert.match(sql, /-- Rollback,/);
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME|DELETE)\b/i.test(executable), false);
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...patioFilialCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...f12Codes, ...patioFilialCodes]);
   const migrations = readdirSync(path.join(ROOT, "prisma/migrations")).sort();
   const recreations = migrations.filter((name) => {
     const source = readFileSync(path.join(ROOT, "prisma/migrations", name, "migration.sql"), "utf8");
@@ -141,7 +143,7 @@ async function expectedDefinition(codes: readonly string[]): Promise<string> {
 }
 
 test("T-17b cadeia de migrações deixa CHECK de 41 códigos antes de reposição", async () => {
-  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...patioFilialCodes]));
+  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...f12Codes, ...patioFilialCodes]));
 });
 
 test("T-17c prefixos falham atomicamente e 28 códigos entram por INSERT real", async () => {
@@ -170,7 +172,7 @@ test("T-17c prefixos falham atomicamente e 28 códigos entram por INSERT real", 
 });
 
 test("T-17d pg_get_constraintdef coincide com o texto inteiro de 28 códigos", async () => {
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...patioFilialCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...f12Codes, ...patioFilialCodes]);
   const actual = await definition();
   const expected = await expectedDefinition([...oldCodes, ...newCodes]);
   assert.equal(actual, expected);

@@ -6,6 +6,7 @@ import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js
 import type {
   LegacyImportBatchIdentity,
   LegacyImportCounters,
+  LegacyDepartmentProjectionCounters,
   LegacyImportLeaseIdentity,
   LegacyM01ProjectionCounters,
   LegacyImportRepository,
@@ -180,7 +181,19 @@ export class LegacyImportBatchRunner {
         batch = committed.batch;
       }
 
-      await this.projectDepartmentTeams(input, batch.id, lease);
+      const previousDepartments = departmentCheckpointOf(batch.checkpoint);
+      const departmentResult = await this.projectDepartmentTeams(input, batch.id, lease);
+      if (departmentResult) {
+        counters = {
+          rowsRead: counters.rowsRead + BigInt(departmentResult.total - (previousDepartments?.total ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(
+            departmentResult.created + departmentResult.existing -
+              ((previousDepartments?.created ?? 0) + (previousDepartments?.existing ?? 0)),
+          ),
+          rowsHeld: counters.rowsHeld + BigInt(departmentResult.held - (previousDepartments?.held ?? 0)),
+          rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
+        };
+      }
       await this.projectBranches(input, batch.id, lease);
       const previousGeographic = geographicCheckpointOf(batch.checkpoint);
       const geographicResult = await this.projectGeographicCatalog(input, batch.id, lease);
@@ -242,7 +255,10 @@ export class LegacyImportBatchRunner {
         m02?: Record<string, number>;
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
+        departments?: LegacyDepartmentProjectionCounters;
       } = { nextTableIndex: input.tables.length, complete: true };
+      if (departmentResult) nextCheckpoint.departments = departmentResult;
+      else if (previousDepartments) nextCheckpoint.departments = previousDepartments;
       if (m01Result) nextCheckpoint.m01 = m01Result;
       if (geographicResult) nextCheckpoint.geographic = geographicResult;
       else if (previousGeographic) nextCheckpoint.geographic = previousGeographic;
@@ -274,11 +290,11 @@ export class LegacyImportBatchRunner {
     input: RunLegacyImportInput,
     importBatchId: string,
     lease: LegacyImportLeaseIdentity | undefined,
-  ): Promise<void> {
-    if (!this.repository.projectDepartmentTeams) return;
-    if (!input.departmentProjection) return;
+  ): Promise<LegacyDepartmentProjectionCounters | null> {
+    if (!this.repository.projectDepartmentTeams) return null;
+    if (!input.departmentProjection) return null;
 
-    await this.repository.projectDepartmentTeams(input.tenantId, {
+    return this.repository.projectDepartmentTeams(input.tenantId, {
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
@@ -499,6 +515,19 @@ function checkpointIndex(value: unknown): number {
   if (typeof value !== "object" || value === null || !("nextTableIndex" in value)) return 0;
   const next = (value as { nextTableIndex?: unknown }).nextTableIndex;
   return Number.isInteger(next) && Number(next) >= 0 ? Number(next) : 0;
+}
+
+function departmentCheckpointOf(value: unknown): LegacyDepartmentProjectionCounters | null {
+  if (typeof value !== "object" || value === null || !("departments" in value)) return null;
+  const departments = (value as { departments?: unknown }).departments;
+  if (typeof departments !== "object" || departments === null) return null;
+  const state = departments as Record<string, unknown>;
+  return {
+    total: Number(state.total ?? 0),
+    created: Number(state.created ?? 0),
+    existing: Number(state.existing ?? 0),
+    held: Number(state.held ?? 0),
+  };
 }
 
 /** Estado anterior dos contadores do M02 no checkpoint do lote (D9); null quando nunca rodou. */

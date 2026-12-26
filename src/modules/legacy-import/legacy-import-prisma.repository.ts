@@ -31,7 +31,8 @@ import {
   type ResumeLegacyImportBatchInput,
 } from "./legacy-import.types.js";
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
-import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
+import { planLegacyDepartmentTeams, type LegacyDepartmentRow, type LegacyDepartmentUserRow } from "./importers/departments.js";
+import { legacyIssueKeyRef } from "./legacy-import-issues.service.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
@@ -54,6 +55,41 @@ import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
+
+// B-CADASTROS-COMPLETOS (F12): o que não tem o mínimo ESPERA (`hold_missing_criteria`), nunca some calado.
+function holdMissingCriteria(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: { readonly importBatchId: string; readonly sourceSystem: string; readonly actorUserId?: string | null },
+) {
+  return async (sourceTable: string, sourceKey: string, reason: string): Promise<void> => {
+    const key = {
+      tenant_id: tenantId,
+      import_batch_id: input.importBatchId,
+      source_table: sourceTable,
+      source_key_ref: legacyIssueKeyRef(input.sourceSystem, sourceTable, sourceKey),
+      issue_code: "hold_missing_criteria",
+    };
+    await tx.legacyImportIssue.upsert({
+      where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: key },
+      create: { ...key, severity: "review", reason, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null },
+      update: {},
+    });
+  };
+}
+
+const HELD_BRANCH_REASONS = {
+  missing_name: "Falta o nome.",
+  missing_company: "Falta a filial (empresa).",
+  missing_sector: "Falta o setor.",
+  missing_yard: "Falta o pátio.",
+} as const;
+
+const HELD_MEMBER_REASONS = {
+  department_held: "Equipe do usuário ainda espera cadastro.",
+  department_not_found: "Equipe do usuário não entrou.",
+  user_not_found: "Usuário não encontrado.",
+} as const;
 
 /**
  * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
@@ -638,11 +674,39 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     tenantId: string,
     input: ProjectLegacyDepartmentTeamsInput,
     lease?: LegacyImportLeaseIdentity,
-  ): Promise<void> {
+  ): Promise<import("./legacy-import.types.js").LegacyDepartmentProjectionCounters> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
-      await applyLegacyDepartmentTeams({
-        departmentRows: input.departmentRows as readonly LegacyDepartmentRow[],
+      // B-CADASTROS-COMPLETOS (F12): o sistema antigo não tem líder nem filial da equipe. Departamento sem equipe já
+      // cadastrada ESPERA alguém completar no cadastro; o que já existe segue atualizado.
+      const hold = holdMissingCriteria(tx, tenantId, input);
+      // Uma espera por par pessoa + equipe: a mesma pessoa em duas equipes não perde nenhum dos dois vínculos.
+      const holdMember = (userSourceKey: string, departmentKey: string, reason: string) => hold("usuarios", `${userSourceKey}|${departmentKey}`, reason);
+      const departmentRows = input.departmentRows as readonly LegacyDepartmentRow[];
+      const departmentPlan = planLegacyDepartmentTeams(departmentRows);
+      for (const item of departmentPlan.held) await hold("departamentos", item.sourceKey, "Falta o nome.");
+      const waiting = new Set<string>();
+      for (const team of departmentPlan.teams) {
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: "departamentos",
+            source_key: team.sourceKey,
+            target_model: "Team",
+          },
+          select: { target_id: true },
+        });
+        const existing = await tx.team.findFirst({
+          where: { tenant_id: tenantId, ...(mapping ? { id: mapping.target_id } : { name: team.name }) },
+          select: { id: true },
+        });
+        if (existing) continue;
+        waiting.add(team.sourceKey);
+        await hold("departamentos", team.sourceKey, `Equipe sem líder e sem filial de atuação. Departamento de origem ${team.sourceKey}.`);
+      }
+      const applied = await applyLegacyDepartmentTeams({
+        departmentRows: departmentRows.filter((row) => !waiting.has(String(row.dt_id ?? "").trim())),
         userRows: input.userRows as readonly LegacyDepartmentUserRow[],
         resolveUserId: async (legacyUserId) => {
           const mapping = await tx.legacyRecordMap.findFirst({
@@ -714,23 +778,29 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             }
             return { id: target.id };
           },
-          ensureMember: async ({ teamId, userId }) => {
+          // O sistema antigo não diz a função do membro: quem ainda não é membro ESPERA o cadastro.
+          ensureMember: async ({ teamSourceKey, teamId, userId, userSourceKey }) => {
             const existing = await tx.teamMember.findFirst({
               where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
             });
             if (!existing) {
-              await tx.teamMember.create({
-                data: {
-                  tenant_id: tenantId,
-                  team_id: teamId,
-                  user_id: userId,
-                  created_by: input.actorUserId ?? null,
-                },
-              });
+              await holdMember(userSourceKey, teamSourceKey, `Membro de equipe sem função. Departamento de origem ${teamSourceKey}, equipe ${teamId}.`);
+              return "held";
             }
+            return "existing";
           },
         },
       });
+      for (const item of applied.heldMembers) {
+        await holdMember(item.userSourceKey, item.departmentKey, `${HELD_MEMBER_REASONS[item.reason]} Departamento de origem ${item.departmentKey}.`);
+      }
+      const held = applied.heldMembers.length + applied.heldMemberships.length;
+      return {
+        total: applied.members.length + held,
+        created: applied.createdMembers,
+        existing: applied.members.length - applied.createdMembers,
+        held,
+      };
     });
   }
 
@@ -759,21 +829,29 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         return mapping?.target_id ?? null;
       };
 
+      const hold = holdMissingCriteria(tx, tenantId, input);
+      for (const item of plan.held) await hold(item.sourceTable, item.sourceKey, HELD_BRANCH_REASONS[item.reason]);
+
       for (const item of plan.branches) {
         const parentId = await resolveTarget(item.parentSourceTable, item.parentSourceKey, "Branch");
-        if (!parentId) continue;
-        const parent = await tx.branch.findFirst({ where: { tenant_id: tenantId, id: parentId } });
-        if (!parent) continue;
+        const parent = parentId ? await tx.branch.findFirst({ where: { tenant_id: tenantId, id: parentId } }) : null;
+        if (!parentId || !parent) {
+          await hold(item.sourceTable, item.sourceKey, item.kind === "UOP" ? "Unidade sem setor cadastrado." : "Setor sem filial cadastrada.");
+          continue;
+        }
 
         let yardId: string | null = null;
         if (item.kind === "UOP") {
           yardId = item.yardSourceKey
             ? await resolveTarget("patios", item.yardSourceKey, "Yard")
             : null;
-          if (!yardId) continue;
-          const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId } });
-          if (!yard || parent.kind !== "SETOR" || yard.branch_id !== parent.parent_branch_id) continue;
+          const yard = yardId ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId, active: true } }) : null;
+          if (!yard || parent.kind !== "SETOR" || yard.branch_id !== parent.parent_branch_id) {
+            await hold(item.sourceTable, item.sourceKey, "Unidade sem pátio ativo da mesma filial.");
+            continue;
+          }
         } else if (parent.kind !== "FILIAL") {
+          await hold(item.sourceTable, item.sourceKey, "Setor sem filial cadastrada.");
           continue;
         }
 
