@@ -42,6 +42,18 @@
   "GET /api/v1/authority-credentials": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-removals": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-removals/:callId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-removals/:callId/options": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-removals/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/authority-units": {
     "classe": "NAO-ALCANCADA"
   },

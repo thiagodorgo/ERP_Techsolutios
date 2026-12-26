@@ -438,6 +438,9 @@ export const PERMISSION_CATALOG = [
   "tow_drivers:read",
   "tow_drivers:create",
   "tow_drivers:update",
+  // Pedidos de remoção enviados pelos órgãos (decisoes-dono.md:1951 e :3034): ver a fila; completar, juntar e aceitar.
+  "authority_removals:read",
+  "authority_removals:receive",
   "parties:external_lookup",
   // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
   // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
@@ -917,10 +920,10 @@ const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
 // de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
 // dos gestores (authority_credentials:manage segue só admins).
 const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
-  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
-  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
-  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
-  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read", "authority_removals:receive"],
+  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
   legacy_yard_supervisor: [
     "authority_units:read",
     "provider_vehicles:read",
@@ -929,6 +932,8 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "tow_drivers:read",
     "tow_drivers:create",
     "tow_drivers:update",
+    "authority_removals:read",
+    "authority_removals:receive",
   ],
   legacy_unit_manager: [
     "authority_units:read",
@@ -940,6 +945,8 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "tow_drivers:read",
     "tow_drivers:create",
     "tow_drivers:update",
+    "authority_removals:read",
+    "authority_removals:receive",
   ],
   legacy_unit_authority_manager: [
     "authority_units:read",
@@ -951,6 +958,8 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "tow_drivers:read",
     "tow_drivers:create",
     "tow_drivers:update",
+    "authority_removals:read",
+    "authority_removals:receive",
   ],
   legacy_finance: ["provider_vehicles:read", "tow_drivers:read"],
   legacy_complement_transport_authorizations: [
@@ -1019,7 +1028,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202|2631)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2631)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1032,6 +1041,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "screen:patios.presentations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "authority_removals:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:receive", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1951" },
   { permission: "legacy_import:media_upload", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1742" },
   { permission: "impound:read_dashboard", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "impound:read_judicial_removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
@@ -1118,6 +1129,8 @@ export const ROLE_PERMISSIONS = {
   tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
     "faq:read",
+    "authority_removals:read",
+    "authority_removals:receive",
     "faq:manage",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
@@ -1418,6 +1431,8 @@ export const ROLE_PERMISSIONS = {
   ],
   field_dispatcher: [
     "faq:read",
+    "authority_removals:read",
+    "authority_removals:receive",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1475,6 +1490,7 @@ export const ROLE_PERMISSIONS = {
   ],
   viewer: [
     "faq:read",
+    "authority_removals:read", // TRI:m-08
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1537,6 +1553,8 @@ export const ROLE_PERMISSIONS = {
   platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
     "faq:read",
+    "authority_removals:read",
+    "authority_removals:receive",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1860,6 +1878,7 @@ export const ROLE_PERMISSIONS = {
   ],
   auditor: [
     "faq:read",
+    "authority_removals:read",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",

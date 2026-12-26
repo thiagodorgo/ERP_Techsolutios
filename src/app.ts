@@ -57,7 +57,7 @@ import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardGroupRouter, createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
-import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import { createAuthorityCredentialRouter, createAuthorityRemovalQueueRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
 import type { AuthorityMobileAuthService } from "./modules/authority/index.js";
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
@@ -316,6 +316,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-LEG-M09-02 — unidades da autoridade (órgão/delegacia/UOP/setor): router PRÓPRIO, montado aqui e não dentro do router de
   // credenciais, para que os censos de pilha o percorram no nível 2. Permissões authority_units:* (já existentes).
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityUnitRouter());
+  // Pedidos de remoção enviados pelos órgãos: a fila, a triagem, o aceite e a junção (permissões authority_removals:*).
+  app.use("/api/v1", attachAuthenticatedActor(), createAuthorityRemovalQueueRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLetterCadastrosRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createServiceQuoteRouter());
   // Ω3F-4a — Itens do Orçamento (/service-quotes/:id/items) em router próprio: o path não colide

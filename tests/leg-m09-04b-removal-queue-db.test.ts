@@ -30,13 +30,14 @@ if (!connectionString) {
     const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 4 }));
     try {
       const service = new AuthorityRemovalQueueService(role.client);
-      const actor = { tenantId: seeded.tenantId, userId: seeded.userId };
+      const actor = { tenantId: seeded.tenantId, userId: seeded.userId, canReceive: true, canReadPersonal: false };
       const page = await service.list(actor, { limit: 20, offset: 0 });
       assert.equal(page.total, 2);
       assert.deepEqual(page.items.map((item) => item.id), [seeded.newerCallId, seeded.olderCallId]);
       assert.deepEqual(Object.keys(page.items[0]).sort(), [
-        "address", "authorityUnitId", "city", "id", "occurrenceType", "plate", "receivedAt", "requestedAt",
-        "state", "status", "towType", "vehicleQuantity", "workOrderId", "yardId", "yardName",
+        "address", "authorityName", "authorityUnitId", "authorityUnitName", "city", "hasNewInfo", "id", "joinedCount", "occurrenceType", "ownerName",
+        "pendingFields", "plate", "receivedAt", "requestedAt", "state", "status", "towType", "updatedAt", "vehicleColor", "vehicleModel",
+        "vehicleQuantity", "workOrderId", "yardId", "yardName",
       ].sort());
       assert.equal(page.items[0].yardId, seeded.yardId);
       assert.equal(page.items[0].yardName, "Pátio 04b");
@@ -46,10 +47,9 @@ if (!connectionString) {
       assert.equal(filtered.items[0]?.id, seeded.newerCallId);
 
       const received = await service.receive(actor, seeded.newerCallId);
-      assert.equal(received.kind, "received");
-      const repeated = await service.receive(actor, seeded.newerCallId);
-      assert.deepEqual(repeated, { kind: "already_received" });
-      assert.deepEqual(await service.receive(actor, randomUUID()), { kind: "not_found" });
+      assert.equal(received.status, "RECEIVED");
+      await assert.rejects(service.receive(actor, seeded.newerCallId), { statusCode: 409, reason: "call_already_received" });
+      await assert.rejects(service.receive(actor, randomUUID()), { statusCode: 404, reason: "authority_removal_not_found" });
 
       const [stored] = await admin.$queryRawUnsafe<Array<{ status: string; received_by: string; audits: number }>>(
         `SELECT r.status, r.received_by,
@@ -96,14 +96,18 @@ async function seed(admin: PrismaClient) {
       INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash)
       VALUES (${tenant.id}::uuid,'Órgão 04b',${`org-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
     `;
+    // Aberto antes da triagem, já com OS: é aceito como está.
+    const [workOrder] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO work_orders (tenant_id,code,title) VALUES (${tenant.id}::uuid,${`04B-${suffix}`},'OS 04b') RETURNING id
+    `;
     const olderCallId = randomUUID();
     const newerCallId = randomUUID();
     await tx.$executeRaw`
       INSERT INTO authority_removal_requests
-        (id,tenant_id,credential_id,plate,status,requested_at,yard_id,tow_type,occurrence_type,city,state,address,vehicle_quantity)
+        (id,tenant_id,credential_id,plate,status,requested_at,yard_id,tow_type,occurrence_type,city,state,address,vehicle_quantity,work_order_id)
       VALUES
-        (${olderCallId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'OLD1A11','CANCELLED','2026-12-20T10:00:00Z',${yard.id}::uuid,'PLATAFORMA','APREENSAO','Cidade','SP','Rua 1',1),
-        (${newerCallId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'NEW2B22','OPEN','2026-12-20T11:00:00Z',${yard.id}::uuid,'GUINCHO','ACIDENTE','Cidade','SP','Rua 2',2)
+        (${olderCallId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'OLD1A11','CANCELLED','2026-12-20T10:00:00Z',${yard.id}::uuid,'PLATAFORMA','APREENSAO','Cidade','SP','Rua 1',1,NULL),
+        (${newerCallId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'NEW2B22','OPEN','2026-12-20T11:00:00Z',${yard.id}::uuid,'GUINCHO','ACIDENTE','Cidade','SP','Rua 2',2,${workOrder.id}::uuid)
     `;
     return { tenantId: tenant.id, userId: user.id, yardId: yard.id, olderCallId, newerCallId };
   });
@@ -113,6 +117,7 @@ async function cleanup(admin: PrismaClient, tenantId: string): Promise<void> {
   await withTenantRls(admin, tenantId, async (tx) => {
     await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
     await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });

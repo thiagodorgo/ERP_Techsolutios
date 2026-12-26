@@ -443,6 +443,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           status: "IN_REMOVAL",
           origin_authority: input.originAuthority,
           vehicle_plate: input.vehiclePlate ?? null,
+          vehicle_model: input.vehicleModel ?? null,
+          vehicle_color: input.vehicleColor ?? null,
+          owner_name: input.ownerName ?? null, // TRI:m-12
           vehicle_chassis: input.vehicleChassis ?? null,
           vehicle_renavam: input.vehicleRenavam ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
