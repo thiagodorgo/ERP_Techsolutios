@@ -407,6 +407,8 @@
  "GET /api/v1/yard-areas/:areaId/spots": "{patios}",
  "GET /api/v1/yard-cash-sessions": "{patios}",
  "GET /api/v1/yard-cash-sessions/:cashSessionId": "{patios}",
+ "GET /api/v1/yard-cash-sessions/history": "{patios}",
+ "GET /api/v1/yard-cash-sessions/movements": "{patios}",
  "GET /api/v1/yard-spots/:spotId": "{patios}",
  "GET /api/v1/yards": "{patios}",
  "GET /api/v1/yards/:yardId": "{patios}",

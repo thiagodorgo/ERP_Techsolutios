@@ -407,6 +407,8 @@
   "GET /api/v1/yard-areas/:areaId/spots": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/yard-cash-sessions": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/yard-cash-sessions/:cashSessionId": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
+  "GET /api/v1/yard-cash-sessions/history": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
+  "GET /api/v1/yard-cash-sessions/movements": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/yard-spots/:spotId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/yards": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/yards/:yardId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

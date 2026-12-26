@@ -82,6 +82,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /yard-cash-sessions/open",
     "POST /yard-cash-sessions/:cashSessionId/close",
   ]),
+  // O movimento do dia e o histórico do caixa (B-PAGINA-DO-CAIXA F1): mesmo recorte de pátio, provado no teste novo.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/b-pagina-do-caixa-db.test.ts",
+  }, [
+    "GET /yard-cash-sessions/movements",
+    "GET /yard-cash-sessions/history",
+  ]),
 
   // Títulos e cheques (B-SEG-FINANCEIRO-PATIO, parte A): lista, totais, detalhe e escrita pelo pátio gravado na linha.
   ...area({
