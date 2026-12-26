@@ -110,6 +110,7 @@ export async function runSettlementReversalInUnit(
   const competencia = deriveCompetencia(input.now);
   const months = [...new Set([deriveCompetencia(input.paidAt), competencia])].sort();
   for (const month of months) await assertTitlePaymentPeriodInUnit(unit.fin, month); // REVERSAL_BOTH_MONTHS
+  if (input.parsed.vehicleLocation === "IN_YARD" && input.parsed.spotId) await unit.lockReturnSpot(tenantId, input.parsed.spotId);
   // (2) Processo FOR UPDATE; depois pátio e ator, com o recorte decidido nesta transação.
   const process = await unit.findProcessForUpdate(tenantId, input.processId);
   if (!process) throw settlementNotFoundError();
@@ -126,11 +127,14 @@ export async function runSettlementReversalInUnit(
   if (previous) throw settlementAlreadyReversedError(); // REVERSAL_ONCE
   const financialOnly = new Set(["AUCTIONED", "AUCTION_CLOSED", "CLOSED"]).has(process.status);
   const releasedOutside = process.status === "RELEASED" && input.parsed.vehicleLocation === "OUTSIDE";
+  const releasedInside = process.status === "RELEASED" && input.parsed.vehicleLocation === "IN_YARD" && input.parsed.spotId !== undefined;
   // (5) Arrematado ou encerrado: somente o acerto financeiro.
-  if (!financialOnly && !releasedOutside && !REVERSIBLE_PROCESS_STATUSES.has(process.status)) throw reversalNotAllowedError(); // REVERSAL_IN_YARD_ONLY
+  if (!financialOnly && !releasedOutside && !releasedInside && !REVERSIBLE_PROCESS_STATUSES.has(process.status)) throw reversalNotAllowedError(); // REVERSAL_IN_YARD_ONLY
+  if (input.parsed.vehicleLocation === "IN_YARD" && !releasedInside) throw reversalNotAllowedError();
   // (6) Nota fiscal viva recusa. Depois, os dias devidos que o livro não tem entram pelo motor da varredura: reabrir as
   // cobranças do ato não traria de volta o dia que o sistema zerou.
   await unit.assertFiscalRitoBeforeReversal(tenantId, input.processId); // D7_SETTLEMENT_UNDO
+  if (releasedInside) await unit.undoReleasedInYard({ tenantId, processId: input.processId, spotId: input.parsed.spotId!, yardId: process.yardId ?? null, actorId: userId, occurredAt: input.now });
   const chargeIds = settlement.receipt.chargeIds; // REVERSAL_ALL_STAMPED
   if (!financialOnly && !releasedOutside) await postDueDailiesOrRefuse(unit, input, settlement.createdAt);
   // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro. O TÍTULO é travado
