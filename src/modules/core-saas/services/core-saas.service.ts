@@ -770,6 +770,7 @@ export class CoreSaasRegistry {
     assertTenantId(tenantId);
     const rows = this.store.listAuditEventsByTenant(tenantId).filter((event) =>
       (FINANCIAL_ADJUSTMENT_ACTIONS.some((action) => action === event.action) || isFinancialCancellation(event)) &&
+      query.visibleActorIds.includes(event.actor_user_id) &&
       (!query.action || event.action === query.action) &&
       (!query.actorId || event.actor_user_id === query.actorId) &&
       (!query.from || event.timestamp >= query.from) &&

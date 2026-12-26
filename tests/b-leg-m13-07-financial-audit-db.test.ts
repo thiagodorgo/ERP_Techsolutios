@@ -62,23 +62,25 @@ test("T-B03-db exige audit read com sessao e permissoes persistidas", async () =
 }));
 
 test("T-B11-db faz pushdown tenant ator periodo e familia", async () => fixture(async ({ service, tenantA, userA, ids }) => {
-  const result = await service.getFinancialAuditEvents(tenantA, { actorId: userA, from: new Date("2026-01-01T00:00:01Z"), to: new Date("2026-01-01T00:00:02Z"), limit: 50, offset: 0 });
+  const result = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], actorId: userA, from: new Date("2026-01-01T00:00:01Z"), to: new Date("2026-01-01T00:00:02Z"), limit: 50, offset: 0 });
   assert.deepEqual(result.events.map((e) => e.id), [ids[2], ids[1]]);
   assert.equal(result.total, 2);
-  const cancelled = await service.getFinancialAuditEvents(tenantA, { action: "financial_title.status_changed", limit: 50, offset: 0 });
+  const cancelled = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], action: "financial_title.status_changed", limit: 50, offset: 0 });
   assert.deepEqual(cancelled.events.map((e) => e.id), [ids[6]]);
+  const unseen = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [], limit: 50, offset: 0 });
+  assert.deepEqual([unseen.total, unseen.events.length], [0, 0]);
 }));
 
-test("T-B12-db isola organizacoes na auditoria financeira", async () => fixture(async ({ service, tenantA, ids }) => {
-  const result = await service.getFinancialAuditEvents(tenantA, { limit: 50, offset: 0 });
+test("T-B12-db isola organizacoes na auditoria financeira", async () => fixture(async ({ service, tenantA, userA, ids }) => {
+  const result = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], limit: 50, offset: 0 });
   assert.equal(result.events.some((e) => e.id === ids[4]), false);
   assert.equal(result.total, 5);
 }));
 
-test("T-B13-db pagina sem lacuna nem duplicacao", async () => fixture(async ({ service, tenantA, ids }) => {
-  const first = await service.getFinancialAuditEvents(tenantA, { limit: 2, offset: 0 });
-  const second = await service.getFinancialAuditEvents(tenantA, { limit: 2, offset: 2 });
-  const third = await service.getFinancialAuditEvents(tenantA, { limit: 2, offset: 4 });
+test("T-B13-db pagina sem lacuna nem duplicacao", async () => fixture(async ({ service, tenantA, userA, ids }) => {
+  const first = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], limit: 2, offset: 0 });
+  const second = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], limit: 2, offset: 2 });
+  const third = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], limit: 2, offset: 4 });
   assert.deepEqual([...first.events, ...second.events, ...third.events].map((e) => e.id), [ids[6], ids[3], ids[2], ids[1], ids[0]]);
   assert.equal(first.total, 5);
   assert.equal(second.total, 5);

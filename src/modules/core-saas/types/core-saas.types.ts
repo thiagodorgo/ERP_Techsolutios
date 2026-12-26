@@ -62,6 +62,8 @@ export type AuditEvent = {
 };
 
 export type FinancialAuditQuery = {
+  /** Autores que quem lê enxerga; obrigatório para ninguém chamar sem recorte. */
+  readonly visibleActorIds: readonly string[];
   readonly action?: string;
   readonly actorId?: string;
   readonly from?: Date;

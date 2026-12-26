@@ -865,9 +865,12 @@ function financialAuditWhere(tenantId: string, query: FinancialAuditQuery): Pris
     ...(query.action ? { action: query.action } : {}),
     ...(query.actorId ? { actor_user_id: query.actorId === "system" ? null : query.actorId } : {}),
     ...(query.from || query.to ? { created_at: { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) } } : {}),
-    OR: [
-      { action: { in: [...FINANCIAL_ADJUSTMENT_ACTIONS] } },
-      { action: "financial_title.status_changed", metadata: { path: ["status"], equals: "cancelled" } },
+    AND: [
+      { OR: [{ actor_user_id: { in: query.visibleActorIds.filter((id) => id !== "system") } }, ...(query.visibleActorIds.includes("system") ? [{ actor_user_id: null }] : [])] },
+      { OR: [
+        { action: { in: [...FINANCIAL_ADJUSTMENT_ACTIONS] } },
+        { action: "financial_title.status_changed", metadata: { path: ["status"], equals: "cancelled" } },
+      ] },
     ],
   };
 }
