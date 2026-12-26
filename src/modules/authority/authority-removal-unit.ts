@@ -251,6 +251,8 @@ export async function runRemovalUnit<T>(
         await tx.$executeRaw`
           UPDATE authority_removal_requests
           SET owner_name = ${columns.ownerName}, plate = ${columns.plate}, vehicle_model = ${columns.vehicleModel},
+              vehicle_detail = CASE WHEN ${columns.vehicleModel}::text IS NULL AND jsonb_typeof(vehicle_detail) = 'object'
+                THEN vehicle_detail - 'model' ELSE vehicle_detail END,
               vehicle_color = ${columns.vehicleColor}, address = ${columns.address}, city = ${columns.city}, state = ${columns.state},
               latitude = ${columns.latitude}::numeric(10,7), longitude = ${columns.longitude}::numeric(10,7),
               yard_id = ${columns.yardId}::uuid, service_catalog_id = ${columns.serviceCatalogId}::uuid,
