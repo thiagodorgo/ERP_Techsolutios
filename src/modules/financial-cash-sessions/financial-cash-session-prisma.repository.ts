@@ -48,6 +48,17 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
         lockYardForCashOut: async (tenant, yard) => {
           await tx.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${tenant}::uuid AND id = ${yard}::uuid FOR UPDATE`;
         },
+        resolveScopeYards: cash.resolveScopeYards,
+        findUserNames: cash.findUserNames,
+        findYardForPending: async (tenant, yard) => !!(await tx.yard.findFirst({ where: { tenant_id: tenant, id: yard }, select: { id: true } })),
+        listPendingCashOuts: async (tenant, yards, limit, offset) => {
+          const where = { tenant_id: tenant, status: "pending", deleted_at: null, ...(yards === null ? {} : { yard_id: { in: [...yards] } }) };
+          const [rows, total] = await Promise.all([
+            tx.cashOutRequest.findMany({ where, orderBy: [{ requested_at: "asc" }, { id: "asc" }], take: limit, skip: offset }),
+            tx.cashOutRequest.count({ where }),
+          ]);
+          return { rows: rows.map(cashOutReviewRecord), total };
+        },
         findCashOutById: async (tenant, requestId) => {
           const row = await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, id: requestId, deleted_at: null } });
           return row ? cashOutReviewRecord(row) : undefined;

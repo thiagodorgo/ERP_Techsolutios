@@ -14,6 +14,43 @@ function notPending(): FinancialCashSessionError {
 export class CashOutReviewService {
   constructor(private readonly uow: CashOutPaymentUow) {}
 
+  async listPending(actor: FinancialCashSessionActor, query: Record<string, unknown>) {
+    const rawYard = query.yard_id;
+    if (rawYard !== undefined && (typeof rawYard !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawYard))) {
+      throw new FinancialCashSessionError(400, "invalid_yard_id", "Pátio inválido.");
+    }
+    const pagination = (value: unknown, fallback: number, min: number, max: number) => {
+      if (value === undefined) return fallback;
+      if (typeof value !== "string" || !/^[0-9]+$/.test(value)) throw new FinancialCashSessionError(400, "invalid_pagination", "Paginação inválida.");
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) throw new FinancialCashSessionError(400, "invalid_pagination", "Paginação inválida.");
+      return parsed;
+    };
+    const limit = pagination(query.limit, 50, 1, 200);
+    const offset = pagination(query.offset, 0, 0, 10000);
+    return this.uow.run(actor.tenantId, async (ctx) => {
+      await ctx.lockActorScope(actor.tenantId, actor.userId);
+      const scope = await ctx.resolveScopeYards(actor.tenantId, actor.userId);
+      let yards: readonly string[] | null = scope.organizationWide ? null : scope.yardIds;
+      if (typeof rawYard === "string") {
+        if (!(await ctx.canAccessYard(actor.tenantId, actor.userId, rawYard)) || !(await ctx.findYardForPending(actor.tenantId, rawYard))) throw notFound();
+        yards = [rawYard];
+      }
+      const page = await ctx.listPendingCashOuts(actor.tenantId, yards, limit, offset);
+      const names = await ctx.findUserNames(actor.tenantId, page.rows.map((row) => row.requestedBy));
+      return {
+        total: page.total, limit, offset,
+        items: page.rows.map((row) => ({
+          id: row.id, cashSessionId: row.cashSessionId, yardId: row.yardId, kind: row.input.kind,
+          amount: (row.input.amountCents / 100).toFixed(2), destination: row.input.destination,
+          description: row.input.description ?? null, responsibleName: row.input.responsibleName ?? null,
+          receiptId: row.input.receipt ?? null, requestedAt: row.requestedAt.toISOString(),
+          requestedBy: names.get(row.requestedBy) ?? "Usuário removido",
+        })),
+      };
+    });
+  }
+
   async approve(actor: FinancialCashSessionActor, requestId: string): Promise<CashOutResult> {
     const now = new Date();
     return this.uow.run(actor.tenantId, async (ctx) => {

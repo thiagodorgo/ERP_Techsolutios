@@ -12,6 +12,10 @@ function harness(overrides: Record<string, unknown> = {}) {
     lockCashOutLimit: async () => { calls.push("limit-lock"); },
     lockActorScope: async () => { calls.push("actor-lock"); },
     lockFinancialPeriod: async () => { calls.push("period-lock"); },
+    resolveScopeYards: async () => ({ organizationWide: false, yardIds: ["yard"] }),
+    findYardForPending: async (_tenant: string, yard: string) => yard === "yard",
+    listPendingCashOuts: async (_tenant: string, yards: readonly string[] | null) => { calls.push(`list:${yards?.join(",") ?? "all"}`); return { rows: [request], total: 1 }; },
+    findUserNames: async () => new Map([["user", "Operador"]]),
     findCashOutById: async () => request,
     findSessionWithYard: async () => ({ session }),
     findOpenForUpdate: async () => { calls.push("session-lock"); return session; },
@@ -56,4 +60,21 @@ test("recusa registra o ator autenticado e motivo, sem lançamento", async () =>
   assert.equal(result.status, "rejected");
   assert.ok(calls.includes("rejected:manager:Justificativa"));
   assert.ok(!calls.includes("entry:user"));
+});
+
+
+test("pendências respeitam o alcance do ator e mostram apenas dados públicos", async () => {
+  const { service, calls } = harness();
+  const result = await service.listPending(actor, {});
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0]?.requestedBy, "Operador");
+  assert.equal(result.items[0]?.destination, "Banco");
+  assert.ok(calls.includes("list:yard"));
+  assert.ok(!("clientActionId" in result.items[0]!));
+});
+
+test("filtro de pátio fora do alcance devolve 404 sem consultar pendências", async () => {
+  const { service, calls } = harness({ canAccessYard: async () => false });
+  await assert.rejects(service.listPending(actor, { yard_id: "9a1a2a3a-1111-4111-8111-111111111111" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  assert.ok(!calls.some((call) => call.startsWith("list:")));
 });

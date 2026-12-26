@@ -28,6 +28,10 @@ export interface CashOutPaymentTransaction {
   findOpenForUpdate(tenantId: string, sessionId: string): Promise<FinancialCashSession | undefined>;
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
   lockYardForCashOut(tenantId: string, yardId: string): Promise<void>;
+  resolveScopeYards(tenantId: string, userId: string): Promise<{ readonly organizationWide: boolean; readonly yardIds: readonly string[] }>;
+  findYardForPending(tenantId: string, yardId: string): Promise<boolean>;
+  listPendingCashOuts(tenantId: string, yardIds: readonly string[] | null, limit: number, offset: number): Promise<{ readonly rows: readonly CashOutReviewRecord[]; readonly total: number }>;
+  findUserNames(tenantId: string, userIds: readonly string[]): Promise<Map<string, string>>;
   findCashOutById(tenantId: string, requestId: string): Promise<CashOutReviewRecord | undefined>;
   findCashOutForUpdate(tenantId: string, requestId: string): Promise<CashOutReviewRecord | undefined>;
   receiptForReview(tenantId: string, sessionId: string, userId: string, receiptId: string, requestId: string): Promise<boolean>;

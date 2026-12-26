@@ -81,6 +81,11 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   const limit = new CashOutLimitService(new PrismaCashOutLimitUow(role.client));
   await limit.write(actor, { limit_cents: 10000 });
   const review = new CashOutReviewService(new PrismaCashOutPaymentUow(role.client));
+  const pendingPage = await review.listPending(actor, {});
+  assert.ok(pendingPage.items.some((item) => item.id === waiting.id));
+  assert.ok(pendingPage.items.every((item) => item.yardId === yard.id));
+  const hiddenYard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Outro patio", address: "Endereco" } });
+  await assert.rejects(review.listPending(actor, { yard_id: hiddenYard.id }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   assert.equal((await review.approve(actor, waiting.id)).status, "paid");
   const subsequent = await service.register(actor, session3.id, withdrawal("50.00", "MERCADO   CENTRAL"));
   assert.equal(subsequent.status, "pending");
