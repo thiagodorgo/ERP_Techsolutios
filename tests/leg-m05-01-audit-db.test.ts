@@ -59,11 +59,16 @@ test("T-12 DB: recebedor e auditoria confirmam juntos e falhas revertem ambos", 
     const actor = { tenantId, userId };
     const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } });
     await service.confirmRecipientAccount(actor, recipient.id);
-    const draft1 = await service.createDraftRule(actor, { yardId, scope: "YARD", recipientId: recipient.id, percentage: "10", reason: "inicial" });
-    const first = await service.activateDraftRule(actor, draft1.id, { reason: "ativação inicial" });
+    const draft1 = await service.createDraftRule(actor, { yardId, scope: "YARD", recipientId: recipient.id, percentage: "10", reason: "senha=segredo-sintetico-criacao" });
+    const first = await service.activateDraftRule(actor, draft1.id, { reason: "senha=segredo-sintetico-ativacao" });
     const draft2 = await service.createDraftRule(actor, { yardId, scope: "YARD", recipientId: recipient.id, percentage: "12", reason: "troca" });
     const firstAudit = await admin.auditLog.findFirstOrThrow({ where: { tenant_id: tenantId, entity_id: first.id, action: "payout_rule.activate" } });
-    assert.deepEqual(firstAudit.metadata, { before: null, after: { percentage: "10.000000", status: "ACTIVE", version: 1 }, reason: "ativação inicial", outcome: "success" });
+    assert.deepEqual(firstAudit.metadata, { hasReason: true });
+    const draftAudit = await admin.auditLog.findFirstOrThrow({ where: { tenant_id: tenantId, entity_id: draft1.id, action: "payout_rule.create" } });
+    assert.deepEqual(draftAudit.metadata, { hasReason: true });
+    assert.equal(JSON.stringify([draftAudit, firstAudit]).includes("senha=segredo-sintetico"), false);
+    assert.equal((await admin.payoutRule.findUniqueOrThrow({ where: { id: draft1.id } })).reason, "senha=segredo-sintetico-criacao");
+    assert.equal((await admin.payoutRule.findUniqueOrThrow({ where: { id: first.id } })).reason, "senha=segredo-sintetico-ativacao");
     const ruleSnapshot = async () => ({
       rules: await admin.payoutRule.findMany({ where: { tenant_id: tenantId, yard_id: yardId }, orderBy: { id: "asc" } }),
       audits: await admin.auditLog.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),

@@ -94,15 +94,18 @@ const draftInput = () => ({ tenantId: randomUUID(), yardId: randomUUID(), actorI
   recipientId: randomUUID(), scope: "YARD" as const, percentage: "12.500000", reason: "configuração sintética",
   occurredAt: new Date("2026-01-01T00:00:00Z") });
 
-test("T-12: criação de rascunho audita percentual e versão na mesma transação", async () => {
+test("T-12: criação de rascunho audita identificador e marcador na mesma transação", async () => {
   const { repository, committed } = draftHarness();
   const record = draftInput();
   const rule = await repository.createDraftRule(record);
   assert.equal(committed.rules.length, 1);
+  assert.equal(rule.percentage, "12.500000");
+  assert.equal(rule.status, "DRAFT");
+  assert.equal(rule.version, 0);
   assert.deepEqual(committed.audits, [{
     tenant_id: record.tenantId, actor_user_id: record.actorId, action: "payout_rule.create",
     entity: "payout_rule", entity_id: rule.id,
-    metadata: { before: null, after: { percentage: "12.500000", status: "DRAFT", version: 0 }, reason: record.reason, outcome: "success" },
+    metadata: { hasReason: true },
   }]);
 });
 
@@ -165,15 +168,19 @@ function activationHarness(failAudit = false) {
     get rules() { return committedRules; }, audits: committedAudits };
 }
 
-test("T-12: ativação audita a versão anterior e a nova na transação", async () => {
+test("T-12: ativação audita identificador e marcador na transação", async () => {
   const h = activationHarness();
   const result = await h.repository.activateDraftRule({ tenantId: h.tenantId, draftRuleId: h.draftId,
     actorId: h.actorId, reason: "ativação sintética", now: () => h.date });
   assert.ok(result);
+  assert.equal(h.rules[1]?.percentage.toFixed(), "10.000000");
+  assert.equal(h.rules[1]?.version, 1);
+  assert.equal(result.percentage, "12.500000");
+  assert.equal(result.status, "ACTIVE");
+  assert.equal(result.version, 2);
   assert.deepEqual(h.audits, [{ tenant_id: h.tenantId, actor_user_id: h.actorId, action: "payout_rule.activate",
     entity: "payout_rule", entity_id: result.id,
-    metadata: { before: { percentage: "10.000000", status: "ACTIVE", version: 1 },
-      after: { percentage: "12.500000", status: "ACTIVE", version: 2 }, reason: "ativação sintética", outcome: "success" } }]);
+    metadata: { hasReason: true } }]);
   assert.deepEqual(h.rules.map((r) => r.status), ["ARCHIVED", "ARCHIVED", "ACTIVE"]);
 });
 
@@ -189,9 +196,9 @@ test("T-12: motivo da auditoria omite credenciais e controles", async () => {
   const { repository, committed } = draftHarness();
   const record = { ...draftInput(), reason: "  alteração\npostgres://user:password@localhost/db  " };
   await repository.createDraftRule(record);
-  const metadata = committed.audits[0]?.metadata as { reason: string };
-  assert.equal(metadata.reason, "alteração [redacted-url]");
-  assert.equal(metadata.reason.length <= 500, true);
+  assert.deepEqual(committed.audits[0]?.metadata, { hasReason: true });
+  assert.equal(JSON.stringify(committed.audits).includes("postgres://"), false);
+  assert.equal(JSON.stringify(committed.audits).includes("password"), false);
 });
 
 function confirmHarness(failAudit = false) {
@@ -228,4 +235,28 @@ test("T-12: falha da auditoria reverte confirmação de conta", async () => {
   assert.equal(h.row.status, "PENDING_ACCOUNT");
   assert.equal(h.row.account_confirmed_at, null);
   assert.deepEqual(h.audits, []);
+});
+
+test("T-12 segredo: criação guarda motivo só na regra", async () => {
+  const { repository, committed } = draftHarness();
+  const record = { ...draftInput(), reason: "senha=segredo-sintetico-criacao" };
+  const rule = await repository.createDraftRule(record);
+  assert.equal(rule.reason, record.reason);
+  assert.equal(committed.rules[0]?.reason, record.reason);
+  assert.equal(committed.audits[0]?.entity_id, rule.id);
+  assert.deepEqual(committed.audits[0]?.metadata, { hasReason: true });
+  assert.equal(JSON.stringify(committed.audits).includes(record.reason), false);
+});
+
+test("T-12 segredo: ativação guarda motivo só na regra", async () => {
+  const h = activationHarness();
+  const reason = "senha=segredo-sintetico-ativacao";
+  const rule = await h.repository.activateDraftRule({ tenantId: h.tenantId, draftRuleId: h.draftId,
+    actorId: h.actorId, reason, now: () => h.date });
+  assert.ok(rule);
+  assert.equal(rule.reason, reason);
+  assert.equal(h.rules.find((row) => row.id === rule.id)?.reason, reason);
+  assert.equal(h.audits[0]?.entity_id, rule.id);
+  assert.deepEqual(h.audits[0]?.metadata, { hasReason: true });
+  assert.equal(JSON.stringify(h.audits).includes(reason), false);
 });

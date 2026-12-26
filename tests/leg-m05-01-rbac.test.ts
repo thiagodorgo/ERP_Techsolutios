@@ -108,6 +108,7 @@ test("T-19: ator sem concessão não publica perfil", async () => {
 test("T-07: Q14-A concede repasse aos papéis tenant aprovados", async () => {
   const { getRolePermissions } = await import("../src/modules/core-saas/permissions/catalog.js");
   const expected = {
+    super_admin: [], platform_admin: [],
     tenant_admin: ["payouts:read", "payouts:manage_rules"],
     finance: ["payouts:read", "payouts:manage_rules"],
     manager: ["payouts:read"],

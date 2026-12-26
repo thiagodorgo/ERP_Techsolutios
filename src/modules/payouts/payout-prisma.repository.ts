@@ -1,7 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { scrubConnectionText } from "../../infra/logging/log-sanitizer.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { carryProfileEntries } from "./payout.service.js";
 import type {
@@ -160,11 +159,6 @@ export class PrismaPayoutRepository {
       FOR UPDATE
     `;
     const current = activeRows[0];
-    const before = current ? {
-      percentage: current.percentage?.toFixed(6) ?? null,
-      status: current.status,
-      version: current.version,
-    } : null;
     // A-01: o instante da troca so e lido agora, com a trava de escopo e a versao vigente em maos.
     const occurredAt = input.now();
 
@@ -220,12 +214,7 @@ export class PrismaPayoutRepository {
         action: "payout_rule.activate",
         entity: "payout_rule",
         entity_id: created.id,
-        metadata: {
-          before,
-          after: { percentage: created.percentage?.toFixed(6) ?? null, status: created.status, version: created.version },
-          reason: scrubConnectionText(input.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, 500),
-          outcome: "success",
-        },
+        metadata: { hasReason: true },
       },
     });
     return mapRule(created);
@@ -426,12 +415,7 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
           action: "payout_rule.create",
           entity: "payout_rule",
           entity_id: rule.id,
-          metadata: {
-            before: null,
-            after: { percentage: rule.percentage ?? null, status: rule.status, version: rule.version },
-            reason: scrubConnectionText(input.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, 500),
-            outcome: "success",
-          },
+          metadata: { hasReason: true },
         },
       });
       return rule;
