@@ -495,9 +495,9 @@ export class FuelLogService {
       const saved = await unit.fuelLogs.update(input);
       // Ω4C PR-08b (RN-BAIXA-05) — desativar devolve a baixa, no mesmo ato (idempotente; no-op se não houver baixa ativa).
       if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
-      if (saved && unit.finance) {
+      if (saved && unit.finance && financialChange) {
         const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name, { skipMissing: !financialChange });
+        await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name);
       }
       return saved;
     });

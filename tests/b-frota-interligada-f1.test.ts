@@ -18,13 +18,20 @@ function fixture() {
   const titles = new InMemoryFinancialTitleRepository();
   const changes = new InMemoryFinancialTitleChangeRepository();
   const periods: string[] = [];
+  const events: string[] = [];
+  const observedTitles = new Proxy(titles, { get(target, key) {
+    const value = Reflect.get(target, key, target);
+    if (key === "findActiveBySource") return (...args: Parameters<typeof titles.findActiveBySource>) => { events.push("source"); return target.findActiveBySource(...args); };
+    if (key === "findByIdForUpdate") return (...args: Parameters<typeof titles.findByIdForUpdate>) => { events.push("lock"); return target.findByIdForUpdate(...args); };
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
   const flags = { abatement: false, cheque: false, closed: "" };
   const finance = {
-    titles, titleChanges: changes,
+    titles: observedTitles, titleChanges: changes,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
     cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
     suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
-    assertPeriodOpenShared: async (period: string) => { periods.push(period); if (flags.closed === period) throw periodClosedError(); },
+    assertPeriodOpenShared: async (period: string) => { periods.push(period); events.push(`period:${period}`); if (flags.closed === period) throw periodClosedError(); },
   } as unknown as FinancialUowContext;
   const unit: FuelLogUnitOfWork = {
     run: async (_actor, work) => work({
@@ -36,7 +43,7 @@ function fixture() {
     unit, resolveVehicle: async () => true,
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
   });
-  return { service, fuelLogs, titles, changes, periods, flags };
+  return { service, fuelLogs, titles, changes, periods, flags, events };
 }
 
 test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async () => {
@@ -228,4 +235,14 @@ test("[FI-07] data só muda se as duas competências estão abertas; observaçã
       assert.equal(changed.fuelLog.notes, "texto ajustado");
     }
   }
+});
+
+test("[FI-03] alteração financeira compara sob trava depois de prender o período", async () => {
+  const { service, events } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  events.length = 0;
+  await service.update(actor, first.fuelLog.id, { total_value: 123.45 });
+  assert.deepEqual(events, ["source", "period:2026-07", "source", "period:2026-07", "lock"]);
 });

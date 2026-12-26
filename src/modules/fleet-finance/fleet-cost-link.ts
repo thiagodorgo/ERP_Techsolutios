@@ -21,10 +21,9 @@ export async function reconcileFleetCostInUnit(
   actor: FuelLogActorContext,
   log: FuelLog,
   supplierName: string | undefined,
-  options?: { readonly launchLegacy?: boolean; readonly yardId?: string; readonly skipMissing?: boolean },
+  options?: { readonly launchLegacy?: boolean; readonly yardId?: string },
 ): Promise<void> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, "fuel_log", log.id, "payable");
-  if (!current && options?.skipMissing) return;
   const wanted = shouldHaveTitle(log, current) || (!!options?.launchLegacy && log.paymentMode === "not_informed" && log.isActive && log.stationType === "external" && roundMoney(log.totalValue) > 0);
   const amount = roundMoney(log.totalValue);
   const dueDate = parseBusinessDate(log.paymentDueDate ?? log.fueledAt);
@@ -32,7 +31,6 @@ export async function reconcileFleetCostInUnit(
     title.dueDate.getTime() === dueDate.getTime() && title.partyId === log.supplierId &&
     title.partyType === (log.supplierId ? "supplier" : "other") && title.issueDate.getTime() === log.fueledAt.getTime();
   if (!current && !wanted) return;
-  if (current && same(current)) return;
 
   const competencia = deriveCompetencia(log.fueledAt);
   for (const period of [...new Set([competencia, ...(current ? [current.competencia] : [])])].sort()) {
