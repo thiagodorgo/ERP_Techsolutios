@@ -57,8 +57,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 35 rotas fechadas", () => {
-  assert.equal(rotas.length, 35, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 36 rotas fechadas", () => {
+  assert.equal(rotas.length, 36, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 
