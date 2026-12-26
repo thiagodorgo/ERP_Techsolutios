@@ -95,3 +95,44 @@ function readInventory(): readonly LegacyColumnInventoryRow[] {
     return { itemId: columns[0]!, description: columns[3]!, usage: columns[5]! };
   });
 }
+
+const M04_EXPECTED_TABLE_COUNTS: Readonly<Record<string, number>> = Object.freeze({
+  atendimento_seguradora: 1, auto_socorro: 36, bancos: 30, centro_custo: 5,
+  conta_corrente: 22, contas: 40, financeiras: 2, historico: 13,
+  origem_conta: 4, patio_split: 1, patios: 1, pessoas: 27, veiculos: 2, veiculos_custo: 7,
+});
+const M04_F3V2_SOURCES = ["F3v2/dinheiro", "F3v2/veiculos", "F3v2/vistoria-pessoas"] as const;
+
+test("T-07 (R1): inventário M04 é a seleção F3v2 exata — 191 colunas, 14 tabelas, sem origem M14", () => {
+  const lines = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8")
+    .replaceAll("\r\n", "\n")
+    .trimEnd()
+    .split("\n");
+  assert.equal(lines.shift(), "item_id;tipo;origem;descricao;status_erp;em_uso;modulo");
+  const rows = lines.map((line) => line.split(";"));
+  assert.equal(rows.length, 191);
+  const ids = rows.map((columns) => columns[0]!);
+  assert.equal(new Set(ids).size, 191, "nenhum item_id duplicado");
+  assert.equal(ids.every((id) => id.length > 0), true, "zero item_id vazio");
+  const counts = new Map<string, number>();
+  const origins = new Map<string, number>();
+  for (const columns of rows) {
+    const [, tipo, origem, descricao, , emUso, modulo] = columns;
+    assert.equal(tipo, "COL");
+    assert.equal(modulo, "M04");
+    assert.notEqual(origem, "M14");
+    assert.ok(M04_F3V2_SOURCES.includes(origem as (typeof M04_F3V2_SOURCES)[number]), `origem fora da allowlist F3v2: ${origem}`);
+    assert.notEqual(origem, "");
+    assert.notEqual(descricao, "");
+    assert.notEqual(emUso, "");
+    const [realTable] = columns[0]!.split(".") as [string];
+    counts.set(realTable, (counts.get(realTable) ?? 0) + 1);
+    origins.set(origem!, (origins.get(origem!) ?? 0) + 1);
+  }
+  assert.equal(counts.size, 14);
+  assert.deepEqual(Object.fromEntries([...counts].sort()), Object.fromEntries(Object.entries(M04_EXPECTED_TABLE_COUNTS).sort()));
+  assert.deepEqual(
+    Object.fromEntries([...origins].sort()),
+    { "F3v2/dinheiro": 124, "F3v2/veiculos": 40, "F3v2/vistoria-pessoas": 27 },
+  );
+});

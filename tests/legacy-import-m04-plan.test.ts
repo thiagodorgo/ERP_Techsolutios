@@ -140,3 +140,43 @@ test("M04 preserva o valor original ao reter uma conta com dinheiro inválido", 
   assert.equal(result.kind, "hold");
   if (result.kind === "hold") assert.equal(result.original.ct_valor, "1,234");
 });
+
+test("M04 arquiva no acervo privado m04fin__* e persiste espera por referência ausente sem perder o valor", async () => {
+  const { archiveLegacyM04 } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const records: { sourceTable: string; sourceKey: string; payload: Record<string, unknown> }[] = [];
+  const holds: { issueCode: string; reason: string; severity: string }[] = [];
+  const result = await archiveLegacyM04({
+    sourceSystem: "synthetic", importBatchId: "00000000-0000-4000-8000-0000000000a1", inventory: rows,
+    rows: {
+      contas: [
+        { sourceKey: "1", row: { ct_id: "1", ct_valor: "12,34", ct_banco: "001", ct_cliente_forn: "9" } },
+        { sourceKey: "2", row: { ct_id: "2", ct_valor: "0,01", ct_banco: "001", ct_cliente_forn: "9", ct_emissao: "2020-01-01" } },
+      ],
+      veiculos_custo: [{ sourceKey: "3", row: { vc_id: "3", vc_valor: "3,25", vc_id_veic: "7" } }],
+    },
+  }, {
+    archive: async (record) => { records.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, payload: record.payload as Record<string, unknown> }); },
+    persistHold: async (issue) => { holds.push({ issueCode: issue.issueCode, reason: issue.reason, severity: issue.severity }); return { issueId: "h", reused: false }; },
+  });
+  assert.equal(result.archived, 3);
+  assert.equal(records.length, 3);
+  assert.equal(records[0]!.sourceTable, "m04fin__contas");
+  assert.equal(records[2]!.sourceTable, "m04fin__veiculos_custo");
+  assert.equal(records[0]!.payload.ct_valor, "12,34");
+  assert.equal(records[2]!.payload.vc_valor, "3,25");
+  assert.deepEqual(holds, [{ issueCode: "ORPHAN_PARENT", reason: "m04_par_incompleto", severity: "blocking" }]);
+  assert.deepEqual(result.sums, { contas: "1235", veiculos_custo: "325" });
+});
+
+test("M04 reaproveita espera aberta de outro lote e conta em heldExisting", async () => {
+  const { archiveLegacyM04 } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const result = await archiveLegacyM04({
+    sourceSystem: "synthetic", importBatchId: "00000000-0000-4000-8000-0000000000a2", inventory: rows,
+    rows: { contas: [{ sourceKey: "1", row: { ct_id: "1", ct_valor: "12,34" } }] },
+  }, {
+    archive: async () => {},
+    persistHold: async () => ({ issueId: "existing", reused: true }),
+  });
+  assert.equal(result.held, 0);
+  assert.equal(result.heldExisting, 1);
+});
