@@ -640,6 +640,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       // B-CADASTROS-COMPLETOS (F12): o sistema antigo não tem líder nem filial da equipe. Departamento sem equipe já
       // cadastrada ESPERA alguém completar no cadastro; o que já existe segue atualizado.
       const hold = holdMissingCriteria(tx, tenantId, input);
+      // Uma espera por par pessoa + equipe: a mesma pessoa em duas equipes não perde nenhum dos dois vínculos.
+      const holdMember = (userSourceKey: string, departmentKey: string, reason: string) => hold("usuarios", `${userSourceKey}|${departmentKey}`, reason);
       const departmentRows = input.departmentRows as readonly LegacyDepartmentRow[];
       const departmentPlan = planLegacyDepartmentTeams(departmentRows);
       for (const item of departmentPlan.held) await hold("departamentos", item.sourceKey, "Falta o nome.");
@@ -661,7 +663,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
         if (existing) continue;
         waiting.add(team.sourceKey);
-        await hold("departamentos", team.sourceKey, "Equipe sem líder e sem filial de atuação.");
+        await hold("departamentos", team.sourceKey, `Equipe sem líder e sem filial de atuação. Departamento de origem ${team.sourceKey}.`);
       }
       const applied = await applyLegacyDepartmentTeams({
         departmentRows: departmentRows.filter((row) => !waiting.has(String(row.dt_id ?? "").trim())),
@@ -737,19 +739,21 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             return { id: target.id };
           },
           // O sistema antigo não diz a função do membro: quem ainda não é membro ESPERA o cadastro.
-          ensureMember: async ({ teamId, userId, userSourceKey }) => {
+          ensureMember: async ({ teamSourceKey, teamId, userId, userSourceKey }) => {
             const existing = await tx.teamMember.findFirst({
               where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
             });
             if (!existing) {
-              await hold("usuarios", userSourceKey, "Membro de equipe sem função.");
+              await holdMember(userSourceKey, teamSourceKey, `Membro de equipe sem função. Departamento de origem ${teamSourceKey}, equipe ${teamId}.`);
               return "held";
             }
             return "existing";
           },
         },
       });
-      for (const item of applied.heldMembers) await hold("usuarios", item.userSourceKey, HELD_MEMBER_REASONS[item.reason]);
+      for (const item of applied.heldMembers) {
+        await holdMember(item.userSourceKey, item.departmentKey, `${HELD_MEMBER_REASONS[item.reason]} Departamento de origem ${item.departmentKey}.`);
+      }
       const held = applied.heldMembers.length + applied.heldMemberships.length;
       return {
         total: applied.members.length + held,

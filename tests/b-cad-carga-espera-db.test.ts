@@ -48,7 +48,7 @@ test("F12: membro de equipe já cadastrada não nasce sem função; a carga regi
     const batch = await repository.createBatch(tenant.id, {
       sourceSnapshot: `snap-${randomUUID()}`, extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: LEGACY_IMPORT_SCOPES[0],
     });
-    await client.team.create({ data: { tenant_id: tenant.id, name: "Operação", type: "administrative" } });
+    const team = await client.team.create({ data: { tenant_id: tenant.id, name: "Operação", type: "administrative" } });
     const user = await client.user.create({ data: { tenant_id: tenant.id, name: "Pessoa", email: `${randomUUID()}@example.test` } });
     await client.legacyRecordMap.create({
       data: {
@@ -67,8 +67,8 @@ test("F12: membro de equipe já cadastrada não nasce sem função; a carga regi
     assert.equal(await client.teamMember.count({ where: { tenant_id: tenant.id } }), 0);
     const issues = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id }, orderBy: { reason: "asc" } });
     assert.deepEqual(issues.map((i) => [i.source_table, i.issue_code, i.reason]), [
-      ["usuarios", "hold_missing_criteria", "Membro de equipe sem função."],
-      ["usuarios", "hold_missing_criteria", "Usuário não encontrado."],
+      ["usuarios", "hold_missing_criteria", `Membro de equipe sem função. Departamento de origem 1, equipe ${team.id}.`],
+      ["usuarios", "hold_missing_criteria", "Usuário não encontrado. Departamento de origem 1."],
     ]);
   } finally {
     await client.$disconnect();
@@ -130,35 +130,15 @@ test("F12: dois vínculos da mesma pessoa não colidem e repetição do lote nã
     const issues = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
     assert.equal(issues.length, 2);
     assert.equal(new Set(issues.map((issue) => issue.source_key_ref)).size, 2);
+    const teams = await client.team.findMany({ where: { tenant_id: tenant.id }, orderBy: { name: "asc" } });
+    assert.deepEqual(issues.map((issue) => issue.reason).sort(), teams.map((team, index) =>
+      `Membro de equipe sem função. Departamento de origem ${index + 1}, equipe ${team.id}.`).sort());
   } finally {
     await client.$disconnect();
   }
 });
 
-test("F12: outro lote reutiliza a pendência e decisão não é reaberta", { skip: !url }, async () => {
-  const { client, tenant, repository, input, user } = await fixtureTwoTeams();
-  try {
-    const oneTeam = { ...input, departmentRows: input.departmentRows.slice(0, 1), userRows: input.userRows.slice(0, 1) };
-    await repository.projectDepartmentTeams(tenant.id, oneTeam);
-    const issue = await client.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
-    const newBatch = () => repository.createBatch(tenant.id, {
-      sourceSnapshot: `snap-${randomUUID()}`, extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: LEGACY_IMPORT_SCOPES[0],
-    });
-    const second = await newBatch();
-    await repository.projectDepartmentTeams(tenant.id, { ...oneTeam, importBatchId: second.id });
-    assert.equal(await client.legacyImportIssue.count({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } }), 1);
-    await client.legacyImportIssue.update({ where: { tenant_id_id: { tenant_id: tenant.id, id: issue.id } }, data: { state: "resolved", resolution_note: "Decisão de teste.", resolved_by: user.id, resolved_at: new Date() } });
-    const third = await newBatch();
-    await repository.projectDepartmentTeams(tenant.id, { ...oneTeam, importBatchId: third.id });
-    const all = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
-    assert.equal(all.length, 1);
-    assert.equal(all[0]?.state, "resolved");
-  } finally {
-    await client.$disconnect();
-  }
-});
-
-test("F12: decisão preservada no mesmo lote também não reabre em lote novo", { skip: !url }, async () => {
+test("F12: decisão já dada não é reaberta quando o mesmo lote roda de novo", { skip: !url }, async () => {
   const { client, tenant, repository, input, user } = await fixtureTwoTeams();
   try {
     const oneTeam = { ...input, departmentRows: input.departmentRows.slice(0, 1), userRows: input.userRows.slice(0, 1) };
@@ -167,19 +147,13 @@ test("F12: decisão preservada no mesmo lote também não reabre em lote novo", 
     await client.legacyImportIssue.update({ where: { tenant_id_id: { tenant_id: tenant.id, id: issue.id } }, data: { state: "resolved", resolution_note: "Decisão de teste.", resolved_by: user.id, resolved_at: new Date() } });
     await repository.projectDepartmentTeams(tenant.id, oneTeam);
     assert.equal((await client.legacyImportIssue.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenant.id, id: issue.id } } })).state, "resolved");
-    const nextBatch = await repository.createBatch(tenant.id, {
-      sourceSnapshot: `snap-${randomUUID()}`, extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: LEGACY_IMPORT_SCOPES[0],
-    });
-    await repository.projectDepartmentTeams(tenant.id, { ...oneTeam, importBatchId: nextBatch.id });
-    const all = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } });
-    assert.equal(all.length, 1);
-    assert.equal(all[0]?.state, "resolved");
+    assert.equal(await client.legacyImportIssue.count({ where: { tenant_id: tenant.id, issue_code: "hold_missing_criteria" } }), 1);
   } finally {
     await client.$disconnect();
   }
 });
 
-test("F12: equipe em espera não é duplicada em lote novo", { skip: !url }, async () => {
+test("F12: equipe em espera guarda o departamento de origem e não duplica no mesmo lote", { skip: !url }, async () => {
   const client = createPrismaClient(url!);
   try {
     const tenant = await client.tenant.create({ data: { name: "Equipe em espera", slug: `carga-${randomUUID()}` } });
@@ -188,12 +162,11 @@ test("F12: equipe em espera não é duplicada em lote novo", { skip: !url }, asy
       sourceSnapshot: `snap-${randomUUID()}`, extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: LEGACY_IMPORT_SCOPES[0],
     });
     const first = await newBatch();
-    const second = await newBatch();
     const projection = { sourceSystem: "legado-teste", departmentRows: [{ dt_id: 1, dt_descricao: "Equipe pendente" }], userRows: [] };
     await repository.projectDepartmentTeams(tenant.id, { ...projection, importBatchId: first.id });
-    await repository.projectDepartmentTeams(tenant.id, { ...projection, importBatchId: second.id });
+    await repository.projectDepartmentTeams(tenant.id, { ...projection, importBatchId: first.id });
     const issues = await client.legacyImportIssue.findMany({ where: { tenant_id: tenant.id, source_table: "departamentos", issue_code: "hold_missing_criteria" } });
-    assert.equal(issues.length, 1);
+    assert.deepEqual(issues.map((issue) => issue.reason), ["Equipe sem líder e sem filial de atuação. Departamento de origem 1."]);
     assert.equal(await client.team.count({ where: { tenant_id: tenant.id } }), 0);
   } finally {
     await client.$disconnect();

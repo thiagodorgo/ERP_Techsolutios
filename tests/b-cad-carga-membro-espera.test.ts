@@ -30,5 +30,5 @@ test("F12: a carga não cria membro sem função e registra quem espera", async 
     userRows: [{ us_id: 10, us_id_depto: 1 }, { us_id: 11, us_id_depto: 1 }],
   });
 
-  assert.deepEqual(held.sort(), ["Membro de equipe sem função.", "Usuário não encontrado."]);
+  assert.deepEqual(held.sort(), ["Membro de equipe sem função. Departamento de origem 1, equipe equipe-1.", "Usuário não encontrado. Departamento de origem 1."]);
 });
