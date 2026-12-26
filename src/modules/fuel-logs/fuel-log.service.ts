@@ -125,7 +125,7 @@ export class FuelLogService {
     const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
     const financial = await createDefaultFinancialUnitOfWork();
     return financial.run(actor.tenantId, async (ctx) => {
-      const before = repo.snapshotTenantForUow(actor.tenantId);
+      const before = new Map<string, FuelLog | undefined>();
       const { getMemoryInventoryRepositoryForTests } = await import("../inventory/inventory.service.js");
       const inventory = getMemoryInventoryRepositoryForTests();
       const stockBefore = new Map<string, ReturnType<typeof inventory.snapshotSourceForUow>>();
@@ -140,7 +140,14 @@ export class FuelLogService {
                 const existing = await target.list({ tenantId: input.tenantId, clientActionId: input.clientActionId, limit: 1, offset: 0 });
                 if (existing.items.length) throw new FuelLogActionTakenError();
               }
-              return target.create(input);
+              const old = input.id ? await target.findById(input.tenantId, input.id) : undefined;
+              const created = await target.create(input);
+              if (!before.has(created.id)) before.set(created.id, old);
+              return created;
+            };
+            if (key === "update") return async (input: UpdateFuelLogInput) => {
+              if (!before.has(input.fuelLogId)) before.set(input.fuelLogId, await target.findById(input.tenantId, input.fuelLogId));
+              return target.update(input);
             };
             const value = Reflect.get(target, key, target);
             return typeof value === "function" ? value.bind(target) : value;
@@ -152,7 +159,7 @@ export class FuelLogService {
         });
       } catch (error) {
         for (const [sourceId, snapshot] of stockBefore) inventory.restoreSourceForUow(actor.tenantId, "fuel_log", sourceId, snapshot);
-        repo.restoreTenantForUow(actor.tenantId, before);
+        for (const [id, row] of [...before.entries()].reverse()) repo.restoreOneForUow(actor.tenantId, id, row);
         throw error;
       }
     });

@@ -252,3 +252,18 @@ test("[FI-03] alteração financeira compara sob trava depois de prender o perí
   await service.update(actor, first.fuelLog.id, { total_value: 123.45 });
   assert.deepEqual(events, ["source", "period:2026-07", "source", "period:2026-07", "lock"]);
 });
+
+test("[FI-05] rollback em memória não apaga outro abastecimento da organização", async () => {
+  const fuelLogs = new InMemoryFuelLogRepository();
+  const service = new FuelLogService(fuelLogs, {});
+  const base = { tenantId: actor.tenantId, vehicleId: vehicle, fueledAt: new Date("2026-07-10T12:00:00Z"), fuelType: "diesel", liters: 10, totalValue: 100, odometer: 1000, stationType: "external", isActive: true };
+  const original = await fuelLogs.create(base);
+  let otherId = "";
+  await assert.rejects(() => service.runMemoryUnit(actor, async (unit) => {
+    await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId: original.id, totalValue: 50 });
+    otherId = (await fuelLogs.create({ ...base, odometer: 1100 })).id;
+    throw new Error("falha da unidade");
+  }, true), /falha da unidade/);
+  assert.equal((await fuelLogs.findById(actor.tenantId, original.id))?.totalValue, 100);
+  assert.ok(await fuelLogs.findById(actor.tenantId, otherId), "operação alheia não pode ser apagada");
+});
