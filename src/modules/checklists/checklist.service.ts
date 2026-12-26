@@ -199,7 +199,17 @@ export class ChecklistService {
     input: UpdateChecklistTemplateInput,
   ): Promise<ChecklistTemplateDetail> {
     assertTemplateStatusUsesDedicatedEndpoint(input.status);
-
+    if (input.name !== undefined || input.status !== undefined) {
+      const current = await this.repository.getTemplate(actor.tenantId, checklistId);
+      const targetStatus = input.status ?? current?.status;
+      const targetName = input.name ?? current?.name;
+      if (current && !current.deletedAt && targetStatus !== "inactive" && targetStatus !== "archived") {
+        const existing = await this.repository.listTemplates(actor.tenantId);
+        if (existing.some((template) => template.id !== checklistId && template.name === targetName && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+          throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+        }
+      }
+    }
     // CHECKLIST P1 PR-02c (junta): remover um campo JÁ RESPONDIDO esbarra na FK `Restrict` de
     // `checklist_run_answers.component_id` e o Prisma sobe P2003 cru — que chegava ao tenant admin
     // como texto de banco no toast. O Restrict está CERTO (a resposta do técnico não pode ficar
