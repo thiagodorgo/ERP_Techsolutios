@@ -485,8 +485,10 @@ export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<st
   if (payload.vehicleUnidentified) {
     body.vehicle_unidentified = true;
     if (payload.unidentifiedReason?.trim()) body.unidentified_reason = payload.unidentifiedReason.trim();
-  } else {
-    if (payload.vehiclePlate?.trim()) body.vehicle_plate = payload.vehiclePlate.trim();
+  }
+  // A placa vai sempre (no bem não identificado, a do registro).
+  if (payload.vehiclePlate?.trim()) body.vehicle_plate = payload.vehiclePlate.trim();
+  if (!payload.vehicleUnidentified) {
     if (payload.vehicleChassis?.trim()) body.vehicle_chassis = payload.vehicleChassis.trim();
     if (payload.vehicleRenavam?.trim()) body.vehicle_renavam = payload.vehicleRenavam.trim();
   }

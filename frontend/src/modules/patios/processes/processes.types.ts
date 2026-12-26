@@ -660,6 +660,7 @@ export type ProcessCreateField =
   | "originAuthority"
   | "vehiclePlate"
   | "unidentifiedReason"
+  | "ownerName"
   // B-LEG-M12-12b — mínimo da entrada manual (RN-PP-016) e os campos da remoção.
   | "vehicleBrand"
   | "vehicleModel"

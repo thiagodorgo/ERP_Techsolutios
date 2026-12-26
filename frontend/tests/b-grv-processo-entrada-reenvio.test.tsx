@@ -105,7 +105,7 @@ function start(queue: Answer[], userId = ANA): void {
   answers = [...queue];
   sent = [];
   writeProcessDraft(processDraftKey(ORG, userId), {
-    ...EMPTY_PROCESS_DRAFT, step: 2, plate: "ABC1D23", brand: "Fabricante", model: "Modelo", color: "Cor", profileId: PROFILE, yardId: YARD,
+    ...EMPTY_PROCESS_DRAFT, step: 2, plate: "ABC1D23", brand: "Fabricante", model: "Modelo", color: "Cor", ownerName: "Proprietário Sintético", profileId: PROFILE, yardId: YARD,
     originAuthority: "Autoridade Municipal", removalDocumentNumber: "REM-0001",
   });
 }
