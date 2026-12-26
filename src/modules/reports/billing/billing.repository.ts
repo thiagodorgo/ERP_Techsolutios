@@ -3,7 +3,7 @@ import { resolveLegacyWallClock } from "../../legacy-import/legacy-wall-clock.js
 import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user-access-scope.js";
 import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
 import { projectBillingPaymentEvents } from "./billing-payment.js";
-import { projectMonthlyDailies } from "./billing-monthly.js";
+import { buildMonthlySeries, projectMonthlyDailies } from "./billing-monthly.js";
 import { sumCanonicalMoney } from "./billing.money.js";
 
 // Os limites do perÃƒÂ­odo sÃƒÂ£o dias civis de SÃƒÂ£o Paulo, inclusive em horÃƒÂ¡rios de verÃƒÂ£o histÃƒÂ³ricos.
@@ -29,6 +29,26 @@ export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessS
 
 export class PrismaBillingSource {
   constructor(private readonly client: import("@prisma/client").PrismaClient) {}
+
+  async listMonthlySeries(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "monthly_dailies" }>) {
+    const months = buildMonthlySeries(query.competence, []);
+    const first = new Date(`${months[0].competence}-01T00:00:00.000Z`);
+    const end = new Date(`${query.competence}-01T00:00:00.000Z`);
+    end.setUTCMonth(end.getUTCMonth() + 1);
+    const scopeWhere = billingChargeWhere(tenantId, scope, { view: "vehicles", from: query.from, to: query.to, yardId: query.yardId, branchId: query.branchId });
+    const { withTenantRls } = await import("../../../database/rls.js");
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const select = { id: true, process_id: true, kind: true, ref_date: true, total_amount: true, currency: true, adjustment_of_charge_id: true } as const;
+      const base = { tenant_id: tenantId, ...(scopeWhere.process ? { process: scopeWhere.process } : {}) };
+      const rows = await tx.processCharge.findMany({ where: { ...base, kind: { in: ["DAILY", "ADJUSTMENT"] }, ref_date: { gte: first, lt: end } }, select });
+      const ids = new Set(rows.map((row) => row.id));
+      const missing = [...new Set(rows.flatMap((row) => row.adjustment_of_charge_id && !ids.has(row.adjustment_of_charge_id) ? [row.adjustment_of_charge_id] : []))];
+      const originals = missing.length ? await tx.processCharge.findMany({ where: { ...base, id: { in: missing }, kind: "DAILY" }, select }) : [];
+      const facts = [...rows, ...originals].map((row) => ({ id: row.id, processId: row.process_id, kind: row.kind, refDate: row.ref_date?.toISOString().slice(0, 10) ?? null, amount: row.total_amount.toFixed(2), currency: row.currency, adjustmentOf: row.adjustment_of_charge_id }));
+      const selected = months.flatMap(({ competence }) => projectMonthlyDailies(facts, competence).items.map((item) => ({ competence, amount: item.amount, currency: item.currency })));
+      return buildMonthlySeries(query.competence, selected);
+    });
+  }
 
   async list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery) {
     if (query.view === "vehicles" && (query.groupBy || (query.situation && query.situation !== "released" && query.situation !== "in_custody" && query.situation !== "auctioned" && query.situation !== "settled"))) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
