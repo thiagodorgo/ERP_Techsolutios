@@ -1,4 +1,4 @@
-import { isLegacyPaymentCredential, sanitizeLegacyCardRow as screenRow } from "./card-screening.mjs";
+import { CC_JSON_DERIVED_FIELDS, isLegacyPaymentCredential, sanitizeLegacyCardRow as screenRow } from "./card-screening.mjs";
 import type { LegacyImportTableInput, RunLegacyImportInput } from "./import-batch.runner.js";
 import type { RunLegacyFiscalArchiveInput } from "./importers/fiscal-documents.js";
 import { M03_KEY_COLUMNS } from "./importers/m03.js";
@@ -7,7 +7,7 @@ import type { LegacySourceRow } from "./legacy-row.transformer.js";
 type Occurrence = { table: string; column: string };
 type Carrier = "rows" | "metadata";
 
-export const CC_JSON_DERIVED_FIELDS = ["card_last4"] as const;
+export { CC_JSON_DERIVED_FIELDS };
 export type LegacyCardPolicy = {
   readonly screenRow: (row: LegacySourceRow, table: string, occurrences: Occurrence[]) => Record<string, unknown>;
 };
@@ -53,6 +53,10 @@ const LEGACY_INPUT_ROW_CARRIERS = {
 
 const screenedOccurrences = new WeakMap<LegacySourceRow, readonly Occurrence[]>();
 
+export function isLegacyCardRedaction(value: unknown): boolean {
+  return typeof value === "string" && /\[REDACTED\]|\*{12}\d{4}/.test(value);
+}
+
 export function legacyCardOccurrences(row: LegacySourceRow): readonly Occurrence[] {
   return screenedOccurrences.get(row) ?? [];
 }
@@ -64,7 +68,7 @@ export function sanitizeLegacyCardRow(row: LegacySourceRow, table = "", occurren
 function screen(row: LegacySourceRow, table: string, policy: LegacyCardPolicy, protectedColumns: readonly string[] = []): LegacySourceRow {
   const occurrences: Occurrence[] = [];
   const safe = policy.screenRow(row, table, occurrences);
-  if (protectedColumns.some((column) => row[column] !== safe[column])) {
+  if (protectedColumns.some((column) => row[column] !== safe[column] || isLegacyCardRedaction(safe[column]))) {
     throw new Error("legacy_import_sensitive_source_key");
   }
   if (occurrences.length > 0) screenedOccurrences.set(safe, occurrences);
@@ -81,41 +85,84 @@ function screenTables<T extends { readonly name: string; readonly rows: readonly
   return tables.map((table) => ({ ...table, rows: table.rows.map((row) => screen(row, table.name, policy, keys[table.name as T["name"]])) }));
 }
 
-function screenProjection(value: unknown, policy: LegacyCardPolicy, table = ""): unknown {
-  if (Array.isArray(value)) return value.map((entry) => screenProjection(entry, policy, table));
-  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
-  const object = value as Record<string, unknown>;
-  const source = typeof object.source === "string" ? object.source
-    : typeof object.name === "string" && Array.isArray(object.rows) ? object.name : table;
-  if (Array.isArray(object.rows) && source) {
-    return { ...object, rows: (object.rows as LegacySourceRow[]).map((row) => screen(row, source, policy)) };
-  }
-  const children = Object.entries(object).map(([key, child]) => {
-    if (Array.isArray(child) || (child && typeof child === "object")) {
-      return [key, screenProjection(child, policy, key)] as const;
-    }
-    return [key, child] as const;
-  });
-  // A folha pode ser linha lateral. Preserva as estruturas de metadados e o hash das linhas benignas.
-  return screen(Object.fromEntries(children), source, policy);
+function screenRows<T extends LegacySourceRow>(rows: readonly T[], table: string, policy: LegacyCardPolicy, keys: readonly string[] = []): readonly T[] {
+  return rows.map((row) => screen(row, table, policy, keys) as T);
 }
 
+function screenRowGroups<R extends Readonly<Record<string, readonly LegacySourceRow[]>>>(
+  groups: R, policy: LegacyCardPolicy, keys: Readonly<Partial<Record<string, string>>> = {},
+): R {
+  return Object.fromEntries(Object.entries(groups).map(([table, rows]) => [
+    table, screenRows(rows, table, policy, keys[table] === undefined ? [] : [keys[table]]),
+  ])) as R;
+}
+
+type RowCarrierKey = { [K in keyof typeof LEGACY_INPUT_ROW_CARRIERS]: typeof LEGACY_INPUT_ROW_CARRIERS[K] extends "rows" ? K : never }[keyof typeof LEGACY_INPUT_ROW_CARRIERS];
+
 export function screenLegacyImportInput(input: RunLegacyImportInput, policy: LegacyCardPolicy): RunLegacyImportInput {
-  const projections = Object.entries(input).filter(([key, value]) => key !== "tables" && key !== "m03Projection" && value !== undefined
-    && LEGACY_INPUT_ROW_CARRIERS[key as keyof RunLegacyImportInput] === "rows");
-  const m03Projection = input.m03Projection;
-  const safeM03 = m03Projection && {
-    ...m03Projection,
-    rows: Object.fromEntries(Object.entries(m03Projection.rows).map(([table, rows]) => [
-      table, rows.map((row) => screen(row, table, policy, [M03_KEY_COLUMNS[table as keyof typeof M03_KEY_COLUMNS]])),
-    ])),
-  };
-  return {
-    ...input,
-    ...(safeM03 ? { m03Projection: safeM03 } : {}),
-    ...Object.fromEntries(projections.map(([key, value]) => [key, screenProjection(value, policy)])),
+  const {
+    departmentProjection, branchProjection, geographicProjection, m09Projection, m06Projection, m05Projection,
+    m03Projection, m03ConferenceProjection, m02Projection, m10Projection,
+  } = input;
+  const screenOptional = (rows: readonly LegacySourceRow[] | undefined, table: string) => rows && screenRows(rows, table, policy);
+  const screened = {
     tables: input.tables.map((table) => sanitizeLegacyCardTable(table, policy)),
-  };
+    departmentProjection: departmentProjection && {
+      ...departmentProjection,
+      departmentRows: screenRows(departmentProjection.departmentRows, "departamentos", policy, ["dt_id"]),
+      userRows: screenRows(departmentProjection.userRows, "usuarios", policy, ["us_id"]),
+    },
+    branchProjection: branchProjection && {
+      ...branchProjection,
+      sectorRows: screenRows(branchProjection.sectorRows, "setores", policy, ["st_id"]),
+      uopRows: screenRows(branchProjection.uopRows, "uop", policy, ["uop_id"]),
+    },
+    geographicProjection: geographicProjection && {
+      ...geographicProjection,
+      historicalRecords: geographicProjection.historicalRecords.map((record) => {
+        const payload = screen(record.payload, record.sourceTable, policy);
+        if (payload !== record.payload) throw new Error("legacy_import_sensitive_prepared_projection");
+        return record;
+      }),
+    },
+    m09Projection: m09Projection && {
+      ...m09Projection,
+      authorityUnitRows: m09Projection.authorityUnitRows && {
+        sectorRows: screenRows(m09Projection.authorityUnitRows.sectorRows, "setores", policy, ["st_id"]),
+        delegaciaRows: screenRows(m09Projection.authorityUnitRows.delegaciaRows, "delegacias", policy, ["de_id"]),
+        uopRows: screenRows(m09Projection.authorityUnitRows.uopRows, "uop", policy, ["uop_id"]),
+      },
+      atendimentoRows: screenOptional(m09Projection.atendimentoRows, "atendimento"),
+      atendimentoSeguradoraRows: screenOptional(m09Projection.atendimentoSeguradoraRows, "atendimento_seguradora"),
+      autoridadeRows: screenOptional(m09Projection.autoridadeRows, "autoridades"),
+      departamentoRows: screenOptional(m09Projection.departamentoRows, "departamentos"),
+      motoristaRows: screenOptional(m09Projection.motoristaRows, "motoristas"),
+      reboqueRows: screenOptional(m09Projection.reboqueRows, "reboques"),
+      userRows: screenOptional(m09Projection.userRows, "usuarios"),
+      veiculoAutorizadoRows: screenOptional(m09Projection.veiculoAutorizadoRows, "veiculos_autorizados"),
+      veiculoRows: screenOptional(m09Projection.veiculoRows, "veiculos"),
+    },
+    m05Projection: m05Projection && { ...m05Projection, rows: screenRowGroups(m05Projection.rows, policy) },
+    m06Projection: m06Projection && {
+      ...m06Projection, rows: screenRowGroups(m06Projection.rows, policy),
+      vehicleItems: screenOptional(m06Projection.vehicleItems, "veiculos_itens"),
+    },
+    m03Projection: m03Projection && { ...m03Projection, rows: screenRowGroups(m03Projection.rows, policy, M03_KEY_COLUMNS) },
+    m03ConferenceProjection: m03ConferenceProjection && {
+      ...m03ConferenceProjection,
+      sources: m03ConferenceProjection.sources.map((source) => ({ ...source, rows: screenRows(source.rows, source.source, policy) })),
+      priceSources: m03ConferenceProjection.priceSources?.map((source) => ({ ...source, rows: screenRows(source.rows, source.source, policy) })),
+    },
+    m02Projection: m02Projection && { ...m02Projection, tables: screenTables(m02Projection.tables, policy, {}) },
+    m10Projection: m10Projection && {
+      ...m10Projection,
+      payments: screenOptional(m10Projection.payments, "pagamentos"),
+      stornos: screenOptional(m10Projection.stornos, "estornos"),
+      webhooks: screenOptional(m10Projection.webhooks, "webhook"),
+      notasFiscais: screenOptional(m10Projection.notasFiscais, "documentos_fiscais"),
+    },
+  } satisfies Pick<RunLegacyImportInput, RowCarrierKey>;
+  return { ...input, ...screened };
 }
 
 export function screenLegacyFiscalArchiveInput(input: RunLegacyFiscalArchiveInput, policy: LegacyCardPolicy, keys: Readonly<Record<RunLegacyFiscalArchiveInput["tables"][number]["name"], readonly string[]>>): RunLegacyFiscalArchiveInput {

@@ -2,6 +2,8 @@
 // Fonte: docs/migracao-legado/inventario-esquema-m14.csv (B-LEG-M14-01), medido com 330 colunas.
 // A classificação é fail-closed: campo não listado não entra no JSON consultável.
 
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
+
 export type LegacyArchiveJsonPrimitive = string | number | boolean | null;
 export type LegacyArchiveJsonValue =
   | LegacyArchiveJsonPrimitive
@@ -916,7 +918,8 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
   const prior = table === "conta_corrente" && version === "conta_corrente@1" ? ["cc_plataforma"]
     : table === "itens_planilha" && version === "itens_planilha@1" ? ["it_franquia", "it_cobranca_max"] : null;
   if (!prior && version !== schema.version) throw new LegacyArchiveProjectionError("payload_schema_version_mismatch");
-  const allowed = new Set<string>(prior ?? [...schema.payloadFields, ...schema.structureFields]);
+  const retainStructure = (M03_ARCHIVE_FINANCIAL_SOURCES as readonly string[]).includes(table);
+  const allowed = new Set<string>(prior ?? [...schema.payloadFields, ...(retainStructure ? schema.structureFields : [])]);
   for (const [key, value] of Object.entries(payload)) {
     if (!allowed.has(key)) {
       throw new LegacyArchiveProjectionError(`field_not_allowed:${table}.${key}`);

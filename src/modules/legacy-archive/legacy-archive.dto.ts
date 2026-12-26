@@ -38,7 +38,7 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
   const recordClass = requireNonBlankString(source.record_class, "record_class_invalid");
   const periodState = requireNonBlankString(source.period_state, "period_state_invalid");
   const expectedVersion = payloadSchemaVersion(sourceTable);
-  const version = source.payload_schema_version;
+  const version = requireNonBlankString(source.payload_schema_version, "payload_schema_version_mismatch");
   const prior = sourceTable === "conta_corrente" && version === "conta_corrente@1"
     || sourceTable === "itens_planilha" && version === "itens_planilha@1";
   if (version !== expectedVersion && !prior) {

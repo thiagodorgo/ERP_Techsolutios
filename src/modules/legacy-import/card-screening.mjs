@@ -14,7 +14,8 @@ const GATEWAY_IDENTIFIERS = new Set([
   "contas.ct_idtransaction", "contas.ct_bloq_digitableline",
   "contas.ct_bloq_barcode", "contas.ct_bloq_codegateway",
 ]);
-const CC_JSON_DERIVED_FIELDS = ["card_last4"];
+/** @type {readonly ["card_last4"]} */
+export const CC_JSON_DERIVED_FIELDS = ["card_last4"];
 const CARD_NUMBER_FIELD = /^(?:cardnumber|numerocartao|pan)$/;
 const CARD_OBJECT_FIELD = /^(?:card|cartao|creditcard|debitcard|paymentcard)$/;
 
@@ -53,6 +54,74 @@ function isCompanyDocument(text) {
   return !/^(\d)\1+$/.test(digits)
     && checkDocument(digits, 12, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2], 11)
     && checkDocument(digits, 13, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2], 11);
+}
+
+function isBrazilianPhone(text) {
+  const compact = text.replace(/[\s()-]/g, "");
+  const match = /^(?:\+?55)?([1-9]\d)(?:[2-5]\d{7}|9\d{8})$/.exec(compact);
+  return Boolean(match && /^(11|1[2-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])$/.test(match[1]));
+}
+
+function mod10(text) {
+  let sum = 0;
+  for (let index = text.length - 1; index >= 0; index--) {
+    const product = Number(text[index]) * ((text.length - index) % 2 ? 2 : 1);
+    sum += product > 9 ? product - 9 : product;
+  }
+  return (10 - sum % 10) % 10;
+}
+
+function mod11(text) {
+  let sum = 0;
+  for (let index = text.length - 1; index >= 0; index--) {
+    sum += Number(text[index]) * (2 + ((text.length - 1 - index) % 8));
+  }
+  return sum % 11;
+}
+
+function isBoleto(text) {
+  const digits = text.replace(/[.\s-]/g, "");
+  if (/^\d{47}$/.test(digits)) {
+    const first = digits.slice(0, 9);
+    const second = digits.slice(10, 20);
+    const third = digits.slice(21, 31);
+    return mod10(first) === Number(digits[9]) && mod10(second) === Number(digits[20])
+      && mod10(third) === Number(digits[31]) && isBoleto(first.slice(0, 4) + digits.slice(32) + first.slice(4) + second + third);
+  }
+  if (!/^\d{44}$/.test(digits) || digits[0] === "8") return false;
+  const remainder = 11 - mod11(digits.slice(0, 4) + digits.slice(5));
+  return Number(digits[4]) === (remainder > 9 || remainder === 0 ? 1 : remainder);
+}
+
+export function legacyCarrierFormatClass(column) {
+  if (/cpf|cnpj/i.test(column)) return "cnpj_cpf";
+  if (/(?:^|_)(?:fone|telefone|celular|contato_fone)/i.test(column)) return "phone";
+  if (/digitableline|linha_digitavel|barcode|cod(?:igo)?_?barras/i.test(column)) return "boleto_line";
+  if (/chave_(?:nf[e]?|dfe|acesso)|(?:nf[e]?|dfe)_chave/i.test(column)) return "nfe_key";
+  if (/protocolo/i.test(column)) return "protocol";
+  return "none";
+}
+
+function isOwnFormatIdentifier(text, formatClass) {
+  switch (formatClass) {
+    case "cnpj_cpf": {
+      if (isCompanyDocument(text)) return true;
+      if (!/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(text)) return false;
+      const digits = text.replace(/\D/g, "");
+      return !/^(\d)\1+$/.test(digits)
+        && checkDocument(digits, 9, [10, 9, 8, 7, 6, 5, 4, 3, 2], 11)
+        && checkDocument(digits, 10, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2], 11);
+    }
+    case "phone": return isBrazilianPhone(text);
+    case "boleto_line": return isBoleto(text);
+    case "nfe_key": {
+      if (!/^\d{44}$/.test(text)) return false;
+      const remainder = mod11(text.slice(0, 43));
+      return Number(text[43]) === (remainder < 2 ? 0 : 11 - remainder);
+    }
+    case "protocol": return /^\d{20,32}$/.test(text);
+    default: return false;
+  }
 }
 
 function parseCarrier(text) {
@@ -147,11 +216,12 @@ export function sanitizeLegacyCardRow(row, table = "", occurrences = []) {
         return result === parsed ? value : JSON.stringify(result);
       }
       if (CARD_LABEL.test(value)) return redact();
-      if (depth === 0 && GATEWAY_IDENTIFIERS.has(table + "." + column)) return value;
-      if (depth === 0 && /(?:cpf|cnpj)/i.test(column) && isCompanyDocument(value)) {
-        const ambiguousCard = isCardCandidate(value.replace(/\D/g, ""));
-        return ambiguousCard ? redact() : value;
-      }
+      if (depth === 0 && GATEWAY_IDENTIFIERS.has(table + "." + column) && /^\d+$/.test(value)) return value;
+      const formatClass = depth === 0 ? legacyCarrierFormatClass(column) : "none";
+      const benignIdentifier = isOwnFormatIdentifier(value, formatClass);
+      const ambiguousCard = benignIdentifier && formatClass === "cnpj_cpf" && isCardCandidate(value.replace(/\D/g, ""));
+      if (ambiguousCard) return redact();
+      if (benignIdentifier) return value;
       return value.replace(PAN_SEQUENCE, (candidate) => {
         const digits = candidate.replace(/\D/g, "");
         if (!isCardCandidate(digits)) return candidate;

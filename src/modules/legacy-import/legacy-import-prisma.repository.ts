@@ -23,6 +23,7 @@ import {
   type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
   type LegacyImportLeaseIdentity,
+  type LegacyHistoricalRecordInput,
   type LegacyImportRepository,
   type LegacyM02InspectionCounters,
   type LegacyM01ProjectionCounters,
@@ -97,8 +98,6 @@ const HELD_MEMBER_REASONS = {
   user_not_found: "Usuário não encontrado.",
 } as const;
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
-import { assertLegacyArchiveProjection } from "../legacy-archive/legacy-archive.types.js";
-import { upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
 
@@ -501,7 +500,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: input.batchId } },
         data: {
-          checkpoint: { nextTableIndex: input.nextTableIndex, lastTable: input.table },
+          checkpoint: checkpointAfterTable(batch.checkpoint, input.nextTableIndex, input.table),
           rows_read: input.counters.rowsRead,
           rows_written: input.counters.rowsWritten,
           rows_held: input.counters.rowsHeld,
@@ -2158,8 +2157,8 @@ async function completeM03Record(
     || saved.branch_id !== (record.branchId ?? null)) throw new Error("legacy_m03_origin_conflict");
   if (saved.integrity_sha256 !== record.integritySha256 || saved.payload_schema_version !== record.payloadSchemaVersion) {
     if (!isLegacyArchiveSourceTable(record.sourceTable)) throw new Error("legacy_m03_invalid_page");
-    assertLegacyArchiveProjection(record.sourceTable, saved.payload, saved.payload_schema_version);
-    const payload = saved.payload;
+    const payload: unknown = saved.payload;
+    assertLegacyArchiveProjection(record.sourceTable, payload, saved.payload_schema_version);
     if (sanitizeLegacyCardRow(payload, record.sourceTable) !== payload
       || createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex") !== saved.integrity_sha256
       || Object.entries(payload).some(([key, value]) => !Object.hasOwn(record.payload, key) || !isDeepStrictEqual(record.payload[key], value))) {
@@ -2193,4 +2192,13 @@ async function completeM03Record(
     });
   }
   return saved;
+}
+
+function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string): Prisma.InputJsonValue {
+  const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
+  return {
+    ...(previous.m03 ? previous : {}),
+    nextTableIndex,
+    lastTable,
+  };
 }

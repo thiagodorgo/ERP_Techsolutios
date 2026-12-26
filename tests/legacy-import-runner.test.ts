@@ -534,3 +534,55 @@ test("M03 F6: runner encaminha as quatro fontes e o lote ao projetor", async () 
   assert.deepEqual(value.input.sources, sources);
   assert.equal(value.input.sourceSystem, syntheticInput().sourceSystem);
 });
+
+test("M03 screens every legacy row carrier before any repository call", async () => {
+  const pan = ["4111", "1111", "1111", "1111"].join("");
+  const raw = { ...syntheticInput() };
+  const target = raw.tables.find((table) => table.name === "status_veiculos")!;
+  const carrier = "sv_descricao";
+  const tables = raw.tables.map((table) => table === target
+    ? { ...table, rows: table.rows.map((row) => ({ ...row, [carrier]: pan })) } : table);
+  const captures: unknown[][] = [];
+  const m05 = async (...args: unknown[]) => {
+    captures.push(args);
+    return { archived: 0, held: 0, tables: [], payoutDecisions: [] };
+  };
+  const base = Object.assign(new MemoryRepository(), { projectM05Archive: m05 });
+  const observed = new Proxy(base, {
+    get(target, name) {
+      const value = Reflect.get(target, name);
+      if (typeof value !== "function" || name === "projectM05Archive") return value;
+      return (...args: unknown[]) => {
+        if (["createBatch", "commitTable", "resumeBatch", "projectDepartmentTeams"].includes(String(name))) captures.push(args);
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+  const runner = new LegacyImportBatchRunner(observed);
+  await runner.run({
+    ...raw, tables,
+    departmentProjection: { departmentRows: [{ dt_id: "2", dt_descricao: pan }], userRows: [] },
+    m05Projection: { inventory: [], rows: { patios: [{ pa_id: "1", pa_descricao: pan }] } },
+  });
+  const { compileLegacyFiscalColumnPlan, LEGACY_FISCAL_ARCHIVE_TABLES, LegacyFiscalArchiveRunner } =
+    await import("../src/modules/legacy-import/importers/fiscal-documents.js");
+  const fiscalRow = {
+    ...Object.fromEntries(compileLegacyFiscalColumnPlan().filter(({ table }) => table === "documentos_fiscais")
+      .map(({ column }) => [column, null])),
+    df_id: "42", df_id_veic: "6", df_emissao: "2020-01-01", df_status: "confirmada",
+    df_json: JSON.stringify({ note: pan, cvv: 839 }),
+  };
+  const fiscalTables = LEGACY_FISCAL_ARCHIVE_TABLES.map((name) => ({
+    name, rows: name === "documentos_fiscais" ? [fiscalRow] : [],
+  }));
+  await new LegacyFiscalArchiveRunner(observed).run({
+    ...identity, sourceSystem: raw.sourceSystem, tenantId: raw.tenantId,
+    sourceOrganizationMapVersion: raw.sourceOrganizationMapVersion, sourceOrganizationMap: {},
+    tables: fiscalTables, manifest: syntheticManifest(fiscalTables),
+  });
+  assert.ok(captures.length > 4);
+  const encoded = JSON.stringify(captures, (_key, value) => typeof value === "bigint" ? value.toString() : value);
+  assert.equal(encoded.includes(pan), false);
+  assert.equal(encoded.includes("839"), false);
+  assert.equal(encoded.includes("************1111"), true);
+});

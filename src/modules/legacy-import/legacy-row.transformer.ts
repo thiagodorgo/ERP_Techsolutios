@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "./legacy-import.types.js";
+import { isLegacyCardRedaction, legacyCardOccurrences } from "./card-sanitizer.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import {
   isLegacyArchiveSourceTable,
@@ -51,6 +52,7 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
   const missing = [...allowed].filter((column) => !(column in row));
   if (missing.length > 0) throw new Error(`legacy_row_missing_columns:${plan.table}:${missing.join(",")}`);
 
+  const cardColumns = new Set(legacyCardOccurrences(row).map(({ column }) => column));
   const payload: Record<string, unknown> = {};
   const moneyTransfers: Record<string, string | null> = {};
   const attachments: LegacyHistoricalRecordInput["attachments"][number][] = [];
@@ -82,7 +84,7 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         // Correspondência velho → novo: o valor exato (sem normalizar) vira origem do LegacyRecordMap;
         // o payload também o preserva, para o arquivo continuar íntegro sem o mapa.
         payload[column.column] = jsonValue(value, column.itemId);
-        if (value !== null && value !== undefined && String(value).length > 0) {
+        if (value !== null && value !== undefined && String(value).length > 0 && !cardColumns.has(column.column) && !isLegacyCardRedaction(value)) {
           const sourceKey = String(jsonValue(value, column.itemId));
           if (sourceKey.length > LEGACY_RECORD_MAP_KEY_MAX) throw new Error(`legacy_record_map_key_too_long:${column.itemId}`);
           if (sourceKey.trim().length === 0) throw new Error(`legacy_record_map_key_blank:${column.itemId}`);
@@ -134,7 +136,16 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       recordMaps,
     },
     moneyTransfers,
-    issues: classification.issues,
+    issues: [
+      ...classification.issues,
+      ...[...cardColumns].filter((column) => allowed.has(column)).map((column): LegacyImportIssueDraft => ({
+        sourceTable: plan.table,
+        sourceKeyRef: legacyIssueKeyRef(plan.sourceSystem, plan.table, sourceKey),
+        issueCode: "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO",
+        severity: "review",
+        reason: column,
+      })),
+    ],
   };
 }
 
@@ -164,6 +175,7 @@ function isExactLegacyMoneyNumber(value: number): boolean {
 }
 
 function keyPart(value: unknown, column: string): string {
+  if (isLegacyCardRedaction(value)) throw new Error("legacy_import_sensitive_source_key");
   if (value === null || value === undefined || String(value).length === 0) throw new Error(`legacy_source_key_missing:${column}`);
   return encodeURIComponent(String(value));
 }
