@@ -460,3 +460,10 @@ test("ReleaseVersionConflictError expõe versão e nomes de campo, nunca valor",
     assert.equal(error.reason, "release_version_stale");
   }
 });
+test("expected_authorized_until recusa tipos e texto vazio", async () => {
+  const { parseExpectedAuthorizedUntil } = await import("../src/modules/provider-vehicles/provider-vehicle.validators.js");
+  for (const value of [123, false, {}, [], ""]) {
+    assert.throws(() => parseExpectedAuthorizedUntil({ expected_authorized_until: value }), (error: any) => error.statusCode === 400 && error.reason === "invalid_date");
+  }
+  assert.equal(parseExpectedAuthorizedUntil({ expected_authorized_until: null }), null);
+});

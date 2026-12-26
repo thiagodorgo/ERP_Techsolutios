@@ -108,8 +108,10 @@ export function hasAuthorizedUntilField(body: Record<string, unknown>): boolean 
 export function parseExpectedAuthorizedUntil(body: Record<string, unknown>): Date | null | undefined {
   const raw = body.expected_authorized_until !== undefined ? body.expected_authorized_until : body.expectedAuthorizedUntil;
   if (raw === undefined) return undefined;
-  if (raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
-  return parseOptionalAuthorizedUntil(raw);
+  if (raw === null) return null;
+  const parsed = parseOptionalAuthorizedUntil(raw);
+  if (!parsed) throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "expectedAuthorizedUntil must be a valid ISO 8601 date or null.");
+  return parsed;
 }
 
 export function hasExpectedAuthorizedUntilField(body: Record<string, unknown>): boolean {

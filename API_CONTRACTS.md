@@ -2040,7 +2040,7 @@ Rotas que passam a exigir `expected_version` na escrita de conteúdo: `POST …/
 
 A repetição da PRÓPRIA gravação (resposta perdida reenviada) responde 200 sem gravar: só quando o campo está carimbado como dela, ninguém mais gravou desde a versão dela, ela pode comparar o que leu (quem não lê dado pessoal — `parties:read_personal` — recebe o 409 nos dois casos, certo ou errado) e nada mudaria. Nenhuma mensagem de erro, `field_versions` nem auditoria carrega valor de campo (§2.8).
 
-F2 — validade do reboque comparada por DIA LIDO: `PATCH /provider-vehicles/:vehicleId` aceita `expected_authorized_until` (ISO ou `null` = "sem data"). A comparação é por DIA no fuso do pátio (o último dia vale inteiro): `dayKey(autorizado_atual) !== dayKey(esperado)` → `409 PROVIDER_VEHICLE_CONFLICT` `authorization_changed` (na conferência e, de novo, quando o UPDATE não casou — corrida entre a leitura e a gravação responde 409, nunca 404). `expected_authorized_until` junto de `renewAuthorization` → `400 PROVIDER_VEHICLE_INVALID` `renewal_conflicting_fields` (a renovação já tem a própria comparação no UPDATE).
+F2 — validade do reboque comparada por DIA LIDO: `PATCH /provider-vehicles/:vehicleId` aceita `expected_authorized_until` (ISO ou `null` = "sem data"). A comparação é por DIA no fuso America/Sao_Paulo (o último dia vale inteiro): `dayKey(autorizado_atual) !== dayKey(esperado)` → `409 PROVIDER_VEHICLE_CONFLICT` `authorization_changed` (na conferência e, de novo, quando o UPDATE não casou — corrida entre a leitura e a gravação responde 409, nunca 404). `expected_authorized_until` junto de `renewAuthorization` → `400 PROVIDER_VEHICLE_INVALID` `renewal_conflicting_fields` (a renovação já tem a própria comparação no UPDATE).
 
 ### 3.13 Telemetria
 
