@@ -20,7 +20,7 @@ import test, { after } from "node:test";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { assertApplicationNamePropagated, buildApplicationName, dropHarnessObjects, runHarnessDdl, withApplicationName } from "./helpers/pg-barrier.js";
+import { assertApplicationNamePropagated, buildApplicationName, countBlockedStatements, dropHarnessObjects, runHarnessDdl, withApplicationName } from "./helpers/pg-barrier.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -366,7 +366,26 @@ if (!databaseUrl) {
     const service = await createDefaultFinancialEntryService();
     const actor = { tenantId: w.tenantId, userId: w.autorA.userId, roles: [], permissions: ["financial_payables:read" as const] };
     const body = { account_id: accountId, amount: 100, payment_method: "pix" };
-    const outcomes = await Promise.allSettled([service.payTitle(actor, titleId, body), service.payTitle(actor, titleId, body)]);
+    let pending: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await admin.$transaction(async (tx: any) => {
+        await tx.$queryRawUnsafe(`SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE`, w.tenantId, titleId);
+        pending = Promise.allSettled([service.payTitle(actor, titleId, body), service.payTitle(actor, titleId, body)]);
+        const deadline = Date.now() + 4000;
+        let blocked = 0;
+        do {
+          blocked = await countBlockedStatements(admin, { applicationName, fragment: "SELECT id FROM financial_titles" });
+          if (blocked >= 2) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        } while (Date.now() < deadline);
+        assert.equal(blocked, 2, `os dois pagamentos devem aguardar a trava do título; observados: ${blocked}`);
+      }, { timeout: 10000 });
+    } catch (error) {
+      await pending;
+      throw error;
+    }
+    assert.ok(pending);
+    const outcomes = await pending;
     assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1, JSON.stringify(outcomes));
     assert.equal(outcomes.filter((outcome) => outcome.status === "rejected").length, 1);
     const actual = await rows<{ paid: number; entries: number }>(`SELECT t.paid_amount::float8 AS paid, (SELECT count(*)::int FROM financial_entries e WHERE e.tenant_id=t.tenant_id AND e.title_id=t.id) AS entries FROM financial_titles t WHERE t.tenant_id=$1::uuid AND t.id=$2::uuid`, w.tenantId, titleId);
