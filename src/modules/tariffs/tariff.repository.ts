@@ -129,6 +129,11 @@ function matchesSearch(tariff: Tariff, search: string | undefined): boolean {
   return [tariff.name, tariff.origin].filter(Boolean).some((value) => String(value).toLowerCase().includes(normalized));
 }
 
+// Tarifas gerais herdadas mantêm a seleção anterior, que só aceitava serviço exato.
+export function tariffMatchesService(tariff: Pick<Tariff, "serviceCatalogId" | "appliesToAllServices" | "legacyAllServices">, serviceCatalogId: string): boolean {
+  return tariff.serviceCatalogId === serviceCatalogId || (tariff.serviceCatalogId === undefined && tariff.appliesToAllServices === true && tariff.legacyAllServices !== true);
+}
+
 // Ω3-a — candidato aplicável: ativo, tabela publicada, serviço exato, cliente-específico OU padrão
 // (customer NULL), e vigência cobrindo hoje (bordas ausentes = aberto). Compartilhado InMemory×Prisma.
 export function isApplicableCandidate(
@@ -142,7 +147,7 @@ export function isApplicableCandidate(
   if (tariff.tenantId !== tenantId) return false;
   if (!tariff.isActive) return false;
   if (!publishedPriceTableIds.has(tariff.priceTableId)) return false;
-  if (tariff.serviceCatalogId !== serviceCatalogId && !(tariff.serviceCatalogId === undefined && tariff.appliesToAllServices && !tariff.legacyAllServices)) return false;
+  if (!tariffMatchesService(tariff, serviceCatalogId)) return false;
   if (tariff.customerId !== undefined && tariff.customerId !== customerId) return false;
   if (tariff.validFrom && tariff.validFrom.getTime() > now.getTime()) return false;
   if (tariff.validTo && tariff.validTo.getTime() < now.getTime()) return false;

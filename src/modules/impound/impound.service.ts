@@ -31,7 +31,7 @@ import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evide
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
-import type { TariffRepository } from "../tariffs/tariff.repository.js";
+import { tariffMatchesService, type TariffRepository } from "../tariffs/tariff.repository.js";
 import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
@@ -1157,7 +1157,7 @@ export class ImpoundService {
       if (!tariff) {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
       }
-      if (tariff.serviceCatalogId !== item.serviceCatalogId) {
+      if (!tariffMatchesService(tariff, item.serviceCatalogId)) {
         throw new ImpoundError(422, "CHARGE_INVALID", "charge_item_source_mismatch", "O item de cobrança não corresponde ao serviço da tarifa.");
       }
       const unitAmount = toMoneyString(tariff.unitPrice);

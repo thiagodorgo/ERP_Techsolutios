@@ -5,6 +5,7 @@ import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import { tariffMatchesService } from "../tariffs/tariff.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import {
   acceptedExitDocumentTypes,
@@ -2812,7 +2813,7 @@ async function assertEntryChargeTariffUnchanged(tenantId: string, draft: EntryCh
   const tariff = await getMemoryTariffRepositoryForTests().findById(tenantId, draft.tariffId);
   if (
     !tariff ||
-    tariff.serviceCatalogId !== draft.serviceCatalogId ||
+    !tariffMatchesService(tariff, draft.serviceCatalogId) ||
     toMoneyString(tariff.unitPrice) !== draft.unitAmount ||
     (tariff.currency || "BRL") !== draft.currency
   ) {
