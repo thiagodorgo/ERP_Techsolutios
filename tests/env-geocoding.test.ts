@@ -71,6 +71,8 @@ test("R11: produção + geocoding ligado + chave AWS → schema aceita", () => {
     ...PROD_BASE,
     GEOCODING_ENABLED: "true",
     AWS_LOCATION_SERVER_KEY: "test-key",
+    AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: 1,
+    AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: 1,
   });
   assert.equal(result.success, true);
 });
@@ -108,4 +110,14 @@ test("produção ligada rejeita região vazia mesmo com chave", () => {
   const result = envSchema.safeParse({ ...PROD_BASE, GEOCODING_ENABLED: "true", AWS_LOCATION_SERVER_KEY: "test-key", AWS_LOCATION_REGION: "" });
   assert.equal(result.success, false);
   if (!result.success) assert.ok(result.error.issues.some((issue) => issue.path.includes("AWS_LOCATION_REGION")));
+});
+
+test("produção não liga geocodificação sem os dois tetos positivos", () => {
+  const base = { ...PROD_BASE, GEOCODING_ENABLED: "true", AWS_LOCATION_SERVER_KEY: "test-key" };
+  const noTenant = envSchema.safeParse({ ...base, AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: 0, AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: 2 });
+  const noGlobal = envSchema.safeParse({ ...base, AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: 1, AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: 0 });
+  assert.equal(noTenant.success, false);
+  assert.equal(noGlobal.success, false);
+  if (!noTenant.success) assert.ok(noTenant.error.issues.some((issue) => issue.path.includes("GEOCODING_ENABLED")));
+  if (!noGlobal.success) assert.ok(noGlobal.error.issues.some((issue) => issue.path.includes("GEOCODING_ENABLED")));
 });

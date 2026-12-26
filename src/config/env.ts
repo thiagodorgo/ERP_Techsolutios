@@ -696,6 +696,11 @@ export const envSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["GEOCODING_ENABLED"], message: "amazon_location_required_in_production" });
   }
 
+  // A geocodificação também exige limites positivos antes de poder ligar em produção.
+  if (value.NODE_ENV === "production" && value.GEOCODING_ENABLED && (value.AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY <= 0 || value.AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY <= 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["GEOCODING_ENABLED"], message: "geocoding_caps_required_in_production" });
+  }
+
   const routeCaps = [
     value.AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY,
     value.AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY,

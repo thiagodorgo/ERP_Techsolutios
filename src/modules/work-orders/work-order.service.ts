@@ -3297,7 +3297,7 @@ async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
   };
 
   // Ω1b-2 — só o serviço Prisma recebe o geocoder real (gated por GEOCODING_ENABLED, default noop).
-  return new WorkOrderService(repository, references, createDefaultGeocoder());
+  return new WorkOrderService(repository, references, createDefaultGeocoder(yards));
 }
 
 const ACTIVE_YARDS_PAGE = 500;
