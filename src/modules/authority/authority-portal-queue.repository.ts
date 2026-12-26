@@ -124,7 +124,7 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
     });
     const rows: PortalQueuePresentationRow[] = [];
     for (const item of listed.items) {
-      if (item.state !== "OPEN" && item.state !== "OVERDUE") continue;
+      if (item.presentation.presentedAt || item.presentation.voidedAt) continue;
       const process = await impound.findProcessById(input.tenantId, item.presentation.processId);
       if (!process) continue;
       const unitId = process.serviceOrderId ? this.serviceOrderUnits.get(process.serviceOrderId) : undefined;
@@ -134,7 +134,7 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
         processId: process.id,
         vehiclePlate: item.plate ?? null,
         dueAt: item.presentation.dueAt,
-        state: item.state,
+        state: item.overdue ? "OVERDUE" : "OPEN",
       });
     }
     return { items: rows.slice(input.offset, input.offset + input.limit), total: rows.length };

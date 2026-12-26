@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
+import { getMemoryPresentationRepositoryForTests } from "./impound.presentation.service.js";
 import {
   canAccessScopedResource,
   resolveEffectiveActorAccessScope,
@@ -191,11 +192,33 @@ export class NotificationService {
 
   // POST .../notifications/:id/issue — DUE→ISSUED (impound:notify). Carimba channel/recipient_ref minimizado/
   // issued_at + comprovante Attachment OPCIONAL. A DUE-marking é do SISTEMA (sem ponta HTTP de criação manual).
+  async findProofSubject(actor: NotificationActorContext, notificationId: string) {
+    this.requireScopeReader();
+    const id = parseRequiredUuid(notificationId, "notificationId");
+    const notice = await this.repository.findNotificationById(actor.tenantId, id);
+    if (!notice || notice.kind !== "REPAIR_PRESENTATION_OVERDUE" || !await this.canAccessProcess(actor, notice.processId)) {
+      return undefined;
+    }
+    return { id: notice.id, closed: notice.status !== "DUE" };
+  }
+
   async issue(
     actor: NotificationActorContext,
     processId: string,
     notificationId: string,
     body: RawRecord,
+  ): Promise<ProcessNotification> {
+    return this.issueWithContext(actor, processId, notificationId, body);
+  }
+
+  async issueForPresentation(
+    actor: NotificationActorContext, processId: string, presentationId: string, notificationId: string, body: RawRecord,
+  ): Promise<ProcessNotification> {
+    return this.issueWithContext(actor, processId, notificationId, body, presentationId);
+  }
+
+  private async issueWithContext(
+    actor: NotificationActorContext, processId: string, notificationId: string, body: RawRecord, presentationId?: string,
   ): Promise<ProcessNotification> {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedId = parseRequiredUuid(notificationId, "notificationId");
@@ -203,6 +226,10 @@ export class NotificationService {
       tenantId: actor.tenantId,
       processId: normalizedProcessId,
       notificationId: normalizedId,
+      presentationId,
+      repairReason: body.reason ?? body.note,
+      repairProofId: body.proofId,
+      rawIssuedAt: body.issued_at ?? body.issuedAt,
       channel: parseNotificationChannel(body.channel),
       recipientRef: parseOptionalRecipientRef(
         body.recipient_ref ?? body.recipientRef,
@@ -453,12 +480,14 @@ export class NotificationService {
     dueAt: Date,
     now: Date,
     actorId?: string,
+    presentationId?: string,
   ): Promise<boolean> {
     if (dueAt.getTime() >= now.getTime()) return false;
     const result = await this.repository.markDue({
       tenantId,
       processId,
       kind: "REPAIR_PRESENTATION_OVERDUE",
+      presentationId,
       dueAt,
       actorId,
       occurredAt: now,
@@ -523,6 +552,7 @@ const memoryDispatchRepository = new InMemoryNotificationDispatchRepository(getM
 const memoryRepository = new InMemoryNotificationRepository(
   getMemoryImpoundRepositoryForTests(),
   memoryDispatchRepository,
+  getMemoryPresentationRepositoryForTests,
 );
 let defaultNotificationServicePromise: Promise<NotificationService> | undefined;
 

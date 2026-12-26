@@ -92,30 +92,50 @@ const actionsVisible = (container: MiniDomNode) => ({
   notificar: Boolean(buttonExact(container, "Notificar")),
 });
 const MANAGE = ["presentation:read", "presentation:manage"];
+const proofResponse = () => json(201, { data: { id: "prova-apr", status: "stored", entityType: "impound_presentation", entityId: "apr-1" } });
+async function chooseProof(container: MiniDomNode) {
+  const proof = fieldControl(container, "Comprovante", "input");
+  assert.ok(proof, "formulário oferece comprovante");
+  await act(async () => (propsOf(proof).onChange as (event: unknown) => void)({
+    target: { files: [new File(["documento"], "comprovante.pdf", { type: "application/pdf" })] },
+  }));
+  await settle();
+}
 
-test("T-08 · CA-02 · Marcar como apresentado confirma, chama complete sem corpo e recarrega; 409 encerrada mostra aviso", async () => {
-  listItems = [item({ version: 3 })]; reply = () => json(200, { data: {} });
+test("T-08 · CA-02 · baixa envia motivo e comprovante, recarrega; 409 mostra aviso", async () => {
+  listItems = [item({ version: 3 })];
+  reply = call => call.url.pathname.endsWith("/attachments") ? proofResponse() : json(200, { data: {} });
   const mounted = await mount(MANAGE);
   try {
     await openRow(mounted.container);
     await click(buttonExact(mounted.container, "Marcar como apresentado"));
     assert.equal(writes().length, 0, "o 1º clique só pede confirmação");
     assert.match(text(mounted.container), /Confirmar que o veículo foi apresentado\?/);
+    assert.equal(propsOf(buttonExact(mounted.container, "Confirmar")!).disabled, true);
+    await typeInto(fieldControl(mounted.container, "Motivo", "textarea"), "Veículo conferido");
+    assert.equal(propsOf(buttonExact(mounted.container, "Confirmar")!).disabled, true, "motivo não basta");
+    await chooseProof(mounted.container);
     const before = listCalls().length;
     await click(buttonExact(mounted.container, "Confirmar"));
-    const [complete] = writes();
+    const complete = writes().find(call => call.url.pathname.endsWith("/complete"));
     assert.ok(complete, "complete chamado");
     assert.equal(complete.method, "POST");
     assert.equal(complete.url.pathname, "/api/v1/impound-processes/apr-1-process/presentations/apr-1/complete");
-    assert.equal(complete.body, undefined, "complete sai sem corpo");
+    const body = complete.body as Record<string, unknown>;
+    assert.equal(body.reason, "Veículo conferido");
+    assert.equal(body.proofId, "prova-apr");
+    assert.equal(typeof body.occurredAt, "string");
     assert.ok(listCalls().length > before, "a lista é lida de novo depois do sucesso");
   } finally { await mounted.unmount(); }
 
-  listItems = [item({ version: 3 })]; reply = () => failure(409, "presentation_closed");
+  listItems = [item({ version: 3 })];
+  reply = call => call.url.pathname.endsWith("/attachments") ? proofResponse() : failure(409, "presentation_closed");
   const closed = await mount(MANAGE);
   try {
     await openRow(closed.container);
     await click(buttonExact(closed.container, "Marcar como apresentado"));
+    await typeInto(fieldControl(closed.container, "Motivo", "textarea"), "Veículo conferido");
+    await chooseProof(closed.container);
     await click(buttonExact(closed.container, "Confirmar"));
     assert.match(alertText(closed.container), /Esta apresentação já foi encerrada\. Atualize a lista\./);
     const row = rowsIn(closed.container)[0];
@@ -182,21 +202,24 @@ test("T-10 · CA-08 · 409 de versão mostra aviso e preserva o formulário", as
   } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
 });
 
-test("T-11 · CA-03 · Notificar só com aviso DUE e impound:notify, pelo formulário real", async () => {
-  listItems = [item({ version: 3, notification: "DUE" })]; reply = () => json(200, { data: {} });
-  const mounted = await mount(["presentation:read", "impound:notify"]);
+test("T-11 · CA-03 · Notificar só com aviso DUE e presentation:manage, pelo formulário real", async () => {
+  listItems = [item({ version: 3, notification: "DUE" })];
+  reply = call => call.url.pathname.endsWith("/attachments") ? proofResponse() : json(200, { data: {} });
+  const mounted = await mount(MANAGE);
   try {
     await openRow(mounted.container);
     await click(buttonExact(mounted.container, "Notificar"));
+    await typeInto(fieldControl(mounted.container, "Motivo", "textarea"), "Aviso confirmado");
+    await chooseProof(mounted.container);
     await click(buttonExact(mounted.container, "Confirmar notificação"));
-    const issue = writes().find((call) => call.method === "POST" && call.url.pathname === "/api/v1/impound-processes/apr-1-process/notifications/apr-1-notification/issue");
+    const issue = writes().find((call) => call.method === "POST" && call.url.pathname === "/api/v1/impound-processes/apr-1-process/presentations/apr-1/notify");
     assert.ok(issue, `envio pela rota real de emissão: ${writes().map((call) => call.url.pathname).join(",")}`);
   } finally { await mounted.unmount(); }
 
   for (const [label, notification, permissions] of [
-    ["aviso já emitido", "ISSUED", ["presentation:read", "impound:notify"]],
-    ["sem aviso", null, ["presentation:read", "impound:notify"]],
-    ["sem impound:notify", "DUE", ["presentation:read", "presentation:manage"]],
+    ["aviso já emitido", "ISSUED", MANAGE],
+    ["sem aviso", null, MANAGE],
+    ["sem presentation:manage", "DUE", ["presentation:read", "impound:notify"]],
   ] as const) {
     listItems = [item({ version: 3, notification })];
     const other = await mount(permissions);
@@ -211,9 +234,9 @@ test("T-12 · CA-04 · sem a chave a ação não existe no DOM, nem para perfil 
   const cases = [
     { label: "só leitura (sessão com Super Admin)", permissions: ["presentation:read"], role: "Operação", state: "OVERDUE", expected: { apresentado: false, corrigir: false, notificar: false } },
     { label: "perfil de plataforma só com leitura", permissions: ["presentation:read"], role: "Super Admin", state: "OVERDUE", expected: { apresentado: false, corrigir: false, notificar: false } },
-    { label: "manage sem notify", permissions: ["presentation:read", "presentation:manage"], role: "Operação", state: "OVERDUE", expected: { apresentado: true, corrigir: true, notificar: false } },
-    { label: "notify sem manage", permissions: ["presentation:read", "impound:notify"], role: "Operação", state: "OVERDUE", expected: { apresentado: false, corrigir: false, notificar: true } },
-    { label: "no prazo com as duas", permissions: ["presentation:read", "presentation:manage", "impound:notify"], role: "Operação", state: "OPEN", expected: { apresentado: true, corrigir: true, notificar: true } },
+    { label: "manage sem notify geral", permissions: ["presentation:read", "presentation:manage"], role: "Operação", state: "OVERDUE", expected: { apresentado: true, corrigir: true, notificar: true } },
+    { label: "notify geral sem manage", permissions: ["presentation:read", "impound:notify"], role: "Operação", state: "OVERDUE", expected: { apresentado: false, corrigir: false, notificar: false } },
+    { label: "no prazo com as duas", permissions: ["presentation:read", "presentation:manage", "impound:notify"], role: "Operação", state: "OPEN", expected: { apresentado: true, corrigir: true, notificar: false } },
     { label: "já apresentado", permissions: ["presentation:read", "presentation:manage", "impound:notify"], role: "Operação", state: "PRESENTED", expected: { apresentado: false, corrigir: false, notificar: false } },
     { label: "anulada", permissions: ["presentation:read", "presentation:manage", "impound:notify"], role: "Operação", state: "VOIDED", expected: { apresentado: false, corrigir: false, notificar: false } },
   ];
@@ -226,6 +249,16 @@ test("T-12 · CA-04 · sem a chave a ação não existe no DOM, nem para perfil 
       assert.deepEqual(actionsVisible(mounted.container), entry.expected, entry.label);
     } finally { await mounted.unmount(); }
   }
+});
+
+test("M05-08a T-A01: a lista mantém a reapresentação notificada e vencida", async () => {
+  listItems = [{ ...item({ version: 3, state: "NOTIFIED", notification: "ISSUED" }), overdue: true }];
+  const mounted = await mount(MANAGE);
+  try {
+    await openRow(mounted.container);
+    assert.match(text(rowsIn(mounted.container)[0]), /Notificado/);
+    assert.deepEqual(actionsVisible(mounted.container), { apresentado: true, corrigir: true, notificar: false });
+  } finally { await mounted.unmount(); }
 });
 
 test("T-13 · CA-08 · atualização automática no meio da correção não troca a versão enviada", async () => {

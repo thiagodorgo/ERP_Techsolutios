@@ -96,7 +96,7 @@ test("alvos: readTarget saneia valor estranho e targetFilter mapeia os cinco blo
   assert.deepEqual(targetFilter("anuladas"), { state: "VOIDED" });
 });
 
-const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\/impound-processes\/\$\{processId\}\/presentations\/\$\{presentationId\}\/complete`, \{ \.\.\.context, method: "POST" \}\)/;
+const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\/impound-processes\/\$\{processId\}\/presentations\/\$\{presentationId\}\/complete`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
 test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e sem escrita", () => {
   const root = new URL("../src/modules/patios/presentations/", import.meta.url);
   const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");

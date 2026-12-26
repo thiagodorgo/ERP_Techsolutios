@@ -60,7 +60,9 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
     const releaseId = randomUUID();
     const releaseId2 = randomUUID();
     const releaseId3 = randomUUID();
-    const processOf = new Map([releaseId, releaseId2, releaseId3].map((release) => [release, randomUUID()]));
+    const releaseId4 = randomUUID();
+    const releaseId5 = randomUUID();
+    const processOf = new Map([releaseId, releaseId2, releaseId3, releaseId4, releaseId5].map((release) => [release, randomUUID()]));
     await drill.$executeRawUnsafe(
       "INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, 'Perfil', 'PUBLIC_AGREEMENT')",
       profileId, tenantId,
@@ -171,9 +173,55 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
       columns: ", voided_at, origin, legacy_source_key, legacy_payload_hash",
       values: ", '2020-04-04'::timestamptz, 'LEGACY_IMPORT', '9002', $4",
     }, "f".repeat(64));
+    // A versão 1 nasce com a procedência verdadeira, e o fechamento importado não se reescreve depois.
+    assert.deepEqual(await drill.$queryRawUnsafe(
+      `SELECT p.legacy_source_key AS chave, v.version, v.kind FROM impound_presentation_versions v
+         JOIN impound_presentations p ON p.tenant_id = v.tenant_id AND p.id = v.presentation_id
+        WHERE v.tenant_id = $1::uuid ORDER BY p.legacy_source_key`, tenantId,
+    ), [{ chave: "9001", version: 1, kind: "LEGACY_IMPORT" }, { chave: "9002", version: 1, kind: "LEGACY_IMPORT" }]);
+    await assert.rejects(
+      asRole(
+        `UPDATE impound_presentations SET presented_at = now() WHERE tenant_id = $1::uuid AND legacy_source_key = '9001'`,
+        tenantId,
+      ),
+      /closure evidence is immutable/,
+    );
+    // Condições da exceção de procedência (trem 04, vagão 6).
+    const recusaProva = /Presentation closure requires an author, reason and stored proof/;
+    // Importada ABERTA: a exceção vale só na criação; fechar ou anular depois exige autor, motivo e comprovante.
+    await insertPresentation(releaseId3, {
+      columns: ", origin, legacy_source_key, legacy_payload_hash",
+      values: ", 'LEGACY_IMPORT', '9003', $4",
+    }, "d".repeat(64));
+    await assert.rejects(asRole(
+      "UPDATE impound_presentations SET presented_at = now(), presented_by = $2::uuid WHERE tenant_id = $1::uuid AND legacy_source_key = '9003'",
+      tenantId, randomUUID(),
+    ), recusaProva);
+    await assert.rejects(asRole(
+      "UPDATE impound_presentations SET voided_at = now(), voided_by = $2::uuid, void_reason = 'Motivo de teste' WHERE tenant_id = $1::uuid AND legacy_source_key = '9003'",
+      tenantId, randomUUID(),
+    ), recusaProva);
+    // Criação NÃO importada já fechada, com autor e motivo, segue recusada por falta de comprovante.
+    await assert.rejects(insertPresentation(releaseId4, {
+      columns: ", presented_at, presented_by, presented_reason", values: ", now(), $4::uuid, 'Motivo de teste'",
+    }, randomUUID()), recusaProva);
+    await assert.rejects(insertPresentation(releaseId4, {
+      columns: ", voided_at, voided_by, void_reason", values: ", now(), $4::uuid, 'Motivo de teste'",
+    }, randomUUID()), recusaProva);
+    // Virar importada por UPDATE não abre a porta, nem fechando no mesmo comando.
+    await insertPresentation(releaseId4, { columns: "", values: "" });
+    for (const fechamento of ["", ", presented_at = now()", ", voided_at = now()"]) {
+      await assert.rejects(asRole(
+        `UPDATE impound_presentations SET origin = 'LEGACY_IMPORT', legacy_source_key = '9004'${fechamento} WHERE tenant_id = $1::uuid AND release_id = $2::uuid`,
+        tenantId, releaseId4,
+      ), /import origin is immutable/);
+    }
+    assert.deepEqual(await drill.$queryRawUnsafe(
+      "SELECT origin, presented_at, voided_at FROM impound_presentations WHERE release_id = $1::uuid", releaseId4,
+    ), [{ origin: "MANUAL", presented_at: null, voided_at: null }]);
     // Unique (tenant, legacy_source_key): segunda obrigação com a mesma origem é recusada.
     await assert.rejects(
-      insertPresentation(releaseId3, {
+      insertPresentation(releaseId5, {
         columns: ", origin, legacy_source_key, legacy_payload_hash",
         values: ", 'LEGACY_IMPORT', '9001', $4",
       }, "e".repeat(64)),

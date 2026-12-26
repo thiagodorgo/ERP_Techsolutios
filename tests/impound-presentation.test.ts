@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { presentationAct, storedPresentationProof } from "./helpers/presentation-proof.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -11,6 +12,7 @@ import { createMemoryPresentationService, getMemoryPresentationRepositoryForTest
 import { PresentationError, type PresentationActorContext } from "../src/modules/impound/impound.presentation.types.js";
 import { toPresentationListDto } from "../src/modules/impound/impound.presentation.dto.js";
 import { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests, resetImpoundDocumentRuntimeForTests } from "../src/modules/impound/impound.document.service.js";
+import { InMemoryAuthorityPortalQueueRepository } from "../src/modules/authority/authority-portal-queue.repository.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 function actor(tenantId = randomUUID()): PresentationActorContext {
@@ -57,7 +59,7 @@ test("reapresentação: baixa encerra obrigação, encadeia evento e não reabre
   impoundRepo.seedProcessForTests(row);
   registerRelease(presentationRepo, row, new Date("2026-12-10T12:00:00.000Z"));
   const created = await service.create(user, row.id);
-  const completed = await service.complete(user, row.id, created.id, new Date("2026-12-09T09:00:00.000Z"));
+  const completed = await service.complete(user, row.id, created.id, await presentationAct(user.tenantId, created.id, new Date("2026-12-09T09:00:00.000Z")));
 
   assert.equal(completed.presentedBy, user.userId);
   assert.equal((await impoundRepo.findProcessById(user.tenantId, row.id))?.status, "RELEASED_FOR_REPAIR");
@@ -92,7 +94,7 @@ test("reapresentação: anulação é lógica, exige motivo e preserva isolament
   const created = await service.create(owner, row.id);
 
   await assert.rejects(() => service.void(owner, row.id, created.id, { reason: "" }), (error: unknown) => error instanceof PresentationError && error.reason === "invalid_void_reason");
-  const voided = await service.void(owner, row.id, created.id, { reason: "Obrigação registrada em duplicidade" }, new Date("2026-12-02T10:00:00.000Z"));
+  const voided = await service.void(owner, row.id, created.id, { ...await presentationAct(owner.tenantId, created.id, new Date("2026-12-02T10:00:00.000Z")), reason: "Obrigação registrada em duplicidade" });
   assert.equal(voided.voidReason, "Obrigação registrada em duplicidade");
   assert.equal((await service.list(owner, { state: "VOIDED" })).total, 1);
   assert.equal((await service.list(outsider, {})).total, 0);
@@ -149,6 +151,7 @@ test("T-P1 reapresentação vencida → marcada devida → emitida com observaç
     channel: "IN_PERSON",
     issued_at: "2026-12-03T12:00:00.000Z",
     note: "Proprietario avisado no balcao",
+    proofId: await storedPresentationProof(scene.user.tenantId, due.id, "process_notification"),
   });
 
   const all = await scene.service.list(scene.user, {}, now);
@@ -178,9 +181,12 @@ test("T-P2 apresentada depois de notificada: state=PRESENTED&notified=true devol
   const marked = await scene.notification.markRepairPresentationOverdue(scene.user.tenantId, notified.row.id, dueAt, new Date("2026-12-02T00:00:00.000Z"));
   assert.ok(marked);
   const due = (await scene.notificationOf(notified.row.id))!;
-  await scene.notification.issue(scene.notifier, notified.row.id, due.id, { channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z" });
-  await scene.service.complete(scene.user, notified.row.id, notified.presentation.id, new Date("2026-12-06T09:00:00.000Z"));
-  await scene.service.complete(scene.user, quiet.row.id, quiet.presentation.id, new Date("2026-12-06T10:00:00.000Z"));
+  await scene.notification.issue(scene.notifier, notified.row.id, due.id, {
+    channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z", reason: "Aviso emitido",
+    proofId: await storedPresentationProof(scene.user.tenantId, due.id, "process_notification"),
+  });
+  await scene.service.complete(scene.user, notified.row.id, notified.presentation.id, await presentationAct(scene.user.tenantId, notified.presentation.id, new Date("2026-12-06T09:00:00.000Z")));
+  await scene.service.complete(scene.user, quiet.row.id, quiet.presentation.id, await presentationAct(scene.user.tenantId, quiet.presentation.id, new Date("2026-12-06T10:00:00.000Z")));
 
   const both = await scene.service.list(scene.user, { state: "PRESENTED" }, now);
   assert.deepEqual(scene.idsOf(both), [notified.presentation.id, quiet.presentation.id].sort(), "controle: as duas estão apresentadas");
@@ -206,7 +212,10 @@ test("T-P3 notificação de OUTRO vencimento no mesmo processo não marca a obri
   assert.ok(await scene.notification.markRepairPresentationOverdue(scene.user.tenantId, matched.row.id, dueAt, new Date("2026-12-02T00:00:00.000Z")));
   for (const target of [mismatched, matched]) {
     const due = (await scene.notificationOf(target.row.id))!;
-    await scene.notification.issue(scene.notifier, target.row.id, due.id, { channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z" });
+    await scene.notification.issue(scene.notifier, target.row.id, due.id, {
+      channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z", reason: "Aviso emitido",
+      proofId: await storedPresentationProof(scene.user.tenantId, due.id, "process_notification"),
+    });
     assert.equal((await scene.notificationOf(target.row.id))?.status, "ISSUED");
   }
   const all = await scene.service.list(scene.user, {}, now);
@@ -238,7 +247,10 @@ async function issueNotification(scene: Scene, processId: string, dueAt: Date, m
   await markDueOnly(scene, processId, dueAt, markNow);
   const notification = (await scene.notificationOf(processId))!;
   assert.equal(notification.status, "DUE");
-  await scene.notification.issue(scene.notifier, processId, notification.id, { channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z" });
+  await scene.notification.issue(scene.notifier, processId, notification.id, {
+    channel: "IN_PERSON", issued_at: markNow.toISOString(), reason: "Aviso emitido",
+    proofId: await storedPresentationProof(scene.user.tenantId, notification.id, "process_notification"),
+  });
 }
 
 test("T-01 notified=true com mais de uma página de resultados: páginas disjuntas e total sem arredondamento", async () => {
@@ -350,7 +362,7 @@ test("M05-08a atraso independente respeita prazo exato e encerramento", async ()
   const publicRows = toPresentationListDto(before).items as ReadonlyArray<{ id: string; overdue?: boolean }>;
   assert.equal(publicRows.find((item) => item.id === first.presentation.id)?.overdue, true);
   assert.equal(publicRows.find((item) => item.id === second.presentation.id)?.overdue, false);
-  await scene.service.complete(scene.user, first.row.id, first.presentation.id, now);
+  await scene.service.complete(scene.user, first.row.id, first.presentation.id, await presentationAct(scene.user.tenantId, first.presentation.id, now));
   const after = await scene.service.list(scene.user, {}, now);
   assert.equal((after.items.find((item) => item.presentation.id === first.presentation.id) as { overdue?: boolean })?.overdue, false);
 });
@@ -365,7 +377,7 @@ test("M05-08a filtro de atraso combina emissão, limite e paginação antes da c
   const atBoundary = await scene.add(now);
   const closed = await scene.add(new Date(past.getTime() + 3));
   await issueNotification(scene, notified.row.id, past);
-  await scene.service.complete(scene.user, closed.row.id, closed.presentation.id, now);
+  await scene.service.complete(scene.user, closed.row.id, closed.presentation.id, await presentationAct(scene.user.tenantId, closed.presentation.id, now));
 
   const allOverdue = await scene.service.list(scene.user, { overdue: "true" }, now);
   assert.equal(allOverdue.total, 3);
@@ -388,14 +400,170 @@ test("M05-08a encerramento exige autor da sessão e não grava em caso de ausên
   const toVoid = await scene.add();
   const anonymous = { ...scene.user, userId: undefined } as unknown as PresentationActorContext;
   const withoutAuthor = (error: unknown) => error instanceof PresentationError && error.statusCode === 401 && error.reason === "authentication_required";
-  await assert.rejects(() => scene.service.complete(anonymous, toComplete.row.id, toComplete.presentation.id), withoutAuthor);
-  await assert.rejects(() => scene.service.void(anonymous, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" }), withoutAuthor);
+  const completeEvidence = await presentationAct(scene.user.tenantId, toComplete.presentation.id);
+  const voidEvidence = await presentationAct(scene.user.tenantId, toVoid.presentation.id);
+  await assert.rejects(() => scene.service.complete(anonymous, toComplete.row.id, toComplete.presentation.id, completeEvidence), withoutAuthor);
+  await assert.rejects(() => scene.service.void(anonymous, toVoid.row.id, toVoid.presentation.id, voidEvidence), withoutAuthor);
   assert.equal((await scene.service.findById(scene.user.tenantId, toComplete.row.id, toComplete.presentation.id))?.presentedAt, undefined);
   assert.equal((await scene.service.findById(scene.user.tenantId, toVoid.row.id, toVoid.presentation.id))?.voidedAt, undefined);
   assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toComplete.row.id)).length, 0);
   assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toVoid.row.id)).length, 0);
-  assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id)).presentedBy, scene.user.userId);
-  assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" })).voidedBy, scene.user.userId);
+  assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id, completeEvidence)).presentedBy, scene.user.userId);
+  assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, voidEvidence)).voidedBy, scene.user.userId);
+});
+
+test("M05-08a T-A01: emissão distingue NOTIFIED de atraso e fechamento conserva a precedência", async () => {
+  const deadline = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const scene = await presentationScene(deadline);
+  const notified = await scene.add();
+  const late = await scene.add();
+  const open = await scene.add(now);
+  await issueNotification(scene, notified.row.id, deadline);
+
+  const result = await scene.service.list(scene.user, {}, now);
+  assert.deepEqual(new Map(result.items.map(({ presentation, state, overdue }) =>
+    [presentation.id, { state, overdue }])), new Map([
+    [notified.presentation.id, { state: "NOTIFIED", overdue: true }],
+    [late.presentation.id, { state: "OVERDUE", overdue: true }],
+    [open.presentation.id, { state: "OPEN", overdue: false }],
+  ]));
+  const notifiedOnly = await scene.service.list(scene.user, { state: "NOTIFIED" }, now);
+  assert.equal(notifiedOnly.total, 1);
+  assert.deepEqual(scene.idsOf(notifiedOnly), [notified.presentation.id]);
+
+  await scene.service.complete(scene.user, notified.row.id, notified.presentation.id, await presentationAct(scene.user.tenantId, notified.presentation.id, now));
+  const closed = await scene.service.list(scene.user, { notified: true }, now);
+  assert.equal(closed.total, 1);
+  assert.equal(closed.items[0]?.state, "PRESENTED");
+  assert.equal(closed.items[0]?.overdue, false);
+});
+
+test("M05-08a T-A13: correção conserva o aviso emitido e atualiza só o prazo do DUE", async () => {
+  const deadline = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const future = new Date("2026-12-20T00:00:00.000Z");
+  const scene = await presentationScene(deadline);
+  const issued = await scene.add();
+  const pending = await scene.add();
+  assert.equal(await scene.service.markOverdueTenant(scene.user.tenantId, new Date("2026-12-02T00:00:00.000Z")), 2);
+  const issuedNotice = (await scene.notificationOf(issued.row.id))!;
+  const pendingNotice = (await scene.notificationOf(pending.row.id))!;
+  await scene.notification.issue(scene.notifier, issued.row.id, issuedNotice.id, {
+    channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z", reason: "Aviso emitido",
+    proofId: await storedPresentationProof(scene.user.tenantId, issuedNotice.id, "process_notification"),
+  });
+  const issuedBefore = await scene.notificationOf(issued.row.id);
+
+  for (const entry of [issued, pending]) {
+    await scene.service.correct(scene.user, entry.row.id, entry.presentation.id, {
+      due_at: future.toISOString(), expected_version: 1, reason: "Novo prazo autorizado",
+    }, now);
+  }
+  const after = await scene.service.list(scene.user, { state: "NOTIFIED" }, now);
+  assert.equal(after.total, 1);
+  assert.equal(after.items[0]?.notification?.id, issuedNotice.id);
+  assert.equal(after.items[0]?.overdue, false);
+  assert.deepEqual(await scene.notificationOf(issued.row.id), issuedBefore);
+  assert.equal((await scene.notificationOf(pending.row.id))?.id, pendingNotice.id);
+  assert.deepEqual((await scene.notificationOf(pending.row.id))?.dueAt, future);
+});
+
+test("M05-08a T-A14: fila antiga da autoridade continua mostrando obrigação notificada pendente", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const serviceOrderId = randomUUID();
+  const unitId = randomUUID();
+  const process = { ...processRow(scene.user.tenantId), serviceOrderId };
+  scene.impoundRepo.seedProcessForTests(process);
+  registerRelease(scene.presentationRepo, process, dueAt);
+  const presentation = await scene.service.create(scene.user, process.id);
+  await issueNotification(scene, process.id, dueAt);
+
+  const portal = new InMemoryAuthorityPortalQueueRepository();
+  portal.linkServiceOrderToUnit(serviceOrderId, unitId);
+  const input = { tenantId: scene.user.tenantId, unitIds: [unitId], now, offset: 0, limit: 1 };
+  const page = await portal.listPresentations(input);
+  assert.equal(page.total, 1);
+  assert.deepEqual(page.items, [{
+    presentationId: presentation.id, processId: process.id, vehiclePlate: process.vehiclePlate,
+    dueAt, state: "OVERDUE",
+  }]);
+  await scene.service.complete(scene.user, process.id, presentation.id, await presentationAct(scene.user.tenantId, presentation.id, now));
+  assert.deepEqual(await portal.listPresentations(input), { items: [], total: 0 });
+});
+
+test("M05-08a T-A02: filtros e paginação usam a mesma consulta e desempate por id", async () => {
+  const due = new Date("2026-11-10T12:00:00Z");
+  const now = new Date("2026-12-05T00:00:00Z");
+  const scene = await presentationScene(due);
+  const first = await scene.add();
+  const second = await scene.add();
+  const pending = [await scene.add(), await scene.add()];
+  await scene.service.complete(scene.user, first.row.id, first.presentation.id, await presentationAct(scene.user.tenantId, first.presentation.id, due));
+  await scene.service.complete(scene.user, second.row.id, second.presentation.id, await presentationAct(scene.user.tenantId, second.presentation.id, now));
+  const ids = pending.map(({ presentation }) => presentation.id).sort();
+  for (const page of [1, 2]) {
+    const result = await scene.service.list(scene.user, { page, page_size: 1, overdue: true, notified: false }, now);
+    assert.equal(result.total, 2);
+    assert.equal(result.items[0].presentation.id, ids[page - 1]);
+    assert.deepEqual(toPresentationListDto(result).summary, {
+      overdueWithoutNotice: 2,
+      monthly: [
+        { month: "2026-11", onTime: 1, late: 0 },
+        { month: "2026-12", onTime: 0, late: 1 },
+      ],
+    });
+  }
+  const outsider = await scene.service.list(actor(), {}, now);
+  assert.deepEqual(outsider.summary, { overdueWithoutNotice: 0, monthly: [] });
+});
+
+test("M05-08a T-A06: correção cria versão e preserva o snapshot anterior", async () => {
+  const due = new Date("2026-12-10T12:00:00Z");
+  const scene = await presentationScene(due);
+  const user = { ...scene.user, permissions: ["presentation:manage", "presentation:read", "parties:read_personal"] as const };
+  const process = { ...processRow(user.tenantId), ownerName: "Pessoa sintética", vehicleColor: "Azul" };
+  scene.impoundRepo.seedProcessForTests(process);
+  registerRelease(scene.presentationRepo, process, due);
+  const created = await scene.service.create(user, process.id);
+  assert.equal((await scene.service.create(user, process.id)).id, created.id);
+  const patch = { vehicleColor: "Verde", ownerName: "Atualizado", dueAt: "2026-12-15T12:00:00Z" };
+  const correction = { patch, expectedVersion: 1, reason: "Correção do documento" };
+  const limited = { ...user, permissions: ["presentation:read", "presentation:manage"] as const };
+  await assert.rejects(scene.service.correct(limited, process.id, created.id, correction), { statusCode: 403 });
+  assert.equal((await scene.service.findById(user.tenantId, process.id, created.id))?.version, 1);
+  const updated = await scene.service.correct(user, process.id, created.id, correction);
+  assert.equal(updated.version, 2);
+  assert.equal(updated.dueAt.toISOString(), "2026-12-15T12:00:00.000Z");
+  const history = await scene.service.history(user, process.id, created.id);
+  assert.deepEqual(history.versions.map(v => [v.kind, v.version, v.snapshot.vehicleColor, v.snapshot.ownerName]), [
+    ["ORIGINAL", 1, "Azul", "Pessoa sintética"], ["CORRECTION", 2, "Verde", "Atualizado"],
+  ]);
+  assert.equal(history.versions[1].previousVersionId, history.versions[0].id);
+  assert.equal(history.versions[0].snapshot.dueAt, due.toISOString());
+  assert.equal((await scene.service.list(user, {})).items[0].color, "Verde");
+  assert.equal((await scene.impoundRepo.findProcessById(user.tenantId, process.id))?.vehicleColor, "Azul");
+  await assert.rejects(scene.service.correct(user, process.id, created.id, correction), { statusCode: 409 });
+  for (const invalid of [{}, { storageKey: "x" }, { ownerName: null, token: "x" }]) {
+    await assert.rejects(scene.service.correct(user, process.id, created.id, { ...correction, expectedVersion: 2, patch: invalid }), { statusCode: 400 });
+  }
+  assert.equal((await scene.service.history(user, process.id, created.id)).versions.length, 2);
+  await assert.rejects(scene.service.history(actor(), process.id, created.id), { statusCode: 404 });
+});
+
+test("M05-08a T-A04: falha no evento não confirma fechamento em memória", async (t) => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00Z"));
+  const presented = await scene.add();
+  const voided = await scene.add();
+  t.mock.method(scene.impoundRepo, "appendEvent", async () => { throw new Error("Evento indisponível"); });
+  const completeEvidence = await presentationAct(scene.user.tenantId, presented.presentation.id);
+  const voidEvidence = await presentationAct(scene.user.tenantId, voided.presentation.id);
+  await assert.rejects(scene.service.complete(scene.user, presented.row.id, presented.presentation.id, completeEvidence), /Evento indisponível/);
+  await assert.rejects(scene.service.void(scene.user, voided.row.id, voided.presentation.id, voidEvidence), /Evento indisponível/);
+  assert.deepEqual(await scene.service.findById(scene.user.tenantId, presented.row.id, presented.presentation.id), presented.presentation);
+  assert.deepEqual(await scene.service.findById(scene.user.tenantId, voided.row.id, voided.presentation.id), voided.presentation);
 });
 
 test("reapresentação: criação e correção exigem autor autenticado", async () => {

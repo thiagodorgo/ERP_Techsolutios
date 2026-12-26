@@ -16,7 +16,7 @@ if (!connectionString) {
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
 
-  test("Correção de apresentação é versionada, atômica e isolada", async () => {
+  test("Correção de apresentação é versionada, atômica e isolada", async (t) => {
     const admin = createPrismaClient(connectionString);
     let roleUrl = "";
     const role = await createEphemeralRole(admin, connectionString, (url) => {
@@ -83,13 +83,15 @@ if (!connectionString) {
     };
     const snapshot = async () => {
       const presentation = await admin.impoundPresentation.findUniqueOrThrow({ where: { id: presentationA1 } });
-      const versions = await admin.impoundPresentationVersion.findMany({ where: { tenant_id: tenantA, presentation_id: presentationA1 }, orderBy: { recorded_at: "asc" } });
+      const versions = await admin.impoundPresentationVersion.findMany({ where: { tenant_id: tenantA, presentation_id: presentationA1, kind: "CORRECTION" }, orderBy: { recorded_at: "asc" } });
       const events = await admin.custodyEvent.findMany({ where: { tenant_id: tenantA, process_id: processA1, type: "PRESENTATION" }, orderBy: { seq: "asc" } });
       const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: processA1 } });
       return {
         dueAt: presentation.due_at.toISOString(),
         version: presentation.version,
         updatedBy: presentation.updated_by,
+        presentedAt: presentation.presented_at,
+        voidedAt: presentation.voided_at,
         versions: versions.map((row) => ({ previousDueAt: row.previous_due_at.toISOString(), dueAt: row.due_at.toISOString(), reason: row.reason, recordedBy: row.recorded_by })),
         events: events.map((row) => row.payload),
         processStatus: process.status,
@@ -143,6 +145,9 @@ if (!connectionString) {
       assert.deepEqual(await admin.impoundPresentation.findUniqueOrThrow({ where: { id: presentationA2 } }), beforeBlocked);
       assert.deepEqual(await admin.custodyEvent.findMany({ where: { tenant_id: tenantA, process_id: processA2 }, orderBy: { seq: "asc" } }), eventsBeforeBlocked);
       assert.equal((await scoped.create(actorA, processA1)).id, presentationA1, "replay autorizado permanece idempotente");
+      const original = await scoped.history(actorA, processA1, presentationA1);
+      assert.deepEqual(original.versions.map(({ version, kind }) => [version, kind]), [[1, "ORIGINAL"]]);
+      assert.equal(original.versions[0]?.snapshot.dueAt, "2026-12-20T12:00:00.000Z");
 
       const { createApp } = await import("../src/app.js");
       server = createApp().listen(0);
@@ -163,7 +168,7 @@ if (!connectionString) {
       }
       const deniedComplete = await request("POST", `/api/v1/impound-processes/${processA2}/presentations/${presentationA2}/complete`, tenantA, userA);
       assert.equal(deniedComplete.status, 404, JSON.stringify(deniedComplete.body));
-      assert.equal((await admin.impoundPresentationVersion.count({ where: { presentation_id: { in: [presentationA2, presentationB1] } } })), 0);
+      assert.equal((await admin.impoundPresentationVersion.count({ where: { presentation_id: { in: [presentationA2, presentationB1] }, kind: "CORRECTION" } })), 0);
 
       const forbidden = await fetch(`${baseUrl}/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`, {
         method: "PATCH",
@@ -172,20 +177,59 @@ if (!connectionString) {
       });
       assert.equal(forbidden.status, 403, JSON.stringify(await forbidden.json()));
 
+      const [proof] = await admin.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, status, metadata)
+        VALUES (${tenantA}::uuid, 'impound_presentation', ${presentationA1}::uuid,
+                'https://example.invalid/comprovante', 'stored', '{}'::jsonb) RETURNING id
+      `;
+      const [notice] = await admin.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at)
+        VALUES (${tenantA}::uuid, ${processA1}::uuid, 'REPAIR_PRESENTATION_OVERDUE', 'DUE', '2026-12-20T12:00:00Z')
+        RETURNING id
+      `;
+      await admin.$executeRaw`
+        UPDATE impound_presentations SET notification_id = ${notice.id}::uuid
+        WHERE tenant_id = ${tenantA}::uuid AND id = ${presentationA1}::uuid
+      `;
+      const noticePath = `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}/notify`;
+      const notifiedAct = {
+        notificationId: notice.id, channel: "IN_PERSON", occurredAt: "2026-12-26T11:00:00Z",
+        proofId: proof.id, reason: "Aviso documentado",
+      };
+      const readNoticeAct = async () => {
+        const [row] = await admin.$queryRaw<Array<{ status: string; issue_proof_id: string | null; issued_count: number; outbox_count: number; dispatch_count: number }>>`
+          SELECT n.status, n.issue_proof_id,
+            (SELECT count(*)::int FROM custody_events e
+             WHERE e.tenant_id = n.tenant_id AND e.process_id = n.process_id
+               AND e.type = 'NOTIFICATION' AND e.payload->>'event' = 'issued') AS issued_count,
+            (SELECT count(*)::int FROM impound_outbox_events o
+             WHERE o.tenant_id = n.tenant_id AND o.process_id = n.process_id
+               AND o.event_type = 'NOTIFICATION_ISSUED') AS outbox_count,
+            (SELECT count(*)::int FROM process_notification_dispatches d
+             WHERE d.tenant_id = n.tenant_id AND d.notification_id = n.id) AS dispatch_count
+          FROM process_notifications n WHERE n.tenant_id = ${tenantA}::uuid AND n.id = ${notice.id}::uuid
+        `;
+        return row;
+      };
       const beforeFailure = await snapshot();
-      await admin.$executeRawUnsafe(`
-        CREATE FUNCTION b_rap_reparo_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-          IF NEW.tenant_id = '${tenantA}'::uuid AND NEW.process_id = '${processA1}'::uuid
-             AND NEW.type = 'PRESENTATION' AND NEW.payload->>'event' = 'due_at_corrected' THEN
-            RAISE EXCEPTION 'b_rap_reparo_forced_event_failure';
-          END IF;
-          RETURN NEW;
-        END;
-        $$;
-        CREATE TRIGGER b_rap_reparo_fail_event BEFORE INSERT ON custody_events
-        FOR EACH ROW EXECUTE FUNCTION b_rap_reparo_fail_event();
-      `);
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`
+          CREATE FUNCTION b_rap_reparo_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF NEW.tenant_id = '${tenantA}'::uuid AND NEW.process_id = '${processA1}'::uuid
+               AND ((NEW.type = 'PRESENTATION' AND NEW.payload->>'event' IN ('due_at_corrected', 'presented'))
+                 OR (NEW.type = 'NOTIFICATION' AND NEW.payload->>'event' = 'issued')) THEN
+              RAISE EXCEPTION 'b_rap_reparo_forced_event_failure';
+            END IF;
+            RETURN NEW;
+          END;
+          $$;
+        `);
+        await tx.$executeRawUnsafe(`
+          CREATE TRIGGER b_rap_reparo_fail_event BEFORE INSERT ON custody_events
+          FOR EACH ROW EXECUTE FUNCTION b_rap_reparo_fail_event()
+        `);
+      });
       failureTriggerInstalled = true;
       const failed = await request("PATCH", `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`, tenantA, userA, {
         due_at: "2026-12-21T12:00:00.000Z", reason: "Falha injetada depois da projeção", expected_version: 1,
@@ -193,7 +237,30 @@ if (!connectionString) {
       assert.equal(failed.status, 400, JSON.stringify(failed.body));
       assert.equal((failed.body as { error?: { reason?: string } }).error?.reason, "invalid_request");
       assert.deepEqual(await snapshot(), beforeFailure, "resposta de erro deixa mestre, versões, eventos e processo idênticos em conexão independente");
-      await admin.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events; DROP FUNCTION b_rap_reparo_fail_event()");
+      await t.test("M05-08a T-D03: rota complete reverte a baixa se o evento falhar", async () => {
+        const failedComplete = await request("POST", `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}/complete`, tenantA, userA, {
+          occurredAt: "2026-12-26T11:00:00Z", reason: "Veículo conferido", proofId: proof.id,
+        });
+        assert.equal(failedComplete.status, 400, JSON.stringify(failedComplete.body));
+        assert.deepEqual(await snapshot(), beforeFailure);
+        const [stored] = await admin.$queryRaw<Array<{ closure_proof_id: string | null; presented_reason: string | null }>>`
+          SELECT closure_proof_id, presented_reason FROM impound_presentations
+          WHERE tenant_id = ${tenantA}::uuid AND id = ${presentationA1}::uuid
+        `;
+        assert.deepEqual(stored, { closure_proof_id: null, presented_reason: null });
+      });
+      await t.test("M05-08a T-D04: notify preserva o DUE quando o evento falha", async () => {
+        const beforeNotice = await readNoticeAct();
+        const failedNotice = await request("POST", noticePath, tenantA, userA, notifiedAct);
+        assert.equal(failedNotice.status, 400, JSON.stringify(failedNotice.body));
+        assert.deepEqual(beforeNotice, { status: "DUE", issue_proof_id: null, issued_count: 0, outbox_count: 0, dispatch_count: 0 });
+        assert.deepEqual(await readNoticeAct(), beforeNotice);
+        assert.deepEqual(await snapshot(), beforeFailure);
+      });
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events");
+        await tx.$executeRawUnsafe("DROP FUNCTION b_rap_reparo_fail_event()");
+      });
       failureTriggerInstalled = false;
 
       const target = `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`;
@@ -232,6 +299,15 @@ if (!connectionString) {
         { processId: processA1, presentationId: presentationA1, previousVersion: 1, version: 2 },
       );
 
+      await t.test("M05-08a T-D10: correção mista sem permissão pessoal conserva o banco", async () => {
+        const result = await request("POST", `${target}/corrections`, tenantA, userA, {
+          expectedVersion: 2, reason: "Conferência cadastral",
+          patch: { ownerName: "Pessoa sintética", vehicleColor: "Azul" },
+        });
+        assert.equal(result.status, 403, JSON.stringify(result.body));
+        assert.deepEqual(await snapshot(), afterRace);
+      });
+
       for (const statement of [
         "UPDATE impound_presentation_versions SET reason = 'Mutação proibida' WHERE tenant_id = $1::uuid AND presentation_id = $2::uuid",
         "DELETE FROM impound_presentation_versions WHERE tenant_id = $1::uuid AND presentation_id = $2::uuid",
@@ -245,17 +321,41 @@ if (!connectionString) {
         );
       }
       assert.equal((await snapshot()).versions.length, 1, "UPDATE/DELETE rejeitados preservam a versão append-only");
-      const allowedVoid = await scoped.void(actorA, processA1, presentationA1, { reason: "Duplicidade" });
-      assert.equal(allowedVoid.voidedBy, userA, "anulação no pátio concedido continua funcionando");
+      const notified = await request("POST", noticePath, tenantA, userA, notifiedAct);
+      assert.equal(notified.status, 200, JSON.stringify(notified.body));
+      assert.deepEqual(await readNoticeAct(), {
+        status: "ISSUED", issue_proof_id: proof.id, issued_count: 1, outbox_count: 1, dispatch_count: 1,
+      });
+      await t.test("M05-08a T-D06: anulações concorrentes guardam apenas o motivo vencedor", async () => {
+        const reasons = ["Duplicidade encontrada", "Registro repetido"];
+        const results = await Promise.allSettled(reasons.map(reason => scoped.void(actorA, processA1, presentationA1, {
+          reason, occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id,
+        })));
+        assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+        const winner = results.find(result => result.status === "fulfilled");
+        const loser = results.find(result => result.status === "rejected");
+        assert.equal(winner?.value.voidedBy, userA);
+        assert.equal(loser?.reason.statusCode, 409);
+        const final = await scoped.history(actorA, processA1, presentationA1);
+        assert.equal(final?.presentation.voidReason, winner?.value.voidReason);
+        assert.equal(final?.presentation.closureProofId, proof.id);
+        const events = await admin.custodyEvent.findMany({ where: {
+          tenant_id: tenantA, process_id: processA1, type: "PRESENTATION", payload: { path: ["event"], equals: "voided" },
+        } });
+        assert.equal(events.length, 1);
+      });
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       if (failureTriggerInstalled) {
-        await admin.$executeRawUnsafe("DROP TRIGGER IF EXISTS b_rap_reparo_fail_event ON custody_events; DROP FUNCTION IF EXISTS b_rap_reparo_fail_event()");
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("DROP TRIGGER IF EXISTS b_rap_reparo_fail_event ON custody_events");
+          await tx.$executeRawUnsafe("DROP FUNCTION IF EXISTS b_rap_reparo_fail_event()");
+        });
       }
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const tenantId of [tenantA, tenantB]) {
-          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
+          for (const table of ["audit_logs", "impound_outbox_events", "custody_events", "impound_presentation_versions", "impound_presentations", "process_notification_dispatches", "process_notifications", "attachments", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);

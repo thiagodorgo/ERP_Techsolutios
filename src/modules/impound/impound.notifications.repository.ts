@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import {
+  NOTIFICATION_PROOF_ENTITY,
+  requirePresentationActEvidence,
+  requirePresentationAuthor,
+  requireStoredPresentationProofInMemory,
+  validateRepairIssueDate,
+} from "./impound.presentation-proof.js";
+import type { InMemoryPresentationRepository } from "./impound.presentation.repository.js";
 
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -18,6 +26,7 @@ import {
   countDelivery,
   matchesDeliveryFilter,
   summarizeDeliveryByNotification,
+  summarizeDelivery,
   type DeliveryCounts,
 } from "./impound.notification-dispatch.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
@@ -27,6 +36,7 @@ import type { ImpoundRepository } from "./impound.repository.js";
 import type { CanonicalValue, ImpoundProcess } from "./impound.types.js";
 import {
   NotificationError,
+  repairNoticeConflict,
   type IssueNotificationInput,
   type ListNotificationsInput,
   type MarkDueInput,
@@ -126,6 +136,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">,
     private readonly dispatches?: Pick<NotificationDispatchRepository, "insertFirst"> & Partial<Pick<NotificationDispatchRepository, "listByNotifications">>,
+    private readonly presentations?: () => Pick<InMemoryPresentationRepository, "findByLinkedNotice" | "findRepairNoticeTarget" | "linkRepairNotice">,
   ) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
@@ -220,10 +231,19 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     // Idempotência por (tenant, process, kind) — espelha o índice único raw-only. 2ª marcação do MESMO kind = no-op.
-    const exists = this.notifications.some(
+    const existing = this.notifications.find(
       (notification) => notification.tenantId === input.tenantId && notification.processId === input.processId && notification.kind === input.kind,
     );
-    if (exists) return { created: false };
+    const presentations = input.kind === "REPAIR_PRESENTATION_OVERDUE" ? this.presentations?.() : undefined;
+    const target = presentations?.findRepairNoticeTarget(input, existing?.id);
+    if (target && existing && !target.notificationId && existing.dueAt.getTime() !== input.dueAt.getTime()) {
+      throw repairNoticeConflict();
+    }
+    if (input.presentationId && !target) return { created: false };
+    if (existing) {
+      if (target && !target.notificationId) presentations?.linkRepairNotice(target, existing.id);
+      return { created: false };
+    }
     const now = new Date();
     const notification: ProcessNotification = {
       id: randomUUID(),
@@ -238,12 +258,27 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       updatedAt: now,
     };
     this.notifications.push(notification);
-    await this.impound.appendEvent({
-      tenantId: input.tenantId,
-      processId: input.processId,
-      event: { type: "NOTIFICATION", payload: buildNotificationEventPayload(notification, "due"), occurredAt: input.occurredAt, actorId: input.actorId },
-    });
+    try {
+      await this.impound.appendEvent({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        event: { type: "NOTIFICATION", payload: buildNotificationEventPayload(notification, "due"), occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    } catch (error) {
+      this.notifications.splice(this.notifications.indexOf(notification), 1);
+      throw error;
+    }
+    if (target && !target.notificationId) presentations?.linkRepairNotice(target, notification.id);
     return { created: true, notification };
+  }
+
+  rescheduleRepairNotice(tenantId: string, processId: string, notificationId: string, dueAt: Date): void {
+    const index = this.notifications.findIndex((notification) =>
+      notification.tenantId === tenantId && notification.processId === processId &&
+      notification.id === notificationId && notification.kind === "REPAIR_PRESENTATION_OVERDUE" &&
+      notification.status === "DUE",
+    );
+    if (index >= 0) this.notifications[index] = { ...this.notifications[index], dueAt, updatedAt: new Date() };
   }
 
   async issue(input: IssueNotificationInput): Promise<ProcessNotification> {
@@ -255,6 +290,30 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     }
     if (this.notifications[index].status !== "DUE") {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued.");
+    }
+    const current = this.notifications[index];
+    const presentation = this.presentations?.()?.findByLinkedNotice(input.tenantId, input.processId, input.notificationId);
+    if (input.presentationId && (current.kind !== "REPAIR_PRESENTATION_OVERDUE" || presentation?.id !== input.presentationId)) {
+      throw repairNoticeConflict();
+    }
+    const isRepair = current.kind === "REPAIR_PRESENTATION_OVERDUE";
+    const validateOverdue = () => {
+      const target = this.presentations?.()?.findByLinkedNotice(input.tenantId, input.processId, input.notificationId);
+      if (this.notifications[index].status !== "DUE" || target?.presentedAt || target?.voidedAt
+          || input.issuedAt <= (target?.dueAt ?? current.dueAt) || input.issuedAt > input.occurredAt) {
+        throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only an overdue open obligation can receive this notification.");
+      }
+    };
+    let evidence: ReturnType<typeof requirePresentationActEvidence> | undefined;
+    if (isRepair) {
+      validateRepairIssueDate(input.rawIssuedAt);
+      validateOverdue();
+      requirePresentationAuthor(input.actorId);
+      evidence = requirePresentationActEvidence(input.repairReason, input.repairProofId);
+      await requireStoredPresentationProofInMemory(input.tenantId, evidence.proofId, {
+        entityType: NOTIFICATION_PROOF_ENTITY, entityId: input.notificationId,
+      }, presentation?.id);
+      validateOverdue();
     }
     let firstDispatch: NotificationDispatch | undefined;
     if (input.firstDispatch) {
@@ -277,7 +336,9 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       issuedAt: input.issuedAt,
       channel: input.channel,
       recipientRef: input.recipientRef,
-      issueNote: input.issueNote,
+      issueNote: evidence?.reason ?? input.issueNote,
+      issueProofId: evidence?.proofId,
+      delivery: isRepair ? summarizeDelivery(firstDispatch ? [firstDispatch] : []) : undefined,
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };

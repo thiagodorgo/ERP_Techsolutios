@@ -6,6 +6,11 @@
   "operations": [
     {
       "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.presentation-proof.ts\t-.requireStoredPresentationProofTx\ttx\tRAW-SQL($queryRaw)\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "Confere, na mesma transação do ato, que o comprovante guardado pertence à apresentação ou notificação da organização; só leitura com trava compartilhada."
+    },
+    {
+      "kind": "add",
       "key": "L1\tsrc/modules/legacy-import/importers/m06-legacy-sale.ts\t-.applyLegacySaleTx\ttx.auctionAttempt\tauctionAttempt.create\tauction_attempts\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M06-08: grava a venda que já existia no sistema antigo, uma por veículo leiloado, com origem de importação. Corre no `tx` da carga, com a organização já fixada, e grava `tenant_id` na linha."
     },

@@ -2,6 +2,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
+import { PRESENTATION_PROOF_ENTITY, requireStoredPresentationProofTx } from "./impound.presentation-proof.js";
+import { lockProcessTx } from "./impound.notification-chain-tx.js";
 import {
   derivePresentationState,
   startOfSaoPauloDay,
@@ -16,8 +18,12 @@ import {
   type CorrectPresentationInput,
   type CreatePresentationInput,
   type ImpoundPresentation,
+  type ImpoundPresentationVersion,
+  type PresentationHistory,
+  type PresentationSnapshot,
   type PresentationListItem,
   type PresentationListResult,
+  type PresentationSummary,
   type VoidPresentationInput,
 } from "./impound.presentation.types.js";
 
@@ -28,7 +34,18 @@ import type {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-type PresentationListRow = {
+type VersionRow = {
+  id: string;
+  version: number;
+  kind: ImpoundPresentationVersion["kind"];
+  snapshot: PresentationSnapshot;
+  previous_version_id: string | null;
+  reason: string | null;
+  recorded_by: string | null;
+  recorded_at: Date;
+};
+
+type PresentationStoredRow = {
   id: string;
   tenant_id: string;
   process_id: string;
@@ -44,6 +61,11 @@ type PresentationListRow = {
   updated_by: string | null;
   created_at: Date;
   updated_at: Date;
+  presented_reason?: string | null;
+  closure_proof_id?: string | null;
+};
+
+type PresentationListRow = PresentationStoredRow & {
   plate: string | null;
   brand: string | null;
   model: string | null;
@@ -59,25 +81,40 @@ export class PrismaPresentationRepository implements PresentationRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async list(input: PresentationListQuery): Promise<PresentationListResult> {
-    const [rows, counts] = await Promise.all([
-      this.client.$queryRaw<PresentationListRow[]>`
-        ${this.presentationMatchCte(input)}
-        SELECT matched.*
-          FROM matched
-         ORDER BY matched.due_at ASC, matched.id ASC
-         LIMIT (SELECT lim FROM params) OFFSET (SELECT off FROM params)
-      `,
-      this.client.$queryRaw<Array<{ total_count: bigint }>>`
-        ${this.presentationMatchCte(input)}
-        SELECT COUNT(*) AS total_count FROM matched
-      `,
-    ]);
-    const total = Number(counts[0]?.total_count ?? 0);
-    const items: PresentationListItem[] = rows.map((row) => {
+    const rows = await this.client.$queryRaw<Array<PresentationListRow & {
+      total_count: bigint;
+      overdue_without_notice: bigint;
+      monthly: PresentationSummary["monthly"];
+    }>>`
+      ${this.presentationMatchCte(input)},
+      page AS (
+        SELECT * FROM matched ORDER BY due_at, id
+        LIMIT (SELECT lim FROM params) OFFSET (SELECT off FROM params)
+      ),
+      monthly AS (
+        SELECT to_char(presented_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+               count(*) FILTER (WHERE presented_at <= due_at) AS on_time,
+               count(*) FILTER (WHERE presented_at > due_at) AS late
+        FROM authorized
+        WHERE presented_at IS NOT NULL AND voided_at IS NULL
+        GROUP BY 1
+      )
+      SELECT page.*,
+             (SELECT count(*) FROM matched) AS total_count,
+             (SELECT count(*) FROM authorized, params
+              WHERE presented_at IS NULL AND voided_at IS NULL AND due_at < params.now
+                AND notif_status IS DISTINCT FROM 'ISSUED') AS overdue_without_notice,
+             (SELECT coalesce(jsonb_agg(jsonb_build_object('month', month, 'onTime', on_time, 'late', late)
+                                        ORDER BY month), '[]'::jsonb) FROM monthly) AS monthly
+      FROM (SELECT 1) AS totals LEFT JOIN page ON true
+      ORDER BY page.due_at, page.id
+    `;
+    const totals = rows[0];
+    const items: PresentationListItem[] = rows.filter((row) => row.id !== null).map((row) => {
       const presentation = mapPresentation(row);
       return {
         presentation,
-        state: derivePresentationState(presentation, input.now),
+        state: derivePresentationState(presentation, input.now, row.notif_status === "ISSUED"),
         overdue: isPresentationOverdue(presentation, input.now),
         plate: row.plate ?? undefined,
         brand: row.brand ?? undefined,
@@ -94,7 +131,11 @@ export class PrismaPresentationRepository implements PresentationRepository {
           : undefined,
       };
     });
-    return { items, total };
+    return {
+      items,
+      total: Number(totals.total_count),
+      summary: { overdueWithoutNotice: Number(totals.overdue_without_notice), monthly: totals.monthly },
+    };
   }
 
   private presentationMatchCte(input: PresentationListQuery): Prisma.Sql {
@@ -114,12 +155,12 @@ export class PrismaPresentationRepository implements PresentationRepository {
              , ${scope.organizationWide}::boolean AS organization_wide
              , ${[...scope.yardIds]}::uuid[] AS yard_ids
       ),
-      matched AS (
+      authorized AS (
         SELECT p.*,
-               pr.vehicle_plate AS plate,
-               pr.vehicle_brand AS brand,
-               pr.vehicle_model AS model,
-               pr.vehicle_color AS color,
+               CASE WHEN v.snapshot ? 'vehiclePlate' THEN v.snapshot->>'vehiclePlate' ELSE pr.vehicle_plate END AS plate,
+               CASE WHEN v.snapshot ? 'vehicleBrand' THEN v.snapshot->>'vehicleBrand' ELSE pr.vehicle_brand END AS brand,
+               CASE WHEN v.snapshot ? 'vehicleModel' THEN v.snapshot->>'vehicleModel' ELSE pr.vehicle_model END AS model,
+               CASE WHEN v.snapshot ? 'vehicleColor' THEN v.snapshot->>'vehicleColor' ELSE pr.vehicle_color END AS color,
                pn.id AS notif_id,
                pn.status AS notif_status,
                pn.issued_at AS notif_issued_at,
@@ -128,35 +169,99 @@ export class PrismaPresentationRepository implements PresentationRepository {
           FROM impound_presentations p
           JOIN impound_processes pr
             ON pr.tenant_id = p.tenant_id AND pr.id = p.process_id
+          LEFT JOIN impound_presentation_versions v
+            ON v.tenant_id = p.tenant_id AND v.presentation_id = p.id AND v.version = p.version
           LEFT JOIN process_notifications pn
             ON pn.tenant_id = p.tenant_id AND pn.process_id = p.process_id
            AND pn.kind = 'REPAIR_PRESENTATION_OVERDUE'
-           AND date_trunc('milliseconds', pn.due_at) = date_trunc('milliseconds', p.due_at)
+           AND pn.id = p.notification_id
          CROSS JOIN params
          WHERE p.tenant_id = params.tenant_id
            AND (params.organization_wide
              OR pr.yard_id = ANY(params.yard_ids))
-           AND (params.state IS NULL OR
+      ),
+      matched AS (
+        SELECT p.* FROM authorized p CROSS JOIN params
+        WHERE (params.state IS NULL OR
              (params.state = 'OPEN'      AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at >= params.now) OR
+             (params.state = 'NOTIFIED'  AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.notif_status = 'ISSUED') OR
              (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
              (params.state = 'PRESENTED' AND p.voided_at IS NULL AND p.presented_at IS NOT NULL) OR
              (params.state = 'VOIDED'    AND p.voided_at IS NOT NULL))
            AND (params.overdue IS NULL OR params.overdue =
              (p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at < params.now))
            AND (params.notified IS NULL OR
-             (params.notified = true  AND pn.status = 'ISSUED') OR
-             (params.notified = false AND (pn.id IS NULL OR pn.status <> 'ISSUED')))
-         ORDER BY p.due_at ASC, p.id ASC
+             (params.notified = true  AND p.notif_status = 'ISSUED') OR
+             (params.notified = false AND p.notif_status IS DISTINCT FROM 'ISSUED'))
       )
     `;
   }
 
+  async findProofSubject(tenantId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
+    const [row] = await this.client.$queryRaw<PresentationStoredRow[]>`
+      SELECT * FROM impound_presentations
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${presentationId}::uuid
+    `;
+    return row ? mapPresentation(row) : undefined;
+  }
+
+  async history(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined> {
+    const presentation = await this.findById(tenantId, processId, presentationId);
+    if (!presentation) return undefined;
+    const versions = await this.listVersions(presentation);
+    const notices = presentation.notificationId ? await this.client.$queryRaw<Array<{
+      id: string; status: NotificationStatus; issued_at: Date | null; channel: NotificationChannel | null;
+      issue_note: string | null; issue_proof_id: string | null; issued_by: string | null;
+    }>>`
+      SELECT n.id, n.status, n.issued_at, n.channel, n.issue_note, n.issue_proof_id, event.actor_id AS issued_by
+      FROM process_notifications n
+      LEFT JOIN LATERAL (
+        SELECT e.actor_id FROM custody_events e
+        WHERE e.tenant_id = n.tenant_id AND e.process_id = n.process_id AND e.type = 'NOTIFICATION'
+          AND e.payload->>'event' = 'issued' AND e.payload->>'notificationId' = n.id::text
+        ORDER BY e.seq LIMIT 1
+      ) event ON true
+      WHERE n.tenant_id = ${tenantId}::uuid AND n.process_id = ${processId}::uuid
+        AND n.id = ${presentation.notificationId}::uuid AND n.kind = 'REPAIR_PRESENTATION_OVERDUE'
+    ` : [];
+    const notice = notices[0];
+    return {
+      presentation,
+      versions,
+      notification: notice && {
+        id: notice.id, status: notice.status, issuedAt: notice.issued_at ?? undefined,
+        channel: notice.channel ?? undefined, note: notice.issue_note ?? undefined,
+        issuedBy: notice.issued_by ?? undefined, proofId: notice.issue_proof_id ?? undefined,
+      },
+    };
+  }
+
+  private async listVersions(presentation: ImpoundPresentation): Promise<ImpoundPresentationVersion[]> {
+    const rows = await this.client.$queryRaw<VersionRow[]>`
+      SELECT id, version, kind, snapshot, previous_version_id, reason, recorded_by, recorded_at
+      FROM impound_presentation_versions
+      WHERE tenant_id = ${presentation.tenantId}::uuid AND process_id = ${presentation.processId}::uuid
+        AND presentation_id = ${presentation.id}::uuid AND version <= ${presentation.version}
+      ORDER BY version
+    `;
+    return rows.map(row => ({
+      id: row.id, tenantId: presentation.tenantId, processId: presentation.processId,
+      presentationId: presentation.id, version: row.version, kind: row.kind, snapshot: row.snapshot,
+      previousVersionId: row.previous_version_id ?? undefined, reason: row.reason ?? undefined,
+      recordedBy: row.recorded_by ?? undefined, recordedAt: row.recorded_at,
+    }));
+  }
+
   async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
-    const row = await this.client.impoundPresentation.findFirst({ where: { tenant_id: tenantId, process_id: processId, id: presentationId } });
+    const [row] = await this.client.$queryRaw<PresentationStoredRow[]>`
+      SELECT * FROM impound_presentations
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND id = ${presentationId}::uuid
+    `;
     return row ? mapPresentation(row) : undefined;
   }
 
   async createFromForRepairRelease(input: CreatePresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: input.tenantId, id: input.processId }, select: { status: true } });
     if (!process) throw notFound();
     if (process.status !== "RELEASED_FOR_REPAIR") {
@@ -172,26 +277,27 @@ export class PrismaPresentationRepository implements PresentationRepository {
     }
     const existing = await this.client.impoundPresentation.findFirst({ where: { tenant_id: input.tenantId, release_id: release.id } });
     if (existing) return mapPresentation(existing);
-    try {
-      const created = await this.client.impoundPresentation.create({
-        data: { tenant_id: input.tenantId, process_id: input.processId, release_id: release.id, due_at: release.repair_deadline, created_by: input.actorId ?? null, updated_by: input.actorId ?? null },
-      });
-      return mapPresentation(created);
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      const raced = await this.client.impoundPresentation.findFirst({ where: { tenant_id: input.tenantId, release_id: release.id } });
-      if (!raced) throw error;
-      return mapPresentation(raced);
-    }
+    const created = await this.client.impoundPresentation.create({
+      data: { tenant_id: input.tenantId, process_id: input.processId, release_id: release.id, due_at: release.repair_deadline, created_by: input.actorId ?? null, updated_by: input.actorId ?? null },
+    });
+    return mapPresentation(created);
   }
 
   async complete(input: CompletePresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
-    const result = await this.client.impoundPresentation.updateMany({
-      where: { tenant_id: input.tenantId, process_id: input.processId, id: input.presentationId, presented_at: null, voided_at: null },
-      data: { presented_at: input.presentedAt, presented_by: input.actorId ?? null, updated_by: input.actorId ?? null },
+    await requireStoredPresentationProofTx(this.client, input.tenantId, input.proofId, {
+      entityType: PRESENTATION_PROOF_ENTITY, entityId: input.presentationId,
     });
-    if (result.count !== 1) throw closed();
+    const count = await this.client.$executeRaw`
+      UPDATE impound_presentations
+      SET presented_at = ${input.presentedAt}, presented_by = ${input.actorId}::uuid,
+          presented_reason = ${input.reason}, closure_proof_id = ${input.proofId}::uuid,
+          updated_at = now(), updated_by = ${input.actorId}::uuid
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND id = ${input.presentationId}::uuid AND presented_at IS NULL AND voided_at IS NULL
+    `;
+    if (count !== 1) throw closed();
     await new PrismaImpoundRepository(this.client).appendEvent({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -201,6 +307,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async correct(input: CorrectPresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const rows = await this.client.$queryRaw<Array<{
       id: string;
       due_at: Date;
@@ -219,17 +326,25 @@ export class PrismaPresentationRepository implements PresentationRepository {
     if (!current) throw notFound();
     if (current.presented_at || current.voided_at) throw closed();
 
-    await this.client.impoundPresentationVersion.create({
-      data: {
-        tenant_id: input.tenantId,
-        presentation_id: input.presentationId,
-        previous_due_at: current.due_at,
-        due_at: input.dueAt,
-        reason: input.reason,
-        recorded_by: input.actorId,
-        recorded_at: input.occurredAt,
-      },
-    });
+    if (current.version !== input.expectedVersion) throw versionConflict();
+    const [previous] = await this.client.$queryRaw<Array<{ id: string; snapshot: PresentationSnapshot }>>`
+      SELECT id, snapshot FROM impound_presentation_versions
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND presentation_id = ${input.presentationId}::uuid AND version = ${current.version}
+    `;
+    if (!previous) throw new Error("Presentation version is missing.");
+    const dueAt = input.patch.dueAt ? new Date(input.patch.dueAt) : current.due_at;
+    const snapshot = { ...previous.snapshot, ...input.patch };
+    await this.client.$executeRaw`
+      INSERT INTO impound_presentation_versions (
+        tenant_id, process_id, presentation_id, version, kind, snapshot, previous_version_id,
+        previous_due_at, due_at, reason, recorded_by, recorded_at
+      ) VALUES (
+        ${input.tenantId}::uuid, ${input.processId}::uuid, ${input.presentationId}::uuid, ${current.version + 1},
+        'CORRECTION', ${JSON.stringify(snapshot)}::jsonb, ${previous.id}::uuid,
+        ${current.due_at}, ${dueAt}, ${input.reason}, ${input.actorId}::uuid, ${input.occurredAt}
+      )
+    `;
     const updated = await this.client.impoundPresentation.updateMany({
       where: {
         tenant_id: input.tenantId,
@@ -240,12 +355,21 @@ export class PrismaPresentationRepository implements PresentationRepository {
         version: input.expectedVersion,
       },
       data: {
-        due_at: input.dueAt,
+        due_at: dueAt,
         version: { increment: 1 },
         updated_by: input.actorId,
       },
     });
     if (updated.count !== 1) throw versionConflict();
+    if (input.patch.dueAt) await this.client.$executeRaw`
+      UPDATE process_notifications n
+      SET due_at = ${dueAt}, updated_at = ${input.occurredAt}, updated_by = ${input.actorId}::uuid
+      FROM impound_presentations p
+      WHERE p.tenant_id = ${input.tenantId}::uuid AND p.process_id = ${input.processId}::uuid
+        AND p.id = ${input.presentationId}::uuid
+        AND n.tenant_id = p.tenant_id AND n.process_id = p.process_id AND n.id = p.notification_id
+        AND n.kind = 'REPAIR_PRESENTATION_OVERDUE' AND n.status = 'DUE'
+    `;
     await new PrismaImpoundRepository(this.client).appendEvent({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -260,16 +384,24 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async void(input: VoidPresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
-    const result = await this.client.impoundPresentation.updateMany({
-      where: { tenant_id: input.tenantId, process_id: input.processId, id: input.presentationId, presented_at: null, voided_at: null },
-      data: { voided_at: input.occurredAt, voided_by: input.actorId ?? null, void_reason: input.reason, updated_by: input.actorId ?? null },
+    await requireStoredPresentationProofTx(this.client, input.tenantId, input.proofId, {
+      entityType: PRESENTATION_PROOF_ENTITY, entityId: input.presentationId,
     });
-    if (result.count !== 1) throw closed();
+    const count = await this.client.$executeRaw`
+      UPDATE impound_presentations
+      SET voided_at = ${input.occurredAt}, voided_by = ${input.actorId}::uuid,
+          void_reason = ${input.reason}, closure_proof_id = ${input.proofId}::uuid,
+          updated_at = now(), updated_by = ${input.actorId}::uuid
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND id = ${input.presentationId}::uuid AND presented_at IS NULL AND voided_at IS NULL
+    `;
+    if (count !== 1) throw closed();
     await new PrismaImpoundRepository(this.client).appendEvent({
       tenantId: input.tenantId,
       processId: input.processId,
-      event: { type: "PRESENTATION", payload: { event: "voided", dueAt: current.dueAt.toISOString(), reason: input.reason }, occurredAt: input.occurredAt, actorId: input.actorId },
+      event: { type: "PRESENTATION", payload: { event: "voided", dueAt: current.dueAt.toISOString(), hasNote: true }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return (await this.findById(input.tenantId, input.processId, input.presentationId))!;
   }
@@ -302,6 +434,12 @@ export class PrismaPresentationRepository implements PresentationRepository {
 
 export class RlsPrismaPresentationRepository implements PresentationRepository {
   constructor(private readonly prisma: PrismaClient) {}
+  findProofSubject(tenantId: string, presentationId: string) {
+    return withTenantRls(this.prisma, tenantId, tx => new PrismaPresentationRepository(tx).findProofSubject(tenantId, presentationId));
+  }
+  history(tenantId: string, processId: string, presentationId: string) {
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).history(tenantId, processId, presentationId));
+  }
   list(input: PresentationListQuery) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).list(input)); }
   findById(tenantId: string, processId: string, presentationId: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).findById(tenantId, processId, presentationId)); }
   createFromForRepairRelease(input: CreatePresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).createFromForRepairRelease(input)); }
@@ -325,8 +463,8 @@ export async function createPrismaPresentationRepository(): Promise<RlsPrismaPre
   return new RlsPrismaPresentationRepository(prisma);
 }
 
-function mapPresentation(row: { id: string; tenant_id: string; process_id: string; release_id: string; due_at: Date; version: number; presented_at: Date | null; presented_by: string | null; voided_at: Date | null; voided_by: string | null; void_reason: string | null; created_by: string | null; updated_by: string | null; created_at: Date; updated_at: Date }): ImpoundPresentation {
-  return { id: row.id, tenantId: row.tenant_id, processId: row.process_id, releaseId: row.release_id, dueAt: row.due_at, version: row.version, presentedAt: row.presented_at ?? undefined, presentedBy: row.presented_by ?? undefined, voidedAt: row.voided_at ?? undefined, voidedBy: row.voided_by ?? undefined, voidReason: row.void_reason ?? undefined, createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at };
+function mapPresentation(row: PresentationStoredRow): ImpoundPresentation {
+  return { id: row.id, tenantId: row.tenant_id, processId: row.process_id, releaseId: row.release_id, dueAt: row.due_at, version: row.version, presentedAt: row.presented_at ?? undefined, presentedBy: row.presented_by ?? undefined, presentedReason: row.presented_reason ?? undefined, closureProofId: row.closure_proof_id ?? undefined, voidedAt: row.voided_at ?? undefined, voidedBy: row.voided_by ?? undefined, voidReason: row.void_reason ?? undefined, createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 function notFound(): PresentationError {
@@ -339,8 +477,4 @@ function closed(): PresentationError {
 
 function versionConflict(): PresentationError {
   return new PresentationError(409, "PRESENTATION_CONFLICT", "presentation_version_conflict", "Presentation obligation changed; reload it before correcting the deadline.");
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "P2002";
 }

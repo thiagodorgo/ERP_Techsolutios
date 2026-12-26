@@ -1636,6 +1636,7 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.rotate", "tx", "RAW-SQL($executeRaw)", "provider_connection_credentials", "PARAMETRO(tx de callback de run)", "×1"), "B-PROV-F1: encerra a credencial anterior quando uma nova é gravada. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro."],
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.rotate", "tx", "RAW-SQL($queryRaw)", "provider_connection_credentials", "PARAMETRO(tx de callback de run)", "×2"), "B-PROV-F1: trava a conexão e a credencial em uso e grava a nova credencial cifrada. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro e na linha gravada."],
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.rotate", "tx", "RAW-SQL($queryRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×1"), "B-PROV-F1: trava a conexão e a credencial em uso e grava a nova credencial cifrada. Corre no `tx` do `withTenantRls`, com `tenant_id` no filtro e na linha gravada."],
+  [k("L1", "src/modules/impound/impound.presentation-proof.ts", "-.requireStoredPresentationProofTx", "tx", "RAW-SQL($queryRaw)", "attachments", "PARAMETRO(tx)", "×1"), "Confere, na mesma transação do ato, que o comprovante guardado pertence à apresentação ou notificação da organização; só leitura com trava compartilhada."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([

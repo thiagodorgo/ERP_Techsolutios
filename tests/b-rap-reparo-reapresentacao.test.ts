@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { presentationAct } from "./helpers/presentation-proof.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -110,7 +111,7 @@ test("Correção de apresentação valida o contrato e preserva uma versão appe
     }),
     (error: unknown) => error instanceof PresentationError && error.statusCode === 409 && error.reason === "presentation_version_conflict",
   );
-  await service.complete(user, process.id, created.id, new Date("2026-12-21T13:00:00.000Z"));
+  await service.complete(user, process.id, created.id, await presentationAct(user.tenantId, created.id, new Date("2026-12-21T13:00:00.000Z")));
   await assert.rejects(
     () => service.correct(user, process.id, created.id, {
       due_at: "2026-12-22T12:00:00.000Z",
@@ -195,5 +196,5 @@ test("M05-08a anulação exige acesso ao pátio e não altera outro pátio", asy
     (error: unknown) => error instanceof PresentationError && error.statusCode === 404 && error.reason === "presentation_not_found");
   assert.deepEqual(await repository.findById(user.tenantId, blocked.id, blockedPresentation.id), before);
   assert.deepEqual(await impound.listEvents(user.tenantId, blocked.id), eventsBefore);
-  assert.ok((await service.void(user, allowed.id, allowedPresentation.id, { reason: "Duplicidade" })).voidedAt);
+  assert.ok((await service.void(user, allowed.id, allowedPresentation.id, await presentationAct(user.tenantId, allowedPresentation.id))).voidedAt);
 });

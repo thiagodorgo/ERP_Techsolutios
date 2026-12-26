@@ -130,17 +130,24 @@ if (!connectionString) {
       // da B porque isso grava em custody_events, onde outra suíte paralela instala/derruba um gatilho global de
       // falha injetada (b_rap_reparo_fail_event) — no CI isso devolveu 400 à B (run 50589401792).
       await admin.$executeRawUnsafe(
-        "INSERT INTO impound_presentation_versions (id, tenant_id, presentation_id, previous_due_at, due_at, reason, recorded_by, recorded_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz, $5::timestamptz, $6, $7::uuid, $8::timestamptz)",
-        randomUUID(), tenantB, presentationB, new Date("2026-12-20T12:00:00.000Z"), new Date("2026-12-22T12:00:00.000Z"), "Correção legítima da própria organização", userB, new Date("2026-12-19T12:00:00.000Z"),
+        `INSERT INTO impound_presentation_versions (
+          id, tenant_id, presentation_id, previous_due_at, due_at, reason, recorded_by, recorded_at,
+          process_id, version, kind, snapshot, previous_version_id
+        )
+        SELECT $1::uuid, tenant_id, presentation_id, $4::timestamptz, $5::timestamptz, $6, $7::uuid, $8::timestamptz,
+               process_id, 2, 'CORRECTION', snapshot || jsonb_build_object('dueAt', $9::text), id
+        FROM impound_presentation_versions
+        WHERE tenant_id = $2::uuid AND presentation_id = $3::uuid AND version = 1`,
+        randomUUID(), tenantB, presentationB, new Date("2026-12-20T12:00:00.000Z"), new Date("2026-12-22T12:00:00.000Z"), "Correção legítima da própria organização", userB, new Date("2026-12-19T12:00:00.000Z"), "2026-12-22T12:00:00.000Z",
       );
       await admin.$executeRawUnsafe(
         "UPDATE impound_presentations SET due_at = $1::timestamptz, version = 2, updated_by = $2::uuid WHERE tenant_id = $3::uuid AND id = $4::uuid",
         new Date("2026-12-22T12:00:00.000Z"), userB, tenantB, presentationB,
       );
-      assert.equal((await versionsSeenBy(tenantB, presentationB)).length, 1, "controle positivo: B vê a própria versão sob o papel sem bypass");
+      assert.equal((await versionsSeenBy(tenantB, presentationB)).length, 2, "controle positivo: B vê a própria versão sob o papel sem bypass");
 
       const before = await snapshotB();
-      assert.equal((before.versions as unknown[]).length, 1);
+      assert.equal((before.versions as unknown[]).length, 2);
 
       await t.test("camada 1 (HTTP, papel sem bypass): A não corrige nem conclui a reapresentação da B", async () => {
         const correction = { due_at: "2026-12-30T12:00:00.000Z", reason: "Tentativa de outra organização", expected_version: 2 };
