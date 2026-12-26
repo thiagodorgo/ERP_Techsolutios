@@ -22,8 +22,7 @@ export class PrismaNoticeEdictRepository implements NoticeEdictRepository {
     const scopeSql = scope.length ? Prisma.sql`AND ${Prisma.join(scope, ' AND ')}` : Prisma.empty;
     const monthStart = `${month}-01`;
     return withTenantRls(this.client, query.tenantId, (tx) => tx.$queryRaw<NoticeEdictSource[]>`
-      SELECT ip.incident_report_number AS "occurrenceNumber",
-             to_char(wo.removal_requested_at AT TIME ZONE COALESCE(y.timezone, 'America/Sao_Paulo'), 'YYYY-MM-DD') AS "occurrenceDate",
+      SELECT ip.removal_document_number AS "occurrenceNumber",
              ip.owner_name AS owner, fi.name AS creditor,
              (ip.financial_institution_id IS NOT NULL OR EXISTS (
                SELECT 1 FROM process_legal_restrictions r
