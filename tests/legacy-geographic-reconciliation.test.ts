@@ -117,3 +117,11 @@ test("reconciliação geográfica exige referência opaca por divergência", () 
 });
 
 // A referência deve continuar opaca ao agregar divergências.
+
+test("serviço rejeita relatório com dimensão ausente", async () => {
+  const { LegacyReconciliationService, LegacyReconciliationHttpError } = await import("../src/modules/legacy-import/reconciliation.service.js");
+  const row = { report_version: "legacy_reconciliation@2", integrity_sha256: "hash", status: "ready", dimension: "counts", result: {}, updated_at: new Date(0) };
+  const service = new LegacyReconciliationService({ save: async () => {}, list: async () => [row] } as never);
+  const actor = { tenantId: "tenant-synthetic", permissions: ["legacy_import:read", "legacy_import:read_reconciliation"] };
+  await assert.rejects(service.get(actor as never, "00000000-0000-4000-8000-000000000001"), (error: unknown) => error instanceof LegacyReconciliationHttpError && error.reason === "reconciliation_integrity_mismatch");
+});
