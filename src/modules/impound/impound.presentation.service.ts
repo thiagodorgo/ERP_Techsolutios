@@ -235,6 +235,12 @@ export class PresentationService {
     let firstFailure: { processId: string; error: unknown } | undefined;
     for (const candidate of overdue) {
       try {
+        // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
+        // atrasado do mesmo veículo avisa de novo. Sai ANTES da marca, que recusa o segundo com conflito (o aviso legal
+        // do primeiro fica preservado). A fábrica engole a própria falha e a chave por obrigação não duplica.
+        if (this.repairOverdueNotice) {
+          await this.repairOverdueNotice({ tenantId, processId: candidate.processId, presentationId: candidate.id, dueAt: candidate.dueAt, now });
+        }
         const result =
           await this.notificationService.markRepairPresentationOverdue(
             tenantId,
@@ -245,11 +251,6 @@ export class PresentationService {
             candidate.id,
           );
         if (result) marked += 1;
-        // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
-        // atrasado do mesmo veículo avisa de novo. A fábrica engole a própria falha e não para a varredura.
-        if (this.repairOverdueNotice) {
-          await this.repairOverdueNotice({ tenantId, processId: candidate.processId, presentationId: candidate.id, dueAt: candidate.dueAt, now });
-        }
       } catch (error) {
         failed += 1; // isola a obrigação que lança; as demais seguem
         firstFailure ??= { processId: candidate.processId, error };
