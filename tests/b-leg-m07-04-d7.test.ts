@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 // B-LEG-M07-04 (04c-D7) — provas em MEMÓRIA da guarda falha-fechada do rito fiscal (plano B-LEG-M07-04 §4).
 // Documento fiscal VIVO (DRAFT/PROCESSING/UNKNOWN/CONFIRMED/CANCELLING) exige rito concluído antes de estornar,
 // reabrir (release/revert) ou ajustar manualmente o ledger (ADJUSTMENT não-zero) / corrigir a data de entrada.
@@ -125,7 +126,7 @@ async function makeActiveProcess(tenantId: string): Promise<{ processId: string;
 // Libera + aprova (espelho do ato de autoridade) e liga uma decisão APPROVED, para a revogação ter alvo válido.
 async function approveRelease(tenantId: string, processId: string, approverId = randomUUID()): Promise<void> {
   const release = createMemoryReleaseService();
-  const started = await release.start(releaseActor(tenantId, approverId), processId, { recipient_name: "Fulano de Tal" });
+  const started = await release.start(releaseActor(tenantId, approverId), processId, { ...recipientForStart, recipient_name: "Fulano de Tal" });
   await release.approve(releaseActor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(releaseActor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 }

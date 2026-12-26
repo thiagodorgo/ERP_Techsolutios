@@ -7,6 +7,7 @@ import test, { after, afterEach, before, mock } from "node:test";
 import type { User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -147,11 +148,17 @@ async function emCustodia(tenantId: string, timezone = "America/Sao_Paulo"): Pro
 async function prontaParaLiberar(options: { tenantId?: string; timezone?: string; contato?: boolean } = {}): Promise<{ processId: string; releaseId: string }> {
   const tenantId = options.tenantId ?? ORG_A;
   const processId = await emCustodia(tenantId, options.timezone);
-  const iniciada = await http("POST", tenantId, `${processId}/release/start`, { recipient_name: "Quem Retira" });
+  const iniciada = await http("POST", tenantId, `${processId}/release/start`, recipientForStart);
   assert.equal(iniciada.status, 201, iniciada.text);
   if (options.contato !== false) {
     const contato = await http("POST", tenantId, `${processId}/release/recipient`, { recipient_phone: TELEFONE, recipient_street: RUA });
     assert.equal(contato.status, 200, contato.text);
+  } else {
+    // Retrato de liberação aberta antes da exigência de contato na abertura.
+    const repo = m.releases.getMemoryReleaseRepositoryForTests() as unknown as { releases: Array<{ id: string; recipientPhone?: string; recipientStreet?: string }> };
+    const legacy = repo.releases.find((release) => release.id === iniciada.body.data.id)!;
+    legacy.recipientPhone = undefined;
+    legacy.recipientStreet = undefined;
   }
   const conta = await m.contas.getMemoryFinancialAccountRepositoryForTests().create({ tenantId, name: `Caixa ${randomUUID()}`, kind: "cash", currency: "BRL", openingBalance: 0, status: "active" });
   await setProcessYardAccount(tenantId, processId, conta.id);

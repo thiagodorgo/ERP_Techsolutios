@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -157,7 +158,7 @@ test("A: livro vazio sem serviço diário -> start recusa release_daily_charges_
     dailyServiceCatalogId: undefined,
   });
   const release = createMemoryReleaseService();
-  await expectReason(release.start(actor(tenantId), ctx.processId, { recipient_name: "R" }), "release_daily_charges_unpostable");
+  await expectReason(release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" }), "release_daily_charges_unpostable");
 });
 
 test("A2: livro vazio com tarifa T -> start lança 3 DAILY e consume bloqueia dívida", async () => {
@@ -166,7 +167,7 @@ test("A2: livro vazio com tarifa T -> start lança 3 DAILY e consume bloqueia d�
   const ctx = await makeActiveProcess(tenantId, t0);
   const release = createMemoryReleaseService();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
-  await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const dailies = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId })).filter((line) => line.kind === "DAILY");
   assert.equal(dailies.length, 3, "start deve lançar 3 diárias");
@@ -232,7 +233,7 @@ test("B: controle (REMOVAL não quitada) -> permanece release_debts_unsettled", 
   const release = createMemoryReleaseService();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
-  await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
@@ -247,7 +248,7 @@ test("C: REMOVAL quitada antes do start -> consume bloqueia até quitar diárias
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   await quitFull(charge, tenantId, ctx.processId, actor(tenantId));
-  await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
@@ -258,7 +259,7 @@ test("D: entrada há 1h e livro vazio -> consume recusa release_no_charges_poste
   const t0 = new Date(Date.now() - 3_600_000);
   const ctx = await makeActiveProcess(tenantId, t0);
   const release = createMemoryReleaseService();
-  await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_no_charges_posted");
@@ -270,7 +271,7 @@ test("E: teto de 30 diárias -> start lança exatamente 30", async () => {
   const ctx = await makeActiveProcess(tenantId, t0, "THIRTY_DAYS_LEGACY");
   const release = createMemoryReleaseService();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
-  await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const dailies = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId })).filter((line) => line.kind === "DAILY");
   assert.equal(dailies.length, 30);
@@ -286,7 +287,7 @@ test("E2: no teto de 30 diárias, consume libera sem shortfall residual", async 
 
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
-  await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "AUT-E2", ...(await attachReleaseDocument(who, ctx.processId)) });
@@ -539,7 +540,7 @@ test("U-6: start fora de ACTIVE_CUSTODY recusa pela legalidade antes de fechar d
     reconciliationConsistent: true,
   });
 
-  await expectReason(release.start(actor(tenantId), ctx.processId, { recipient_name: "R" }), "invalid_transition");
+  await expectReason(release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" }), "invalid_transition");
   assert.equal(closeCalls, 0, "start recusado pela legalidade não fecha diárias");
 });
 
@@ -616,7 +617,7 @@ test("U-8: start falha com release_gate_unresolved quando chargeState retorna un
   release.closeDailies = async () => ({ examined: true, accrued: 0, errors: 0 });
   release.chargeState = async () => undefined;
 
-  await expectReason(release.start(actor(tenantId), ctx.processId, { recipient_name: "R" }), "release_gate_unresolved");
+  await expectReason(release.start(actor(tenantId), ctx.processId, { ...recipientForStart, recipient_name: "R" }), "release_gate_unresolved");
 });
 
 test("K-1: o API_CONTRACTS.md §3.12 atribui a cada rota só as razões que ela emite (J-624 C3-01)", () => {

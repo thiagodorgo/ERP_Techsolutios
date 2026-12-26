@@ -15,6 +15,7 @@ import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { JPEG_BYTES, PDF_BYTES } from "./helpers/upload-fixtures.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-DEPLOY-ACESSOS-INICIAIS (F6) — a trava por área, com login de verdade, app de produção e PostgreSQL sob papel sem
 // superusuário e sem bypass de RLS. A classe de cada rota vem de `src/modules/navigation/yard-areas.ts`.
@@ -464,7 +465,7 @@ if (!connectionString) {
       await passo(quem, "GET", `${processo}/charges`);
 
       // Liberação. O reboque de terceiro está sem validade, e quem atende a informa ali.
-      await passo(quem, "POST", `${processo}/release/start`, { recipient_name: "Pessoa que retira" });
+      await passo(quem, "POST", `${processo}/release/start`, { ...recipientForStart, recipient_name: "Pessoa que retira" });
       await passo(quem, "POST", `${processo}/release/recipient`, { recipient_name: "Pessoa que retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
       if (reboqueDeTerceiro) {
         const placaDoReboque = "RBQ1A23";

@@ -21,6 +21,7 @@ import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/a
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { assertApplicationNamePropagated, buildApplicationName, countBlockedStatements, withApplicationName } from "./helpers/pg-barrier.js";
 import { PDF_BYTES } from "./helpers/upload-fixtures.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString = process.env.DATABASE_URL?.trim();
@@ -674,7 +675,7 @@ if (!connectionString) {
     const adjustments = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_charges
       WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'ADJUSTMENT'`, a.tenantId, processId))[0]!.n;
     assert.equal(await adjustments(), 0);
-    await ok("abrir liberação", call(people.admin, "POST", `/impound-processes/${processId}/release/start`, {}), 201);
+    await ok("abrir liberação", call(people.admin, "POST", `/impound-processes/${processId}/release/start`, recipientForStart), 201);
     assert.equal(await adjustments(), 0, "o valor da filial de destino não pode gerar diferença de guincho");
     assert.equal(await dueCents(processId), 0);
   });
@@ -1265,7 +1266,7 @@ if (!connectionString) {
       ["dar vaga", () => call(people.admin, "POST", `${path}/spot`, { spot_id: other })],
       ["mudar a vaga", () => call(people.admin, "POST", `${path}/spot/move`, { from_spot_id: toSpot, to_spot_id: otherInY })],
       ["tirar a vaga", () => call(people.admin, "DELETE", `${path}/spot`, { spot_id: toSpot })],
-      ["abrir a liberação", () => call(people.admin, "POST", `${path}/release/start`, {})],
+      ["abrir a liberação", () => call(people.admin, "POST", `${path}/release/start`, recipientForStart)],
       ["incluir em lote", () => call(people.admin, "POST", `/auction-events/${event}/lots`, { process_id: processId })],
     ];
     const answers: unknown[] = [];
@@ -1431,7 +1432,7 @@ if (!connectionString) {
     };
     const still = await vehicle({ tow: { charged: 150, now: 170 } });
     await expensive(await removal(still));
-    await ok("sem troca", call(people.admin, "POST", `/impound-processes/${still}/release/start`, {}), 201);
+    await ok("sem troca", call(people.admin, "POST", `/impound-processes/${still}/release/start`, recipientForStart), 201);
 
     const moved = await vehicle({ tow: { charged: 150, now: 170 } });
     await expensive(await removal(moved));
@@ -1441,7 +1442,7 @@ if (!connectionString) {
       await ok("receber", receiveTransfer(people.admin, moved, begun.data.id), 200);
     }
     assert.deepEqual(await adjustments(moved), [], "trocar de pátio não lança guincho");
-    await ok("depois de duas trocas", call(people.admin, "POST", `/impound-processes/${moved}/release/start`, {}), 201);
+    await ok("depois de duas trocas", call(people.admin, "POST", `/impound-processes/${moved}/release/start`, recipientForStart), 201);
     const totals = async (processId: string) => (await adjustments(processId)).map((row) => Number(row.total));
     assert.deepEqual([await totals(still), await totals(moved)], [[20], [20]]);
   });
@@ -1572,7 +1573,7 @@ if (!connectionString) {
     const opening = await vehicle();
     const openingBody = await release(opening);
     const [opened, waiting] = await whileLocked(opening, [
-      () => call(people.liberacao, "POST", `/impound-processes/${opening}/release/start`, {}), () => exit(people.supervisor, opening, openingBody),
+      () => call(people.liberacao, "POST", `/impound-processes/${opening}/release/start`, recipientForStart), () => exit(people.supervisor, opening, openingBody),
     ]);
     assert.equal(opened.status, 201, JSON.stringify(opened.body));
     assert.deepEqual(reason(waiting), [409, "exit_blocked_by_active_release"]);

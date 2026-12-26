@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -128,7 +129,7 @@ async function processInRelease(tenantId: string): Promise<string> {
     currency: "BRL",
     occurredAt: new Date(),
   });
-  await createMemoryReleaseService().start({ tenantId, userId: randomUUID() }, process.id, { recipient_name: "R" });
+  await createMemoryReleaseService().start({ tenantId, userId: randomUUID() }, process.id, { ...recipientForStart, recipient_name: "R" });
   return process.id;
 }
 

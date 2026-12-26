@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 // B-LEG-M07-02a · T-01/T-02/T-03/T-05/T-06 (memória) — emissão NFS-e por encargo do pátio: elegibilidade do
 // ledger, tomador por papel, idempotência de resposta, estados honestos do despacho (timeout ⇒ UNKNOWN, lookup
 // antes de reenvio) e isolamento entre organizações. O produto real é exercitado: serviço + repositório de
@@ -176,7 +177,7 @@ async function makeReleasedProcess(tenantId: string, amounts: readonly string[] 
   const release = createMemoryReleaseService();
   const charging = createMemoryChargeService();
   const who = releaseActor(tenantId);
-  await release.start(who, process.id, { recipient_name: "Retirante Diferente" });
+  await release.start(who, process.id, { ...recipientForStart, recipient_name: "Retirante Diferente" });
   await release.setRecipient(who, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charging, tenantId, process.id, who);
   await release.approve(who, process.id, { authority_reference: "OFICIO-2026-0001", ...(await attachReleaseDocument(who, process.id)) });

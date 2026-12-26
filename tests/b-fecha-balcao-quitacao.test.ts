@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/f22-next-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -595,7 +596,7 @@ const releaseActor = (w: World) => ({
 
 async function start(w: World) {
   const release = createMemoryReleaseService();
-  await release.start(releaseActor(w), w.processId, { recipient_name: "Quem retira" });
+  await release.start(releaseActor(w), w.processId, recipientForStart);
   // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
   await release.setRecipient(releaseActor(w), w.processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(releaseActor(w), w.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(releaseActor(w), w.processId)) });

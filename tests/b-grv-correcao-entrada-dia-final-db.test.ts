@@ -9,6 +9,7 @@ import test, { after, before } from "node:test";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 // B-GRV-DESCONTO-PARCIAL, fatia F1, no PostgreSQL, sob papel NOSUPERUSER NOBYPASSRLS. A correção da entrada passa pela ROTA
 // (PATCH /impound-processes/:id); prévia, quitação e saída pelos serviços de produção. Tudo é semeado aqui: roda em banco só
@@ -114,7 +115,7 @@ if (!connectionString) {
       tenantId, profileId, yardId, at("2026-06-14T15:00"), at("2026-06-22T10:00"));
     await admin.$executeRawUnsafe(
       `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency) VALUES ($1::uuid, $2::uuid, 'REMOVAL', 1, 200, 200, 'BRL')`, tenantId, processId);
-    await release.start(operator, processId, { recipient_name: "Quem retira" });
+    await release.start(operator, processId, { ...recipientForStart, recipient_name: "Quem retira" });
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await release.setRecipient(operator, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await release.approve(operator, processId, { authority_reference: "AUT", ...(await attachReleaseDocument(operator, processId, admin)) });

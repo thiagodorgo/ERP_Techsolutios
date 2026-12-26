@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -101,7 +102,7 @@ async function makeActiveProcess(
 // (o espelho da linha de release_authority_decisions que o portal grava; a revogação a aponta).
 async function approveRelease(tenantId: string, processId: string, approverId = randomUUID()): Promise<{ releaseId: string; decisionId: string; approverId: string }> {
   const release = createMemoryReleaseService();
-  const started = await release.start(actor(tenantId, approverId), processId, { recipient_name: "Fulano de Tal" });
+  const started = await release.start(actor(tenantId, approverId), processId, { ...recipientForStart, recipient_name: "Fulano de Tal" });
   await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   const decisionId = randomUUID();
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, decisionId);
@@ -174,7 +175,7 @@ test("T-01 ato válido de autoridade no escopo C libera apenas processo elegíve
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(), actorId: undefined } });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined } });
   release.setProfileRequirementsForTests(tenantId, process.profileId, []);
-  await createMemoryReleaseService().start(actor(tenantId), process.id, { recipient_name: "Fulano" });
+  await createMemoryReleaseService().start(actor(tenantId), process.id, { ...recipientForStart, recipient_name: "Fulano" });
 
   const tokenOrgao = await signAuthoritySession({ credentialId: credOrgao.id }, { secret: "m09-05-t01-session-secret" });
   const list = await service.listApprovals({ authorization: `Bearer ${tokenOrgao}`, ip: "203.0.113.1" });
@@ -197,7 +198,7 @@ test("T-03 release/consume e saída para reparo recusam sem ato vigente (memóri
   const tenantId = await reset();
   const { processId } = await makeActiveProcess(tenantId);
   const release = createMemoryReleaseService();
-  await release.start(actor(tenantId), processId, { recipient_name: "Fulano" });
+  await release.start(actor(tenantId), processId, { ...recipientForStart, recipient_name: "Fulano" });
 
   // Sem APPROVED: consuma recusa na re-verificação do repo (release_authority_missing).
   await assert.rejects(
@@ -225,7 +226,7 @@ test("T-05 matriz de papéis em memória (admin, manager, operator, finance, aud
     const tenantId = await reset();
     const { processId } = await makeActiveProcess(tenantId);
     const release = createMemoryReleaseService();
-    const started = await release.start(actor(tenantId), processId, { recipient_name: "Fulano" });
+    const started = await release.start(actor(tenantId), processId, { ...recipientForStart, recipient_name: "Fulano" });
     const approverId = randomUUID();
     await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
     getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
@@ -243,7 +244,7 @@ test("T-05b auto-reversão: o próprio aprovador é recusado (409 release_author
   const tenantId = await reset();
   const { processId } = await makeActiveProcess(tenantId);
   const release = createMemoryReleaseService();
-  const started = await release.start(actor(tenantId), processId, { recipient_name: "Fulano" });
+  const started = await release.start(actor(tenantId), processId, { ...recipientForStart, recipient_name: "Fulano" });
   const approverId = randomUUID();
   await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
@@ -341,7 +342,7 @@ test("T-07 reimpressão do documento sem novo ato, conservando autoria e referê
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(), actorId: undefined } });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined } });
   releaseRepo.setProfileRequirementsForTests(tenantId, process.profileId, []);
-  await createMemoryReleaseService().start(actor(tenantId), process.id, { recipient_name: "Fulano" });
+  await createMemoryReleaseService().start(actor(tenantId), process.id, { ...recipientForStart, recipient_name: "Fulano" });
 
   const first = await service.decide({ authorization: `Bearer ${token}`, processId: process.id, body: { decision: "APPROVE", reference: "OF-AUTORIA" }, ip: "203.0.113.40" });
   assert.equal(first.kind, "approved");
@@ -410,7 +411,7 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
   const { processId } = await makeActiveProcess(tenantId);
   const release = createMemoryReleaseService();
   const approverId = randomUUID();
-  const started = await release.start(actor(tenantId, approverId), processId, { recipient_name: "Fulano" });
+  const started = await release.start(actor(tenantId, approverId), processId, { ...recipientForStart, recipient_name: "Fulano" });
   await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
@@ -442,7 +443,7 @@ test("T-23 positivo e negativo PELA ROTA: revogador distinto, permissionado e co
   const { processId } = await makeActiveProcess(tenantId);
   const release = createMemoryReleaseService();
   const approverId = randomUUID();
-  const started = await release.start(actor(tenantId, approverId), processId, { recipient_name: "Fulano" });
+  const started = await release.start(actor(tenantId, approverId), processId, { ...recipientForStart, recipient_name: "Fulano" });
   await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 

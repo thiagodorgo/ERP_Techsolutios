@@ -28,6 +28,7 @@ import {
   waitForOwnBlockedStatement,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const connectionString = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("m0308a-reversal");
@@ -415,7 +416,7 @@ if (!connectionString) {
   async function readyToLeave(w: World): Promise<{ processId: string; act: Awaited<ReturnType<typeof pay>> }> {
     const processId = await newProcess(w);
     await addCharge(w, processId, "150.00");
-    await release.start(releaseActor(w), processId, { recipient_name: "Quem Retira" });
+    await release.start(releaseActor(w), processId, { ...recipientForStart, recipient_name: "Quem Retira" });
     await release.approve(releaseActor(w), processId, { authority_reference: "AUT", ...(await attachReleaseDocument(w, processId, admin)) });
     await release.setRecipient(releaseActor(w), processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     const act = await pay(w, processId, "150.00");
@@ -981,7 +982,7 @@ if (!connectionString) {
   /** Teto de 30 diárias cheio, liberação aberta e entrada corrigida DEPOIS de pagar: faltam 2 dias que ninguém mais varre. */
   async function paidThenCorrectedInRelease(w: Tariffed): Promise<{ processId: string; settlementId: string }> {
     const processId = await parked(w.capped, 200.5);
-    await release.start(releaseActor(w), processId, { recipient_name: "Quem Retira" });
+    await release.start(releaseActor(w), processId, { ...recipientForStart, recipient_name: "Quem Retira" });
     await release.approve(releaseActor(w), processId, { authority_reference: "AUT", ...(await attachReleaseDocument(w, processId, admin)) });
     await release.setRecipient(releaseActor(w), processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     const act = await pay(w, processId, "1700.00");

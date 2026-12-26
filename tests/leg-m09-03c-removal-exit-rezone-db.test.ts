@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -22,7 +23,7 @@ if (!connectionString) {
     const h = await bootstrap(connectionString);
     try {
       const seed = await seedProcess(h, "70.00", "100.00");
-      const view = await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      const view = await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const rows = await h.client.$queryRaw<Array<{ total_amount: string; adjustment_of_charge_id: string | null; client_action_id: string | null }>>`
         SELECT total_amount::text, adjustment_of_charge_id, client_action_id
         FROM process_charges
@@ -55,7 +56,7 @@ if (!connectionString) {
     try {
       for (const [entry, exit] of [["100.00", "100.00"], ["100.00", "70.00"]] as const) {
         const seed = await seedProcess(h, entry, exit);
-        await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+        await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
         const rows = await adjustmentRows(h, seed);
         assert.deepEqual(rows, [], `${entry} → ${exit} não lança ajuste`);
       }
@@ -68,12 +69,12 @@ if (!connectionString) {
     const h = await bootstrap(connectionString);
     try {
       const seed = await seedProcess(h, "70.00", "100.00");
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       await h.client.$transaction(async (tx) => {
         await tx.impoundRelease.updateMany({ where: { tenant_id: seed.tenantId, process_id: seed.processId }, data: { status: "REVOKED" } });
         await tx.impoundProcess.update({ where: { id: seed.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null } });
       });
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const rows = await adjustmentRows(h, seed);
       assert.equal(rows.length, 1);
       assert.equal(rows[0]!.total_amount, "30.00");
@@ -87,7 +88,7 @@ if (!connectionString) {
     try {
       const seed = await seedProcess(h, "70.00", "100.00");
       await h.client.processCharge.delete({ where: { id: seed.removalId } });
-      const view = await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      const view = await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.equal(view.release.status, "IN_PROGRESS");
       assert.deepEqual(await adjustmentRows(h, seed), []);
     } finally {
@@ -100,7 +101,7 @@ if (!connectionString) {
     try {
       const seed = await seedProcess(h, "70.00", "100.00");
       await assert.rejects(
-        h.release.start({ ...seed.actor, tenantId: randomUUID() }, seed.processId, { recipient_name: "Pessoa recebedora" }),
+        h.release.start({ ...seed.actor, tenantId: randomUUID() }, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" }),
         (error: unknown) => reasonOf(error) === "process_not_found",
       );
       const outsider = await h.withTenantRls(h.client, seed.tenantId, async (tx) => {
@@ -109,7 +110,7 @@ if (!connectionString) {
         return user;
       });
       await assert.rejects(
-        h.release.start({ tenantId: seed.tenantId, userId: outsider.id }, seed.processId, { recipient_name: "Pessoa recebedora" }),
+        h.release.start({ tenantId: seed.tenantId, userId: outsider.id }, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" }),
         (error: unknown) => reasonOf(error) === "process_not_found",
       );
       assert.deepEqual(await adjustmentRows(h, seed), []);
@@ -136,7 +137,7 @@ if (!connectionString) {
         CREATE CONSTRAINT TRIGGER ${triggerName}
         AFTER INSERT ON impound_releases DEFERRABLE INITIALLY DEFERRED
         FOR EACH ROW EXECUTE FUNCTION public.${functionName}()`);
-      const response = await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { recipient_name: "Pessoa recebedora" });
+      const response = await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.ok(response.status >= 400, `falha controlada precisa responder erro: ${JSON.stringify(response.body)}`);
       assert.deepEqual(await atomicSnapshot(h, seed), before);
     } finally {
@@ -153,7 +154,7 @@ if (!connectionString) {
       const accountId = await seedAccount(h, seed.tenantId);
       assert.equal((await settleViaRoute(h, seed, accountId, "70.00", [seed.removalId])).status, 200);
       const removalBefore = await removalSnapshot(h, seed);
-      const started = await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { recipient_name: "Pessoa recebedora" });
+      const started = await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.equal(started.status, 201);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
       const releaseRows = await h.client.$queryRawUnsafe<Array<{ id: string }>>(
@@ -190,7 +191,7 @@ if (!connectionString) {
       const seed = await seedProcess(h, "70.00", "70.00");
       const accountId = await seedAccount(h, seed.tenantId);
       assert.equal((await settleViaRoute(h, seed, accountId, "70.00", [seed.removalId])).status, 200);
-      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { recipient_name: "Pessoa recebedora" })).status, 201);
+      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { ...recipientForStart, recipient_name: "Pessoa recebedora" })).status, 201);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/approve`, { authority_reference: "AUT-03C", ...(await attachReleaseDocument(seed, seed.processId, h.client)) })).status, 200);
       assert.deepEqual(await adjustmentRows(h, seed), []);
@@ -225,7 +226,7 @@ if (!connectionString) {
       const seed = await seedProcess(h, "100.00", "100.00");
       await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: seed.removalId, description: "desconto autorizado" });
       const antes = await h.charge.getStatement(seed.actor, seed.processId);
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const depois = await h.charge.getStatement(seed.actor, seed.processId);
       assert.equal(antes.balance, "80.00");
       assert.equal(depois.balance, "80.00", "tarifa igual não pode desfazer o desconto");
@@ -241,7 +242,7 @@ if (!connectionString) {
       const seed = await seedProcess(h, "100.00", "100.00");
       await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "100.00", total_amount: "-100.00", adjustment_of_charge_id: seed.removalId, description: "remoção indevida estornada" });
       const antes = await h.charge.getStatement(seed.actor, seed.processId);
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const depois = await h.charge.getStatement(seed.actor, seed.processId);
       assert.equal(antes.balance, "0.00");
       assert.equal(depois.balance, "0.00", "tarifa igual não pode desfazer o estorno");
@@ -256,7 +257,7 @@ if (!connectionString) {
     try {
       const seed = await seedProcess(h, "100.00", "130.00");
       await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "50.00", adjustment_of_charge_id: seed.removalId, description: "acréscimo autorizado" });
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const rows = await adjustmentRows(h, seed);
       assert.deepEqual(rows.filter((r) => r.client_action_id !== null).map((r) => r.total_amount), ["30.00"], "só a diferença de tarifa");
       assert.deepEqual(rows.filter((r) => r.client_action_id === null).map((r) => r.total_amount), ["50.00"], "acréscimo manual intacto");
@@ -271,7 +272,7 @@ if (!connectionString) {
     try {
       const seed = await seedProcess(h, "100.00", "130.00");
       await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: seed.removalId, description: "desconto autorizado" });
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.deepEqual(shape(await adjustmentRows(h, seed)), [["-20.00", false], ["30.00", true]]);
       assert.equal((await h.charge.getStatement(seed.actor, seed.processId)).balance, "110.00");
     } finally {
@@ -284,9 +285,9 @@ if (!connectionString) {
     try {
       const seed = await seedProcess(h, "100.00", "130.00");
       await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: seed.removalId, description: "desconto autorizado" });
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       await revertRelease(h, seed);
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.deepEqual(shape(await adjustmentRows(h, seed)), [["-20.00", false], ["30.00", true]]);
       assert.equal((await h.charge.getStatement(seed.actor, seed.processId)).balance, "110.00");
     } finally {
@@ -298,12 +299,12 @@ if (!connectionString) {
     const h = await bootstrap(connectionString);
     try {
       const seed = await seedProcess(h, "100.00", "130.00");
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       assert.equal(typeof (await adjustmentId(h, seed)), "string");
       await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "30.00", total_amount: "-30.00", adjustment_of_charge_id: seed.removalId, description: "dispensa do reajuste de saída" });
       const antes = await h.charge.getStatement(seed.actor, seed.processId);
       await revertRelease(h, seed);
-      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await h.release.start(seed.actor, seed.processId, { ...recipientForStart, recipient_name: "Pessoa recebedora" });
       const depois = await h.charge.getStatement(seed.actor, seed.processId);
       assert.equal(antes.balance, "100.00");
       assert.equal(depois.balance, "100.00", "a dispensa manual não pode ser desfeita");
