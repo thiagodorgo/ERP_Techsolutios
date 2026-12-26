@@ -245,6 +245,18 @@ test("assinatura com pessoa ou versão antiga é recusada sem gravar", async () 
   }
 });
 
+test("portão recusa duas testemunhas iguais na prova de recusa", async () => {
+  const { evaluateYardExitProof } = await import("../src/modules/checklists/yard-exit-proof.js");
+  const proof = {
+    release: { id: "r", createdAt: new Date(0), recipientPartyId: "p", recipientVersion: 1 },
+    exitRun: { status: "completed", startedAt: new Date(1) },
+    recipientSignature: { status: "refused" as const, attachmentPresent: false, recipientPartyId: "p", recipientVersion: 1 },
+    latestAcknowledgement: { recipientPartyId: "p", recipientVersion: 1, refused: true, refusalReason: "recusa", witnesses: ["igual", "igual"] },
+  };
+  assert.equal(evaluateYardExitProof(proof).status, "refusal_incomplete");
+  assert.equal(evaluateYardExitProof({ ...proof, latestAcknowledgement: { ...proof.latestAcknowledgement, witnesses: ["uma", "duas"] } }).status, "satisfied");
+});
+
 function isChecklistError(statusCode: number, reason: string) {
   return (error: unknown): boolean => {
     const candidate = error as { statusCode?: number; reason?: string };
