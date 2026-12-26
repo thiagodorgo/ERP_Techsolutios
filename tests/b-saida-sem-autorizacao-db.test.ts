@@ -344,6 +344,38 @@ if (!connectionString) {
   };
 
   // ── T-01 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // Suplemento DB de T-TP-01/14: a ação e a tentativa de exclusão atravessam as rotas HTTP.
+  test("troca conserva a passagem e retém o documento que a autorizou", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const auth = await order(processId);
+    const before = (await query(`SELECT yard_id, status, entered_at, frozen_at, daily_paid_stop_at, branch_id
+      FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0];
+    await ok("iniciar troca", exit(people.supervisor, processId, { ...auth, destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+    const after = (await query(`SELECT yard_id, status, entered_at, frozen_at, daily_paid_stop_at, branch_id
+      FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0];
+    assert.deepEqual(after, before, "a troca ainda não muda a passagem nem seus marcos de cobrança");
+    assert.deepEqual(await spotOf(fromSpot), { status: "FREE", current_process_id: null });
+    assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+    const transfers = await query(`SELECT from_yard_id, to_yard_id, from_spot_id, to_spot_id, status, authorization_document_id
+      FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId);
+    assert.deepEqual(transfers, [{ from_yard_id: a.yardX, to_yard_id: a.yardY, from_spot_id: fromSpot,
+      to_spot_id: toSpot, status: "IN_TRANSIT", authorization_document_id: auth.document_id }]);
+    const exits = await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_exits
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId);
+    assert.equal(exits[0]!.n, 0, "troca não fabrica ato de saída");
+    const events = await query<{ phase: string }>(`SELECT payload->>'phase' AS phase FROM custody_events
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND type = 'YARD_TRANSFER'`, a.tenantId, processId);
+    assert.deepEqual(events, [{ phase: "started" }]);
+    const deletion = await call(people.supervisor, "DELETE", `/attachments/${String(auth.document_id)}`);
+    assert.deepEqual(reason(deletion), [409, "attachment_supports_release"]);
+    const attachment = await query<{ deleted_at: Date | null }>(`SELECT deleted_at FROM attachments
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, auth.document_id);
+    assert.deepEqual(attachment, [{ deleted_at: null }]);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
