@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-patio-criterio-db.test.ts",
+  "destination": "postgres",
+  "reason": "F16 verifica que a recusa de criação incompleta não grava o pátio no PostgreSQL."
+}
