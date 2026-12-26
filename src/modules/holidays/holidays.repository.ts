@@ -21,8 +21,8 @@ export class InMemoryHolidayRepository implements HolidayRepository {
   private readonly holidays = new Map<string, HolidayDate>();
 
   async create(input: CreateHolidayInput): Promise<HolidayDate> {
-    if (this.hasMonthDay(input.tenantId, input.month, input.day)) {
-      throw new HolidayError(409, "HOLIDAY_CONFLICT", "duplicate_month_day", "A holiday for this month/day already exists.");
+    if (input.isActive !== false && this.hasMonthDay(input.tenantId, input.scope, input.month, input.day)) {
+      throw new HolidayError(409, "HOLIDAY_CONFLICT", "holiday_exists", "Já existe feriado ativo nesta data e abrangência.");
     }
 
     const now = new Date();
@@ -62,13 +62,8 @@ export class InMemoryHolidayRepository implements HolidayRepository {
     // Feriado global (tenant_id null) não é editável pela organização.
     if (!current || current.tenantId !== input.tenantId) return undefined;
 
-    if (
-      input.month !== undefined &&
-      input.day !== undefined &&
-      (input.month !== current.month || input.day !== current.day) &&
-      this.hasMonthDay(input.tenantId, input.month, input.day)
-    ) {
-      throw new HolidayError(409, "HOLIDAY_CONFLICT", "duplicate_month_day", "A holiday for this month/day already exists.");
+    if ((input.isActive ?? current.isActive) && this.hasMonthDay(input.tenantId, input.scope ?? current.scope, input.month ?? current.month, input.day ?? current.day, current.id)) {
+      throw new HolidayError(409, "HOLIDAY_CONFLICT", "holiday_exists", "Já existe feriado ativo nesta data e abrangência.");
     }
 
     const updated: HolidayDate = {
@@ -84,9 +79,9 @@ export class InMemoryHolidayRepository implements HolidayRepository {
     this.holidays.clear();
   }
 
-  private hasMonthDay(tenantId: string, month: number, day: number): boolean {
+  private hasMonthDay(tenantId: string, scope: string, month: number, day: number, exceptId?: string): boolean {
     return [...this.holidays.values()].some(
-      (item) => item.tenantId === tenantId && item.month === month && item.day === day,
+      (item) => item.tenantId === tenantId && item.scope === scope && item.month === month && item.day === day && item.isActive && item.id !== exceptId,
     );
   }
 

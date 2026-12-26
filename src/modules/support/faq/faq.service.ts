@@ -57,7 +57,8 @@ export class FaqService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
-    return this.repository.create(input);
+    if (input.isActive) await this.assertTopicAvailable(actor.tenantId, input.tenantId, input.topic);
+    try { return await this.repository.create(input); } catch (error) { this.mapTopicConflict(error); }
   }
 
   async get(actor: FaqActorContext, faqId: string): Promise<FaqItem> {
@@ -83,11 +84,28 @@ export class FaqService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
+    if ((input.isActive ?? item.isActive)) await this.assertTopicAvailable(actor.tenantId, item.tenantId, input.topic ?? item.topic, item.id);
+    let updated: FaqItem | undefined;
+    try { updated = await this.repository.update(input); } catch (error) { this.mapTopicConflict(error); }
     if (!updated) {
       throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
     }
     return updated;
+  }
+  private async assertTopicAvailable(visibleTenant: string, owner: string | null, topic: string, exceptId?: string): Promise<void> {
+    let offset = 0;
+    for (;;) {
+      const page = await this.repository.list({ tenantId: visibleTenant, topic, isActive: true, limit: 100, offset });
+      if (page.items.some(item => item.tenantId === owner && item.topic === topic && item.id !== exceptId)) {
+        throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
+      }
+      offset += page.items.length;
+      if (!page.items.length || offset >= page.total) return;
+    }
+  }
+  private mapTopicConflict(error: unknown): never {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
+    throw error;
   }
 }
 

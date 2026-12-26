@@ -56,7 +56,7 @@ test("create: duplicata na MESMA organização (month/day) → 409", async () =>
   await service.create(actor("tenant-a"), { month: 5, day: 1, name: "Aniversário da cidade" });
   await assert.rejects(
     service.create(actor("tenant-a"), { month: 5, day: 1, name: "Outra data" }),
-    (error: unknown) => error instanceof HolidayError && error.statusCode === 409 && error.reason === "duplicate_month_day",
+    (error: unknown) => error instanceof HolidayError && error.statusCode === 409 && error.reason === "holiday_exists",
   );
 });
 
