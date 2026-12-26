@@ -9745,3 +9745,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .caixa-patio__recebimentos b { flex: none; font-variant-numeric: tabular-nums; }
 .caixa-patio__quem { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* fim B-FECHA-BALCAO-QUITACAO-TELA (C1b) */
+
+/* Chamado: três arranjos sobre o mesmo formulário e estado. */
+@media (min-width: 1200px) {
+  .work-order-create--b .work-order-form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.work-order-create--c .work-order-form-grid { grid-template-columns: minmax(0, 1fr); }
+.work-order-create--c .work-order-form-grid > * { width: 100%; }

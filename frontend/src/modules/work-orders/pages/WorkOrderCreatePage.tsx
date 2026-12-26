@@ -42,7 +42,7 @@ export function WorkOrderCreatePage() {
   }
 
   return (
-    <section className="page-stack work-orders-page" data-appearance={appearance}>
+    <section className={`page-stack work-orders-page work-order-create--${appearance.toLowerCase()}`} data-appearance={appearance}>
       <header className="page-heading">
         <span>Ordens de Serviço</span>
         <h1><ClipboardList size={24} /> Inserir chamado</h1>
