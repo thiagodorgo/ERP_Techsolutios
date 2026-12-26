@@ -195,6 +195,19 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "Informe a referência do edital (uma designação real, não uma rodada vazia).";
     case "classification_invalid":
       return "Classificação inválida. Escolha Conservado, Sucata ou Inservível.";
+    // Edital que nasce incompleto é recusado.
+    case "edict_incomplete":
+      return "Preencha a classificação, a data de publicação e o prazo do edital.";
+    case "edict_period_too_short":
+      return "O prazo do edital deve ser de pelo menos 15 dias úteis.";
+    case "published_at_invalid":
+      return "Informe uma data de publicação válida.";
+    case "business_days_invalid":
+      return "Informe o prazo em número inteiro de dias úteis, de 15 a 3650.";
+    case "edict_reference_too_long":
+      return "A referência do edital aceita no máximo 200 caracteres.";
+    case "auction_edict_wrong_state":
+      return "O edital só pode ser registrado antes do preparo para o leilão.";
     // Defensivos da FSM/gate.
     case "auction_gate_unresolved":
       return "Não foi possível validar as pré-condições do leilão. Recarregue o dossiê e tente novamente.";
