@@ -366,7 +366,9 @@ export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
 
 // B-PAGOU-PARA-DIARIA (F2) — o que o processo deve FORA as diárias, em centavos. Cada linha exigível é avaliada sozinha, com a
 // própria quitação: o reajuste da remoção na saída nunca se soma ao reboque (P-03c). `checkedAt` é a hora da conferência
-// (régua do `settledAt`): paga depois dela ainda estava em aberto. `recordedAt` é o `created_at` da conferência (régua do
+// (régua do `settledAt`): paga depois dela ainda estava em aberto. A data do pagamento é informada por quem quita: registrada
+// depois da conferência (`updatedAt`, que nessas linhas só muda na quitação e no estorno), ela não volta no tempo para confirmar
+// a parada. `recordedAt` é o `created_at` da conferência (régua do
 // `createdAt` das linhas): o que nasceu depois não conta. Assim a resposta fica congelada no instante da conferência.
 export function openNonDailyCents(lines: readonly ProcessCharge[], at: { readonly checkedAt: Date; readonly recordedAt?: Date }): number {
   const { recordedAt } = at;
@@ -374,7 +376,8 @@ export function openNonDailyCents(lines: readonly ProcessCharge[], at: { readonl
   let cents = 0;
   for (const line of known) {
     if (line.kind === "DAILY" || (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line))) continue;
-    const paidByThen = line.settledAt !== undefined && line.settledAt.getTime() <= at.checkedAt.getTime(); // LEGACY_STOP_PAID_BY_THEN
+    const paidByThen = line.settledAt !== undefined && line.settledAt.getTime() <= at.checkedAt.getTime() // LEGACY_STOP_PAID_BY_THEN
+      && (recordedAt === undefined || line.updatedAt.getTime() <= recordedAt.getTime()); // LEGACY_STOP_PAYMENT_REGISTERED_BY_THEN
     if (!paidByThen) cents += Math.max(0, dailyNetCents(line.id, known));
   }
   return cents;
