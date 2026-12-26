@@ -30,7 +30,7 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     );
     await assert.rejects(
       () => service.create(actor, { name: tag, scope: "PUBLIC_AGREEMENT", appliesToAllYards: false, yardIds: [yards[0]!.id, randomUUID()] }),
-      (error: unknown) => error instanceof Error && error.message.includes("23503") && error.message.includes("jurisdiction_profile_yards_tenant_id_yard_id_fkey"),
+      (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 422 && (error as { reason?: string }).reason === "invalid_yard_reference",
     );
     const remaining = await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid AND name = ${tag}`;
     assert.equal(Number(remaining[0]!.count), 0);
@@ -56,7 +56,8 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ name: tag, scope: "PUBLIC_AGREEMENT", appliesToAllYards: false, yardIds: [yards[0]!.id, randomUUID()] }),
       });
-      assert.equal(response.status, 500, await response.text());
+      assert.equal(response.status, 422);
+      assert.equal((await response.json() as { error: { reason: string } }).error.reason, "invalid_yard_reference");
       const afterRoute = await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid AND name = ${tag}`;
       const linksAfterRoute = await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count FROM jurisdiction_profile_yards WHERE tenant_id = ${tenantId}::uuid`;
       assert.equal(Number(afterRoute[0]!.count), 0);

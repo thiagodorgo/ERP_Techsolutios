@@ -245,6 +245,9 @@ function mapReleaseRequirements(value: Prisma.JsonValue): ReleaseRequirement[] {
 
 // P2002 (unique) → 409 JURISDICTION_CONFLICT (chave natural (tenant, name)).
 function translateJurisdictionError(error: unknown): unknown {
+  if (error instanceof Error && error.message.includes("23503") && error.message.includes("jurisdiction_profile_yards_tenant_id_yard_id_fkey")) {
+    return new JurisdictionError(422, "JURISDICTION_INVALID", "invalid_yard_reference", "Um pátio informado não existe nesta organização.");
+  }
   if (isPrismaError(error, "P2002")) {
     return new JurisdictionError(409, "JURISDICTION_CONFLICT", "duplicate_name", "A jurisdiction profile with this name already exists.");
   }

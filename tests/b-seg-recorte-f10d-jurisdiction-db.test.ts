@@ -240,7 +240,7 @@ if (!connectionString) {
     assert.deepEqual(await state(), before);
   });
 
-  test("T-F10d-NO-READER-DB: serviço Prisma sem leitor responde 503 só na escrita, sem gravar; leitura e portal seguem", async () => {
+  test("T-F10d-NO-READER-DB: sem leitor, leitura e escrita respondem 503; portal segue", async () => {
     const [{ JurisdictionService }, { RlsPrismaJurisdictionRepository }] = await Promise.all([
       import("../src/modules/jurisdiction/jurisdiction.service.js"),
       import("../src/modules/jurisdiction/jurisdiction-prisma.repository.js"),
@@ -254,8 +254,8 @@ if (!connectionString) {
     await assert.rejects(service.updateWithChanges(actor, fixture.authority1, { active: false }), unavailable);
     await assert.rejects(service.update(actor, fixture.authority1, { active: false }), unavailable);
     assert.deepEqual(await state(), before);
-    assert.equal((await service.get(actor, fixture.authority2)).id, fixture.authority2);
-    assert.ok((await service.list(actor, {})).total >= 2);
+    await assert.rejects(service.get(actor, fixture.authority2), unavailable);
+    await assert.rejects(service.list(actor, {}), unavailable);
     assert.equal((await service.getPortalProfile(fixture.tenant, fixture.authority1))?.ownerNotifDays !== undefined, true);
   });
 
