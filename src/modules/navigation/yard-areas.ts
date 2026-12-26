@@ -901,6 +901,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /users",
     "POST /users/access-grants",
   ]),
+  // B-USUARIO-TROCA-EMAIL (conserto n5): pedir e cancelar a troca administrada de e-mail são irmãs da
+  // administração de usuários — o gestor de um só pátio usa dentro do alcance dele (a rota confere alcance e
+  // hierarquia e responde 404 fora dele); nenhum papel ganha poder novo (mesmo users.manage das irmãs).
+  ...area({
+    area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.manage"],
+    evidence: "tests/b-usuarios-por-patio-db.test.ts",
+  }, [
+    "POST /users/:userId/email-change",
+    "DELETE /users/:userId/email-change",
+  ]),
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.read"],
