@@ -33,3 +33,14 @@ test("T-16: portão deixa tenant e contexto ausente para o RBAC", async () => {
     assert.equal(nextCalled, true);
   }
 });
+
+test("T-16: identidade de plataforma do token não desaparece com contexto persistido tenant", async () => {
+  const { rejectPlatformIdentities } = await import("../src/modules/payouts/payout-platform-identity.js");
+  let status = 0;
+  let nextCalled = false;
+  const response = { status(code: number) { status = code; return this; }, json() { return this; } };
+  const request = { actor: { roles: ["platform_admin"] }, tenantContext: { roles: ["tenant_admin"] } };
+  rejectPlatformIdentities(request as never, response as never, () => { nextCalled = true; });
+  assert.equal(status, 403);
+  assert.equal(nextCalled, false);
+});

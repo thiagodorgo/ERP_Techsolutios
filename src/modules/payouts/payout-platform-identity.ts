@@ -9,7 +9,7 @@ export function rejectPlatformIdentities(
   response: import("express").Response,
   next: import("express").NextFunction,
 ): void {
-  if (isPayoutPlatformIdentity(request.tenantContext?.roles ?? [])) {
+  if (isPayoutPlatformIdentity(request.tenantContext?.roles ?? []) || isPayoutPlatformIdentity(request.actor?.roles ?? [])) {
     response.status(403).json({ error: { code: "FORBIDDEN", reason: "platform_identity_forbidden" } });
     return;
   }
