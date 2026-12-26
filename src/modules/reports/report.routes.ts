@@ -11,7 +11,7 @@ import { parseNotificationEdictMonth } from "../impound/impound.notification-edi
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
-import type { ReportExportFile } from "./report.types.js";
+import { ReportError, type ReportExportFile } from "./report.types.js";
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
@@ -41,6 +41,7 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão
   // (read + export). O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
   router.get("/reports/notification-edicts/monthly", requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
+    if (Object.keys(request.query).some((key) => key !== "month")) throw new ReportError(400, "REPORT_INVALID_REQUEST", "unexpected_filter", "Os filtros do relatório são inválidos.");
     const { month } = parseNotificationEdictMonth(request.query.month);
     sendJson(response, { data: await loadActorNoticeEdictPreview(requireTenantContext(request), month) });
   }));
