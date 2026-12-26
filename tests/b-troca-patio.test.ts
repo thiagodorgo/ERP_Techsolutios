@@ -375,3 +375,74 @@ test("trajeto bloqueia inclusão simples e em massa em lote depois da trava", as
     assert.equal(reads, 1, kind);
   }
 });
+
+// Controles complementares com história semeada; não substituem as jornadas HTTP ou DB.
+test("memória conserva a primeira entrada, retém documentos e bloqueia vagas em trajeto", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetYardRuntimeForTests();
+  const { getMemoryBranchRepositoryForTests, resetBranchRuntimeForTests } = await import("../src/modules/branches/branch.service.js");
+  resetBranchRuntimeForTests();
+  try {
+    const tenantId = randomUUID();
+    const processId = randomUUID();
+    const actorId = randomUUID();
+    const yards = getMemoryYardRepositoryForTests();
+    const branches = getMemoryBranchRepositoryForTests();
+    const makeYard = async (name: string, timezone: string) => {
+      const branchId = randomUUID();
+      const yard = await yards.createYard({ tenantId, branchId, name, address: "Rua", timezone });
+      branches.registerYardForTests(tenantId, yard.id, branchId);
+      return { yard, branchId };
+    };
+    const origin = await makeYard("Entrada", "Pacific/Kiritimati");
+    const middle = await makeYard("Intermediário", "America/Sao_Paulo");
+    const current = await makeYard("Atual", "America/Adak");
+    const impound = getMemoryImpoundRepositoryForTests();
+    const now = new Date("2026-01-04T12:00:00Z");
+    impound.seedProcessForTests({ id: processId, tenantId, yardId: current.yard.id, vehicleUnidentified: false,
+      profileId: randomUUID(), status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt: new Date("2026-01-01T12:00:00Z"),
+      custodySeqHead: 0, createdAt: now, updatedAt: now });
+    const firstDocument = randomUUID();
+    const openDocument = randomUUID();
+    const foreignDocument = randomUUID();
+    impound.seedYardTransferForTests({ id: randomUUID(), tenantId, processId, fromYardId: middle.yard.id, toYardId: current.yard.id,
+      status: "CANCELLED", authorizationDocumentId: randomUUID(), createdAt: new Date("2025-12-30T13:00:00Z"), closedAt: new Date("2025-12-30T14:00:00Z") });
+    impound.seedYardTransferForTests({ id: randomUUID(), tenantId: randomUUID(), processId, fromYardId: current.yard.id, toYardId: middle.yard.id,
+      status: "RECEIVED", authorizationDocumentId: foreignDocument, createdAt: new Date("2025-12-31T13:00:00Z"), closedAt: new Date("2025-12-31T14:00:00Z") });
+    impound.seedYardTransferForTests({ id: randomUUID(), tenantId, processId, fromYardId: origin.yard.id, toYardId: middle.yard.id,
+      status: "RECEIVED", authorizationDocumentId: firstDocument, createdAt: new Date("2026-01-01T13:00:00Z"), closedAt: new Date("2026-01-01T14:00:00Z") });
+    impound.seedYardTransferForTests({ id: randomUUID(), tenantId, processId, fromYardId: middle.yard.id, toYardId: current.yard.id,
+      status: "RECEIVED", authorizationDocumentId: randomUUID(), createdAt: new Date("2026-01-02T13:00:00Z"), closedAt: new Date("2026-01-02T14:00:00Z") });
+    impound.seedYardTransferForTests({ id: randomUUID(), tenantId, processId, fromYardId: current.yard.id, toYardId: middle.yard.id,
+      status: "IN_TRANSIT", authorizationDocumentId: openDocument, createdAt: new Date("2026-01-03T13:00:00Z") });
+    const context = await getMemoryChargeRepositoryForTests().loadAccrualContext(tenantId, processId);
+    assert.equal(context?.branchId, current.branchId);
+    assert.equal(context?.entryBranchId, origin.branchId);
+    assert.equal(context?.timezone, "Pacific/Kiritimati");
+    assert.ok(impound.exitDocumentsInUse(tenantId).has(firstDocument));
+    assert.ok(impound.exitDocumentsInUse(tenantId).has(openDocument));
+    assert.equal(impound.exitDocumentsInUse(tenantId).has(foreignDocument), false);
+    assert.doesNotThrow(() => impound.assertNoOpenYardTransfer(randomUUID(), processId));
+    assert.throws(() => impound.assertNoOpenYardTransfer(tenantId, processId),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    const area = await yards.createArea({ tenantId, yardId: current.yard.id, kind: "BLOCK", name: "Q" });
+    const occupied = await yards.createSpot({ tenantId, areaId: area.id, code: "1" });
+    const free = await yards.createSpot({ tenantId, areaId: area.id, code: "2" });
+    await yards.allocate({ tenantId, spotId: occupied.id, processId, actorId });
+    for (const attempt of [
+      () => impound.assignSpotAtomic({ tenantId, processId, spotId: free.id, actorId, occurredAt: now }),
+      () => impound.vacateSpotAtomic({ tenantId, processId, spotId: occupied.id, actorId, occurredAt: now }),
+      () => impound.moveSpotAtomic({ tenantId, processId, fromSpotId: occupied.id, toSpotId: free.id, actorId, occurredAt: now }),
+    ]) {
+      await assert.rejects(attempt, (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+      assert.equal((await yards.findSpotById(tenantId, occupied.id))?.currentProcessId, processId);
+      assert.equal((await yards.findSpotById(tenantId, free.id))?.status, "FREE");
+    }
+  } finally {
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    resetYardRuntimeForTests();
+    resetBranchRuntimeForTests();
+  }
+});

@@ -506,6 +506,19 @@ type StoredInspectionPhoto = InspectionPhoto & {
   readonly clientActionId?: string;
 };
 
+// Retrato em memória da história necessária aos portões e à origem de cobrança.
+type MemoryYardTransferHistory = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly fromYardId: string;
+  readonly toYardId: string;
+  readonly status: "IN_TRANSIT" | "RECEIVED" | "CANCELLED";
+  readonly authorizationDocumentId: string;
+  readonly createdAt: Date;
+  readonly closedAt?: Date;
+};
+
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio por processo; espelha o índice único parcial do banco.
@@ -527,6 +540,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly partyContacts = new Map<string, { street?: string; postalCode?: string; isCurrent?: boolean }[]>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
   private readonly processExits = new Map<string, ProcessExit>();
+  private readonly yardTransferHistory = new Map<string, MemoryYardTransferHistory>();
   private readonly holds = new Map<string, ImpoundHold>();
   private readonly voidActions = new Map<string, ImpoundVoidAction>();
   private readonly reentries = new Map<string, ImpoundReentry>();
@@ -1152,6 +1166,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // A mesma regra do banco, para o runtime em memória (não roda em produção). A prova do arremate é só do banco.
   private async assertPhysicalExitAllowed(process: ImpoundProcess, to: MudancaDoProcesso["to"]): Promise<void> {
     if (!isPhysicalExit({ from: process, to })) return;
+    this.assertNoOpenYardTransfer(process.tenantId, process.id);
     if (process.status === "AUCTION_CLOSED") return; // renajud leiloado memory
     const now = new Date();
     if ((await this.listLegalRestrictions(process.tenantId, process.id)).some((item) => isActiveRenajud(item, now))) throw physicalExitBlockedError(to.status);
@@ -1318,6 +1333,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process || process.yardId !== input.yardId) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    this.assertNoOpenYardTransfer(input.tenantId, input.processId);
     const reversals = input.duplicateOfProcessId ? await this.assertVoidableDuplicate(input, process) : [];
     const facts = await this.getVoidFinancialFacts(input.tenantId, input.processId);
     if ((facts.hasIssuedCharge && !input.duplicateOfProcessId) || facts.hasSentNotification || facts.hasExit || ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"].includes(process.status)) {
@@ -1481,15 +1497,19 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
   }
 
-  /** Documentos que sustentam um ato de saída: não se apagam. */
+  /** Documentos que sustentam um ato de saída ou troca: não se apagam. */
   exitDocumentsInUse(tenantId: string): ReadonlySet<string> {
-    return new Set([...this.processExits.values()].flatMap((exit) => {
+    const used = new Set([...this.processExits.values()].flatMap((exit) => {
       if (exit.tenantId !== tenantId) return [];
       const ids: string[] = [];
       if (exit.authorization) ids.push(exit.authorization.documentId);
       if (exit.orderDocumentId) ids.push(exit.orderDocumentId); // JUDICIAL_KEEPS_ITS_MANDADO
       return ids;
     }));
+    for (const transfer of this.yardTransferHistory.values()) {
+      if (transfer.tenantId === tenantId) used.add(transfer.authorizationDocumentId);
+    }
+    return used;
   }
 
   private async confirmExitAuthorization(input: OtherDestinationExitInput, process: ImpoundProcess): Promise<ExitAuthorization> {
@@ -2163,6 +2183,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    this.assertNoOpenYardTransfer(input.tenantId, input.processId);
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
     await this.assertPhysicalExitAllowed(process, { yardId }); // renajud assign memory
     if (process.status === "TRANSFERRED_OUT") throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_left_yard", "O veículo já saiu do pátio e não ocupa vaga.");
@@ -2192,6 +2213,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    this.assertNoOpenYardTransfer(input.tenantId, input.processId);
     await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId, expectedProcessId: input.processId });
     const { process: withEvent } = this.appendInternal(process, {
       type: "SPOT_MOVED",
@@ -2208,6 +2230,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    this.assertNoOpenYardTransfer(input.tenantId, input.processId);
     const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
     const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
     await this.assertPhysicalExitAllowed(process, { yardId: toYardId }); // renajud move memory
@@ -2263,6 +2286,26 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // listagem de servidor (total, paginação, filtros, busca) sem dirigir a FSM inteira. Não é superfície de produto.
   seedProcessForTests(process: ImpoundProcess): void {
     this.processes.set(process.id, process);
+  }
+
+  // Semente exclusiva de teste; a implementação da jornada ainda precisa gravar a mesma história.
+  seedYardTransferForTests(transfer: MemoryYardTransferHistory): void {
+    if (this.yardTransferHistory.has(transfer.id)) throw new Error("duplicate memory transfer id");
+    if (transfer.status === "RECEIVED" && !transfer.closedAt) throw new Error("received transfer requires closedAt");
+    this.yardTransferHistory.set(transfer.id, transfer);
+  }
+
+  findEntryYardFromHistory(tenantId: string, processId: string): string | undefined {
+    return [...this.yardTransferHistory.values()]
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.status === "RECEIVED" && row.closedAt)
+      .sort((left, right) => left.closedAt!.getTime() - right.closedAt!.getTime() || left.id.localeCompare(right.id))[0]?.fromYardId;
+  }
+
+  assertNoOpenYardTransfer(tenantId: string, processId: string): void {
+    const open = [...this.yardTransferHistory.values()].some(
+      (row) => row.tenantId === tenantId && row.processId === processId && row.status === "IN_TRANSIT",
+    );
+    if (open) throw new ImpoundError(409, "IMPOUND_CONFLICT", "yard_transfer_in_transit", "O veículo está em remoção entre pátios; confirme a chegada ou cancele a troca.");
   }
 
   seedProcessExitForTests(exit: ProcessExit): void {
@@ -2365,6 +2408,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.dailySuspensions.length = 0;
     this.releaseDates.clear();
     this.processExits.clear();
+    this.yardTransferHistory.clear();
     this.lateEntryGrants.length = 0;
     this.entryPricingProfiles.clear();
     this.removalCatalogLinks.length = 0;

@@ -4,7 +4,7 @@ import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
-import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
+import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
@@ -459,7 +459,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
   private readonly paidStops = new Map<string, MemoryPaidStop>();
 
   constructor(
-    private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions">,
+    private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions"> & Partial<Pick<InMemoryImpoundRepository, "findEntryYardFromHistory">>,
   ) {}
 
   async listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]> {
@@ -993,6 +993,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const branchId = process.yardId
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
+    const entryYardId = this.impound.findEntryYardFromHistory?.(tenantId, processId);
+    const entryYard = entryYardId
+      ? await (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests().findYardById(tenantId, entryYardId)
+      : undefined;
+    const entryBranchId = entryYardId
+      ? entryYard?.branchId || (await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, entryYardId)) || null
+      : branchId || null;
     // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
     const conference = this.legacyConference.get(`${tenantId}:${processId}`);
     const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null);
@@ -1005,7 +1012,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
       frozenAt: process.frozenAt ?? process.voidedAt,
       dailyPaidStopAt: this.paidStops.get(`${tenantId}:${processId}`)?.stoppedAt,
-      timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
+      timezone: this.timezones.get(`${tenantId}:${processId}`) ?? entryYard?.timezone ?? "America/Sao_Paulo",
       scope: regime.scope,
       model: regime.model,
       cap: regime.cap,
@@ -1015,7 +1022,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       dailyFreeAllowance: regime.dailyFreeAllowance ?? null,
       dailyItemCap: regime.dailyItemCap ?? null,
       branchId: branchId || undefined,
-      entryBranchId: branchId || null,
+      entryBranchId,
       vehicleCategory: process.vehicleCategory,
       suspensions: await this.impound.listDailySuspensions(tenantId, processId),
     };
