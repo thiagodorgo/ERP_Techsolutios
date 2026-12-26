@@ -81,3 +81,25 @@ test('sessão restrita não atravessa portão fora do prefixo da API', async () 
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('login com prazo pessoal vencido assina sessão restrita', async () => {
+  const express = (await import('express')).default;
+  const { createAuthRouter } = await import('../src/modules/auth/routes/auth.routes.js');
+  const { verifyAccessToken } = await import('../src/modules/auth/services/jwt.service.js');
+  const tenantId = '11111111-1111-4111-8111-111111111111';
+  const login = { authenticateLocalCredential: async () => ({ ok: true, user: { id: 'user', tenant_id: tenantId, name: 'Pessoa', email: 'pessoa@example.invalid' }, tenant: { id: tenantId, name: 'Org' }, roles: [{ id: 'r', key: 'tenant_admin', name: 'Admin' }], mustChangePassword: false }) };
+  const sessions = { createSession: async () => ({ sessionId: '22222222-2222-4222-8222-222222222222', refreshToken: 'refresh', refreshTokenExpiresAt: new Date('2030-01-01T00:00:00Z'), refreshTokenExpiresIn: 3600, personalData: { falta: ['cpf'], prazoEm: '2026-12-01T00:00:00.000Z', bloqueado: true } }) };
+  const app = express();
+  app.use(express.json(), createAuthRouter({ getLoginService: async () => login as never, getSessionService: async () => sessions as never }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('endereço ausente');
+    const response = await fetch(`http://127.0.0.1:${address.port}/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId, email: 'pessoa@example.invalid', password: 'senha' }) });
+    assert.equal(response.status, 200);
+    const data = (await response.json()).data;
+    assert.equal((await verifyAccessToken(data.accessToken)).scope, 'personal_data_restricted');
+    assert.equal(data.personalData.bloqueado, true);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
