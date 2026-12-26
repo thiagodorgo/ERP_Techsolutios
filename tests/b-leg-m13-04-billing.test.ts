@@ -25,3 +25,7 @@ test("T-04a-05: arredonda meio centavo para longe de zero e lida com conjunto va
     { amount: "0.00", currency: "BRL", processId: "b" },
   ]).average, "-0.01");
 });
+
+test("T-04a-05: rejeita identificador de processo vazio", () => {
+  assert.throws(() => sumCanonicalMoney([{ amount: "1.00", currency: "BRL", processId: "" }]), /INVALID_MONEY/);
+});
