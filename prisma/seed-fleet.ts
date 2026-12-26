@@ -122,9 +122,13 @@ async function main(): Promise<void> {
     const team = await tx.team.create({ data: { tenant_id: tenantId, name: "Equipe Norte", status: "active", is_active: true, leader_user_id: operator.id, created_by: adminId } });
 
     // Toda OS nasce com um pátio responsável: o primeiro da organização ou um de demonstração.
-    const yard =
-      (await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } })) ??
-      (await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } }));
+    let yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } });
+    if (!yard) {
+      const group =
+        (await tx.yardGroup.findFirst({ where: { tenant_id: tenantId, active: true }, select: { id: true } })) ??
+        (await tx.yardGroup.create({ data: { tenant_id: tenantId, name: "Grupo de demonstração", created_by: adminId }, select: { id: true } }));
+      yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, yard_group_id: group.id, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } });
+    }
 
     // 3 viaturas.
     const mk = (plate: string, model: string, type: string, year: number) =>
