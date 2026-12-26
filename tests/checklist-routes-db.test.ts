@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { requestJson, suffix, withPostgresChecklistApi } from "./helpers/checklist-db-api.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
+import { acquireNamedLockExclusive } from "../src/database/financial-period-lock.js";
 
 // CHECKLIST P1 PR-03 — SUÍTE DE ROTA CONTRA O POSTGRES (autorização do dono, junta do PR-03).
 //
@@ -55,7 +56,7 @@ if (!connectionString) {
       let requests: ReturnType<typeof requestJson>[] = [];
       await client.$transaction(async (tx) => {
         const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([tenantId, body.name])}, 0))`;
+        await acquireNamedLockExclusive(tx, `checklist_template_name:${JSON.stringify([tenantId, body.name])}`);
         requests = [0, 1].map(() => requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body }));
         const deadline = Date.now() + 15_000;
         let blocked = 0;
