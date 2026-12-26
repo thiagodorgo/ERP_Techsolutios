@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { canAccessRequiredYard, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
