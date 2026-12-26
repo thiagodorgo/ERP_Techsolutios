@@ -63,3 +63,18 @@ test("F1: exportação CSV contém aviso, linhas e total", async () => {
   assert.match(csv, /p1/);
   assert.match(csv, /7\.00/);
 });
+
+test("F1: exportação CSV rejeita página incompleta e neutraliza fórmulas", async () => {
+  const { buildBillingReport, exportBillingCsv } = await import("../src/modules/reports/billing/billing.report.js");
+  const rows = [{ amount: "1.00", currency: "BRL", processId: "=1+1" }, { amount: "2.00", currency: "BRL", processId: "p2" }];
+  assert.throws(() => exportBillingCsv(buildBillingReport(rows, { limit: 1, offset: 0 })), /INCOMPLETE_BILLING_EXPORT/);
+  assert.match(exportBillingCsv(buildBillingReport(rows)), /'=1\+1/);
+});
+
+test("F1: exportação XLSX produz arquivo com aviso e totais", async () => {
+  const { buildBillingReport, exportBillingXlsx } = await import("../src/modules/reports/billing/billing.report.js");
+  const file = exportBillingXlsx(buildBillingReport([{ amount: "7.00", currency: "BRL", processId: "p1" }]));
+  assert.equal(file.contentType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  assert.equal(file.rowCount, 1);
+  assert.equal(file.body.subarray(0, 2).toString(), "PK");
+});
