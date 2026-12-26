@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { getMemoryOperatorProfileRepositoryForTests } from "../operator-profiles/operator-profile.service.js";
 import {
   InMemoryProfessionalStatementRepository,
@@ -130,7 +132,7 @@ export function prepareProfessionalStatementSourceEntry(
 
 export async function createProfessionalStatementForSourceInRepository(
   repository: ProfessionalStatementRepository,
-  operatorProfileLookup: OperatorProfileLookup,
+  operatorProfileLookup: (tenantId: string, operatorProfileId: string) => Promise<{ readonly fullName?: string } | undefined>,
   actor: ProfessionalStatementActorContext,
   input: CreateProfessionalStatementForSourceInput,
 ): Promise<ProfessionalStatementEntry[]> {
@@ -184,7 +186,28 @@ export class ProfessionalStatementService {
   constructor(
     private readonly repository: ProfessionalStatementRepository,
     private readonly operatorProfileLookup: OperatorProfileLookup,
+    private readonly resolveReach: typeof resolveUsersReach = resolveUsersReach,
   ) {}
+
+  private async resolveTarget(
+    actor: ProfessionalStatementActorContext,
+    operatorProfileId: string,
+    notFound: typeof operatorProfileNotFoundError,
+  ) {
+    const professional = await this.operatorProfileLookup(actor.tenantId, operatorProfileId);
+    if (!professional) throw notFound();
+    const reach = await this.resolveReach({
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      userIds: [professional.userId],
+    });
+    return {
+      professional,
+      actorScope: reach.actorScope,
+      targetScope: reach.scopeOf(professional.userId),
+      sameUser: isSamePerson(actor.userId, professional.userId),
+    };
+  }
 
   // EXT-03/EXT-05 — extrato de UM profissional. operatorProfileId OBRIGATÓRIO (400) + validado no tenant (404
   // cross-tenant). Saldo/runningBalance DERIVADOS server-side sobre o conjunto ATIVO ordenado; página fatiada.
@@ -241,10 +264,9 @@ export class ProfessionalStatementService {
   // (permissão na rota, profissional na organização) valem antes, também para a repetição.
   async createAdjustmentOrReplay(actor: ProfessionalStatementActorContext, body: RawRecord): Promise<ProfessionalStatementAdjustmentResult> {
     const operatorProfileId = parseRequiredUuid(body.operator_profile_id ?? body.operatorProfileId, "operator_profile_id");
-    const professional = await this.operatorProfileLookup(actor.tenantId, operatorProfileId);
-    if (!professional) {
-      throw operatorProfileNotFoundError();
-    }
+    const { actorScope, targetScope, sameUser } = await this.resolveTarget(actor, operatorProfileId, operatorProfileNotFoundError);
+    if (!canReadUserTarget(actorScope, targetScope, sameUser)) throw operatorProfileNotFoundError(); // usuario-alvo=extrato-ajuste
+    if (!canManageUserTarget(actorScope, targetScope, sameUser)) throw targetNotManageableError();
 
     const direction = parseDirection(body.direction);
     const description = parseRequiredDescription(body.description);
@@ -362,6 +384,10 @@ export class ProfessionalStatementService {
   }
 }
 
+function targetNotManageableError(): ProfessionalStatementError {
+  return new ProfessionalStatementError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
+}
+
 // Colisão de índice único, na forma que o repositório devolve. No AJUSTE (sem origem) só pode ser a da chave do pedido.
 function isSourceAlreadyLaunched(error: unknown): boolean {
   return error instanceof ProfessionalStatementError && error.reason === "source_already_launched";
@@ -423,10 +449,10 @@ function deriveLedger(entries: readonly ProfessionalStatementEntry[]): {
 
 const memoryRepository = new InMemoryProfessionalStatementRepository();
 // Lookup InMemory: consulta o repositório InMemory de Profissionais (mesmo singleton do módulo operator-profiles);
-// expõe SÓ o full_name como label (§2.8 — nunca CNH). Existe row do tenant ⇒ posse satisfeita.
+// O usuário vinculado serve à conferência de alcance. O nome é o único rótulo exposto.
 const memoryOperatorProfileLookup: OperatorProfileLookup = async (tenantId, operatorProfileId) => {
   const profile = await getMemoryOperatorProfileRepositoryForTests().findById(tenantId, operatorProfileId);
-  return profile ? { fullName: profile.fullName } : undefined;
+  return profile ? { userId: profile.userId, fullName: profile.fullName } : undefined;
 };
 let defaultServicePromise: Promise<ProfessionalStatementService> | undefined;
 
