@@ -751,7 +751,7 @@ if (!connectionString) {
 
     // Todas as situações do processo, uma a uma, contra a lista do que pode.
     const { IMPOUND_TRANSITIONS } = await import("../src/modules/impound/impound.transitions.js");
-    const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP"]);
+    const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]);
     for (const status of Object.keys(IMPOUND_TRANSITIONS)) {
       const p = await newProcess(w);
       await addCharge(w, p, "150.00");
