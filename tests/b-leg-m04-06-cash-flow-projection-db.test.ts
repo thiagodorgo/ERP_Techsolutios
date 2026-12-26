@@ -29,7 +29,7 @@ if (!url) {
     await admin.financialEntry.create({ data: { tenant_id: tenant, account_id: account, yard_id: yardA, direction: "in", amount: "5.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
     const common = { tenant_id: tenant, party_type: "other", party_name: "Parte", currency: "BRL", competencia: "2026-12", issue_date: new Date("2026-12-01T12:00:00Z") };
     await admin.financialTitle.createMany({ data: [
-      { ...common, yard_id: yardA, direction: "receivable", amount: "7.00", due_date: new Date("2026-12-26T12:00:00Z") },
+      { ...common, yard_id: yardA, direction: "receivable", amount: "7.00", due_date: new Date("2026-12-26T00:00:00Z") },
       { ...common, yard_id: yardA, direction: "receivable", amount: "0.10", due_date: new Date("2026-12-27T12:00:00Z") },
       { ...common, yard_id: yardA, direction: "receivable", amount: "0.20", due_date: new Date("2026-12-28T12:00:00Z") },
       { ...common, yard_id: yardA, direction: "payable", amount: "8.00", paid_amount: "3.00", status: "partially_paid", due_date: new Date("2026-12-25T12:00:00Z") },
