@@ -31,16 +31,30 @@ if (!connectionString) {
   const connection = connectionString;
 
   test("F21: criação concorrente de modelos com mesmo nome produz um conflito", async () => {
-    await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
-      const body = { name: `Vistoria concorrente ${suffix()}`, type: "custom", schema: {}, components: [] };
-      const results = await Promise.all([0, 1].map(() => requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body })));
+    await withPostgresChecklistApi(connection, async ({ baseUrl, headers, client, tenantId }) => {
+      const body = { name: `Vistoria concorrente ${suffix()}`, type: "custom", schema: {}, components: [{ type: "observation", label: "Observação", required: false }] };
+      let requests: ReturnType<typeof requestJson>[] = [];
+      await client.$transaction(async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([tenantId, body.name])}, 0))`;
+        requests = [0, 1].map(() => requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body }));
+        const deadline = Date.now() + 15_000;
+        let blocked = 0;
+        while (Date.now() < deadline && blocked < 2) {
+          const [row] = await client.$queryRaw<Array<{ count: bigint }>>`
+            SELECT count(*) AS count FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`;
+          blocked = Number(row.count);
+        }
+        assert.equal(blocked, 2, "as duas requisições devem aguardar a mesma trava antes da liberação");
+      }, { timeout: 20_000 });
+      const results = await Promise.all(requests);
       assert.deepEqual(results.map((result) => result.status).sort(), [201, 409]);
       assert.equal(results.find((result) => result.status === 409)?.body.error.reason, "template_name_exists");
     });
   });
   test("F21: modelo manual grava autor e recusa outro nome ativo igual", async () => {
     await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
-      const body = { name: `Vistoria F21 ${suffix()}`, type: "custom", schema: {}, components: [] };
+      const body = { name: `Vistoria F21 ${suffix()}`, type: "custom", schema: {}, components: [{ type: "observation", label: "Observação", required: false }] };
       const first = await requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body });
       assert.equal(first.status, 201, JSON.stringify(first.body));
       assert.ok(first.body.data.createdBy);
@@ -262,6 +276,8 @@ const TODOS_OS_TIPOS = [
 
 type PostgresChecklistContext = {
   readonly baseUrl: string;
+  readonly client: import("@prisma/client").PrismaClient;
+  readonly tenantId: string;
   /** Ator com o grant `checklist_runs:reopen` PERSISTIDO (papel de gestão). */
   readonly headers: Record<string, string>;
   /** Ator do mesmo tenant SEM o grant de reabertura (papel de campo). */
@@ -394,6 +410,8 @@ async function withPostgresChecklistApi(
 
     await callback({
       baseUrl,
+      client,
+      tenantId: tenant.id,
       headers: { authorization: `Bearer ${tokenGestor}` },
       headersSemReabrir: { authorization: `Bearer ${tokenCampo}` },
     });
