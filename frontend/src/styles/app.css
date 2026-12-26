@@ -9752,4 +9752,4 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .work-order-create--c .work-order-form-grid { grid-template-columns: minmax(0, 1fr); }
 .work-order-create--c .work-order-form-grid > * { width: 100%; }
-.work-order-grant-dialog button { min-height: 44px; }
+.work-order-grant-dialog button { min-width: 44px; min-height: 44px; }
