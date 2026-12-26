@@ -19,6 +19,7 @@ import pg from "pg";
 const { Client } = pg;
 
 const MIGRATION_NAME = "20261224020000_fuel_log_client_action";
+const ITEM_MIGRATION = "20261228232000_maintenance_item_client_action";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATIONS = path.join(ROOT, "prisma/migrations");
 const MIGRATION_PATH = path.join(MIGRATIONS, MIGRATION_NAME, "migration.sql");
@@ -277,6 +278,41 @@ if (!connectionString) {
         await derrubarBase(nome);
       }
     });
+  });
+
+  test("[F0-19] migração da oficina preserva linhas, desfaz prefixos e permite volta", async () => {
+    const { nome, db } = await baseMigrada("item");
+    const sql = lerArquivo(path.join(MIGRATIONS, ITEM_MIGRATION, "migration.sql"));
+    const [body, rollbackText] = sql.split("-- ROLLBACK manual:");
+    const rollback = rollbackText!.split("\n").filter((line) => line.startsWith("--   ")).map((line) => line.slice(5));
+    const statements = body!.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n").split(";").map((s) => s.trim()).filter(Boolean);
+    try {
+      await db.query(["BEGIN;", ...rollback, "COMMIT;"].join("\n"));
+      const order = await db.query<{ id: string }>(`INSERT INTO maintenance_orders (tenant_id, vehicle_id, type, description) VALUES ($1, $2, 'corretiva', 'Revisão') RETURNING id`, [contexto.tenantId, contexto.vehicleId]);
+      await db.query(`INSERT INTO maintenance_order_items (tenant_id, maintenance_order_id, item_type, description, unit_value, quantity) VALUES ($1, $2, 'stock', 'Peça', 10, 1)`, [contexto.tenantId, order.rows[0]!.id]);
+      const oldRows = (await db.query(`SELECT to_jsonb(i) AS row FROM maintenance_order_items i ORDER BY id`)).rows;
+      for (let k = 0; k <= statements.length - 2; k++) {
+        await db.query("BEGIN");
+        try {
+          for (const statement of statements.slice(1, 1 + k)) await db.query(statement);
+          await assert.rejects(db.query("SELECT 1 FROM public.frota_f0_inexistente"));
+        } finally { await db.query("ROLLBACK"); }
+        assert.deepEqual((await db.query(`SELECT to_jsonb(i) AS row FROM maintenance_order_items i ORDER BY id`)).rows, oldRows);
+      }
+      await db.query(body!);
+      assert.deepEqual((await db.query(`SELECT to_jsonb(i) - 'client_action_id' - 'client_action_fingerprint' AS row FROM maintenance_order_items i ORDER BY id`)).rows, oldRows);
+      const index = await db.query(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'maintenance_order_items_client_action_key'`);
+      assert.deepEqual(index.rows, [{ indexdef: "CREATE UNIQUE INDEX maintenance_order_items_client_action_key ON public.maintenance_order_items USING btree (tenant_id, client_action_id) WHERE (client_action_id IS NOT NULL)" }]);
+      const key = randomUUID();
+      const insert = (id: string | null, fingerprint: string | null) => db.query(`INSERT INTO maintenance_order_items (tenant_id, maintenance_order_id, item_type, description, unit_value, quantity, client_action_id, client_action_fingerprint) VALUES ($1, $2, 'stock', 'Peça', 10, 1, $3, $4)`, [contexto.tenantId, order.rows[0]!.id, id, fingerprint]);
+      await insert(key, "a".repeat(64));
+      await assert.rejects(insert(key, "a".repeat(64)), (error: any) => error.code === "23505" && error.constraint === "maintenance_order_items_client_action_key");
+      await assert.rejects(insert(randomUUID(), null), (error: any) => error.code === "23514" && error.constraint === "maintenance_order_items_client_action_pair_check");
+      await db.query(["BEGIN;", ...rollback, "COMMIT;"].join("\n"));
+      const afterRollback = (await db.query(`SELECT to_jsonb(i) AS row FROM maintenance_order_items i ORDER BY id`)).rows;
+      assert.equal(afterRollback.length, oldRows.length + 1);
+      assert.ok(oldRows.every((old) => afterRollback.some((row) => JSON.stringify(row) === JSON.stringify(old))));
+    } finally { await db.end(); await derrubarBase(nome); }
   });
 
   after(async () => {
