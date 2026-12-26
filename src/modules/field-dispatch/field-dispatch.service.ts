@@ -752,6 +752,56 @@ export class FieldDispatchService {
     throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
   }
 
+  async changeStageFromMobile(
+    actor: FieldDispatchActorContext,
+    input: { readonly clientActionId: string; readonly dispatchId: string; readonly status: "arrived" | "in_service" | "completed"; readonly fingerprint: string },
+  ): Promise<{ readonly kind: "accepted" | "already_applied"; readonly dispatchId: string; readonly workOrderId: string }> {
+    if (!actor.permissions.includes("field_dispatch:update")) {
+      throw new FieldDispatchError(403, "FORBIDDEN", "permission_required", "The dispatch update permission is required.");
+    }
+    if (!(["arrived", "in_service", "completed"] as readonly string[]).includes(input.status)) {
+      throw new FieldDispatchError(400, "FIELD_DISPATCH_INVALID", "invalid_stage", "The dispatch stage is invalid.");
+    }
+    if (!this.repository.findMobileStageReceipt || !this.repository.transitionMobileStage) {
+      throw new FieldDispatchError(503, "SERVICE_UNAVAILABLE", "stage_sync_unavailable", "Dispatch stage sync is unavailable.");
+    }
+    const receipt = { tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId: input.clientActionId, fingerprint: input.fingerprint, dispatchId: input.dispatchId.toLowerCase() };
+    // Uma colisão é recusada sem devolver dados da pessoa que gravou a chave.
+    const replay = await this.repository.findMobileStageReceipt(receipt);
+    const current = actorMutatesAssignedOnly(actor) ? await this.get(actor, input.dispatchId) : await this.getForRead(actor, input.dispatchId);
+    if (current.operatorUserId !== actor.userId && current.createdBy !== actor.userId) {
+      throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "not_assigned_to_actor", "Dispatch is no longer assigned to this actor.");
+    }
+    this.assertDispatchMutationScope(actor, current);
+    if (replay) return replay;
+    try {
+      assertStatusTransition(current.status, input.status);
+    } catch (error) {
+      // O primeiro envio pode ter confirmado depois da leitura do recibo e outra etapa já avançou.
+      // Relê antes de tratar a transição como inválida; a autorização do despacho já foi conferida.
+      if (error instanceof FieldDispatchError && error.reason === "invalid_status_transition") {
+        const concurrentReplay = await this.repository.findMobileStageReceipt(receipt);
+        if (concurrentReplay) return concurrentReplay;
+      }
+      throw error;
+    }
+    const result = await this.repository.transitionMobileStage({
+      tenantId: actor.tenantId,
+      dispatchId: current.id,
+      expected: { status: current.status, operatorUserId: current.operatorUserId },
+      patch: { kind: "status", status: input.status, actorUserId: actor.userId },
+      event: { eventType: statusEventType(input.status), fromStatus: current.status, toStatus: input.status, actorUserId: actor.userId, message: defaultStatusMessage(input.status) },
+      validateOnly: current.status === input.status,
+    }, receipt, current.workOrderId);
+    if (result.kind === "accepted" && current.status !== input.status) {
+      await publishDomainEvent("field_dispatch.status_changed", {
+        entity_type: "field_dispatch", entity_id: current.id, work_order_id: current.workOrderId,
+        operator_user_id: current.operatorUserId, from_status: current.status, to_status: input.status,
+      }, { tenantId: actor.tenantId, actorId: actor.userId });
+    }
+    return result;
+  }
+
   async changeStatus(actor: FieldDispatchActorContext, dispatchId: string, body: RawRecord): Promise<FieldDispatch> {
     return (await this.changeStatusOrNoop(actor, dispatchId, body)).dispatch;
   }
@@ -798,7 +848,20 @@ export class FieldDispatchService {
         "The dispatch is already in this status; nothing was recorded.",
       );
     }
-    if (nextStatus === current.status) return current;
+    if (nextStatus === current.status) {
+      if (["arrived", "in_service", "completed"].includes(nextStatus)) {
+        const validation = await this.repository.transitionWithEvent({
+          tenantId: actor.tenantId,
+          dispatchId: current.id,
+          expected: { status: current.status, operatorUserId: current.operatorUserId },
+          patch: { kind: "status", status: nextStatus, actorUserId: actor.userId },
+          event: { eventType: statusEventType(nextStatus), message },
+          validateOnly: true,
+        });
+        if (validation.kind !== "noop") this.transitionOutcome(validation);
+      }
+      return current;
+    }
 
     assertStatusTransition(current.status, nextStatus);
     if (nextStatus === "cancelled" && !reason) {
@@ -1047,7 +1110,7 @@ export class FieldDispatchService {
       },
     });
     if (result.kind === "not_found") return { kind: "not_found" };
-    if (result.kind === "conflict") return { kind: "changed" };
+    if (result.kind === "conflict" || result.kind === "noop") return { kind: "changed" };
     const updated = result.dispatch;
 
     if (input.nextStatus === "failed") {
