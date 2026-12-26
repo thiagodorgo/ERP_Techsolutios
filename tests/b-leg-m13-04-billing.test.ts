@@ -112,3 +112,23 @@ test("F1: serviço passa período e filtros à fonte", async () => {
   await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "u" }, query);
   assert.deepEqual(received, query);
 });
+
+test("F1: consulta de encargos exige organização e pátio autorizado", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: false, branchIds: new Set<string>(), yardIds: new Set(["yard-a"]), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const where = billingChargeWhere("org-a", scope, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", orderBy: "payment" });
+  assert.equal(where.tenant_id, "org-a");
+  assert.deepEqual(where.process, { yard_id: { in: ["yard-a"] } });
+  assert.ok(where.settled_at);
+});
+
+test("F1: janela civil respeita horário de verão histórico e transição", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const summer = billingChargeWhere("org", scope, { view: "vehicles", from: "2018-01-15", to: "2018-01-15" });
+  assert.equal(summer.settled_at.gte.toISOString(), "2018-01-15T02:00:00.000Z");
+  assert.equal(summer.settled_at.lt.toISOString(), "2018-01-16T02:00:00.000Z");
+  const transition = billingChargeWhere("org", scope, { view: "vehicles", from: "2018-11-04", to: "2018-11-04" });
+  assert.equal(transition.settled_at.gte.toISOString(), "2018-11-04T03:00:00.000Z");
+  assert.equal(transition.settled_at.lt.toISOString(), "2018-11-05T02:00:00.000Z");
+});
