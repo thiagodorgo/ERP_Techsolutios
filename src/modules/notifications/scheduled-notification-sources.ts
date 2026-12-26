@@ -11,8 +11,10 @@ export const memoryScheduledSourceExists: ScheduledSourceLookup = async (tenantI
       return Boolean(await getMemoryInsurancePolicyRepositoryForTests().findById(tenantId, id));
     }
     case "maintenance_item": {
-      const { getMemoryMaintenanceOrderItemRepositoryForTests } = await import("../maintenance-orders/maintenance-order.service.js");
-      return Boolean(await getMemoryMaintenanceOrderItemRepositoryForTests().findById(tenantId, id));
+      const { getMemoryMaintenanceOrderRepositoryForTests, getMemoryMaintenanceOrderItemRepositoryForTests } =
+        await import("../maintenance-orders/maintenance-order.service.js");
+      return Boolean(await getMemoryMaintenanceOrderRepositoryForTests().findById(tenantId, id)
+        ?? await getMemoryMaintenanceOrderItemRepositoryForTests().findById(tenantId, id));
     }
     case "financial_title": {
       const { getMemoryFinancialTitleRepositoryForTests } = await import("../financial-titles/financial-title.service.js");
@@ -27,18 +29,27 @@ export async function prismaScheduledSourceLookup(): Promise<ScheduledSourceLook
     { RlsPrismaFineRepository },
     { RlsPrismaInsurancePolicyRepository },
     { RlsPrismaMaintenanceOrderItemRepository },
+    { RlsPrismaMaintenanceOrderRepository },
     { RlsPrismaFinancialTitleRepository },
   ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../fines/fine-prisma.repository.js"),
     import("../insurance-policies/insurance-policy-prisma.repository.js"),
     import("../maintenance-orders/maintenance-order-item-prisma.repository.js"),
+    import("../maintenance-orders/maintenance-order-prisma.repository.js"),
     import("../financial-titles/financial-title-prisma.repository.js"),
   ]);
+  const maintenanceOrders = new RlsPrismaMaintenanceOrderRepository(prisma);
+  const maintenanceItems = new RlsPrismaMaintenanceOrderItemRepository(prisma);
   const repositories = {
     fine: new RlsPrismaFineRepository(prisma),
     insurance_policy: new RlsPrismaInsurancePolicyRepository(prisma),
-    maintenance_item: new RlsPrismaMaintenanceOrderItemRepository(prisma),
+    // O lembrete de próxima manutenção usa esta origem histórica com a OS de manutenção no campo source_id.
+    maintenance_item: {
+      async findById(tenantId: string, id: string) {
+        return (await maintenanceOrders.findById(tenantId, id)) ?? maintenanceItems.findById(tenantId, id);
+      },
+    },
     financial_title: new RlsPrismaFinancialTitleRepository(prisma),
   };
   return async (tenantId, type, id) => Boolean(await repositories[type].findById(tenantId, id));
