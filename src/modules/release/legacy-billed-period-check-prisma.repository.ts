@@ -254,9 +254,10 @@ async function settleOtherCharges(
       findService: (tenantId, serviceId) => catalog.findById(tenantId, serviceId),
       resolveTariff: (query) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query),
       lockTariff: async (tariff) => {
-        // FOR SHARE espera edição em curso e impede nova edição até o commit. Em seguida o resolvedor relê.
-        await tx.$queryRaw`SELECT id FROM price_tables WHERE tenant_id = ${input.tenantId}::uuid AND id = ${tariff.priceTableId}::uuid FOR SHARE`;
-        await tx.$queryRaw`SELECT id FROM tariffs WHERE tenant_id = ${input.tenantId}::uuid AND id = ${tariff.id}::uuid FOR SHARE`;
+        // SHARE também bloqueia publicação/entrada de nova tabela ou tarifa, não só edição da linha já resolvida.
+        // A trava é por tabela (compartilhada entre conferências), global: escritores aguardam o commit.
+        void tariff;
+        await tx.$executeRaw`LOCK TABLE price_tables, tariffs IN SHARE MODE`;
       },
     });
     postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);

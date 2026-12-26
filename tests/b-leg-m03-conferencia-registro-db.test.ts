@@ -455,6 +455,58 @@ if (!url) {
     await api.register(org.actor, towProcess, confirmed("2026-06-14", posted([{ service_catalog_id: tow.id, quantity: "1", seen_unit_price_cents: 2000 }])));
     const towLine = (await lines(towProcess)).find((row) => row.service_catalog_id === tow.id)!;
     assert.deepEqual([towLine.kind, towLine.tariff_id, towLine.total_amount.toString()], ["REMOVAL", towTariff.id, "20"]);
+
+    // O mesmo serviço de R$ 90,00 não pode virar duas cobranças ao corrigir a conferência.
+    const uncapped = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Sem franquia" } });
+    await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: oldTable.id, service_catalog_id: uncapped.id, unit_price: "45.00", billing_mode: "DISTANCE", origin: "test" } });
+    const duplicateProcess = await seedUnpaid(org);
+    const uncappedItem = { service_catalog_id: uncapped.id, quantity: "2", seen_unit_price_cents: 4500 };
+    const first = await api.register(org.actor, duplicateProcess, confirmed("2026-06-14", posted([uncappedItem])));
+    const original = (await lines(duplicateProcess)).find((row) => row.service_catalog_id === uncapped.id)!;
+    assert.equal(original.total_amount.toString(), "90");
+    const duplicateBefore = await snapshot(duplicateProcess);
+    for (const quantity of ["2", "3"]) {
+      await assert.rejects(api.register(org.actor, duplicateProcess, confirmed("2026-06-14", { ...posted([{ ...uncappedItem, quantity }]), expected_check_id: first.id, note: "revisão" })),
+        (error: Refusal & { existingChargeId?: string }) => error.statusCode === 409 && error.reason === "legacy_catalog_charge_already_posted" && error.existingChargeId === original.id);
+      assert.equal(await snapshot(duplicateProcess), duplicateBefore);
+    }
+    assert.deepEqual((await lines(duplicateProcess)).filter((row) => row.service_catalog_id === uncapped.id).map((row) => row.total_amount.toString()), ["90"]);
+
+    // O total ultrapassa DECIMAL(12,2), embora a quantidade caiba nessa coluna.
+    const oversizedProcess = await seedUnpaid(org);
+    const oversizedBefore = await snapshot(oversizedProcess);
+    await assert.rejects(api.register(org.actor, oversizedProcess, confirmed("2026-06-14", posted([{ ...uncappedItem, quantity: "9999999999.99" }]))),
+      (error: Refusal) => error.statusCode === 422 && error.reason === "item_total_out_of_range");
+    assert.equal(await snapshot(oversizedProcess), oversizedBefore);
+
+    // O UPDATE fica aberto antes da resolução: a leitura enxerga 45, a trava espera e a releitura enxerga 80.
+    const raceProcess = await seedUnpaid(org);
+    const raceBefore = await snapshot(raceProcess);
+    const editor = new pg.Client({ connectionString: url });
+    const monitor = new pg.Client({ connectionString: url });
+    await Promise.all([editor.connect(), monitor.connect()]);
+    let open = false;
+    try {
+      await editor.query("BEGIN");
+      open = true;
+      await editor.query("UPDATE tariffs SET unit_price = 80 WHERE id = $1::uuid", [oldTariff.id]);
+      const operation = api.register(org.actor, raceProcess, confirmed("2026-06-14", posted([item])));
+      operation.catch(() => undefined);
+      let blocked = 0;
+      for (let attempt = 0; attempt < 5000 && blocked === 0; attempt++) {
+        const result = await monitor.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE 'LOCK TABLE price_tables%'", [APP]);
+        blocked = Number(result.rows[0].n);
+        await new Promise(setImmediate);
+      }
+      assert.equal(blocked, 1, "lançamento deve esperar a edição da tarifa");
+      await editor.query("COMMIT");
+      open = false;
+      await assert.rejects(operation, (error: Refusal & { currentUnitPriceCents?: number }) => error.statusCode === 409 && error.reason === "catalog_price_changed" && error.currentUnitPriceCents === 8000);
+      assert.equal(await snapshot(raceProcess), raceBefore);
+    } finally {
+      if (open) await editor.query("ROLLBACK");
+      await Promise.all([editor.end(), monitor.end()]);
+    }
   });
 
   test("registro db: corrige estorna quita e sai", async () => {

@@ -20,7 +20,7 @@ import {
   type RegisterLegacyCheckInput,
 } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
 import { parseLegacyPaidOn, type LegacyCheckReviewSource } from "../src/modules/release/legacy-billed-period-check.dto.js";
-import { CheckedItemPriceChangedError } from "../src/modules/release/legacy-billed-period-check-item.js";
+import { resolveCheckedItem, CheckedItemPriceChangedError } from "../src/modules/release/legacy-billed-period-check-item.js";
 import { LegacyBilledPeriodCheckService } from "../src/modules/release/legacy-billed-period-check.service.js";
 import { assertLegacyThroughDay, legacyCheckDays, parseLegacyCheckBody } from "../src/modules/release/legacy-billed-period-check.validators.js";
 import { createReleaseRouter } from "../src/modules/release/release.routes.js";
@@ -59,12 +59,13 @@ function line(overrides: Partial<ProcessCharge>): ProcessCharge {
 
 // ── serviço e rota ──────────────────────────────────────────────────────────────────────────────────────────────
 type Call = RegisterLegacyCheckInput;
-function fakeService(options: { scope?: "ORGANIZATION" | "YARD"; review?: Partial<LegacyCheckReviewSource>; accrue?: () => Promise<{ examined: boolean; accrued: number; errors: number }>; refuse?: Error } = {}) {
+function fakeService(options: { scope?: "ORGANIZATION" | "YARD"; review?: Partial<LegacyCheckReviewSource>; accrue?: () => Promise<{ examined: boolean; accrued: number; errors: number }>; refuse?: Error; checkItem?: (input: Call) => Promise<void> } = {}) {
   const calls: Call[] = [];
   const repository: LegacyCheckRepository = {
     register: async (input) => {
       calls.push(input);
       if (options.refuse) throw options.refuse;
+      if (options.checkItem) await options.checkItem(input);
       return { id: randomUUID(), status: input.status, legacyBilledThrough: input.legacyBilledThrough, checkedAt: input.now, reversedDailies: 0 };
     },
     review: async () => ({ status: "pending", block: null, history: [], legacy: { paidOn: "2026-06-15" }, lines: [], context: context(), ...options.review }),
@@ -439,5 +440,23 @@ test("catálogo: conflito HTTP devolve item já lançado para correção", async
     const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
     assert.equal(response.status, 409);
     assert.deepEqual(response.body.error.existing_charge, { id: existing.id, service_catalog_id: CATALOG, quantity: "2.00", total_amount: "90.00" });
+  });
+});
+
+
+test("catálogo: total que não cabe no banco responde 422 pela rota", async () => {
+  const { service } = fakeService({ scope: "YARD", checkItem: async (input) => {
+    const item = input.otherCharges!.newItems[0]!;
+    assert.ok("serviceCatalogId" in item);
+    await resolveCheckedItem(item, { tenantId: TENANT, processId: PROCESS, profileId: randomUUID(), context: context(), enteredAt: ENTRY, actorId: USER, now: NOW }, {
+      findService: async () => ({ id: CATALOG, tenantId: TENANT, name: "Distância", isActive: true, status: "active" }) as never,
+      resolveTariff: async () => ({ id: randomUUID(), tenantId: TENANT, priceTableId: randomUUID(), serviceCatalogId: CATALOG, unitPrice: 45, currency: "BRL", billingMode: "DISTANCE" }) as never,
+    });
+  } });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "9999999999.99", seen_unit_price_cents: 4500 }] } });
+    const response = await call("POST", ROUTES[0][1], headers("manager", "charging:settle,release:process"), body);
+    assert.deepEqual([response.status, response.body.error.reason], [422, "item_total_out_of_range"]);
+    assert.match(response.body.error.message, /9999999999\.99/);
   });
 });
