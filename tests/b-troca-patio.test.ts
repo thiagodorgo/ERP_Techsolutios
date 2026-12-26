@@ -458,6 +458,20 @@ test("memória conserva a primeira entrada, retém documentos e bloqueia vagas e
       assert.equal((await yards.findSpotById(tenantId, occupied.id))?.currentProcessId, processId);
       assert.equal((await yards.findSpotById(tenantId, free.id))?.status, "FREE");
     }
+    const transition = (expectedFrom: "ACTIVE_CUSTODY" | "JUDICIAL_HOLD", to: "ACTIVE_CUSTODY" | "JUDICIAL_HOLD" | "RELEASED") =>
+      impound.applyTransition({ tenantId, processId, expectedFrom, to, setEnteredAt: false, setFrozenAt: false,
+        event: { type: "STATUS_CHANGE", payload: { from: expectedFrom, to }, occurredAt: now, actorId } });
+    await assert.rejects(() => transition("ACTIVE_CUSTODY", "RELEASED"),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    assert.equal((await transition("ACTIVE_CUSTODY", "JUDICIAL_HOLD")).status, "JUDICIAL_HOLD");
+    assert.equal((await transition("JUDICIAL_HOLD", "ACTIVE_CUSTODY")).status, "ACTIVE_CUSTODY");
+    const hold = await impound.holdProcessAtomic({ tenantId, processId, actorId, yardId: current.yard.id,
+      foundation: "Ordem judicial", occurredAt: now });
+    assert.equal(hold.process.status, "JUDICIAL_HOLD");
+    const unheld = await impound.releaseHoldAtomic({ tenantId, processId, actorId, yardId: current.yard.id,
+      reason: "Decisão posterior", documentReference: "OFICIO-1", occurredAt: now });
+    assert.equal(unheld.process.status, "ACTIVE_CUSTODY");
+    assert.equal((await yards.findSpotById(tenantId, occupied.id))?.currentProcessId, processId);
   } finally {
     resetImpoundRuntimeForTests();
     resetChargeRuntimeForTests();
