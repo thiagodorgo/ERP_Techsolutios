@@ -740,6 +740,7 @@
   "POST /api/v1/platform/cloud-costs/imports/manual-csv": {"escopo":"NA","motivo":"PLATAFORMA"},
   "POST /api/v1/platform/tenants": {"escopo":"NA","motivo":"PLATAFORMA"},
   "POST /api/v1/platform/tenants/:tenantId/admin-user": {"escopo":"NA","motivo":"PLATAFORMA"},
+  "POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite": {"escopo":"NA","motivo":"PLATAFORMA"},
   "POST /api/v1/pois": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/price-tables": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/price-tables/yard-sheets": {"escopo":"PATIO","prova":"src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource"},

@@ -740,6 +740,7 @@
  "POST /api/v1/platform/cloud-costs/imports/manual-csv": "PLATAFORMA",
  "POST /api/v1/platform/tenants": "PLATAFORMA",
  "POST /api/v1/platform/tenants/:tenantId/admin-user": "PLATAFORMA",
+ "POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite": "PLATAFORMA",
  "POST /api/v1/pois": "{master_data}",
  "POST /api/v1/price-tables": "{master_data,patios}",
  "POST /api/v1/price-tables/yard-sheets": "{master_data,patios}",

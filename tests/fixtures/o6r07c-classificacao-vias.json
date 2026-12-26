@@ -3075,6 +3075,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/pois": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
