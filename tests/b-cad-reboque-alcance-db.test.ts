@@ -189,6 +189,16 @@ if (!connectionString) {
     assert.equal(got.status, 200, JSON.stringify(got.body));
   });
 
+  test("validade lida divergente e tipo inválido não alteram o reboque no banco", async () => {
+    const item = await reboque(sAB, w.a.y);
+    const before = (await linha(item.id)).authorized_until.toISOString();
+    for (const [expected, status, reason] of [["2030-01-14", 409, "authorization_changed"], [42, 400, "invalid_date"]] as const) {
+      const got = await call(amplo, "PATCH", `/provider-vehicles/${item.id}`, { expected_authorized_until: expected, authorized_until: "2030-03-01" });
+      assert.equal(got.status, status, JSON.stringify(got.body));
+      assert.equal(got.reason, reason);
+      assert.equal((await linha(item.id)).authorized_until.toISOString(), before);
+    }
+  });
   test("I-04 trocar a placa de um reboque isento derruba a isenção na mesma gravação", async () => {
     const p = plate();
     const base = { tenant_id: w.org, plate: p, kind: "RAMPA", supplier_id: sAB, yard_id: w.a.y, branch_id: w.a.br, plate_duplicate_exempt: true };

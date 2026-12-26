@@ -109,6 +109,7 @@ export function parseExpectedAuthorizedUntil(body: Record<string, unknown>): Dat
   const raw = body.expected_authorized_until !== undefined ? body.expected_authorized_until : body.expectedAuthorizedUntil;
   if (raw === undefined) return undefined;
   if (raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
+  if (typeof raw !== "string") throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "expectedAuthorizedUntil must be a valid date or null.");
   return parseOptionalAuthorizedUntil(raw);
 }
 
