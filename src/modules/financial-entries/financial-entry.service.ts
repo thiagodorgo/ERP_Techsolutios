@@ -588,7 +588,7 @@ export class FinancialEntryService {
     // políticas. Mesmas razões, mesma precedência, mesmos códigos — o que muda é que dono novo sem
     // política declarada não COMPILA, em vez de nascer permitido no silêncio entre dois ifs.
     // Precedência integral desta rota:
-    // 404 → cash_out → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
+    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
     // settlement_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
     //
     // B-O6R-02 ciclo 4 · C1 (P9, Ω6R-DIN-002) — FAST-FAIL fora da unidade: estes pré-checks produzem a
