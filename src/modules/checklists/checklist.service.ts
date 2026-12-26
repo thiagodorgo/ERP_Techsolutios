@@ -290,6 +290,13 @@ export class ChecklistService {
   }
 
   async publishTemplate(actor: ActorContext, checklistId: string, expectedUpdatedAt?: Date): Promise<ChecklistTemplateDetail> {
+    const current = await this.repository.getTemplate(actor.tenantId, checklistId);
+    if (current && !current.deletedAt) {
+      const existing = await this.repository.listTemplates(actor.tenantId);
+      if (existing.some((template) => template.id !== checklistId && template.name === current.name && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+        throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+      }
+    }
     let result;
     try {
       result = await this.repository.publishTemplate(actor.tenantId, checklistId, actor.userId, expectedUpdatedAt);
