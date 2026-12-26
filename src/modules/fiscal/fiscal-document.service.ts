@@ -22,6 +22,7 @@ import {
   InMemoryFiscalDocumentRepository,
   isoBusinessDateUtc,
   type FiscalDocumentListPage,
+  type FiscalDocumentListSort,
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
@@ -84,7 +85,7 @@ export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOp
 // A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
 // `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
 // nunca transportada ao banco.
-type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date; q?: string; sort?: "issued_at:asc" | "issued_at:desc" };
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date; q?: string; sort?: FiscalDocumentListSort };
 
 function invalidListQuery(): FiscalDocumentError {
   return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
@@ -124,9 +125,9 @@ function parseOptionalListArchived(value: unknown): boolean | undefined {
 function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentListQuery {
   const raw = (rawQuery ?? {}) as Record<string, unknown>;
   if (raw.q !== undefined && (typeof raw.q !== "string" || raw.q.length > 100)) throw invalidListQuery();
-  if (raw.sort !== undefined && raw.sort !== "issued_at:asc" && raw.sort !== "issued_at:desc") throw invalidListQuery();
+  if (raw.sort !== undefined && (typeof raw.sort !== "string" || !/^(issued_at|number|amount_cents|status):(asc|desc)$/.test(raw.sort))) throw invalidListQuery();
   const q = typeof raw.q === "string" ? raw.q.trim() : "";
-  const sort = raw.sort as "issued_at:asc" | "issued_at:desc" | undefined;
+  const sort = raw.sort as FiscalDocumentListSort | undefined;
   if ((raw.yard_id !== undefined && raw.yardId !== undefined) ||
       (raw.page_size !== undefined && raw.pageSize !== undefined) ||
       raw.branch_id !== undefined || raw.jurisdiction_profile_id !== undefined) throw invalidListQuery();

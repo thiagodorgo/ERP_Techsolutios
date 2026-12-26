@@ -360,6 +360,11 @@ if (!connectionString) {
     assert.equal(report.totalAmountCents, 8000);
     assert.equal(report.items.find((item) => item.number === "NFS-3")?.status, "PROCESSING", "T-04f: UNKNOWN aparece como processamento também no relatório");
     assert.equal((await service.listFiscalDocuments(actor, { q: "%" })).pagination.totalItems, 0);
+    const numbers = await service.listFiscalDocuments(actor, { sort: "number:asc" });
+    const amounts = await service.reportFiscalDocuments(actor, { sort: "amount_cents:desc" });
+    assert.deepEqual(numbers.items.map((item) => item.number), ["NFS-1", "NFS-2", "NFS-3", "NFS-4", "NFS-5"]);
+    assert.deepEqual(amounts.items.map((item) => item.number), ["NFS-1", "NFS-4", "NFS-3", "NFS-2", "NFS-5"]);
+    assert.equal(amounts.totalAmountCents, 23500);
 
     const summary = page1.summary;
     assert.equal(summary.total, 5, "resumo conta o universo do escopo (5 notas do pátio A)");

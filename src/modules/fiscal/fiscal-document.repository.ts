@@ -164,6 +164,8 @@ export function isoBusinessDateUtc(now: Date): string {
 // constante e o ensaio da bateria a ataca diretamente.
 export const STUCK_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
 
+export type FiscalDocumentListSort = `${"issued_at" | "number" | "amount_cents" | "status"}:${"asc" | "desc"}`;
+
 export type FiscalDocumentListQuery = {
   readonly page: number;
   readonly pageSize: number;
@@ -179,7 +181,7 @@ export type FiscalDocumentListQuery = {
   readonly issuedTo?: Date;
   readonly q?: string;
   readonly searchPersonalName?: boolean;
-  readonly sort?: "issued_at:asc" | "issued_at:desc";
+  readonly sort?: FiscalDocumentListSort;
   // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
   // sem grant ORGANIZATION não enxerga nada.
   readonly scopeYardIds: readonly string[] | null;
@@ -271,9 +273,23 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   }
   const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase()))) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
   const ordered = [...filtered].sort((left, right) => {
-    if (!left.issuedAt || !right.issuedAt) return (left.issuedAt ? -1 : right.issuedAt ? 1 : 0) || right.id.localeCompare(left.id);
-    const delta = left.issuedAt.getTime() - right.issuedAt.getTime();
-    return (query.sort === "issued_at:asc" ? delta : -delta) || right.id.localeCompare(left.id);
+    const [field, direction] = (query.sort ?? "issued_at:desc").split(":");
+    let delta = 0;
+    if (field === "issued_at") {
+      if (!left.issuedAt || !right.issuedAt) return (left.issuedAt ? -1 : right.issuedAt ? 1 : 0) || right.id.localeCompare(left.id);
+      delta = left.issuedAt.getTime() - right.issuedAt.getTime();
+    } else if (field === "number") {
+      if (left.number == null || right.number == null) return (left.number != null ? -1 : right.number != null ? 1 : 0) || right.id.localeCompare(left.id);
+      delta = Buffer.compare(Buffer.from(left.number), Buffer.from(right.number));
+    } else if (field === "amount_cents") {
+      const a = parseCanonicalAmountCents(left.totalAmount);
+      const b = parseCanonicalAmountCents(right.totalAmount);
+      delta = a < b ? -1 : a > b ? 1 : 0;
+    } else {
+      const displayed = (status: FiscalDocumentStatus) => status === "DRAFT" || status === "UNKNOWN" ? "PROCESSING" : status;
+      delta = Buffer.compare(Buffer.from(displayed(left.status)), Buffer.from(displayed(right.status)));
+    }
+    return (direction === "asc" ? delta : -delta) || right.id.localeCompare(left.id);
   });
   const totalItems = ordered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));

@@ -285,8 +285,14 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const searchFilter = query.q ? Prisma.sql`AND (strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0
         OR (${query.searchPersonalName === true} AND strpos(lower(COALESCE(recipient_snapshot->>'displayName', '')), lower(${query.q})) > 0))` : Prisma.empty;
       // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
+      const displayedStatus = Prisma.sql`(CASE WHEN status IN ('DRAFT', 'UNKNOWN') THEN 'PROCESSING' ELSE status END) COLLATE "C"`;
       const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
-        : query.sort === "issued_at:desc" ? Prisma.sql`issued_at DESC NULLS LAST, id DESC`
+        : query.sort === "number:asc" ? Prisma.sql`number COLLATE "C" ASC NULLS LAST, id DESC`
+        : query.sort === "number:desc" ? Prisma.sql`number COLLATE "C" DESC NULLS LAST, id DESC`
+        : query.sort === "amount_cents:asc" ? Prisma.sql`total_amount ASC, id DESC`
+        : query.sort === "amount_cents:desc" ? Prisma.sql`total_amount DESC, id DESC`
+        : query.sort === "status:asc" ? Prisma.sql`${displayedStatus} ASC, id DESC`
+        : query.sort === "status:desc" ? Prisma.sql`${displayedStatus} DESC, id DESC`
         : Prisma.sql`issued_at DESC NULLS LAST, id DESC`;
       // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
       const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;

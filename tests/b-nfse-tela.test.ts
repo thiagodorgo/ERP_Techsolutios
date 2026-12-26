@@ -391,3 +391,28 @@ test("T-02 M07-07: busca por tomador exige leitura pessoal na lista e no relató
     assert.equal(JSON.stringify(result.items).includes("Tomador"), false, "o retrato pessoal não entra no DTO de lista");
   }
 });
+
+test("T-02 M07-07: ordenação de número, valor e situação é igual no relatório", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (const [number, status, totalAmount] of [["B", "CONFIRMED", "20.00"], ["A", "UNKNOWN", "1.00"], ["C", "REJECTED", "3.00"]]) {
+    repo.seedDocumentForTests(seedDoc(tenantId, { yardId, number, status: status!, totalAmount: totalAmount! }) as never);
+  }
+  const service = serviceScoped([yardId]);
+  const who = actor(tenantId);
+  for (const [sort, expected] of [
+    ["number:asc", ["A", "B", "C"]], ["number:desc", ["C", "B", "A"]],
+    ["amount_cents:asc", ["A", "C", "B"]], ["amount_cents:desc", ["B", "C", "A"]],
+    ["status:asc", ["B", "A", "C"]], ["status:desc", ["C", "A", "B"]],
+  ] as const) {
+    const list = await service.listFiscalDocuments(who, { sort });
+    const report = await service.reportFiscalDocuments(who, { sort });
+    assert.deepEqual(list.items.map((item) => item.number), expected, sort);
+    assert.deepEqual(report.items.map((item) => item.number), expected, sort);
+    assert.equal(list.totalAmountCents, 2400);
+    assert.equal(report.totalAmountCents, 2400);
+  }
+});
