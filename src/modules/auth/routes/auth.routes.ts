@@ -946,7 +946,13 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
       response.status(200).json({ data: { email_changed: true } });
-    } catch {
+    } catch (error) {
+      if (error instanceof CoreSaasError) {
+        // Recusa clara do serviço (p. ex. 409 email_already_used na confirmação) em vez de 500, sem revelar de
+        // quem é o e-mail: só o código e o motivo saem; a mensagem interna, não.
+        response.status(error.statusCode).json({ error: { code: error.code, reason: error.reason, message: "The request could not be completed." } });
+        return;
+      }
       response.status(500).json({ error: { code: "INTERNAL_SERVER_ERROR", reason: "email_change_failed", message: "The request could not be completed." } });
     }
   });
