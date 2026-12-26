@@ -10,6 +10,7 @@ export type Team = {
   readonly name: string;
   readonly type: string;
   readonly leaderUserId: string | null;
+  readonly branchId: string | null;
   readonly status: string;
   readonly notes: string | null;
   readonly isActive: boolean;
@@ -56,6 +57,7 @@ export type TeamCreatePayload = {
   readonly name: string;
   readonly type?: "operational" | "administrative";
   readonly leaderUserId?: string;
+  readonly branchId?: string;
   readonly status?: string;
   readonly notes?: string;
   readonly isActive?: boolean;

@@ -16,17 +16,19 @@ grantFleetScreensForRouteTests();
 // the existing operator/user assign behavior is unchanged. Permission stays
 // work_orders:assign (D-009).
 
+const equipeCompleta = () => ({ leader_user_id: randomUUID(), branch_id: randomUUID() });
+
 test("[mobile-sync] work_order.assign com vehicle_id e team_id valida e grava os FKs da OS", async () => {
   await withRegistryApi(async ({ baseUrl, seed }) => {
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "ABC1D23", model: "Guincho Pesado" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "Guincho Pesado" },
     });
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Guincho Norte" },
+      body: { ...equipeCompleta(), name: "Equipe Guincho Norte" },
     });
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
@@ -96,7 +98,7 @@ test("[mobile-sync] work_order.assign com vehicle_id inexistente/cross-tenant re
     const vehicleB = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { plate: "BBB2C33", model: "Veiculo da Org B" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "BBB2C33", model: "Veiculo da Org B" },
     });
 
     const missing = await requestJson(baseUrl, "/api/v1/mobile/sync/work-order-actions", {
@@ -214,12 +216,12 @@ test("[rest] POST /work-orders/:id/assign aceita vehicleId/teamId e grava os FKs
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "XYZ9K88", model: "Prancha" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "XYZ9K88", model: "Prancha" },
     });
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe REST" },
+      body: { ...equipeCompleta(), name: "Equipe REST" },
     });
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",

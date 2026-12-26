@@ -1023,6 +1023,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/authority-credentials",
       "POST /api/v1/authority-credentials",
+      "POST /api/v1/authority-credentials/:credentialId/access-link",
       "POST /api/v1/authority-credentials/:credentialId/rotate-password",
       "POST /api/v1/authority-credentials/:credentialId/suspend",
       "POST /api/v1/authority-credentials/:credentialId/reactivate",

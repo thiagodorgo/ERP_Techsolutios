@@ -1,6 +1,6 @@
 import type { Request } from "express";
 
-import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { extractAuditRequestContext, recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import {
@@ -9,6 +9,7 @@ import {
   toWorkOrderListDto,
   toWorkOrderMapStartPointsDto,
 } from "./work-order.dto.js";
+import { WORK_ORDER_YARD_CHANGED_MESSAGE } from "./work-order-yard-change.js";
 import type { WorkOrderService } from "./work-order.service.js";
 
 export type WorkOrderServiceResolver = () => Promise<WorkOrderService>;
@@ -61,12 +62,12 @@ export class WorkOrderController {
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const { workOrder, links, checklists } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
+    const { workOrder, links, checklists, mayChangeYard } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
     // B-SAN3-15b (P7) — o detalhe leva o tipo pela mesma regra da lista; só este handler passa a chave.
     const serviceKind = await service.describeServiceKind(actor, workOrder);
 
     return {
-      data: toWorkOrderDto(workOrder, links, checklists, serviceKind),
+      data: { ...toWorkOrderDto(workOrder, links, checklists, serviceKind), mayChangeYard },
     };
   }
 
@@ -117,6 +118,35 @@ export class WorkOrderController {
 
     return {
       data: toWorkOrderDto(workOrder),
+    };
+  }
+
+  // F3 — a auditoria sai junto da gravação, na mesma transação: aqui só vai o contexto do pedido.
+  async changeYard(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.changeYard(
+      actor,
+      readRouteParam(request.params.workOrderId),
+      request.body ?? {},
+      extractAuditRequestContext(request),
+    );
+
+    if (result.kind === "yard_changed") {
+      return {
+        status: 409,
+        body: {
+          error: {
+            code: "WORK_ORDER_CONFLICT",
+            reason: "yard_changed",
+            message: WORK_ORDER_YARD_CHANGED_MESSAGE,
+            currentYard: result.currentYard,
+          },
+        },
+      };
+    }
+
+    return {
+      data: toWorkOrderDto(result.workOrder),
     };
   }
 

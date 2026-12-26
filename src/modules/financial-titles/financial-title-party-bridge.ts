@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import type { CustomerRepository } from "../customers/customer.repository.js";
+import { assertNewCustomerComplete } from "../customers/customer.service.js";
 import type { SupplierRepository } from "../suppliers/supplier.repository.js";
 import {
   assertNewSupplierComplete,
@@ -19,9 +20,9 @@ import {
 // histórico sem sair da conta"). Duas garantias, ambas no BACKEND (autoridade):
 //   · VÍNCULO (party_id informado): a pessoa tem de existir no tenant como o party_type declarado.
 //     Cross-tenant/inexistente → 400 invalid_party_reference (party_type=other segue polimórfico, sem alvo).
-//   · CADASTRO RÁPIDO (payload `party`, sem party_id): reuso DETERMINÍSTICO por documento EXATO no tenant
-//     (customer é unique por documento; supplier pode ter >1 → 409 ambiguous_party, NÃO funde — espera o
-//     fluxo de mesclagem do M08). Sem documento (ou sem casa) → cria o cadastro no módulo alvo. O nome do
+//   · CADASTRO RÁPIDO (payload `party`, sem party_id): reuso DETERMINÍSTICO por documento no tenant
+//     (customer: acha com ou sem pontuação; supplier pode ter >1 → 409 ambiguous_party, NÃO funde — espera o
+//     fluxo de mesclagem do M08). Sem casa → cria o cadastro no módulo alvo, que tem de vir completo. O nome do
 //     título é o snapshot do cadastro (party_name), nunca texto solto que diverge da pessoa.
 // A permissão do cadastro rápido é a chave create do módulo alvo (customers:create/suppliers:create) —
 // verificada no serviço, sem escalonamento: quem não pode criar a pessoa direto também não pode pelo atalho.
@@ -105,16 +106,18 @@ export class RepoPartyBridge implements PartyBridge {
     if (payload.document !== undefined) {
       const document = payload.document;
       const matches = type === "customer"
-        ? await this.customers.findByDocument(tenantId, document)
+        ? await this.customers.findByDocument(tenantId, payload.documentText ?? document)
         : await this.suppliers.withAccessUnit(actor, (unit) => findVisibleSuppliersByDocument(unit, actor, document));
-      if (matches.length > 1) throw ambiguousPartyError();
-      if (matches.length === 1) {
+      // Cliente antigo gravado nas duas formas: fica o de documento só com dígitos, que vem primeiro.
+      if (type === "supplier" && matches.length > 1) throw ambiguousPartyError();
+      if (matches.length > 0) {
         const match = matches[0]!;
         return { type, id: match.id, name: match.name, document: match.document, created: false };
       }
     }
 
     if (type === "customer") {
+      assertNewCustomerComplete(payload);
       const created = await this.customers.create({
         tenantId,
         name: payload.name,

@@ -34,8 +34,8 @@ export class ExternalLookupService {
   }
 
   /**
-   * L2 (§3.6; F3a da Emenda 1): histórico do processo. A ROTA está PARADA até a resposta P2 do dono (F3b);
-   * aqui só o serviço, com a MESMA redução de escopo do POST aplicada ANTES de ler qualquer chamada
+   * L2 (§3.6): histórico do processo pela rota, com a MESMA redução de escopo do POST
+   * aplicada ANTES de ler qualquer chamada
    * (404 outra organização, 403 `scope_forbidden`, 422 id inválido).
    */
   async listProcessCalls(actor: ExternalLookupActor, processIdValue: string, limitValue: unknown, cursorValue: unknown) {

@@ -125,6 +125,10 @@ export interface AccountSecurityRepository {
   clearMfaFailures?(tenantId: string, userId: string): Promise<void>;
   countRemainingRecoveryCodes?(tenantId: string, userId: string): Promise<number>;
   readLoginPair?(tenantId: string, userId: string): Promise<SecurityLoginPair | null>;
+  // B-SEG-2FA-ANDAMENTO-SENHA — reconfere, na transação que abre a sessão e sob a trava da família de senha (try,
+  // sem esperar), que a senha do par não mudou desde `sinceMs`. `false` = mudou OU uma redefinição de senha está em
+  // andamento (a trava da família está ocupada). Só `true` com a credencial intacta e destravada.
+  recheckPasswordUnchanged?(tenantId: string, userId: string, sinceMs: number): Promise<boolean>;
   // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator do par: o repositório entregue a `work` roda numa
   // transação só (`work` lançando, nada fica). Sem ela (dublês sem banco), o serviço usa este repositório.
   runSecondFactorUnit?<R>(
@@ -163,8 +167,8 @@ export type AccountSecurityDeliveryInput = {
   readonly expiresAt: Date;
   readonly tenantId: string;
   readonly userId: string;
-  // Chave do limite POR PESSOA (a mesma nas contas irmãs da família de senha). Sem ela vale o `userId`.
-  readonly personId?: string;
+  // Chaves do limite POR PESSOA (uma por par da família de senha). Sem elas vale só o `userId`.
+  readonly personKeys?: readonly string[];
   // O envio já foi reservado no limite por `admit`: a entrega não conta de novo nem barra.
   readonly admitted?: boolean;
 };
@@ -181,7 +185,7 @@ export type AccountSecurityDelivery = {
   isAvailable(): boolean;
   // Opcional: os dublês antigos não limitam; a entrega por e-mail real limita por usuário e por organização.
   // Verdadeiro RESERVA o envio, antes de gravar: quem grava um link novo tem o envio garantido no limite.
-  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean;
+  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personKeys?: readonly string[] }): boolean;
   deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void>;
   deliverPasswordRecovery(input: AccountSecurityDeliveryInput): Promise<void>;
 };
@@ -218,7 +222,8 @@ export class AccountSecurityError extends Error {
       | "inactive_account"
       | "delivery_unavailable"
       | "delivery_rate_limited"
-      | "invitation_not_pending",
+      | "invitation_not_pending"
+      | "account_security_unavailable",
     readonly statusCode: number,
   ) {
     super(reason);
@@ -244,12 +249,15 @@ export class AccountSecurityService {
     if (!this.delivery.isAvailable()) throw new AccountSecurityError("delivery_unavailable", 503);
     const user = await this.repository.findSecurityUserById(tenantId, userId);
     assertEligible(user);
-    // B-EMAIL-SES — limite por usuário e por organização ANTES de gravar: o convite anterior continua valendo.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId })) {
+    // B-SENHA-CONVITE (CA-01/CA-19) — o limite é POR PESSOA e vem ANTES de gravar (o convite anterior continua
+    // valendo): a entrega só passa se TODAS as chaves da família tiverem ficha.
+    const personKeys = personLimitKeys(await this.passwordFamilyPairs(tenantId, userId));
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId, personKeys })) {
       throw new AccountSecurityError("delivery_rate_limited", 429);
     }
-    const token = sealActionToken(tenantId, user.email, this.rootSecret);
-    const expiresAt = new Date(this.clock().getTime() + INVITATION_TTL_MS);
+    const issuedAt = this.clock().getTime();
+    const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
+    const expiresAt = new Date(issuedAt + INVITATION_TTL_MS);
     await this.repository.replaceInvitation({
       tenantId,
       userId,
@@ -259,7 +267,7 @@ export class AccountSecurityService {
       actorUserId,
     });
     try {
-      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId, admitted: Boolean(this.delivery.admit) });
+      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId, personKeys, admitted: Boolean(this.delivery.admit) });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId, actorUserId, purpose: "invitation" });
       throw new AccountSecurityError("delivery_unavailable", 503);
@@ -331,12 +339,10 @@ export class AccountSecurityService {
     // Anti-enumeração: inexistente, usuário inativo e organização inativa produzem exatamente o
     // mesmo retorno público e não chamam a entrega.
     if (!isEligible(user)) return null;
-    const family = this.repository.familyPairsOf
-      ? await this.repository.familyPairsOf(tenantId, user.userId)
-      : [{ tenantId, userId: user.userId }];
-    const personId = [user.userId, ...family.map((pair) => pair.userId)].sort()[0]!;
-    // B-EMAIL-SES — acima do limite: mesma resposta pública, sem desafio novo e sem envio.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personId })) {
+    const family = await this.passwordFamilyPairs(tenantId, user.userId);
+    const personKeys = personLimitKeys(family);
+    // B-SENHA-CONVITE (CA-01/CA-19) — acima do limite POR PESSOA: mesma resposta pública, sem desafio novo e sem envio.
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personKeys })) {
       return family;
     }
     const issuedAt = this.clock().getTime();
@@ -368,7 +374,7 @@ export class AccountSecurityService {
       : replaceFamily(this.repository));
     try {
       await this.delivery.deliverPasswordRecovery({
-        email: user.email, token, expiresAt, tenantId, userId: user.userId, personId, admitted: Boolean(this.delivery.admit),
+        email: user.email, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
       });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
@@ -395,6 +401,10 @@ export class AccountSecurityService {
 
   async completePasswordRecovery(token: string, password: string): Promise<PasswordConsumptionResult> {
     return this.consumePassword(token, password, "recovery");
+  }
+
+  private async passwordFamilyPairs(tenantId: string, userId: string): Promise<readonly RecoveryPair[]> {
+    return this.repository.familyPairsOf ? this.repository.familyPairsOf(tenantId, userId) : [{ tenantId, userId }];
   }
 
   async startMfaEnrollment(input: {
@@ -572,6 +582,7 @@ export class AccountSecurityService {
       const recoveryCodesRemaining = repository.countRemainingRecoveryCodes
         ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
         : 0;
+      await this.recheckChallengePassword(repository, challenge);
       const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), method, tx);
       return { method, recoveryCodesRemaining, session };
     });
@@ -615,7 +626,10 @@ export class AccountSecurityService {
       const { recoveryCodes } = await this.confirmMfaEnrollment(
         { tenantId: challenge.tenantId, userId: challenge.userId, code },
         repository,
-        () => consumeChallengeAndClearFailures(repository, challenge),
+        async () => {
+          await this.recheckChallengePassword(repository, challenge);
+          await consumeChallengeAndClearFailures(repository, challenge);
+        },
       );
       const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), "enrollment", tx);
       return { recoveryCodes, session };
@@ -639,6 +653,20 @@ export class AccountSecurityService {
     return Boolean(pair?.passwordUpdatedAt && pair.passwordUpdatedAt.getTime() > sinceMs);
   }
 
+  // B-SEG-2FA-ANDAMENTO-SENHA — a conclusão do 2º fator (verificar e cadastrar) reconfere a senha NA MESMA
+  // transação que abre a sessão e sob a trava da família de senha: se a senha mudou desde a emissão do desafio, ou
+  // uma redefinição está em andamento (trava ocupada), a etapa morre com o MESMO 401 uniforme de um passe vencido,
+  // sem motivação para quem está de fora; registra o motivo só no log interno.
+  private async recheckChallengePassword(repository: AccountSecurityRepository, challenge: StoredMfaLoginChallenge): Promise<void> {
+    if (!repository.recheckPasswordUnchanged) return;
+    const issuedAt = challenge.expiresAt.getTime() - MFA_LOGIN_CHALLENGE_TTL_MS;
+    const intact = await repository.recheckPasswordUnchanged(challenge.tenantId, challenge.userId, issuedAt);
+    if (!intact) {
+      this.failureLogger?.error("mfa_challenge_password_changed");
+      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    }
+  }
+
   private async consumePassword(
     token: string,
     password: string,
@@ -646,6 +674,11 @@ export class AccountSecurityService {
   ): Promise<PasswordConsumptionResult> {
     const routing = openActionToken(token, this.rootSecret);
     if (!routing) throw new AccountSecurityError("invalid_or_expired_token", 400);
+    // Convites sem emissão autenticada não passam ao cálculo de senha nem ao repositório.
+    if (kind === "invitation" && (routing.issuedAt === undefined || !Number.isFinite(routing.issuedAt)
+      || this.clock().getTime() >= routing.issuedAt + INVITATION_TTL_MS)) {
+      throw new AccountSecurityError("invalid_or_expired_token", 400);
+    }
     if (
       password.length < 8
       || password.length > 256
@@ -701,6 +734,13 @@ async function consumeChallengeAndClearFailures(
 
 export function requiresMfaForPermissions(permissions: readonly string[]): boolean {
   return requiresSecondFactorForAccess({ roles: [], permissions });
+}
+
+// B-SENHA-CONVITE (CA-01/CA-19) — as chaves do limite POR PESSOA: UMA por par (organização, usuário) da família de
+// senha. Nunca a menor nem a identidade: a menor muda quando entra outra organização, e a identidade muda de "nenhuma"
+// para "uma" na primeira religação. As chaves nunca vão para log, auditoria nem e-mail.
+function personLimitKeys(family: readonly RecoveryPair[]): readonly string[] {
+  return family.map(recoveryPairKey);
 }
 
 function recoveryPairKey(pair: RecoveryPair): string {

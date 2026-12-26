@@ -69,6 +69,30 @@ export function parseOptionalLeaderUserId(value: unknown): string | undefined {
   return boundedOptionalString(value, "leader_user_id", 0, 128);
 }
 
+// B-CADASTROS-COMPLETOS (F12) — equipe só nasce com líder e filial de atuação; membro só entra com função.
+export function parseRequiredLeaderUserId(value: unknown): string {
+  const leader = parseOptionalLeaderUserId(value);
+  if (!leader) throw new TeamError(422, "TEAM_INVALID", "team_leader_required", "A equipe precisa de um líder.");
+  return leader;
+}
+
+export function parseRequiredBranchId(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    throw new TeamError(422, "TEAM_INVALID", "team_branch_required", "A equipe precisa da filial de atuação.");
+  }
+  return parseRequiredUuid(value, "branch_id");
+}
+
+export function parseOptionalBranchId(value: unknown): string | undefined {
+  return value === undefined || value === null || value === "" ? undefined : parseRequiredUuid(value, "branch_id");
+}
+
+export function parseRequiredRoleInTeam(value: unknown): string {
+  const role = parseOptionalRoleInTeam(value);
+  if (!role) throw new TeamError(422, "TEAM_INVALID", "team_member_role_required", "Informe a função da pessoa na equipe.");
+  return role;
+}
+
 export function readOptionalBoolean(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value === "boolean") return value;

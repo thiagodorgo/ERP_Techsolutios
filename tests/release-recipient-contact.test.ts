@@ -15,6 +15,7 @@ import type { ReleaseActorContext } from "../src/modules/release/release.types.j
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { contatoEmail } from "./helpers/pessoa-completa.js";
 
 // B-LEG-M01-06a — contato de quem retira e data informada (T-09, T-10), no serviço real em memória. A mesma recusa pela
 // rota HTTP está em tests/release-carrier.test.ts (T-03) e sob a trava do banco em tests/release-carrier-db.test.ts (T-18).
@@ -137,7 +138,7 @@ test("consume requires recipient phone and street and snapshots current Party co
     { kind: "PHONE", source: "cadastro", phone: "(81) 3333-4444" },
     { kind: "ADDRESS", source: "cadastro", street: "Rua do Cadastro", number: "10", neighborhood: "Centro", city: "Recife", state: "PE", postal_code: "50000000", ibge_code: "2611606" },
   ]);
-  const semTelefone = await registrar("DRIVER", "Condutor Sintético", "11144477735", []);
+  const semTelefone = await registrar("DRIVER", "Condutor Sintético", "11144477735", [contatoEmail()]);
   await ctx.service.start(ctx.who, ctx.processId, {});
   const retrato = await ctx.service.setRecipient(ctx.who, ctx.processId, { recipient_party_id: dono.party.id });
   assert.deepEqual([retrato.recipientPhone, retrato.recipientStreet, retrato.recipientNumber, retrato.recipientNeighborhood, retrato.recipientCity, retrato.recipientState, retrato.recipientPostalCode],
@@ -152,7 +153,7 @@ test("consume requires recipient phone and street and snapshots current Party co
   await assert.rejects(ctx.service.consume(ctx.who, ctx.processId), recusa(409, "recipient_contact_missing", "IMPOUND_GUARD_FAILED"));
 
   // Corpo inválido não deixa rastro: o terceiro de fora do processo não é registrado quando o telefone é recusado.
-  const terceiro = await createMemoryPartyService().create(ctx.who as never, { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [], kinds: [] });
+  const terceiro = await createMemoryPartyService().create(ctx.who as never, { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [contatoEmail()], kinds: [] });
   await assert.rejects(
     ctx.service.setRecipient(ctx.who, ctx.processId, { recipient_party_id: terceiro.id, recipient_authorization: "AUT-1", recipient_phone: "123" }),
     recusa(422, "recipient_phone_invalid"),

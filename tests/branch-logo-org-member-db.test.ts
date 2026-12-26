@@ -13,6 +13,7 @@ import { BranchService } from "../src/modules/branches/branch.service.js";
 import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 const url = process.env.DATABASE_URL;
 const ORGS = [
@@ -51,7 +52,7 @@ if (!url) {
       await admin.tenant.create({ data: { id: tenantId, name: `Organização fictícia ${index}`, slug: `leg-imp-f2-0002-${"abc"[index]}` } });
       const user = await admin.user.create({ data: { tenant_id: tenantId, name: `Usuário fictício ${index}`, email: `f2a-logo-${index}@example.invalid` } });
       const actor = { tenantId, userId: user.id, roles: ["manager"], permissions: ["branches:update", "branches:read"] } as never;
-      const branch = await branchService.create(actor, { name: `Filial fictícia ${index}`, code: `F2A-${index}` });
+      const branch = await branchService.create(actor, { ...FILIAL_COMPLETA, name: `Filial fictícia ${index}`, code: `F2A-${index}` });
       const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, name: `Pátio fictício ${index}`, address: `Rua fictícia ${index}` } });
       const bytes = Buffer.concat([PNG_BYTES, Buffer.from([index])]);
       const uploaded = await branchService.uploadLogo(actor, branch.id, { entityType: "", entityId: "", file: uploadFile(bytes, `logo-${index}.png`, "image/png") } as never);

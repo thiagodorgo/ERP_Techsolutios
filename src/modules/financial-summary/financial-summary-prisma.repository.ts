@@ -15,19 +15,19 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
   constructor(private readonly client: PrismaExecutor) {}
 
   async getSummary(input: FinancialSummaryInput): Promise<FinancialSummary> {
-    const { tenantId, now } = input;
+    const { tenantId, now, yardIds, reach: inputReach } = input;
 
     const [titles, entries, cheques, accounts, entryBalances] = await Promise.all([
       this.client.financialTitle.findMany({
-        where: { tenant_id: tenantId, deleted_at: null },
+        where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
         select: { id: true, direction: true, status: true, amount: true, paid_amount: true, due_date: true, party_name: true, created_at: true },
       }),
       this.client.financialEntry.findMany({
-        where: { tenant_id: tenantId, deleted_at: null },
+        where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
         select: { direction: true, amount: true, competencia: true, payment_method: true },
       }),
       this.client.cheque.findMany({
-        where: { tenant_id: tenantId, deleted_at: null },
+        where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
         select: { direction: true, status: true, amount: true, title_id: true },
       }),
       this.client.financialAccount.findMany({
@@ -37,7 +37,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       }),
       this.client.financialEntry.groupBy({
         by: ["account_id", "direction"],
-        where: { tenant_id: tenantId, deleted_at: null },
+        where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
         _sum: { amount: true },
       }),
     ]);
@@ -52,11 +52,17 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       flowByAccount.set(row.account_id, bucket);
     }
 
-    const accountRows: AccountBalanceRow[] = accounts.map((account) => {
+    // B-SEG-FINANCEIRO-PATIO (§4.4-2) — o caixa soma só contas vistas por inteiro. Sem `reach` (organização inteira),
+    // o conjunto default tem TODAS as contas e o painel do grupo — que lê este repositório sem recorte — não muda.
+    const reach = inputReach ?? { organizationWide: true, reachable: new Set(), consolidated: new Set(accounts.map((account) => account.id)) };
+    const visibleAccounts = accounts.filter((account) => reach.consolidated.has(account.id)); // caixa inteiro
+    const cashConsolidated = visibleAccounts.length === accounts.length;
+
+    const accountRows: AccountBalanceRow[] = visibleAccounts.map((account) => {
       const flow = flowByAccount.get(account.id) ?? { inflow: 0, outflow: 0 };
       return { openingBalance: Number(account.opening_balance), inflow: flow.inflow, outflow: flow.outflow };
     });
-    const currency = accounts[0]?.currency ?? "BRL";
+    const currency = visibleAccounts[0]?.currency ?? "BRL";
 
     const titleRows: TitleRow[] = titles.map((title) => ({
       id: title.id,
@@ -69,7 +75,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       createdAt: title.created_at,
     }));
 
-    return computeFinancialSummary({
+    const result = computeFinancialSummary({
       titles: titleRows,
       entries: entries.map((entry) => ({ direction: entry.direction, amount: Number(entry.amount), competencia: entry.competencia, paymentMethod: entry.payment_method })),
       cheques: cheques.map((cheque) => ({
@@ -82,6 +88,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       currency,
       now,
     });
+    return cashConsolidated ? result : { ...result, cash: { ...result.cash, consolidated: false } };
   }
 }
 

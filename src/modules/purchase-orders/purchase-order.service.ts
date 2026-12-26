@@ -1,15 +1,20 @@
 import { env } from "../../config/env.js";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
+import { keepHiddenUnitValues, type HiddenValueRefusals } from "./purchase-hidden-value.js";
 import { InMemoryPurchaseOrderRepository, type PurchaseOrderRepository, type PurchaseOrderStore } from "./purchase-order.repository.js";
 import { PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
-import { hasField, parseItems, parseLimit, parseOffset, parseOptionalNotes, parseOptionalStatus, parseOptionalUuid, parseRequiredUuid, parseTitle, readField } from "./purchase-order.validators.js";
+import { hasField, parseItems, parseItemsWithHiddenValue, parseLimit, parseOffset, parseOptionalNotes, parseOptionalStatus, parseOptionalUuid, parseRequiredUuid, parseTitle, readField } from "./purchase-order.validators.js";
 
 type RawRecord = Record<string, unknown>;
 export type PurchaseOrderSupplierResolver = (actor: PurchaseOrderActorContext, supplierId: string) => Promise<{ readonly id: string; readonly name: string } | null>;
-export type PurchaseOrderDependencies = { readonly resolveSupplier: PurchaseOrderSupplierResolver; readonly accessScopes: UserAccessScopeReader; readonly resolveApprovals: () => Promise<ApprovalService> };
+export type PurchaseOrderDependencies = { readonly resolveSupplier: PurchaseOrderSupplierResolver; readonly accessScopes: UserAccessScopeReader; readonly resolveApprovals: () => Promise<ApprovalService>;
+  /** Quem vê o valor da compra; o padrão é a mesma função da resposta (`costsVisible`). */
+  readonly resolveCostsVisible?: (actor: PurchaseOrderActorContext) => Promise<boolean>;
+};
 const PENDING_REASON = "Pedido de compra enviado para aprovação.";
 
 export class PurchaseOrderService {
@@ -65,7 +70,15 @@ export class PurchaseOrderService {
   }
   private async updateDraft(actor: PurchaseOrderActorContext, id: string, body: RawRecord) {
     const patch: { -readonly [K in keyof UpdatePurchaseOrderDraftInput]?: UpdatePurchaseOrderDraftInput[K] } = {};
-    if (hasField(body, "title", "title")) patch.title = parseTitle(body.title); if (hasField(body, "notes", "notes")) patch.notes = parseOptionalNotes(body.notes) ?? null; if (hasField(body, "items", "items")) patch.items = parseItems(body.items);
+    if (hasField(body, "title", "title")) patch.title = parseTitle(body.title); if (hasField(body, "notes", "notes")) patch.notes = parseOptionalNotes(body.notes) ?? null;
+    if (hasField(body, "items", "items")) {
+      // A mesma regra que esconde o valor na resposta decide aqui; os itens gravados são lidos sob a trava do rascunho.
+      if (await (this.deps.resolveCostsVisible ?? resolveCostsVisibleForActor)(actor)) patch.items = parseItems(body.items);
+      else {
+        const requested = parseItemsWithHiddenValue(body.items);
+        patch.items = (stored) => keepHiddenUnitValues(stored, requested, hiddenValueRefusals);
+      }
+    }
     if (hasField(body, "vehicle_id", "vehicleId")) patch.vehicleId = parseOptionalUuid(readField(body, "vehicle_id", "vehicleId"), "vehicle_id") ?? null; if (hasField(body, "yard_id", "yardId")) patch.yardId = parseOptionalUuid(readField(body, "yard_id", "yardId"), "yard_id") ?? null;
     const supplierId = hasField(body, "supplier_id", "supplierId") ? parseRequiredUuid(readField(body, "supplier_id", "supplierId"), "supplier_id") : undefined;
     if (!Object.keys(patch).length && supplierId === undefined) throw new PurchaseOrderError(400, "PURCHASE_ORDER_INVALID", "empty_update", "Nada para alterar.");
@@ -78,6 +91,12 @@ export class PurchaseOrderService {
 
 async function findScoped(store: PurchaseOrderStore, actor: PurchaseOrderActorContext, scope: EffectiveUserAccessScope, id: string) { const order = await store.findById(actor.tenantId, id); if (!order || !canAccessScopedResource(scope, { yardId: order.yard_id })) throw purchaseOrderNotFound(); return order; }
 async function syncDecision(store: PurchaseOrderStore, order: PurchaseOrder): Promise<PurchaseOrder> { if (order.status !== "submitted" || !order.approval_id) return order; const status = await store.readApprovalStatus(order.tenant_id, order.approval_id); if (status !== "approved" && status !== "rejected") return order; return (await store.transition({ tenantId: order.tenant_id, id: order.id, from: ["submitted"], to: status, at: new Date() })) ?? order; }
+/** Recusas de quem altera itens sem ver o valor; nenhuma mensagem traz o valor gravado. */
+const hiddenValueRefusals: HiddenValueRefusals = {
+  valueForbidden: (index) => new PurchaseOrderError(403, "PURCHASE_ORDER_FORBIDDEN", "hidden_unit_value_forbidden", "Você não vê o valor deste item e não pode alterá-lo.", `items[${index}].unit_value`),
+  itemNotInDraft: (index) => new PurchaseOrderError(409, "PURCHASE_ORDER_CONFLICT", "item_not_in_draft", "O item não faz mais parte deste pedido. Atualize e tente de novo.", `items[${index}].id`),
+  valueRequired: (index) => new PurchaseOrderError(422, "PURCHASE_ORDER_INVALID", "money_must_be_string", "Informe o valor do item novo como texto decimal.", `items[${index}].unit_value`),
+};
 const conflict = (reason: string, message: string) => new PurchaseOrderError(409, "PURCHASE_ORDER_CONFLICT", reason, message);
 const notDraft = (status: PurchaseOrderStatus) => conflict("purchase_order_not_draft", `Pedido em ${status} não pode ser alterado.`);
 async function withReferenceErrors<T>(work: () => Promise<T>): Promise<T> { try { return await work(); } catch (error) { if (JSON.stringify(error).includes("P2003") || JSON.stringify(error).includes("23503")) throw purchaseOrderReferenceNotFound("reference"); throw error; } }

@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { PurchaseOrderError, PURCHASE_ORDER_STATUSES, type PurchaseOrderItemInput, type PurchaseOrderStatus } from "./purchase-order.types.js";
+import { PurchaseOrderError, PURCHASE_ORDER_STATUSES, type PurchaseOrderHiddenValueItemInput, type PurchaseOrderItemInput, type PurchaseOrderStatus } from "./purchase-order.types.js";
 
 const MONEY_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
 const QUANTITY_PATTERN = /^\d{1,7}(\.\d{1,3})?$/;
@@ -38,6 +38,21 @@ export function parseOptionalNotes(value: unknown): string | null | undefined {
   return value.trim() || null;
 }
 export function parseItems(value: unknown): PurchaseOrderItemInput[] {
+  return parseItemList(value, (item, field) => ({ unitValue: parseMoney(item.unit_value ?? item.unitValue, `${field}.unit_value`) }));
+}
+
+/** Itens de quem não vê o valor: `unit_value` pode faltar, e o `id` diz qual item gravado é. */
+export function parseItemsWithHiddenValue(value: unknown): PurchaseOrderHiddenValueItemInput[] {
+  return parseItemList(value, (item, field) => {
+    const unitValue = item.unit_value ?? item.unitValue ?? null;
+    return {
+      id: parseOptionalUuid(item.id, `${field}.id`) ?? null,
+      unitValue: unitValue === null ? null : parseMoney(unitValue, `${field}.unit_value`),
+    };
+  });
+}
+
+function parseItemList<V>(value: unknown, parseRest: (item: RawRecord, field: string) => V): Array<Omit<PurchaseOrderItemInput, "unitValue"> & V> {
   if (!Array.isArray(value) || value.length === 0 || value.length > 50) throw invalid("items_required", "Informe de 1 a 50 itens.", "items");
   return value.map((raw, index) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid("invalid_item", "Item inválido.", `items[${index}]`);
@@ -49,7 +64,7 @@ export function parseItems(value: unknown): PurchaseOrderItemInput[] {
       description,
       partNumber: typeof (item.part_number ?? item.partNumber) === "string" ? String(item.part_number ?? item.partNumber).trim().slice(0, 80) || null : null,
       quantity: parseQuantity(item.quantity, `items[${index}].quantity`),
-      unitValue: parseMoney(item.unit_value ?? item.unitValue, `items[${index}].unit_value`),
+      ...parseRest(item, `items[${index}]`),
     };
   });
 }

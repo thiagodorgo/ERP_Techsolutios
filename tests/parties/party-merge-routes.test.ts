@@ -40,7 +40,7 @@ test("fila, aviso, fusão e desfusão por HTTP: permissão, 404 entre organizaç
     kind: "PERSON",
     display_name: name,
     document_type: document ? "CPF" : "NONE",
-    ...(document ? { document } : {}),
+    ...(document ? { document } : { document_absence_reason: "Documento não apresentado" }),
     contacts: [{ kind: "PHONE", source: "operator", phone: "11999990010" }],
   });
   try {

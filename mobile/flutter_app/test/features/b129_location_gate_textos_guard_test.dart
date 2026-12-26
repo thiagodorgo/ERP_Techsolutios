@@ -74,8 +74,8 @@ void main() {
   });
 
   test('G3 versão do aviso novo é válida e difere da antiga', () {
-    const newVersion = '2026-12.b-loc-gate.v2';
-    const oldVersion = '2026-11.b-san3-17.v1';
+    const newVersion = '2026-12.b-loc-gate.v3';
+    const oldVersion = '2026-12.b-loc-gate.v2';
 
     expect(newVersion, isNot(oldVersion));
     expect(newVersion, matches(RegExp(r'^[a-z0-9][a-z0-9._@-]{0,63}$')));
@@ -131,7 +131,9 @@ void main() {
     },
   );
 
-  group('G4 nada de localização em segundo plano', () {
+  // D-DONO-2512-APP-TRES-RESPOSTAS: segue com o app minimizado, sem a
+  // permissão "o tempo todo".
+  group('G4 minimizado sem a permissão de segundo plano', () {
     test('Android não declara a permissão de segundo plano', () {
       final manifest = File(
         'android/app/src/main/AndroidManifest.xml',
@@ -157,12 +159,13 @@ void main() {
         plist,
         contains(
           '<key>NSLocationWhenInUseUsageDescription</key>\n'
-          '\t<string>A localização é condição para usar o app. Ela é usada só '
-          'com o app aberto, para o mapa do despacho, o trajeto e a '
-          'quilometragem do seu trabalho.</string>',
+          '\t<string>A localização é condição para usar o app. Ela é enviada '
+          'durante todo o uso do app, também com o app minimizado ou a tela '
+          'apagada, para o mapa do despacho, o trajeto e a quilometragem do '
+          'seu trabalho. Se você encerrar o app, o envio para.</string>',
         ),
       );
-      expect(plist, isNot(contains('UIBackgroundModes')));
+      expect(plist, contains('<key>UIBackgroundModes</key>'));
     });
   });
 }

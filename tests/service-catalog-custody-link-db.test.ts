@@ -9,6 +9,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { Client as PgClient } from "pg";
 
 import { acquireNamedLockExclusive } from "../src/database/financial-period-lock.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -23,7 +24,6 @@ import {
   buildApplicationName,
   captureSettled,
   expectRejected,
-  waitForOwnBlockedStatement,
   waitForOwnBlockedOrSettled,
   withApplicationName,
   type SettledOutcome,
@@ -211,6 +211,32 @@ if (!connectionString) {
     assert.equal(await countActiveCustodyLinks(tenantId), 1);
   });
 
+  test("T-06-db: FK composta aceita perfil próprio e recusa perfil de outra organização", async () => {
+    const tenantId = await seedTenant("fk-a");
+    const otherTenantId = await seedTenant("fk-b");
+    const ownProfile = await seedProfile(tenantId, "Perfil próprio");
+    const foreignProfile = await seedProfile(otherTenantId, "Perfil alheio");
+    // A conexão administrativa isola a FK das validações da aplicação e das políticas RLS.
+    const pg = new PgClient({ connectionString: targetUrl });
+    await pg.connect();
+    try {
+      const insert = `INSERT INTO service_catalog (tenant_id, name, is_active, custody_profile_id)
+        VALUES ($1::uuid, $2, false, $3::uuid) RETURNING custody_profile_id`;
+      const accepted = await pg.query(insert, [tenantId, "FK próprio", ownProfile]);
+      assert.equal(accepted.rows[0]?.custody_profile_id, ownProfile);
+      await assert.rejects(pg.query(insert, [tenantId, "FK alheio", foreignProfile]), (error: unknown) => {
+        const pgError = error as { code?: string; constraint?: string };
+        assert.equal(pgError.code, "23503");
+        assert.equal(pgError.constraint, "service_catalog_tenant_id_custody_profile_id_fkey");
+        return true;
+      });
+      const rows = await pg.query(`SELECT name FROM service_catalog WHERE tenant_id = $1::uuid ORDER BY name`, [tenantId]);
+      assert.deepEqual(rows.rows.map((row) => row.name), ["FK próprio"]);
+    } finally {
+      await pg.end();
+    }
+  });
+
   test("T-06-db: corrida — duas conexões ligando ao MESMO tempo, só uma vence", async () => {
     const tenantId = await seedTenant("corrida");
     const profileId = await seedProfile(tenantId, "Convênio municipal");
@@ -229,14 +255,20 @@ if (!connectionString) {
       return outcome;
     });
 
-    await waitForOwnBlockedStatement(role.client as never, {
-      applicationName,
-      fragment: FRAGMENT,
-      label: "2ª ligação concorrente bloqueada no pg_advisory_xact_lock da custódia",
-    });
-    assert.equal(loserSettled, false, "a 2ª ligação TEM de estar bloqueada na trava nomeada — nunca commitada");
-
-    winner.release();
+    try {
+      const observed = await waitForOwnBlockedOrSettled(role.client as never, {
+        applicationName,
+        queryFragment: FRAGMENT,
+        loser,
+        label: "2ª ligação concorrente bloqueada no pg_advisory_xact_lock da custódia",
+      });
+      assert.match(observed, /^bloqueado:/, `a 2ª ligação deve esperar a trava: ${observed}`);
+      assert.equal(loserSettled, false, "a 2ª ligação TEM de estar bloqueada na trava nomeada — nunca commitada");
+    } finally {
+      winner.release();
+      await winner.outcome;
+      await loser;
+    }
     await fulfilled(winner.outcome, "1ª ligação vencedora");
     const err = expectRejected(await loser, "2ª ligação perdedora") as { statusCode?: number; reason?: string; details?: { existingServiceName?: string } };
     assert.equal(err.statusCode, 409);

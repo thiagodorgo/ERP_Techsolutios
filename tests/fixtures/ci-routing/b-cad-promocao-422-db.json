@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-promocao-422-db.test.ts",
+  "destination": "postgres",
+  "reason": "A promoção é verificada pela rota e pelo estado no PostgreSQL com papel sem bypass de RLS."
+}

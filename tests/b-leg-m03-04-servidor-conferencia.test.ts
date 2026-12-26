@@ -51,7 +51,7 @@ test("leitura da conferencia respeita recorte e permissao", async () => {
   const readers = {
     accessScopes: { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: randomUUID() }] },
   } as never;
-  const service = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, readers, undefined, undefined, async () => ({
+  const service = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, readers, undefined, async () => ({
     applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null,
   }));
   await assert.rejects(service.getLegacyBilledPeriod({ tenantId, userId: randomUUID() }, processId), (error: unknown) =>
@@ -66,7 +66,7 @@ test("start recusa processo work nao conferido sem escrever no livro", async () 
   const service = new ReleaseService(repo, impound, async () => undefined, async () => {
     closes += 1;
     return { posted: 0, skipped: 0, errors: 0 };
-  }, undefined, organizationReaders, undefined, undefined, async () => ({
+  }, undefined, organizationReaders, undefined, async () => ({
     applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null,
   }));
   await assert.rejects(service.start({ tenantId, userId: randomUUID() }, processId, {}), (error: unknown) =>
@@ -77,10 +77,23 @@ test("start recusa processo work nao conferido sem escrever no livro", async () 
 
 test("consume recusa processo work nao conferido e porta ausente da 503", async () => {
   const { repo, processId, tenantId, impound } = repository();
-  const unavailable = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, organizationReaders, undefined, undefined, null);
+  const unavailable = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, organizationReaders, undefined, null);
   await assert.rejects(unavailable.getLegacyBilledPeriod({ tenantId, userId: randomUUID() }, processId), (error: unknown) =>
     (error as { statusCode?: number; reason?: string }).statusCode === 503 &&
     (error as { reason?: string }).reason === "legacy_billed_period_unavailable");
+});
+
+test("falha da porta de conferencia retorna indisponibilidade 503", async () => {
+  const { repo, processId, tenantId, impound } = repository();
+  const calls: Array<[string, string]> = [];
+  const service = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, organizationReaders, undefined, async (receivedTenantId, receivedProcessId) => {
+    calls.push([receivedTenantId, receivedProcessId]);
+    throw new Error("falha na conferencia");
+  });
+  await assert.rejects(service.getLegacyBilledPeriod({ tenantId, userId: randomUUID() }, processId), (error: unknown) =>
+    (error as { statusCode?: number; reason?: string }).statusCode === 503 &&
+    (error as { reason?: string }).reason === "legacy_billed_period_unavailable");
+  assert.deepEqual(calls, [[tenantId, processId]]);
 });
 
 test("start recusa quando a conferencia vira divergente depois da checagem antecipada", async () => {

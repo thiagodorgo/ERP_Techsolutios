@@ -57,6 +57,9 @@ export type PurchaseOrderItemInput = {
   readonly unitValue: string;
 };
 
+/** Item enviado por quem não vê o valor: `unitValue` nulo = não informado; `id` casa com o item já gravado. */
+export type PurchaseOrderHiddenValueItemInput = Omit<PurchaseOrderItemInput, "unitValue"> & { readonly id: string | null; readonly unitValue: string | null };
+
 export type CreatePurchaseOrderInput = {
   readonly tenantId: string;
   readonly supplierId: string;
@@ -78,7 +81,8 @@ export type UpdatePurchaseOrderDraftInput = {
   readonly yardId?: string | null;
   readonly title?: string;
   readonly notes?: string | null;
-  readonly items?: readonly PurchaseOrderItemInput[];
+  /** Lista pronta, ou calculada sobre os itens gravados, lidos já sob a trava do rascunho. */
+  readonly items?: readonly PurchaseOrderItemInput[] | ((stored: readonly PurchaseOrderItem[]) => readonly PurchaseOrderItemInput[]);
 };
 
 export type ListPurchaseOrdersInput = {

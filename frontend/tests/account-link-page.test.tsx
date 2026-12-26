@@ -509,7 +509,7 @@ test("T-11 · CA-11: aceitar convite apaga o fragmento antes de enviar e cria a 
     assert.equal(calls[0]!.authorization, null, "a página pública não manda sessão");
     assert.ok(events.indexOf("replaceState") < events.indexOf("fetch POST /auth/invitations/accept"), "o fragmento sai ANTES da requisição");
     assert.equal(app.path(), "/login");
-    assert.match(app.html(), /data-aviso="senha-alterada"/);
+    assert.match(app.html(), /data-aviso="senha-criada"/);
     assert.equal(getStoredAuthSession(), null, "nenhuma sessão é criada pelo link");
   });
 });

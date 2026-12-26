@@ -15,6 +15,7 @@ import {
   authorizationStatusOf,
   providerVehicleNotFoundError,
   supplierNotVisibleError,
+  transporterNotFoundError,
   yardNotFoundError,
 } from "./provider-vehicle.types.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -37,10 +38,19 @@ export type SupplierParentFilterResolver = (actor: ChildActor) => Promise<(suppl
 const memorySupplierParentFilter: SupplierParentFilterResolver = (actor) =>
   getMemorySupplierRepositoryForTests().childParentFilter(actor);
 
+const memoryTransporterIsValid = async (tenantId: string, partyId: string): Promise<boolean> => {
+  const { getMemoryPartyRepositoryForTests } = await import("../parties/party.service.js");
+  const party = await getMemoryPartyRepositoryForTests().findById(tenantId, partyId);
+  return !!party && !party.canonicalPartyId && party.kinds.includes("AUTHORIZED_TRANSPORTER");
+};
+
 export class InMemoryProviderVehicleRepository implements ProviderVehicleRepository {
   private readonly vehicles = new Map<string, ProviderVehicle>();
 
-  constructor(private readonly parentFilter: SupplierParentFilterResolver = memorySupplierParentFilter) {}
+  constructor(
+    private readonly parentFilter: SupplierParentFilterResolver = memorySupplierParentFilter,
+    private readonly transporterIsValid: (tenantId: string, partyId: string) => Promise<boolean> = memoryTransporterIsValid,
+  ) {}
 
   async create(input: CreateProviderVehicleInput): Promise<ProviderVehicle> {
     const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
@@ -48,6 +58,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     const actor = { tenantId: input.tenantId, userId: input.actorUserId };
     if (!yard || !canAccessRequiredYard(await memoryReach(actor), input.yardId)) throw yardNotFoundError();
     await this.assertSupplierVisible(actor, input.supplierId);
+    await this.assertTransporter(input.tenantId, input.transporterPartyId);
 
     // #1182: a filial vem do pátio, SEMPRE — filial enviada diferente é recusada (não é gravada).
     if (input.branchId !== undefined && input.branchId !== yard.branchId) throw branchYardMismatchError();
@@ -58,9 +69,10 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     if (duplicates.length > 0) throw inactiveDuplicatePlateError();
 
     const now = new Date();
-    const { actorUserId: _actor, ...data } = input;
+    const { actorUserId: _actor, transporterPartyId, ...data } = input;
     const vehicle: ProviderVehicle = {
       ...data,
+      transporterPartyId: transporterPartyId ?? undefined,
       branchId: yard.branchId,
       id: randomUUID(),
       isActive: input.isActive ?? true,
@@ -139,6 +151,8 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       if (yard && input.branchId !== yard.branchId) throw branchYardMismatchError();
     }
 
+    await this.assertTransporter(input.tenantId, input.transporterPartyId);
+
     // Placa única por organização: pré-checagem (o índice único parcial garante a corrida no Prisma). Só conta o que
     // mudou: reenviar a mesma placa não trava o antigo repetido.
     const plateChanged = input.plate !== undefined && input.plate !== current.plate;
@@ -158,12 +172,13 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       return undefined;
     }
 
-    const { authorizedUntil, expectedAuthorizedUntil: _expected, actorUserId: _actor, ...rest } = input;
+    const { authorizedUntil, transporterPartyId, expectedAuthorizedUntil: _expected, actorUserId: _actor, ...rest } = input;
     const updated: ProviderVehicle = {
       ...latest,
       ...definedFields(rest),
       branchId: input.yardId !== undefined ? derivedBranch : (input.branchId !== undefined ? input.branchId : latest.branchId),
       authorizedUntil: authorizedUntil === undefined ? latest.authorizedUntil : authorizedUntil ?? undefined,
+      transporterPartyId: transporterPartyId === undefined ? latest.transporterPartyId : transporterPartyId ?? undefined,
       updatedAt: new Date(),
     };
     this.vehicles.set(updated.id, updated);
@@ -209,6 +224,10 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     if (foreign || !(await this.parentFilter(actor))(supplierId)) throw supplierNotVisibleError();
   }
 
+  private async assertTransporter(tenantId: string, partyId: string | null | undefined): Promise<void> {
+    if (partyId && !(await this.transporterIsValid(tenantId, partyId))) throw transporterNotFoundError();
+  }
+
   reset(): void {
     this.vehicles.clear();
   }
@@ -236,8 +255,10 @@ async function memoryYardFilter(actor: ChildActor): Promise<(yardId: string | un
   return (yardId) => yardId === undefined || canAccessRequiredYard(reach, yardId);
 }
 
-function sameInstant(left: Date | undefined, right: Date): boolean {
-  return left !== undefined && left.getTime() === right.getTime();
+function sameInstant(left: Date | undefined, right: Date | null): boolean {
+  if (left == null && right == null) return true; // "sem data" lida contra autorização sem data
+  if (left == null || right == null) return false;
+  return left.getTime() === right.getTime();
 }
 
 function matchesSearch(vehicle: ProviderVehicle, search: string | undefined): boolean {

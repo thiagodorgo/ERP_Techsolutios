@@ -12,14 +12,18 @@ import {
   validateYard,
 } from "../yards.adapter";
 import { createYard, updateYard } from "../yards.service";
-import type { YardCreatePayload, YardField, YardFormDraft, YardItem, YardsApiContext } from "../yards.types";
+import type { YardCreatePayload, YardField, YardFormDraft, YardGroup, YardItem, YardsApiContext } from "../yards.types";
 import { useYardLinkOptions, type YardBranchOptionsStatus, type YardLinkOption } from "../useYardLinkOptions";
 import { TIMEZONE_OPTIONS } from "./aparencias/patiosAparencias.shared";
 
 const DEFAULT_TIMEZONE = "America/Sao_Paulo";
 
+// B-CADASTROS-COMPLETOS (F4) — âncora M-08: todo pátio nasce num grupo ativo. Mutação troca `true` por `false`.
+const grupoObrigatorio = true;
+
 const FIELD_ID: Record<string, string> = {
   branchId: "yard-field-branch",
+  yardGroupId: "yard-field-group",
   name: "yard-field-name",
   address: "yard-field-address",
   timezone: "yard-field-timezone",
@@ -66,17 +70,24 @@ function textOrEmpty(value: string | null | undefined): string {
 export function YardFormModal({
   yard,
   context,
+  groups = [],
+  groupsLoading = false,
+  groupsError = null,
   onClose,
   onSaved,
 }: {
   readonly yard: YardItem | null;
   readonly context: YardsApiContext;
+  readonly groups?: readonly YardGroup[];
+  readonly groupsLoading?: boolean;
+  readonly groupsError?: string | null;
   readonly onClose: () => void;
   readonly onSaved: (saved?: YardItem) => void;
 }) {
   const isEdit = Boolean(yard);
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial: campo obrigatório, só filiais ativas do tipo Filial.
   const [branchId, setBranchId] = useState(textOrEmpty(yard?.branchId));
+  const [yardGroupId, setYardGroupId] = useState(textOrEmpty(yard?.yardGroupId));
   const [name, setName] = useState(yard?.name ?? "");
   const [address, setAddress] = useState(yard?.address ?? "");
   const [timezone, setTimezone] = useState(yard?.timezone ?? DEFAULT_TIMEZONE);
@@ -133,6 +144,7 @@ export function YardFormModal({
   function buildPayload(): YardCreatePayload {
     return {
       branchId: branchId.trim(),
+      yardGroupId: yardGroupId.trim(),
       name: name.trim(),
       address: address.trim(),
       timezone: timezone.trim() || DEFAULT_TIMEZONE,
@@ -176,7 +188,12 @@ export function YardFormModal({
     setSharedQuestion(null);
 
     const payload = buildPayload();
-    const errors = validateYard(payload, { legacyWithoutBranch: isEdit && !yard?.branchId });
+    // B-CADASTROS-COMPLETOS (F4) — pátio novo precisa de grupo; editar um pátio legado SEM grupo não trava
+    // (mesma régua da filial). A âncora `grupoObrigatorio` desliga a exigência na mutação M-08.
+    const errors = validateYard(payload, {
+      legacyWithoutBranch: isEdit && !yard?.branchId,
+      requireGroup: grupoObrigatorio && !(isEdit && !yard?.yardGroupId),
+    });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<YardField, string>>);
       focusField(errors[0].field);
@@ -223,6 +240,7 @@ export function YardFormModal({
           policeStationId,
           financialAccountId,
           branchId,
+          yardGroupId,
         };
         const updated = await updateYard(context, yard.id, { ...buildYardUpdatePatch(yard, draft), ...confirmation });
         onSaved(updated ?? undefined);
@@ -272,6 +290,16 @@ export function YardFormModal({
             legacyWithoutBranch={isEdit && !yard?.branchId}
             onRetry={links.reloadBranches}
             error={fieldErrors.branchId}
+          />
+          <GroupSelect
+            id={FIELD_ID.yardGroupId}
+            value={yardGroupId}
+            onChange={setYardGroupId}
+            groups={groups}
+            loading={groupsLoading}
+            loadError={groupsError}
+            currentGroupId={yard?.yardGroupId ?? null}
+            error={fieldErrors.yardGroupId}
           />
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
@@ -522,6 +550,64 @@ function BranchSelect({
         <Button type="button" variant="ghost" onClick={onRetry}>
           Tentar de novo
         </Button>
+      ) : null}
+      {error ? (
+        <small className="form-error" id={`${id}-error`}>
+          {error}
+        </small>
+      ) : null}
+    </div>
+  );
+}
+
+// B-CADASTROS-COMPLETOS (F4) — grupo do pátio: selecionador SÓ de grupos ATIVOS. Na edição, o grupo atual
+// aparece mesmo fora da lista (ex.: virou inativo), para o pátio não perder o vínculo ao salvar outra coisa.
+function GroupSelect({
+  id,
+  value,
+  onChange,
+  groups,
+  loading,
+  loadError,
+  currentGroupId,
+  error,
+}: {
+  readonly id: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly groups: readonly YardGroup[];
+  readonly loading: boolean;
+  readonly loadError: string | null;
+  readonly currentGroupId: string | null;
+  readonly error?: string;
+}) {
+  const selectable = groups.filter((group) => group.active);
+  const showCurrent = Boolean(currentGroupId) && !selectable.some((group) => group.id === currentGroupId);
+  return (
+    <div>
+      <Select
+        id={id}
+        label="Grupo *"
+        value={value}
+        required
+        aria-required
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Selecione o grupo…</option>
+        {showCurrent && currentGroupId ? <option value={currentGroupId}>Grupo atual</option> : null}
+        {selectable.map((group) => (
+          <option key={group.id} value={group.id}>
+            {group.name}
+          </option>
+        ))}
+      </Select>
+      <small style={helperStyle}>{loading ? "Carregando grupos…" : "Grupo a que o pátio pertence."}</small>
+      {loadError ? (
+        <small className="form-error" role="alert">
+          {loadError}
+        </small>
       ) : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>

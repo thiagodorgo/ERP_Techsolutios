@@ -3,6 +3,7 @@ import { normalizeDigits } from "../../lib/mascaras-br";
 import { ORGANIZATION_VIEW_MODULE_KEY, ORGANIZATION_VIEW_READ_KEYS, type OrganizationViewModule } from "./organization-view.reach";
 import type {
   CreatedUserResult,
+  InvitationStatus,
   PasswordResetResult,
   SecondFactorResetResult,
   User,
@@ -429,7 +430,58 @@ export function adaptCreatedUserResponse(response: unknown): CreatedUserResult {
   return {
     user: adaptUserResponse(response),
     temporaryPassword: readString(data, ["temporaryPassword"]) ?? null,
+    invitationStatus: toInvitationStatus(readRecord(data?.invitation)?.status),
   };
+}
+
+// B-SENHA-CONVITE (F4) — ausente → null (nada de convite nesta resposta); texto que o portal não conhece → "failed",
+// para nenhum resultado ficar calado.
+export function toInvitationStatus(value: unknown): InvitationStatus | null {
+  if (value === undefined || value === null) return null;
+  if (value === "sent" || value === "disabled" || value === "rate_limited" || value === "not_sent_inactive") return value;
+  return "failed";
+}
+
+/** O que o diálogo de resultado mostra depois de criar um usuário. Textos fixos; `resend` = oferece "Reenviar convite". */
+export type InvitationOutcome = { readonly title: string; readonly message: string; readonly resend: boolean };
+
+export function interpretCreationInvitation(status: Exclude<InvitationStatus, "disabled">, email: string): InvitationOutcome {
+  switch (status) {
+    case "sent":
+      return { title: "Convite enviado", message: `Enviamos o link de acesso para ${email}. Ele vale por 24 horas.`, resend: false };
+    case "rate_limited":
+      return { title: "Usuário criado, convite não enviado", message: "O limite de convites por hora foi atingido. Reenvie mais tarde.", resend: true };
+    case "not_sent_inactive":
+      return { title: "Usuário criado inativo", message: 'Ele não recebeu convite. Depois de ativar, use "Reenviar convite" em Editar usuário.', resend: false };
+    default:
+      return { title: "Usuário criado, convite não enviado", message: "O e-mail não saiu. Reenvie agora ou em alguns minutos.", resend: true };
+  }
+}
+
+/** Console da plataforma: a rota de reenvio só alcança a própria organização de quem pede, então não há botão aqui. */
+export function interpretAdminInvitation(status: Exclude<InvitationStatus, "disabled">, email: string): InvitationOutcome {
+  if (status === "sent") return { title: "Convite enviado", message: `Convite enviado para ${email}.`, resend: false };
+  return {
+    title: "Administrador criado, convite não enviado",
+    message: 'Administrador criado, mas o convite não foi enviado. Use "Reenviar convite": fica em Usuários, ao editar essa pessoa, para quem administra a organização. Por aqui ainda não é possível reenviar.',
+    resend: false,
+  };
+}
+
+// B-SENHA-CONVITE (F4) — `POST /auth/users/:userId/invite`. Frases fixas, nenhuma ecoa o servidor.
+const RESEND_REASON_MESSAGE: Record<string, string> = {
+  invitation_not_pending: "Este usuário já criou a senha. Use Redefinir senha.",
+  inactive_account: "Este usuário está inativo. Ative antes de reenviar.",
+};
+
+export function interpretResendInvitationError(error: unknown): string {
+  const reason = readErrorReason(error);
+  if (reason && RESEND_REASON_MESSAGE[reason]) return RESEND_REASON_MESSAGE[reason];
+  const status = readErrorStatus(error);
+  if (status === 429) return "Muitos convites agora. Tente de novo mais tarde.";
+  if (status === 503) return "O envio de e-mail não está disponível agora.";
+  if (status === 403 || status === 404) return "Você não pode convidar este usuário.";
+  return "Não foi possível reenviar agora. Tente de novo.";
 }
 
 // Falha fechada: sem a provisória não há o que mostrar, e a tela diz que não foi possível (nunca um diálogo vazio).

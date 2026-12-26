@@ -61,6 +61,9 @@ export const YARD_AREAS: readonly YardArea[] = [
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:create", "service_quotes:approve"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+  // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
+  { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
+    owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },
   // O caixa do pátio (B-J4, PR do caixa): trancado, quem atende o balcão não abriria o caixa nem receberia em dinheiro.
   { method: "GET", pattern: "/financial-cash-sessions/current", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
@@ -143,6 +146,21 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /cheques/:chequeId/unlink-title",
   ]),
 
+  // B-SEG-FINANCEIRO-CARIMBO (F1) — carimbo do pátio: o dado cobre a organização inteira; só ela decide de que
+  // pátio é o dinheiro que já existia. O alcance é cobrado no serviço (403 organization_scope_required).
+  ...area({
+    area: "carimbo-do-patio", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["financial_titles:update", "financial_entries:update"],
+    evidence: null,
+  }, [
+    "GET /financial-yard-stamps/pending",
+    "POST /financial-yard-stamps/batches",
+    "GET /financial-yard-stamps/batches/:batchId",
+    "POST /financial-yard-stamps/batches/:batchId/exclude",
+    "POST /financial-yard-stamps/batches/:batchId/apply",
+    "POST /financial-yard-stamps/batches/:batchId/undo",
+  ]),
+
   // ---- FORA DA TRAVA: público, sessão própria e console da plataforma ----
   ...area({
     area: "publico", class: "FORA_DA_TRAVA", owner: null,
@@ -195,6 +213,20 @@ export const YARD_AREAS: readonly YardArea[] = [
 
   // ---- SEPARA: a pessoa entra e vê só o que é dela ----
   ...area({
+    area: "pedidos-de-remocao", class: "SEPARA", owner: null,
+    reach: ["authority_removals:read", "authority_removals:receive"],
+    evidence: "tests/b-triagem-alcance-db.test.ts",
+  }, [
+    "GET /authority-removals",
+    "GET /authority-removals/preferences",
+    "PUT /authority-removals/preferences",
+    "GET /authority-removals/:callId",
+    "GET /authority-removals/:callId/options",
+    "PATCH /authority-removals/:callId/triage",
+    "POST /authority-removals/:callId/receive",
+    "POST /authority-removals/:callId/merge",
+  ]),
+  ...area({
     area: "alcance-e-convite", class: "SEPARA", owner: null,
     reach: ["users.manage"],
     evidence: "tests/b-grv-usuario-alvo-escopo-db.test.ts",
@@ -228,6 +260,18 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /yard-spots/:spotId",
     "PATCH /yard-spots/:spotId",
   ]),
+  // B-CADASTROS-COMPLETOS (F3) — grupo de pátios é dado da empresa (criar/mover grupo é de empresa inteira:
+  // régua da filial, decisoes-dono.md:2623); as permissões da rota decidem. Sem pátio na linha. Na leitura o serviço
+  // entrega a quem é restrito só os grupos ativos dos pátios que alcança.
+  ...area({
+    area: "grupos-de-patios", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["yard:read", "yard:create", "yard:update"],
+    evidence: "tests/b-cad-yard-groups-isolamento-db.test.ts",
+  }, [
+    "GET /yard-groups",
+    "POST /yard-groups",
+    "PATCH /yard-groups/:groupId",
+  ]),
   ...area({
     area: "painel-do-patio", class: "SEPARA", owner: null,
     reach: ["impound:read", "impound:read_dashboard"],
@@ -239,7 +283,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "processos", class: "SEPARA", owner: null,
     reach: [
       "impound:allocate", "impound:create", "impound:hold", "impound:read", "impound:transition",
-      "impound:update", "impound:void", "release:process",
+      "impound:update", "impound:void", "release:approve", "release:process",
     ],
     evidence: "tests/b-fecha-recepcao-ponta-a-ponta.test.ts",
   }, [
@@ -266,6 +310,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/spot",
     "DELETE /impound-processes/:processId/spot",
     "POST /impound-processes/:processId/spot/move",
+    "GET /impound-processes/yard-transfers",
+    "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
+    "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
   ...area({
     area: "entrada", class: "SEPARA", owner: null,
@@ -357,7 +404,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ...area({
     area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
     reach: [
-      "charging:create", "charging:read", "charging:reverse_settlement", "charging:settle", "impound:read",
+      "charging:create", "charging:entry_items", "charging:read", "charging:reverse_settlement", "charging:settle", "impound:read",
       "screen:financial_receipt_detail",
       "screen:impound_charges", "screen:impound_settlement",
     ],
@@ -472,6 +519,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-presentations",
     "PATCH /impound-processes/:processId/presentations/:presentationId",
     "POST /impound-processes/:processId/presentations/:presentationId/complete",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "impound:transition"],
+    evidence: "tests/b-seg-recorte-f04a-auction-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/auction/eligibility",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -619,6 +673,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /reports/stock",
   ]),
+  // Projeção de caixa (B-LEG-M04-06): soma só os pátios e as contas que a pessoa alcança.
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/b-leg-m04-06-cash-flow-projection.test.ts",
+  }, [
+    "GET /reports/cash-flow-projection",
+  ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["reports:export", "reports:read"],
@@ -658,7 +720,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "POST /impound-processes/:processId/auction/eligibility",
     "POST /impound-processes/:processId/auction/edicts",
     "POST /impound-processes/:processId/auction/reclassify-scrap",
     "POST /impound-processes/:processId/auction/reclassify-unrecoverable",
@@ -863,9 +924,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /users/options",
   ]),
   ...area({
-    area: "senhas-sessoes-e-trilha", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S2",
+    area: "senhas-sessoes-e-trilha", class: "SEPARA", owner: null,
     reach: ["audit.read", "sessions:read", "sessions:revoke", "users.manage"],
-    evidence: null,
+    evidence: "tests/b-usuarios-por-patio-db.test.ts",
   }, [
     "POST /auth/users/:userId/reset-password",
     "POST /auth/users/:userId/reset-second-factor",
@@ -1052,6 +1113,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /authority-units/:unitId",
     "GET /authority-credentials",
     "POST /authority-credentials",
+    "POST /authority-credentials/:credentialId/access-link",
     "POST /authority-credentials/:credentialId/photo-upload",
     "POST /authority-credentials/:credentialId/reactivate",
     "POST /authority-credentials/:credentialId/revoke",
@@ -1105,6 +1167,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /commissions/statements/my-summary",
   ]),
   ...area({
+    area: "viaturas-por-patio-de-base", class: "SEPARA", owner: null,
+    reach: ["screen:registry.vehicles", "vehicles:create", "vehicles:read", "vehicles:update"],
+    evidence: "tests/b-cad-vehicle-base-yard-db.test.ts",
+  }, [
+    "GET /vehicles",
+    "POST /vehicles",
+    "GET /vehicles/:vehicleId",
+    "PATCH /vehicles/:vehicleId",
+  ]),
+  ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
@@ -1117,10 +1189,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /vehicles",
-    "POST /vehicles",
-    "GET /vehicles/:vehicleId",
-    "PATCH /vehicles/:vehicleId",
     "GET /fuel-logs",
     "POST /fuel-logs",
     "GET /fuel-logs/:fuelLogId",

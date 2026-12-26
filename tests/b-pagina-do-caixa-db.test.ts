@@ -506,6 +506,25 @@ test("T-01: o dia traz todas as formas e o total nao depende da pagina", opcoes(
   assert.equal(filtrado.items.length, 1);
 });
 
+test("T-01b: estorno em dinheiro sem caixa aberto fica fora da gaveta", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  const processId = await seedProcess(h, c.tenantId, c.yardId, "FOR1A23", "Gol");
+  const cashSessionId = await openCash(h, c, "100.00");
+  const paid = await seedSettlement(h, {
+    tenantId: c.tenantId, accountId: c.accountId, yardId: c.yardId, processId,
+    method: "cash", amountCents: 7000, createdBy: c.userId, openedBy: c.userId, cashSessionId,
+  });
+  await seedReversal(h, {
+    tenantId: c.tenantId, accountId: c.accountId, yardId: c.yardId, processId,
+    settlementId: paid.settlementId, titleId: paid.titleId, originalEntryId: paid.entryId,
+    amountCents: 7000, method: "cash", createdBy: c.userId,
+  });
+  const m = movementsOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements", { headers: c.headers }));
+  assert.equal(m.items.find((item) => item.kind === "reversal")?.inDrawer, false);
+  assert.equal(m.items.find((item) => item.kind === "settlement")?.inDrawer, true);
+});
+
 test("T-02: cada um so os patios dele, e o veiculo que mudou nao vaza", opcoes(120_000), async () => {
   const h = await harness();
   const c = await seedCounter(h);
@@ -723,6 +742,15 @@ test("T-F2-02: people e toReview do historico respeitam o alcance por patio", op
   assert.equal(hist.total, 1);
   assert.deepEqual(hist.people.map((p) => p.id), [c.userId]);
   assert.deepEqual(hist.toReview, { count: 1, short: "10.00", over: "0.00" });
+
+  // Quem alcança os dois pátios e escolhe um vê a soma e as pessoas só dele.
+  await h.admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: yardB.id, created_by: c.userId, updated_by: c.userId } });
+  const both = historyOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/history", { headers: c.headers }));
+  assert.deepEqual(both.toReview, { count: 2, short: "10.00", over: "55.00" });
+  const chosen = historyOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/history?yard_id=${yardB.id}`, { headers: c.headers }));
+  assert.equal(chosen.total, 1);
+  assert.deepEqual(chosen.people.map((p) => p.id), [outsider]);
+  assert.deepEqual(chosen.toReview, { count: 1, short: "0.00", over: "55.00" });
 });
 
 test("T-13: patio desativado diz o estado do quadro", opcoes(120_000), async () => {
@@ -764,4 +792,4 @@ after(async () => {
     await h.admin.$disconnect();
     cached = null;
   }
-}, { timeout: 60_000 });
+}, { timeout: 240_000 });

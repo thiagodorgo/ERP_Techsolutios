@@ -216,7 +216,7 @@ export async function mountHistory(
 ): Promise<YardCashHistoryResponse> {
   const { from, to, yardId, personId, onlyToReview, limit, offset } = query;
   if (yardId !== undefined && !reaches(scope, yardId)) throw counterCashNotFound(); // HISTORY_YARD_SCOPE
-  const yardIds = scope.organizationWide ? null : [...scope.yardIds];
+  const yardIds = yardId !== undefined ? [yardId] : scope.organizationWide ? null : [...scope.yardIds]; // HISTORY_YARD_TOTALS
   const page = await ctx.findClosedSessions(
     actor.tenantId,
     yardIds,

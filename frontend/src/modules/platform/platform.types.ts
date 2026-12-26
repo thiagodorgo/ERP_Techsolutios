@@ -70,11 +70,14 @@ export type CreatePlatformOrganizationResult = {
     readonly admin: ProvisioningStep;
   };
   readonly temporaryPassword?: string;
+  readonly invitation?: { readonly status: string };
 };
 
 export type CreateTenantAdminResult = {
   readonly user: { readonly id: string; readonly name: string; readonly email: string };
   readonly temporaryPassword?: string;
+  // B-SENHA-CONVITE (F4) — o resultado do convite por e-mail (o portal lê com `toInvitationStatus`).
+  readonly invitation?: { readonly status: string };
 };
 
 export type PlatformCatalogPlan = {

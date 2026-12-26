@@ -336,6 +336,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/branch-options": "patios.processes",
     "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",
     "GET /api/v1/impound-processes/exit-aggregates": "patios.judicialRemovals,patios.otherDestinations",
+    "GET /api/v1/impound-processes/yard-transfers": "patios.processes",
     "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
     "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
   };

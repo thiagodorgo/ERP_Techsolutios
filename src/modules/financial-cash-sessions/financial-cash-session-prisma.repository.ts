@@ -480,7 +480,7 @@ class PrismaCashSessionRepository {
                    WHEN e.direction = 'in' THEN 'other_in'
                    ELSE 'other_out'
                  END AS kind,
-                 (e.payment_method = 'cash') AS in_drawer,
+                 (e.payment_method = 'cash' AND e.cash_session_id IS NOT NULL) AS in_drawer,
                  ims.paid_at AS paid_on,
                  ims.process_id::text AS process_id,
                  ims.id::text AS receipt_id,

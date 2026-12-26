@@ -259,6 +259,9 @@ export const PASSWORD_CONFIRMATION_MISMATCH_MESSAGE = "A confirmação não é i
 /** Aviso do login depois do 200 (T.1, passo 4). */
 export const PASSWORD_CHANGED_NOTICE = "Senha alterada. Entre com a nova senha.";
 
+/** B-SENHA-CONVITE (F4) — aviso do login depois de criar a senha pelo convite. */
+export const PASSWORD_CREATED_NOTICE = "Senha criada. Entre com a sua senha.";
+
 /**
  * A regra do servidor, espelhada (T.1): pelo menos 8 caracteres e diferente do e-mail sem diferenciar maiúsculas
  * (`validateLocalPassword`), e diferente da senha atual por comparação exata. Quem decide é o backend.

@@ -272,3 +272,31 @@
   --ps-sb-foco: #FFFFFF;
   --ps-sb-borda: rgba(255, 255, 255, .16);
 }
+
+/* B-CONFIGURACOES-USUARIO (F4) — as cores das prévias de "Esquema de cores": cada cartão mostra o seu esquema, qualquer
+   que seja o que está na tela. São os mesmos valores dos blocos `:root[data-tema=…] .ps-palco` acima. */
+:root {
+  --ps-previa-grafite-fundo: #4C5050;
+  --ps-previa-grafite-menu: #34383A;
+  --ps-previa-grafite-texto: #DCDCD8;
+  --ps-previa-grafite-ativo: #FDC300;
+  --ps-previa-grafite-acao: #FDC300;
+  --ps-previa-branca-fundo: #E6E6E1;
+  --ps-previa-branca-menu: #FFFFFF;
+  --ps-previa-branca-texto: #3A3E3E;
+  --ps-previa-branca-ativo: #FDC300;
+  --ps-previa-branca-acao: #FDC300;
+  --ps-previa-preta-fundo: #0A0A0A;
+  --ps-previa-preta-menu: #0E0E0E;
+  --ps-previa-preta-texto: #DCDCD8;
+  --ps-previa-preta-ativo: #FDC300;
+  --ps-previa-preta-acao: #FDC300;
+  --ps-previa-azul-fundo: #0F3050;
+  --ps-previa-azul-menu: #12385C;
+  --ps-previa-azul-texto: #DDE6EE;
+  --ps-previa-azul-ativo: #FFFFFF;
+  --ps-previa-azul-acao: #1D4ED8;
+  --ps-previa-tela: #F7F7F5;
+  --ps-veu: rgba(0, 0, 0, .45);
+  --ps-salvar-sombra: 0 8px 24px rgba(0, 0, 0, .14);
+}

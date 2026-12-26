@@ -5,8 +5,9 @@ import {
   periodClosedError as entryPeriodClosedError,
   titleRestoreConflictError,
   type FinancialYardAccess,
+  accountNotLinkedToYardError,
 } from "../financial-entries/financial-entry.repository.js";
-import { canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "../financial-entries/financial-yard-scope.js";
+import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "../financial-entries/financial-yard-scope.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import {
@@ -211,7 +212,8 @@ export class ChequeService {
     const yardId = await this.resolveChequeYard(actor, account.id, chequeYardWithTitle(requestedYardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
-      await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, direction, amount, currency);
+      const lockedTitleYardId = await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, direction, amount, currency);
+      assertMoneyYardAfterLock({ readTitleYardId: title.yardId, lockedTitleYardId, requestedYardId: requestedYardId?.toLowerCase(), moneyYardId: yardId, mismatchError: invalidTitleReferenceError });
       return ctx.cheques.create({ ...input, yardId });
     });
   }
@@ -262,10 +264,12 @@ export class ChequeService {
     const title = await this.validateTitleLink(actor, titleId, current.direction, current.amount, current.currency);
     // Cheque antigo sem pátio, em conta de vários: quem vê a organização escolhe o pátio no corpo.
     const requestedYardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined;
-    const yardId = await this.resolveChequeYard(actor, current.accountId, chequeYardWithTitle(current.yardId ?? requestedYardId, title));
+    const chequeYardId = current.yardId ?? requestedYardId;
+    const yardId = await this.resolveChequeYard(actor, current.accountId, chequeYardWithTitle(chequeYardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
-      await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, current.direction, current.amount, current.currency);
+      const lockedTitleYardId = await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, current.direction, current.amount, current.currency);
+      assertMoneyYardAfterLock({ readTitleYardId: title.yardId, lockedTitleYardId, requestedYardId: chequeYardId?.toLowerCase(), moneyYardId: yardId, mismatchError: invalidTitleReferenceError });
       const updated = await ctx.cheques.update({ ...input, yardId, expectedTitleId: current.titleId ?? null });
       if (!updated) return this.throwChequeWriteConflict(actor, current.id, current.titleId);
       return updated;
@@ -334,6 +338,7 @@ export class ChequeService {
       await this.assertLinkedTitlePayable(actor, current.titleId, current.amount);
     }
     await this.assertPostableAccount(actor.tenantId, current);
+    await this.assertAccountServesChequeYard(actor, current);
     const movingYardId = await this.resolveMovingYard(actor, current, body);
 
     const occurredAt = new Date();
@@ -437,16 +442,28 @@ export class ChequeService {
     // B-SEG-FINANCEIRO-PATIO (§4.2-2) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui (404, como o
     // cheque inexistente); retirada depois espera esta escrita.
     const scope = await ctx.lockActorYardScope(actor.userId);
-    const movingYardId = input.yardId;
+    let movingYardId = input.yardId;
     // O cheque e o pátio do dinheiro: o cheque antigo sem pátio só é movido por quem ainda vê a organização inteira.
     if (!canSeeFinancialRow(scope, cheque.yardId) || !canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
     // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
     // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.
     if (cheque.titleId !== undefined) {
+      const readTitle = await ctx.titles.findById(actor.tenantId, cheque.titleId);
       const title = await ctx.titles.findByIdForUpdate(actor.tenantId, cheque.titleId);
       // §4.2-6 — compensar e devolver têm a mesma recusa, antes de qualquer escrita.
       if (title !== undefined && title.deletedAt == null && !canSeeFinancialRow(scope, title.yardId)) throw chequeTitleYardPendingError();
+      const refreshed = await ctx.cheques.findById(actor.tenantId, cheque.id);
+      if (!refreshed || refreshed.deletedAt != null || !canSeeFinancialRow(scope, refreshed.yardId)) throw chequeNotFoundError();
+      if (refreshed.titleId !== cheque.titleId) throw transitionConflictError();
+      if (refreshed.yardId !== cheque.yardId) {
+        movingYardId = await this.resolveChequeYard(actor, refreshed.accountId, refreshed.yardId ?? input.yardId);
+      }
+      if (!canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
+      if (this.yardAccess !== undefined && title !== undefined) {
+        assertMoneyYardAfterLock({ readTitleYardId: readTitle?.yardId, lockedTitleYardId: title.yardId, requestedYardId: refreshed.yardId ?? input.yardId, moneyYardId: movingYardId, mismatchError: invalidTitleReferenceError });
+      }
+      cheque = refreshed;
     }
 
     const reserved = await ctx.cheques.transition({
@@ -597,7 +614,7 @@ export class ChequeService {
     chequeDirection: string,
     amount: number,
     currency: string,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, titleId);
     if (!locked || locked.deletedAt != null) throw invalidTitleReferenceError();
     if (locked.status === "cancelled") throw titleCancelledError();
@@ -607,6 +624,7 @@ export class ChequeService {
     if (locked.direction !== expectedDirection) throw titleDirectionMismatchError();
     if (locked.currency !== currency) throw currencyMismatchError();
     assertExactOpenBalance(locked, amount);
+    return locked.yardId; // o pátio de agora, que a marcação do legado pode ter mudado
   }
 
   // 0 linhas na escrita → relê para dizer o porquê: sumiu → 404; saiu de 'registered' → 422 cheque_not_editable (o caso
@@ -670,6 +688,14 @@ export class ChequeService {
   private async resolveMovingYard(actor: ChequeActorContext, cheque: Cheque, body: RawRecord): Promise<string | undefined> {
     if (cheque.yardId !== undefined) return cheque.yardId;
     return this.resolveChequeYard(actor, cheque.accountId, parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined);
+  }
+
+  // §3.2 do carimbo — conta que deixou de servir ao pátio não volta a receber: compensar cheque de um pátio numa conta sem
+  // vínculo com ele é recusado, venha antes ou depois da marcação. A devolução não passa aqui: ela desfaz na mesma conta.
+  private async assertAccountServesChequeYard(actor: ChequeActorContext, cheque: Cheque): Promise<void> {
+    if (this.yardAccess === undefined || cheque.yardId === undefined) return;
+    const linked = await this.yardAccess.linkedYardIds(actor.tenantId, cheque.accountId);
+    if (!linked.includes(cheque.yardId.toLowerCase())) throw accountNotLinkedToYardError();
   }
 
   // §4.2-6 — cheque visível ligado a título que a pessoa não vê: 422 com o que fazer, a mesma recusa da devolução.

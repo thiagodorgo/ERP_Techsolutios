@@ -33,6 +33,9 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const [documentType, setDocumentType] = useState<"CPF" | "CNPJ" | "FOREIGN">("CPF");
   const [document, setDocument] = useState("");
   const [procuracao, setProcuracao] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [newAddress, setNewAddress] = useState<AddressFormValue>({ cep: "", logradouro: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "", ibge: "" });
   const [registrySearch, setRegistrySearch] = useState("");
   const [registryResults, setRegistryResults] = useState<readonly PartyRegistrySearchItem[]>([]);
   const [selectedParty, setSelectedParty] = useState<PartyRegistrySearchItem | null>(null);
@@ -77,16 +80,32 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
     </div>;
   }
 
+  // Só o proprietário novo precisa do endereço (é quem será notificado); o servidor confere o CEP.
+  const needsAddress = role === "OWNER";
+  const addressReady = Boolean(newAddress.logradouro.trim() && newAddress.cidade.trim() && newAddress.uf.trim()) && newAddress.cep.replace(/\D/g, "").length === 8 && newAddress.ibge.replace(/\D/g, "").length === 7;
+  const newPersonReady = Boolean(name.trim() && document.trim() && (phone.trim() || email.trim()) && (!needsAddress || addressReady));
+
+  function newContacts(): Record<string, string>[] {
+    const contacts: Record<string, string>[] = [];
+    if (phone.trim()) contacts.push({ kind: "PHONE", source: "OPERATOR", phone: phone.trim() });
+    if (email.trim()) contacts.push({ kind: "EMAIL", source: "OPERATOR", email: email.trim() });
+    if (needsAddress && addressReady) contacts.push({ kind: "ADDRESS", source: "OPERATOR", street: newAddress.logradouro.trim(), number: newAddress.numero.trim(), complement: newAddress.complemento.trim(), neighborhood: newAddress.bairro.trim(), city: newAddress.cidade.trim(), state: newAddress.uf.trim().toUpperCase(), postal_code: newAddress.cep.replace(/\D/g, ""), ibge_code: newAddress.ibge.replace(/\D/g, "") });
+    return contacts;
+  }
+
   async function submit() {
     const body: RegisterProcessPartyBody = selectedParty
       ? { role, party_id: selectedParty.party.id, ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) }
-      : { role, display_name: name.trim(), document_type: documentType, document: document.trim(), ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) };
+      : { role, display_name: name.trim(), document_type: documentType, document: document.trim(), contacts: newContacts(), ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) };
     setActionError(null);
     try {
       await people.register(body);
       setFormOpen(false);
       setName("");
       setDocument("");
+      setPhone("");
+      setEmail("");
+      setNewAddress({ cep: "", logradouro: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "", ibge: "" });
       setSelectedParty(null);
       setRegistrySearch("");
       setRegistryResults([]);
@@ -179,13 +198,16 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
           <label className="ui-field">Papel<select className="ui-input" value={role} onChange={(event) => setRole(event.target.value as ProcessPartyRole)}>{roles.map((option) => <option key={option.value} value={option.value} disabled={!missingRoles.some((missing) => missing.value === option.value)}>{option.label}</option>)}</select></label>
           {!selectedParty ? <><label className="ui-field">Nome<input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label className="ui-field">Tipo de documento<select className="ui-input" value={documentType} onChange={(event) => setDocumentType(event.target.value as typeof documentType)}><option value="CPF">CPF</option><option value="CNPJ">CNPJ</option><option value="FOREIGN">Documento estrangeiro</option></select></label>
-          <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /><small>Informe apenas os números, inclusive para documento estrangeiro.</small></label></> : null}
+          <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /><small>Informe apenas os números, inclusive para documento estrangeiro.</small></label>
+          <label className="ui-field">Telefone (ou e-mail)<input className="ui-input" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+          <label className="ui-field">E-mail<input className="ui-input" type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label></> : null}
           {role === "ATTORNEY" ? <label className="ui-field">Referência da procuração<input className="ui-input" value={procuracao} onChange={(event) => setProcuracao(event.target.value)} /></label> : null}
         </div>
+        {!selectedParty && needsAddress ? <CepAddressFields context={context} value={newAddress} onChange={setNewAddress} disabled={people.saving} /> : null}
         <p>Para corrigir um retrato, encerre o papel e registre um novo. O histórico permanece.</p>
         <div style={{ display: "flex", gap: "var(--space-8)", justifyContent: "flex-end" }}>
           <Button type="button" variant="secondary" onClick={() => setFormOpen(false)}>Cancelar</Button>
-          <Button type="button" disabled={people.saving || (!selectedParty && (!name.trim() || !document.trim())) || (role === "ATTORNEY" && !procuracao.trim())} onClick={() => void submit()}>{people.saving ? "Salvando…" : selectedParty ? "Vincular pessoa" : "Salvar pessoa"}</Button>
+          <Button type="button" disabled={people.saving || (!selectedParty && !newPersonReady) || (role === "ATTORNEY" && !procuracao.trim())} onClick={() => void submit()}>{people.saving ? "Salvando…" : selectedParty ? "Vincular pessoa" : "Salvar pessoa"}</Button>
         </div>
     </Modal> : null}
   </div></Card>;

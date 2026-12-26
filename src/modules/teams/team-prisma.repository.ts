@@ -22,6 +22,7 @@ type TeamScalarRecord = {
   readonly name: string;
   readonly type: string;
   readonly leader_user_id: string | null;
+  readonly branch_id: string | null;
   readonly status: string;
   readonly notes: string | null;
   readonly is_active: boolean;
@@ -54,6 +55,7 @@ export class PrismaTeamRepository implements TeamRepository {
           name: input.name,
           type: input.type ?? "operational",
           leader_user_id: input.leaderUserId ?? null,
+          branch_id: input.branchId ?? null,
           status: input.status || "active",
           notes: input.notes ?? null,
           is_active: input.isActive ?? true,
@@ -128,6 +130,7 @@ export class PrismaTeamRepository implements TeamRepository {
           name: input.name,
           type: input.type,
           leader_user_id: nullable(input.leaderUserId),
+          branch_id: nullable(input.branchId),
           status: input.status,
           notes: nullable(input.notes),
           is_active: input.isActive,
@@ -234,6 +237,7 @@ function mapTeamRecord(record: TeamScalarRecord, memberCount: number, members?: 
     name: record.name,
     type: (record.type === "administrative" ? "administrative" : "operational") as TeamType,
     leaderUserId: record.leader_user_id ?? undefined,
+    branchId: record.branch_id ?? undefined,
     status: record.status,
     notes: record.notes ?? undefined,
     isActive: record.is_active,

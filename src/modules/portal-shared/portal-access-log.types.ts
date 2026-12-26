@@ -47,6 +47,9 @@ export const PORTAL_ACTIONS = [
   // (I10: quem/o quê/quando — o QUÊ é a versão aceita, não PII). A migração 20261214211500_authority_location_notice
   // reescreve o CHECK de action com a lista COMPLETA (16 vigentes + 1). MESMA allowlist §2.8; process_id NULL.
   "LOCATION_NOTICE_ACCEPTED",
+  // B-CRED-AUTORIDADE-LINK (aditivo): resgate do link de criar senha. Só ipHash e credKey; nunca o token. CHECK na
+  // migração 20261227200000.
+  "ACCESS_LINK_REDEEMED",
 ] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 

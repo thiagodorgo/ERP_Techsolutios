@@ -348,3 +348,16 @@ test("A24: paridade mínima — data e hora de entrada e ao menos 1 item gravado
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id });
   assert.equal(charges.length, 1);
 });
+
+test("T-B02/T-B03: preentrada simples dispensa a tarifa vigente sem alterar entrada antiga", async () => {
+  const ctx = await scenario();
+  const legacy = entry(ctx, { vehicle_unidentified: false });
+  await assert.rejects(() => service().create(ctx.actor, legacy), isError(422, "entry_charge_items_required"));
+  const created = await service().create(ctx.actor, { ...legacy, entry_mode: "simple_preentry", owner_name: "Pessoa Teste" });
+  assert.equal(created.status, "IN_REMOVAL");
+  assert.equal(created.enteredAt, undefined);
+  assert.deepEqual(await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.actor.tenantId, processId: created.id }), []);
+  const events = await service().listEvents(ctx.actor, created.id);
+  assert.deepEqual(events.map((event) => event.type), ["STATUS_CHANGE"]);
+  assert.deepEqual(events[0]?.payload, { from: null, to: "IN_REMOVAL", reason: "simple_preentry_created", source: "RECEPTION_WEB" });
+});
