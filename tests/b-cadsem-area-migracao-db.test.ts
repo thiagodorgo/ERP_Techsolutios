@@ -19,7 +19,7 @@ if (!url) {
       await client.query(`CREATE TABLE yard_areas (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, yard_id uuid NOT NULL, parent_id uuid, name text NOT NULL)`);
       const tenant = randomUUID(), yard = randomUUID(), first = randomUUID(), second = randomUUID();
       await client.query("INSERT INTO yard_areas (id, tenant_id, yard_id, name) VALUES ($1,$3,$4,'duplicada'), ($2,$3,$4,'duplicada')", [first, second, tenant, yard]);
-      const migration = await readFile(new URL("../prisma/migrations/20261229120000_yard_area_top_unique/migration.sql", import.meta.url), "utf8");
+      const migration = await readFile(new URL("../prisma/migrations/20261229121000_yard_area_top_unique/migration.sql", import.meta.url), "utf8");
       await client.query(migration);
       const legacy = await client.query("SELECT id, enforce_top_name_unique FROM yard_areas ORDER BY id");
       assert.deepEqual(legacy.rows.map((row) => row.id).sort(), [first, second].sort());
