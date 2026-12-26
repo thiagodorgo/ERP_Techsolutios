@@ -480,3 +480,55 @@ test("memória conserva a primeira entrada, retém documentos e bloqueia vagas e
     resetAuctionEventRuntimeForTests();
   }
 });
+
+// Exercício direto complementar do início em memória; a rota ainda precisa do contrato de resposta definido.
+test("início em memória reserva destino sem fechar ou duplicar a passagem", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetYardRuntimeForTests();
+  const { resetAuctionEventRuntimeForTests } = await import("../src/modules/auction/auction.service.js");
+  resetAuctionEventRuntimeForTests();
+  try {
+    const tenantId = randomUUID();
+    const actorId = randomUUID();
+    const processId = randomUUID();
+    const now = new Date();
+    const enteredAt = new Date(now.getTime() - 60_000);
+    const yards = getMemoryYardRepositoryForTests();
+    const fromYard = await yards.createYard({ tenantId, branchId: randomUUID(), name: "Origem", address: "Rua", timezone: "America/Sao_Paulo" });
+    const toYard = await yards.createYard({ tenantId, branchId: randomUUID(), name: "Destino", address: "Rua", timezone: "America/Sao_Paulo" });
+    const fromArea = await yards.createArea({ tenantId, yardId: fromYard.id, kind: "BLOCK", name: "A" });
+    const toArea = await yards.createArea({ tenantId, yardId: toYard.id, kind: "BLOCK", name: "B" });
+    const fromSpot = await yards.createSpot({ tenantId, areaId: fromArea.id, code: "1" });
+    const toSpot = await yards.createSpot({ tenantId, areaId: toArea.id, code: "1" });
+    const impound = getMemoryImpoundRepositoryForTests();
+    impound.seedProcessForTests({ id: processId, tenantId, yardId: fromYard.id, vehicleUnidentified: false, profileId: randomUUID(),
+      status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt, custodySeqHead: 0, createdAt: now, updatedAt: now });
+    await yards.allocate({ tenantId, spotId: fromSpot.id, processId, actorId });
+    const { parseExitAuthorization } = await import("../src/modules/impound/impound-exit-authorization.js");
+    const authorization = parseExitAuthorization(await authorizedExit({ tenantId }, processId), "SAME_TENANT_YARD");
+    const input = { tenantId, processId, actorId, destinationType: "SAME_TENANT_YARD" as const,
+      destinationYardId: toYard.id, destinationSpotId: toSpot.id, exitAt: now, recordedAt: now,
+      reason: "Mudança interna", authorization };
+    const transfer = await impound.startYardTransfer(input);
+    assert.deepEqual([transfer.status, transfer.fromYardId, transfer.toYardId, transfer.fromSpotId, transfer.toSpotId],
+      ["IN_TRANSIT", fromYard.id, toYard.id, fromSpot.id, toSpot.id]);
+    assert.equal((await yards.findSpotById(tenantId, fromSpot.id))?.status, "FREE");
+    assert.equal((await yards.findSpotById(tenantId, toSpot.id))?.currentProcessId, processId);
+    const process = await impound.findProcessById(tenantId, processId);
+    assert.equal(process?.status, "ACTIVE_CUSTODY");
+    assert.equal(process?.yardId, fromYard.id);
+    assert.equal(process?.enteredAt?.getTime(), enteredAt.getTime());
+    assert.ok(impound.exitDocumentsInUse(tenantId).has(authorization.documentId));
+    const events = await impound.listEvents(tenantId, processId);
+    assert.equal(events.filter((event) => event.type === "YARD_TRANSFER" && (event.payload as { phase?: string }).phase === "started").length, 1);
+    await assert.rejects(() => impound.startYardTransfer(input),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    assert.equal((await yards.findSpotById(tenantId, toSpot.id))?.currentProcessId, processId);
+  } finally {
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    resetYardRuntimeForTests();
+    resetAuctionEventRuntimeForTests();
+  }
+});
