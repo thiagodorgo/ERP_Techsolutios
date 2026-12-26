@@ -516,3 +516,11 @@ test("[F0-17] a mesma chave em outra ordem deve ser recusada", async () => {
   await service.addItem(actor, firstOrder.id, body);
   await assert.rejects(() => service.addItem(actor, secondOrder.id, body), (error: any) => error.reason === "client_action_conflict");
 });
+
+test("[F0-17] a mesma chave por outra pessoa é recusada", async () => {
+  const { service } = buildHarness();
+  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
+  await service.addItem(actor, order.id, body);
+  await assert.rejects(() => service.addItem({ ...actor, userId: randomUUID() }, order.id, body), (error: any) => error.reason === "client_action_conflict");
+});

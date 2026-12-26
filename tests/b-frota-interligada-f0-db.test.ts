@@ -227,6 +227,9 @@ if (!databaseUrl) {
         (SELECT count(*)::int FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'maintenance_item') AS movements,
         (SELECT COALESCE(sum(quantidade_sinalizada), 0)::float8 FROM stock_movements WHERE tenant_id = $1::uuid AND item_id = $2::uuid AND custody_type = 'base' AND custody_vehicle_id IS NULL) AS balance`, w.tenantId, w.itemId);
       assert.deepEqual(actual, { items: 1, movements: 1, balance: 900 });
+      const conflict = await call(w.autorA, "POST", route, { ...body, quantity: 101 });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.body.error?.reason, "client_action_conflict");
     }
   });
 
