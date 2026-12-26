@@ -76,9 +76,11 @@ export class PresentationService {
     actor: PresentationActorContext,
     processId: string,
   ): Promise<ImpoundPresentation> {
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.createFromForRepairRelease({
       tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+      processId: parsedProcessId,
       actorId: actor.userId,
     });
   }
@@ -147,6 +149,7 @@ export class PresentationService {
         "invalid_void_reason",
         "reason must contain between 1 and 500 characters.",
       );
+    await this.assertProcessAccess(actor, processId);
     return this.repository.void({
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
