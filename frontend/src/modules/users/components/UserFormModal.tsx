@@ -16,10 +16,12 @@ import type {
   UserAccessScopeLoadState,
   UserAccessScopeOptionList,
   UserAccessScopeType,
+  InvitationStatus,
   UserField,
   UsersApiContext,
   UserWritableStatus,
 } from "../users.types";
+import { ResendInvitationFlow } from "./ResendInvitationFlow";
 import { ResetPasswordFlow } from "./ResetPasswordFlow";
 import { ResetSecondFactorFlow } from "./ResetSecondFactorFlow";
 import { UserAccessScopeField } from "./UserAccessScopeField";
@@ -87,7 +89,8 @@ export function UserFormModal({
   readonly context: UsersApiContext;
   readonly onClose: () => void;
   // B-APP-ORG-2S (S3): a criação devolve a senha provisória UMA vez; quem abriu o formulário a mostra no diálogo dela.
-  readonly onSaved: (saved?: User, temporaryPassword?: string) => void;
+  // B-SENHA-CONVITE (F4): a criação também devolve o resultado do convite por e-mail.
+  readonly onSaved: (saved?: User, temporaryPassword?: string, invitationStatus?: InvitationStatus) => void;
   // B-APP-ORG-2S (S3): depois da recusa `email_in_group`, o operador pode dar acesso ao login que já existe no grupo.
   readonly onRequestAccessGrant?: (draft: { readonly email: string; readonly name: string }) => void;
   // B-USUARIOS-POR-PATIO F2 — os perfis que o ator PODE dar (viewer.assignableRoles). Ausente, mostra todos (retrocompat.).
@@ -110,6 +113,8 @@ export function UserFormModal({
   const [resetOpen, setResetOpen] = useState(false);
   // B-GRAVE-M11-2FA-RESET — idem para o 2º fator: abre NO LUGAR do formulário e, ao fechar, volta a ele.
   const [secondFactorResetOpen, setSecondFactorResetOpen] = useState(false);
+  // B-SENHA-CONVITE (F4) — idem para o reenvio do convite.
+  const [resendOpen, setResendOpen] = useState(false);
   // B-J2-M09-07 — escopo de acesso (só modo edição): máquina de estados do GET, entradas controladas do campo e as
   // listas de opção das quatro dimensões (resolvidas pelos serviços reusados; "fallback" vira aviso no campo).
   const [accessScopeLoadState, setAccessScopeLoadState] = useState<UserAccessScopeLoadState>(isEdit ? "loading" : "loaded");
@@ -233,7 +238,7 @@ export function UserFormModal({
           status,
           scopes: creationScopes,
         });
-        onSaved(created.user ?? undefined, created.temporaryPassword ?? undefined);
+        onSaved(created.user ?? undefined, created.temporaryPassword ?? undefined, created.invitationStatus ?? undefined);
       }
     } catch (error) {
       // 400 invalid_role → sob o campo Papéis; 404 → Alerta. Foca o primeiro campo inválido.
@@ -251,6 +256,10 @@ export function UserFormModal({
 
   if (resetOpen && user) {
     return <ResetPasswordFlow user={user} context={context} onClose={() => setResetOpen(false)} />;
+  }
+
+  if (resendOpen && user) {
+    return <ResendInvitationFlow user={user} context={context} onClose={() => setResendOpen(false)} />;
   }
 
   if (secondFactorResetOpen && user) {
@@ -371,6 +380,20 @@ export function UserFormModal({
         </div>
 
         <footer style={footerStyle}>
+          {/* B-SENHA-CONVITE (F4): o reenvio segue o alcance de quem pede (o servidor responde 403/404), por isso não
+              depende da visão da empresa inteira. */}
+          {isEdit && user ? (
+            <Button
+              type="button"
+              variant="secondary"
+              style={wholeCompany !== false ? resetPasswordStyle : resetSecondFactorStyle}
+              onClick={() => setResendOpen(true)}
+              disabled={saving}
+              aria-label={`Reenviar o convite de ${user.name}`}
+            >
+              Reenviar convite
+            </Button>
+          ) : null}
           {isEdit && user && wholeCompany !== false ? (
             <>
               <Button

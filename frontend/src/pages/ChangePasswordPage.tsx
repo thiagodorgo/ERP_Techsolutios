@@ -63,7 +63,7 @@ export function validatePasswordChange(
 }
 
 /** Aviso que o login mostra quando a troca termina fora daqui (estado da navegação, nunca a URL). */
-export type LoginNotice = "senha-alterada" | "sessao-expirada";
+export type LoginNotice = "senha-alterada" | "senha-criada" | "sessao-expirada";
 
 type FormState =
   | { readonly status: "idle" }
