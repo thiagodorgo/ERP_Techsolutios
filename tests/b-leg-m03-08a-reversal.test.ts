@@ -328,7 +328,7 @@ test("estorno: mês fechado (o de hoje ou o do recebimento), conciliação e not
 });
 
 test("estorno: só com o veículo no pátio — cada situação do processo, uma a uma", async () => {
-  const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP"]);
+  const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]);
   const { IMPOUND_TRANSITIONS } = await import("../src/modules/impound/impound.transitions.js");
   const statuses = Object.keys(IMPOUND_TRANSITIONS);
   assert.equal(statuses.length, 17, "situação nova exige decidir se o estorno vale nela");

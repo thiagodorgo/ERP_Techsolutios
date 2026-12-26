@@ -26,8 +26,8 @@ import { moneyToCents, type SettlementReversalBody } from "./charge.validators.j
 // Ordem das travas: período(s) SHARED, em ordem crescente → processo → pátio/ator → título → lançamento. A mesma da
 // quitação e do estorno do Financeiro. A única escrita antes do dinheiro são os dias devidos que faltavam no livro.
 
-// Lista do que PODE (nunca do que não pode): situação nova nasce recusada. Fora daqui o veículo já saiu, foi a leilão a
-// partir do lote ou o processo acabou: é a fatia 08b.
+// Lista do que PODE (nunca do que não pode): situação nova nasce recusada. Fora daqui o veículo já saiu,
+// foi arrematado ou o processo acabou. Em lote sem arremate, o gestor decide se permanece no leilão.
 export const REVERSIBLE_PROCESS_STATUSES: ReadonlySet<string> = new Set([
   "RECEPTION",
   "ACTIVE_CUSTODY",
@@ -35,6 +35,7 @@ export const REVERSIBLE_PROCESS_STATUSES: ReadonlySet<string> = new Set([
   "RELEASE_IN_PROGRESS",
   "AUCTION_ELIGIBLE",
   "AUCTION_PREP",
+  "LOTTED",
 ]);
 
 export type SettlementReversalUnitInput = {
