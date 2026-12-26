@@ -283,9 +283,13 @@ export function DossieLiberacao({
                 // A chave por pessoa descarta a resposta de um CEP digitado para a pessoa anterior.
                 <CepField
                   key={`${key}-${selectedPartyId}`}
-                  label={field.label}
+                  id={`release-contact-${key}`}
+                  {...field}
                   context={context}
                   value={contactValue(key)}
+                  disabled={busy}
+                  focusId="release-contact-recipientNumber"
+                  onBlur={() => (typed[key] !== undefined && !typed[key]?.trim() ? forgetContact(key) : undefined)}
                   onValueChange={(next) => typeContact(key, next)}
                   onFound={fillByCep}
                 />

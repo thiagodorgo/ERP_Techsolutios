@@ -366,12 +366,12 @@ export function WorkOrderForm({
                 <Input label="Cidade" value={state.destinationCity} onChange={(event) => setState({ ...state, destinationCity: event.target.value })} />
                 <Input label="Estado" value={state.destinationState} onChange={(event) => setState({ ...state, destinationState: event.target.value })} maxLength={2} />
                 <CepField
-                context={context}
-                value={state.destinationZipCode}
-                onValueChange={(next) => setState((current) => ({ ...current, destinationZipCode: next }))}
-                line={{ value: state.destinationAddress, onChange: (next) => setState((current) => ({ ...current, destinationAddress: next })) }}
-                onFound={(found) => setState((current) => ({ ...current, destinationCity: found.cidade || current.destinationCity, destinationState: found.uf || current.destinationState }))}
-              />
+                  context={context}
+                  value={state.destinationZipCode}
+                  onValueChange={(next) => setState((current) => ({ ...current, destinationZipCode: next }))}
+                  line={{ value: state.destinationAddress, onChange: (next) => setState((current) => ({ ...current, destinationAddress: next })) }}
+                  onFound={(found) => setState((current) => ({ ...current, destinationCity: found.cidade || current.destinationCity, destinationState: found.uf || current.destinationState }))}
+                />
                 <Input label="Latitude" value={state.destinationLatitude} onChange={(event) => setState({ ...state, destinationLatitude: event.target.value })} inputMode="decimal" />
                 <Input label="Longitude" value={state.destinationLongitude} onChange={(event) => setState({ ...state, destinationLongitude: event.target.value })} inputMode="decimal" />
               </div>

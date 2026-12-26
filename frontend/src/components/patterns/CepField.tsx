@@ -90,7 +90,8 @@ export function CepField({ context, label = "CEP", helper, value, onValueChange,
     latest.current.onFound?.(result.address);
     setStatus({ text: message, warning: false });
 
-    if (!focusId || !input || typeof document === "undefined" || document.activeElement !== input) return;
+    // CEP de cidade inteira não traz a rua: o foco fica, porque o próximo campo a preencher não é o número.
+    if (!result.address.logradouro || !focusId || !input || typeof document === "undefined" || document.activeElement !== input) return;
     const next = document.getElementById(focusId) as HTMLInputElement | null;
     if (next && !next.value) next.focus();
   }
