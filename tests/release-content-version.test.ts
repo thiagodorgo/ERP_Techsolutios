@@ -214,9 +214,42 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     assert.deepEqual([stale.status, stale.body.error.reason], [409, "release_version_stale"]);
     assert.deepEqual(stale.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
+    // T-01 (parte): cada campo abaixo é gravado por uma pessoa e rejeita outra com a versão anterior.
+    let version = changed.body.data.version as string;
+    const fields: ReadonlyArray<readonly [string, string, string]> = [
+      ["recipient_name", "recipientName", "Pessoa atual"],
+      ["recipient_document", "recipientDocument", "12345678900"],
+      ["recipient_relationship", "recipientRelationship", "OWNER"],
+      ["recipient_postal_code", "recipientPostalCode", "12345-678"],
+      ["recipient_street", "recipientStreet", "Rua atual"],
+      ["recipient_number", "recipientNumber", "42"],
+      ["recipient_complement", "recipientComplement", "Sala 1"],
+      ["recipient_neighborhood", "recipientNeighborhood", "Bairro"],
+      ["recipient_city", "recipientCity", "Cidade"],
+      ["recipient_state", "recipientState", "SP"],
+      ["release_date_informed", "releaseDateInformed", "2020-01-02"],
+    ];
+    for (const [input, field, value] of fields) {
+      const previous = version;
+      const saved = await post("/recipient", { expected_version: previous, [input]: value });
+      assert.equal(saved.status, 200, `${field}: ${JSON.stringify(saved.body)}`);
+      version = saved.body.data.version;
+      assert.notEqual(version, previous);
+      const rejected = await post("/recipient", { expected_version: previous, [input]: value }, other.id);
+      assert.deepEqual([rejected.status, rejected.body.error.reason], [409, "release_version_stale"], field);
+      assert.deepEqual(rejected.body.error.details, { currentVersion: version, changedFields: [field] });
+      const read = await fetch(base, { headers: { "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager" } });
+      const current = await read.json() as any;
+      assert.equal(read.status, 200);
+      assert.equal(current.data.version, version, field);
+      assert.equal(current.data[field], value, field);
+    }
     // Um cartão não conflita com a mudança do outro cartão.
     const transport = await post("/transport", { expected_version: initialVersion, transport_mode: "CONVENIADO" });
     assert.equal(transport.status, 200, JSON.stringify(transport.body));
+    const transportStale = await post("/transport", { expected_version: version, transport_mode: "THIRD_PARTY", carrier_plate: "XYZ1A23" }, other.id);
+    assert.deepEqual([transportStale.status, transportStale.body.error.reason], [409, "release_version_stale"]);
+    assert.deepEqual(transportStale.body.error.details, { currentVersion: transport.body.data.version, changedFields: ["transportMode", "carrierPlate"] });
     const accepted = await post("/for-repair/start", { expected_version: transport.body.data.version });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "RELEASED_FOR_REPAIR");
