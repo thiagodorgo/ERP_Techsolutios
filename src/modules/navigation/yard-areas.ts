@@ -881,7 +881,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ...area({
     area: "comissoes-e-extrato", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO",
     reach: [
-      "commissions:calculate", "commissions:read", "commissions:settle",
+      "commissions:calculate", "commissions:manage_policy", "commissions:read", "commissions:settle",
       "professional_statements:create", "professional_statements:read", "professional_statements:update",
       "screen:fleet.statement", "screen:fleet.statementDetail",
     ],
