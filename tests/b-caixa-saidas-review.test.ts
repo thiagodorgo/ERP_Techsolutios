@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CashOutReviewService } from "../src/modules/financial-cash-sessions/cash-out-review.service.js";
+
+const actor = { tenantId: "tenant", userId: "manager", roles: [], permissions: [] } as const;
+const session = { id: "session", tenantId: "tenant", yardId: "yard", accountId: "account", status: "open" as const, openingAmountCents: 10000n, openedBy: "user", openedAt: new Date() };
+const request = { id: "request", status: "pending", cashSessionId: "session", yardId: "yard", requestedBy: "user", requestedAt: new Date(), input: { kind: "withdrawal" as const, amountCents: 3000, destination: "Banco", responsibleName: "Pessoa", clientActionId: "action" } };
+
+function harness(overrides: Record<string, unknown> = {}) {
+  const calls: string[] = [];
+  const ctx = {
+    lockCashOutLimit: async () => { calls.push("limit-lock"); },
+    lockActorScope: async () => { calls.push("actor-lock"); },
+    lockFinancialPeriod: async () => { calls.push("period-lock"); },
+    findCashOutById: async () => request,
+    findSessionWithYard: async () => ({ session }),
+    findOpenForUpdate: async () => { calls.push("session-lock"); return session; },
+    canAccessYard: async () => { calls.push("scope"); return true; },
+    lockYardForCashOut: async () => { calls.push("yard-lock"); },
+    findCashOutForUpdate: async () => { calls.push("request-lock"); return request; },
+    receiptForReview: async () => true,
+    sumCashMovements: async () => ({ inflowCents: 0n, outflowCents: 0n }),
+    getCashOutLimit: async () => 5000,
+    sumCashOutsByDestinationDay: async () => 3000n,
+    createCashOutEntry: async (_tenant: string, _session: unknown, user: string) => { calls.push(`entry:${user}`); return "entry"; },
+    markCashOutApproved: async (_tenant: string, _id: string, _entry: string, user: string) => { calls.push(`approved:${user}`); return { id: "request", status: "paid", entryId: "entry" }; },
+    markCashOutRejected: async (_tenant: string, _id: string, user: string, reason: string) => { calls.push(`rejected:${user}:${reason}`); return { id: "request", status: "rejected" }; },
+    ...overrides,
+  };
+  const uow = { run: async (_tenant: string, work: (tx: typeof ctx) => Promise<unknown>) => { calls.push("begin"); const value = await work(ctx); calls.push("commit"); return value; } };
+  return { service: new CashOutReviewService(uow as never), calls };
+}
+
+test("autorização paga com lançamento do solicitante e aprovação do gestor", async () => {
+  const { service, calls } = harness();
+  const result = await service.approve(actor, "request");
+  assert.equal(result.status, "paid");
+  assert.deepEqual(calls, ["begin", "limit-lock", "actor-lock", "period-lock", "scope", "session-lock", "yard-lock", "request-lock", "entry:user", "approved:manager", "commit"]);
+});
+
+test("autorizar respeita soma diária e não grava se o limite foi excedido", async () => {
+  const { service, calls } = harness({ sumCashOutsByDestinationDay: async () => 6000n });
+  await assert.rejects(service.approve(actor, "request"), (error: unknown) => (error as { reason?: string }).reason === "cash_out_limit_exceeded_on_approval");
+  assert.ok(!calls.includes("entry:user"));
+});
+
+test("gestor sem alcance do pátio não autoriza", async () => {
+  const { service, calls } = harness({ canAccessYard: async () => false });
+  await assert.rejects(service.approve(actor, "request"), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  assert.ok(!calls.includes("entry:user"));
+});
+
+test("recusa registra o ator autenticado e motivo, sem lançamento", async () => {
+  const { service, calls } = harness();
+  const result = await service.reject(actor, "request", { reason: "Justificativa" });
+  assert.equal(result.status, "rejected");
+  assert.ok(calls.includes("rejected:manager:Justificativa"));
+  assert.ok(!calls.includes("entry:user"));
+});

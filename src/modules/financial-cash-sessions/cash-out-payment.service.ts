@@ -11,6 +11,14 @@ export type CashOutResult = {
   readonly cashSessionId?: string;
 };
 
+export type CashOutReviewRecord = CashOutResult & {
+  readonly cashSessionId: string;
+  readonly yardId: string;
+  readonly requestedBy: string;
+  readonly requestedAt: Date;
+  readonly input: CashOutInput;
+};
+
 /** Todas as operações deste contrato pertencem à MESMA transação da organização. */
 export interface CashOutPaymentTransaction {
   lockCashOutLimit(tenantId: string): Promise<void>;
@@ -20,6 +28,11 @@ export interface CashOutPaymentTransaction {
   findOpenForUpdate(tenantId: string, sessionId: string): Promise<FinancialCashSession | undefined>;
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
   lockYardForCashOut(tenantId: string, yardId: string): Promise<void>;
+  findCashOutById(tenantId: string, requestId: string): Promise<CashOutReviewRecord | undefined>;
+  findCashOutForUpdate(tenantId: string, requestId: string): Promise<CashOutReviewRecord | undefined>;
+  receiptForReview(tenantId: string, sessionId: string, userId: string, receiptId: string, requestId: string): Promise<boolean>;
+  markCashOutApproved(tenantId: string, requestId: string, entryId: string, approvedBy: string, at: Date): Promise<CashOutResult>;
+  markCashOutRejected(tenantId: string, requestId: string, rejectedBy: string, reason: string, at: Date): Promise<CashOutResult>;
   findCashOutByClientAction(tenantId: string, actionId: string): Promise<CashOutResult | undefined>;
   /** Trava o anexo e o verifica como não usado, da sessão, organização e autor. */
   receiptAvailable(tenantId: string, sessionId: string, userId: string, receiptId: string): Promise<boolean>;

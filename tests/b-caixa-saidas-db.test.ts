@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { PrismaCashOutPaymentUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
+import { PrismaCashOutLimitUow, PrismaCashOutPaymentUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
+import { CashOutLimitService } from "../src/modules/financial-cash-sessions/cash-out-limit.js";
+import { CashOutReviewService } from "../src/modules/financial-cash-sessions/cash-out-review.service.js";
 import { CashOutPaymentService } from "../src/modules/financial-cash-sessions/cash-out-payment.service.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -18,6 +20,7 @@ after(async () => {
       await admin.financialEntry.updateMany({ where: { tenant_id: tenant, cash_out_request_id: { not: null } }, data: { cash_out_request_id: null } });
       await admin.cashOutRequest.deleteMany({ where: { tenant_id: tenant } });
       await admin.financialEntry.deleteMany({ where: { tenant_id: tenant } });
+      await admin.tenantSetting.deleteMany({ where: { tenant_id: tenant } });
       await admin.attachment.deleteMany({ where: { tenant_id: tenant } });
       await admin.financialCashSession.deleteMany({ where: { tenant_id: tenant } });
       await admin.userAccessScope.deleteMany({ where: { tenant_id: tenant } });
@@ -33,6 +36,9 @@ after(async () => {
 }, { timeout: 120_000 });
 
 test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do comprovante", { timeout: 120_000 }, async () => {
+  const index = await admin.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'cash_out_requests_paid_day_idx'`;
+  assert.equal(index.length, 1);
+  assert.equal(index[0]?.indexdef.replace(/\s+/g, " ").trim(), "CREATE INDEX cash_out_requests_paid_day_idx ON public.cash_out_requests USING btree (tenant_id, yard_id, COALESCE(approved_at, requested_at)) WHERE ((status = 'paid'::text) AND (deleted_at IS NULL))");
   role = await createEphemeralRole(admin, url);
   const slug = `cashout-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
@@ -67,6 +73,20 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     service.register(actor, session3.id, withdrawal("30.00", "mercado central")),
   ]);
   assert.deepEqual(split.map((x) => x.status).sort(), ["paid", "pending"]);
+
+  // Pedido de ontem, aprovado hoje, integra a soma de pagamentos de hoje.
+  const waiting = split.find((item) => item.status === "pending");
+  assert.ok(waiting);
+  await admin.cashOutRequest.update({ where: { tenant_id_id: { tenant_id: org.tenantId, id: waiting.id } }, data: { requested_at: new Date(Date.now() - 48 * 60 * 60 * 1000) } });
+  const limit = new CashOutLimitService(new PrismaCashOutLimitUow(role.client));
+  await limit.write(actor, { limit_cents: 10000 });
+  const review = new CashOutReviewService(new PrismaCashOutPaymentUow(role.client));
+  assert.equal((await review.approve(actor, waiting.id)).status, "paid");
+  const subsequent = await service.register(actor, session3.id, withdrawal("50.00", "MERCADO   CENTRAL"));
+  assert.equal(subsequent.status, "pending");
+  const approvedRow = await admin.cashOutRequest.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org.tenantId, id: waiting.id } } });
+  assert.equal(approvedRow.approved_by, org.userId);
+  assert.ok(approvedRow.approved_at);
 
   const receipt = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId } });
   const expense = (action: string) => ({ kind: "expense", amount: "1.00", destination: "Diversos", description: "Material", client_action_id: action, receipt: receipt.id });

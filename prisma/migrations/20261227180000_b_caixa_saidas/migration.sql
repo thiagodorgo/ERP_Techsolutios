@@ -32,6 +32,7 @@ CREATE UNIQUE INDEX "cash_out_requests_receipt_key" ON "cash_out_requests" ("rec
 CREATE UNIQUE INDEX "cash_out_requests_entry_key" ON "cash_out_requests" ("tenant_id", "entry_id") WHERE "entry_id" IS NOT NULL;
 CREATE UNIQUE INDEX "cash_out_requests_action_key" ON "cash_out_requests" ("tenant_id", "client_action_id") WHERE "client_action_id" IS NOT NULL AND "deleted_at" IS NULL;
 CREATE INDEX "cash_out_requests_destination_day_idx" ON "cash_out_requests" ("tenant_id", "yard_id", "requested_at");
+CREATE INDEX "cash_out_requests_paid_day_idx" ON "cash_out_requests" ("tenant_id", "yard_id", COALESCE("approved_at", "requested_at")) WHERE "status" = 'paid' AND "deleted_at" IS NULL;
 ALTER TABLE "cash_out_requests" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "cash_out_requests" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "cash_out_requests_tenant_isolation" ON "cash_out_requests"

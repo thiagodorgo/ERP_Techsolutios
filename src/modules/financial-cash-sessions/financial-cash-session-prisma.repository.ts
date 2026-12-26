@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type CashOutRequest, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive, acquirePeriodLockShared } from "../../database/financial-period-lock.js";
@@ -6,7 +6,7 @@ import { deriveCompetencia } from "../../config/business-time.js";
 import { accountInactiveError, currencyMismatchError, periodClosedError } from "../financial-entries/financial-entry.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { effectiveCashOutLimit, type CashOutLimitTransaction, type CashOutLimitUow } from "./cash-out-limit.js";
-import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult } from "./cash-out-payment.service.js";
+import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { linkedYardIdsTx } from "../financial-entries/financial-entry-prisma.repository.js";
@@ -48,6 +48,37 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
         lockYardForCashOut: async (tenant, yard) => {
           await tx.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${tenant}::uuid AND id = ${yard}::uuid FOR UPDATE`;
         },
+        findCashOutById: async (tenant, requestId) => {
+          const row = await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, id: requestId, deleted_at: null } });
+          return row ? cashOutReviewRecord(row) : undefined;
+        },
+        findCashOutForUpdate: async (tenant, requestId) => {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM cash_out_requests WHERE tenant_id = ${tenant}::uuid AND id = ${requestId}::uuid AND deleted_at IS NULL FOR UPDATE
+          `;
+          if (rows.length !== 1) return undefined;
+          const row = await tx.cashOutRequest.findUnique({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } });
+          return row ? cashOutReviewRecord(row) : undefined;
+        },
+        receiptForReview: async (tenant, session, user, receipt, requestId) => {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM attachments WHERE tenant_id = ${tenant}::uuid AND id = ${receipt}::uuid
+              AND entity_type = 'financial_cash_session' AND entity_id = ${session}::uuid
+              AND uploaded_by = ${user}::uuid AND deleted_at IS NULL AND status = 'stored' FOR UPDATE
+          `;
+          if (rows.length !== 1) return false;
+          return !!(await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, id: requestId, receipt_id: receipt, deleted_at: null }, select: { id: true } }));
+        },
+        markCashOutApproved: async (tenant, requestId, entryId, approvedBy, at) => {
+          const updated = await tx.cashOutRequest.updateMany({ where: { tenant_id: tenant, id: requestId, status: "pending", deleted_at: null }, data: { status: "paid", entry_id: entryId, approved_by: approvedBy, approved_at: at } });
+          if (updated.count !== 1) throw new Error("cash-out approval status changed");
+          return cashOutResult(await tx.cashOutRequest.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } }));
+        },
+        markCashOutRejected: async (tenant, requestId, rejectedBy, reason, at) => {
+          const updated = await tx.cashOutRequest.updateMany({ where: { tenant_id: tenant, id: requestId, status: "pending", deleted_at: null }, data: { status: "rejected", approved_by: rejectedBy, approved_at: at, reject_reason: reason } });
+          if (updated.count !== 1) throw new Error("cash-out rejection status changed");
+          return cashOutResult(await tx.cashOutRequest.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } }));
+        },
         findCashOutByClientAction: async (tenant, action) => {
           const row = await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, client_action_id: action, deleted_at: null } });
           return row ? cashOutResult(row) : undefined;
@@ -69,8 +100,10 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           const rows = await tx.$queryRaw<Array<{ cents: bigint }>>`
             SELECT COALESCE(SUM(amount) * 100, 0)::bigint AS cents FROM cash_out_requests
              WHERE tenant_id = ${tenant}::uuid AND yard_id = ${yard}::uuid
-               AND status IN ('pending', 'paid') AND deleted_at IS NULL
-               AND requested_at >= ${start} AND requested_at < ${end}
+               AND deleted_at IS NULL
+               AND ((status = 'pending' AND requested_at >= ${start} AND requested_at < ${end})
+                 OR (status = 'paid' AND COALESCE(approved_at, requested_at) >= ${start}
+                     AND COALESCE(approved_at, requested_at) < ${end}))
                AND lower(btrim(regexp_replace(destination, '\\s+', ' ', 'g'))) = ${destination}
           `;
           return rows[0]?.cents ?? 0n;
@@ -132,6 +165,21 @@ export class PrismaCashOutLimitUow implements CashOutLimitUow {
       },
     }));
   }
+}
+
+function cashOutReviewRecord(row: CashOutRequest): CashOutReviewRecord {
+  if ((row.kind !== "expense" && row.kind !== "withdrawal") || !row.client_action_id) throw new Error("invalid persisted cash-out request");
+  return {
+    ...cashOutResult(row), cashSessionId: row.cash_session_id, yardId: row.yard_id,
+    requestedBy: row.requested_by, requestedAt: row.requested_at,
+    input: {
+      kind: row.kind, amountCents: row.amount.mul(100).toNumber(), destination: row.destination,
+      clientActionId: row.client_action_id,
+      ...(row.description ? { description: row.description } : {}),
+      ...(row.responsible_name ? { responsibleName: row.responsible_name } : {}),
+      ...(row.receipt_id ? { receipt: row.receipt_id } : {}),
+    },
+  };
 }
 
 function cashOutResult(row: { id: string; status: string; entry_id: string | null; requested_by: string; cash_session_id: string }): CashOutResult {
