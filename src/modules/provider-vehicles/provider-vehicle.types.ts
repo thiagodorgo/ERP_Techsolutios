@@ -1,4 +1,6 @@
 import { BUSINESS_TIMEZONE, endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import { authorizationDayOf, authorizationToday, isAuthorizationExpired } from "./provider-vehicle-authorization-day.js";
 
@@ -90,6 +92,10 @@ export type ListProviderVehicleInput = {
   readonly now?: Date;
   readonly limit: number;
   readonly offset: number;
+  // B-SEG-RECORTE-PATIO F10a — alcance efetivo e conjunto legível resolvidos no SERVIÇO (leitor injetado),
+  // que o repositório aplica junto com a visibilidade do prestador.
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 export type ListProviderVehicleResult = {
@@ -115,6 +121,10 @@ export type CreateProviderVehicleInput = {
   readonly updatedBy?: string;
   // Quem grava: o alcance por pátio é conferido na mesma transação da gravação.
   readonly actorUserId: string;
+  // B-SEG-RECORTE-PATIO F10a — alcance efetivo do autor (portão de filial da escrita) e o conjunto legível
+  // (a mutação M10a-create troca a escrita pelo conjunto legível; o portão usa o alcance de ESCRITA).
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 export type UpdateProviderVehicleInput = Partial<
@@ -139,6 +149,10 @@ export type UpdateProviderVehicleInput = Partial<
   // Sem atropelar (ER-CRITREB-2212 / F2): só grava se a validade no banco ainda for esta (comparação no próprio
   // UPDATE). Ausente: sem comparação. Nulo: a validade lida era "sem data" — o WHERE exige authorized_until NULL.
   readonly expectedAuthorizedUntil?: Date | null;
+  // B-SEG-RECORTE-PATIO F10a — alcance efetivo do autor (portão de filial da escrita) e o conjunto legível
+  // (a mutação M10a-update troca a escrita pelo conjunto legível; o portão usa o alcance de ESCRITA).
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 // B-LIBERACAO-VERSAO (F2): a validade lida era de outro dia (data ou "sem data"). Nunca traz o valor do outro.

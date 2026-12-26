@@ -12,6 +12,8 @@ import { RlsPrismaSupplierRepository } from "../src/modules/suppliers/supplier-p
 import { SupplierService } from "../src/modules/suppliers/supplier.service.js";
 import type { SupplierWriteProbes } from "../src/modules/suppliers/supplier-access-scope.repository.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
+import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
 import { RlsPrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
 import { TowDriverService } from "../src/modules/tow-drivers/tow-driver.service.js";
@@ -272,8 +274,8 @@ if (!connectionString) {
     const y = await w.yard(b, "filhos");
     const vis = await w.supplier("Vis", [{ type: "BRANCH", resourceId: b }]);
     const inv = await w.supplier("Inv");
-    const pv = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role!.client));
-    const td = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client));
+    const pv = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role!.client), undefined, new RlsUserAccessScopeRepository(role!.client), new RlsYardBranchReader(role!.client));
+    const td = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client), undefined, undefined, undefined, new RlsUserAccessScopeRepository(role!.client), new RlsYardBranchReader(role!.client));
     const mkPlate = (prefix: string) => `${prefix}${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A");
     const vVis = await pv.create(w.org, { plate: mkPlate("V"), kind: "RAMPA", supplier_id: vis, yard_id: y, authorized_until: "2099-12-31" });
     const vInv = await pv.create(w.org, { plate: mkPlate("I"), kind: "RAMPA", supplier_id: inv, yard_id: y, authorized_until: "2099-12-31" });
