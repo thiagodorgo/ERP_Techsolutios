@@ -1,4 +1,5 @@
 import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
+import type { LegacyImportIssueCode, LegacyImportIssueDraft, LegacyImportIssueSeverity } from "../legacy-import-issues.types.js";
 
 export const LEGACY_M04_ENTRY_IDS = [
   "E-014", "E-017", "E-019", "E-025", "E-026", "E-071", "E-072", "E-075", "E-080", "E-085", "E-086", "E-087", "E-089", "E-091", "E-092", "E-093", "E-095", "E-097", "E-098", "E-099", "E-100", "E-152", "E-195",
@@ -68,6 +69,32 @@ export function sumLegacyM04ByTable(rows: readonly { readonly table: string; rea
     if (cents !== null) totals.set(row.table, (totals.get(row.table) ?? 0n) + cents);
   }
   return Object.freeze(Object.fromEntries([...totals].map(([table, cents]) => [table, cents.toString()])));
+}
+
+const M04_HOLD_CODES = {
+  destino_previo_sem_claim: ["MONEY_UNEXPLAINED", "blocking"], revisao_obsoleta: ["MONEY_UNEXPLAINED", "blocking"], predecessor_superado: ["MONEY_UNEXPLAINED", "blocking"], ajuste_sem_predecessor: ["MONEY_UNEXPLAINED", "blocking"], sobrepagamento: ["MONEY_UNEXPLAINED", "blocking"], periodo_fechado: ["MONEY_UNEXPLAINED", "blocking"], caixa_ja_efetivado: ["MONEY_UNEXPLAINED", "blocking"], valor_invalido: ["MONEY_UNEXPLAINED", "blocking"], estorno_ou_cancelamento_de_origem_promovida: ["MONEY_UNEXPLAINED", "blocking"],
+  encerrado_reaparece_aberto: ["AMBIGUOUS_OPEN_STATE", "blocking"],
+  par_incompleto: ["ORPHAN_PARENT", "blocking"], par_recombinado: ["ORPHAN_PARENT", "blocking"], referencia_de_outra_organizacao: ["ORPHAN_PARENT", "blocking"],
+  autor_baixa_ausente: ["UNKNOWN_CODE", "blocking"], autor_baixa_ambiguo: ["UNKNOWN_CODE", "blocking"], status_desconhecido: ["UNKNOWN_CODE", "blocking"], campo_desconhecido: ["UNKNOWN_CODE", "blocking"], chave_reservada: ["UNKNOWN_CODE", "blocking"], campo_estrutural_preenchido: ["UNKNOWN_CODE", "review"],
+  documento_invalido: ["DOCUMENTO_INVALIDO", "review"], conta_bancaria_a_confirmar: ["CONTA_BANCARIA_A_CONFIRMAR", "review"], linha_de_teste: ["TEST_ROW", "info"], credencial_de_gateway: ["CREDENTIAL_REMOVED", "info"],
+} as const satisfies Readonly<Record<string, readonly [LegacyImportIssueCode, LegacyImportIssueSeverity]>>;
+
+/** Agrupa motivos antes da persistência pela chave única do código da pendência. */
+export function m04HoldDraft(sourceTable: string, sourceKeyRef: string, motives: readonly string[]): readonly LegacyImportIssueDraft[] {
+  if (!Object.hasOwn(COUNTS, sourceTable)) throw new Error(`legacy_m04_table_invalid:${sourceTable}`);
+  const groups = new Map<LegacyImportIssueCode, { severity: LegacyImportIssueSeverity; reasons: Set<string> }>();
+  for (const motive of motives) {
+    const spec = motive === "conflito_de_cadastro"
+      ? ([sourceTable === "pessoas" || sourceTable === "auto_socorro" ? "DUPLICATE_PERSON" : "UNKNOWN_CODE", "review"] as const)
+      : M04_HOLD_CODES[motive as keyof typeof M04_HOLD_CODES];
+    if (!spec) throw new Error(`legacy_m04_hold_motive_invalid:${motive}`);
+    const [code, severity] = spec;
+    const group = groups.get(code) ?? { severity, reasons: new Set<string>() };
+    if (severity === "blocking") group.severity = "blocking";
+    group.reasons.add(motive);
+    groups.set(code, group);
+  }
+  return [...groups].map(([issueCode, group]) => ({ sourceTable, sourceKeyRef, issueCode, severity: group.severity, reason: `m04_${[...group.reasons].sort().join("+")}` }));
 }
 
 export type LegacyM04ReadResult =

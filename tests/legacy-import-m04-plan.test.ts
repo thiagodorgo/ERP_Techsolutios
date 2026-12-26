@@ -125,3 +125,11 @@ test("M04 soma por tabela em centavos sem arredondamento e exclui linhas de test
   ]), { contas: "900719925474099320", veiculos_custo: "325" });
   assert.throws(() => sumLegacyM04ByTable([{ table: "contas", amount: "1,001", isTest: false }]), /legacy_m04_money_invalid/);
 });
+
+test("M04 agrupa motivos de espera por código fechado sem expor origem ou valor", async () => {
+  const { m04HoldDraft } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.deepEqual(m04HoldDraft("contas", "ref-opaca", ["campo_desconhecido", "autor_baixa_ausente", "linha_de_teste"]), [
+    { sourceTable: "contas", sourceKeyRef: "ref-opaca", issueCode: "UNKNOWN_CODE", severity: "blocking", reason: "m04_autor_baixa_ausente+campo_desconhecido" },
+    { sourceTable: "contas", sourceKeyRef: "ref-opaca", issueCode: "TEST_ROW", severity: "info", reason: "m04_linha_de_teste" },
+  ]);
+});
