@@ -1,7 +1,7 @@
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import type { LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import { M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 export class LegacyReconciliationService {
   constructor(private readonly repository: LegacyReconciliationRepository) {}
@@ -12,23 +12,30 @@ export class LegacyReconciliationService {
     return report;
   }
 
-  async get(actor: AuthenticatedActor, batchId: string) {
+  async get(actor: AuthenticatedActor, batchId: string, requestedVersion?: unknown) {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_reconciliation");
     if (!isUuid(batchId)) throw new LegacyReconciliationHttpError(400, "batch_id_invalid");
+    if (requestedVersion !== undefined && requestedVersion !== "legacy_reconciliation@1" && requestedVersion !== M10_PARITY_REPORT_VERSION) {
+      throw new LegacyReconciliationHttpError(400, "invalid_report_version");
+    }
     const rows = await this.repository.list(actor.tenantId, batchId);
-    if (rows.length === 0) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
-    const first = rows[0]!;
-    if (rows.some((row) => row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
+    const version = requestedVersion ?? (
+      rows.some((row) => row.report_version === "legacy_reconciliation@1") ? "legacy_reconciliation@1" : M10_PARITY_REPORT_VERSION
+    );
+    const group = rows.filter((row) => row.report_version === version);
+    const first = group[0];
+    if (!first) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
+    if (group.some((row) => row.integrity_sha256 !== first.integrity_sha256)) {
       throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
     }
     return {
       batchId,
       version: first.report_version,
-      status: rows.some((row) => row.status === "blocked") ? "blocked" : "ready",
+      status: group.some((row) => row.status === "blocked") ? "blocked" : "ready",
       integritySha256: first.integrity_sha256,
-      generatedAt: rows.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
-      dimensions: Object.fromEntries(rows.map((row) => [row.dimension, row.result])),
+      generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
+      dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),
     };
   }
 }
@@ -41,10 +48,10 @@ export class LegacyReconciliationHttpError extends Error {
   }
 }
 
-function requirePermission(actor: AuthenticatedActor, permission: string): void {
+export function requirePermission(actor: AuthenticatedActor, permission: string): void {
   if (!actor.permissions.includes(permission as never)) throw new LegacyReconciliationHttpError(403, "permission_required");
 }
 
-function isUuid(value: string): boolean {
+export function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }

@@ -132,3 +132,99 @@ export type LegacyReconciliationReport = {
   readonly blockers: readonly LegacyReconciliationBlocker[];
   readonly integritySha256: string;
 };
+
+export const M10_PARITY_REPORT_VERSION = "m10_parity@1";
+export type M10ParityDimension = "map_integrity" | "field_parity";
+export type M10ParityStatus = "ok" | "blocked";
+export type M10ParityDifferenceState = "different" | "target_missing" | "map_missing" | "map_duplicate";
+
+export type M10ParityDifference = {
+  sourceTable: string;
+  fieldCode: string;
+  state: M10ParityDifferenceState;
+  historicalRecordId: string;
+  targetId: string | null;
+};
+
+export type M10ParityFieldEntry = {
+  sourceTable: string;
+  fieldCode: string;
+  owner: "M09";
+  targetModel: string | null;
+  normalizer: string | null;
+  reasonCode?: string;
+  compared: number;
+  equal: number;
+  normalizedEqual: number;
+  different: number;
+  targetMissing: number;
+  mapMissing: number;
+  mapDuplicate: number;
+  held: number;
+  notApplicable: number;
+};
+
+export type M10ParityMapEntry = {
+  sourceTable: string;
+  targetModel: string;
+  owner: "M01" | "M02" | "M06" | "M08" | "M09" | "M13";
+  reasonCode?: "sem_projecao_na_ref";
+  acervo: number;
+  mapOk: number;
+  mapMissing: number;
+  mapDuplicate: number;
+  targetMissing: number;
+  held: number;
+  notApplicable: number;
+};
+
+type M10ParityDifferences = {
+  differences: M10ParityDifference[];
+  differencesOmitted: number;
+};
+
+export type M10ParitySnapshot = {
+  map_integrity: {
+    status: M10ParityStatus;
+    result: M10ParityDifferences & { maps: M10ParityMapEntry[] };
+  };
+  field_parity: {
+    status: M10ParityStatus;
+    result: M10ParityDifferences & { fields: M10ParityFieldEntry[]; blockers: "projection_appeared"[] };
+  };
+};
+
+export type M10ParityArchiveRecord = {
+  id: string;
+  source_system: string;
+  source_table: string;
+  source_key: string;
+  branch_id: string | null;
+  payload: unknown;
+};
+
+export type M10ParityMap = {
+  source_system: string;
+  source_table: string;
+  source_key: string;
+  target_model: string;
+  target_id: string;
+  import_batch_id: string;
+};
+
+export type M10ParityInspectionMap = Pick<M10ParityMap, "source_system" | "source_table" | "source_key"> & {
+  run_id: string | null;
+};
+
+export type M10ParityTargets = ReadonlyMap<string, ReadonlyMap<string, Readonly<Record<string, unknown>>>>;
+
+export type M10ParityReport = {
+  reportVersion: typeof M10_PARITY_REPORT_VERSION;
+  status: Record<M10ParityDimension, M10ParityStatus>;
+  integritySha256: string;
+  generatedAt: string;
+};
+
+export interface M10ParityRepository {
+  generate(tenantId: string, batchId: string, actorId: string): Promise<M10ParityReport>;
+}
