@@ -11,6 +11,9 @@ const withdrawal = { kind: "withdrawal", amount: "20.00", destination: "Banco", 
 function harness(overrides: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const ctx = {
+    lockActorScope: async () => { calls.push("actor-lock"); },
+    findSessionWithYard: async () => ({ session }),
+    lockFinancialPeriod: async () => { calls.push("period-lock"); },
     findOpenForUpdate: async () => { calls.push("lock"); return session; },
     canAccessYard: async () => { calls.push("scope"); return true; },
     lockYardForCashOut: async () => { calls.push("yard-lock"); },
@@ -32,7 +35,7 @@ test("paga com trava, alcance e lançamento na mesma transação", async () => {
   const { service, calls } = harness();
   const result = await service.register(actor, "session", withdrawal);
   assert.equal(result.status, "paid");
-  assert.deepEqual(calls, ["begin", "lock", "scope", "yard-lock", "replay", "drawer", "limit", "destination", "request:registered", "entry", "paid", "commit"]);
+  assert.deepEqual(calls, ["begin", "actor-lock", "period-lock", "lock", "scope", "yard-lock", "replay", "drawer", "limit", "destination", "request:registered", "entry", "paid", "commit"]);
 });
 
 test("soma pendente ultrapassa limite sem inserir lançamento", async () => {
@@ -54,4 +57,25 @@ test("comprovante indisponível é recusado antes de qualquer escrita", async ()
   await assert.rejects(service.register(actor, "session", { ...withdrawal, kind: "expense", description: "Material", receipt }), (error: unknown) => (error as { reason?: string }).reason === "cash_out_receipt_not_found");
   assert.ok(!calls.includes("entry"));
   assert.ok(!calls.includes("request:registered"));
+});
+
+test("reenvio do mesmo ator continua possível depois do fechamento", async () => {
+  const { service } = harness({
+    findOpenForUpdate: async () => undefined,
+    findCashOutByClientAction: async () => ({ id: "request", status: "paid", entryId: "entry", requestedBy: "user", cashSessionId: "session" }),
+  });
+  assert.equal((await service.register(actor, "session", withdrawal)).entryId, "entry");
+});
+
+test("pátio fora do alcance não consulta nem grava pedido", async () => {
+  const { service, calls } = harness({ canAccessYard: async () => false });
+  await assert.rejects(service.register(actor, "session", withdrawal), (error: unknown) => (error as { reason?: string }).reason === "cash_session_not_found");
+  assert.ok(!calls.includes("replay"));
+  assert.ok(!calls.includes("entry"));
+});
+
+test("corpo não escolhe pessoa que autoriza", async () => {
+  const { service, calls } = harness();
+  await assert.rejects(service.register(actor, "session", { ...withdrawal, approved_by: "other" }), (error: unknown) => (error as { reason?: string }).reason === "invalid_body_field");
+  assert.deepEqual(calls, []);
 });

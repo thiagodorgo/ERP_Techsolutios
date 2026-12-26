@@ -1,6 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { acquirePeriodLockShared } from "../../database/financial-period-lock.js";
+import { deriveCompetencia } from "../../config/business-time.js";
+import { accountInactiveError, currencyMismatchError, periodClosedError } from "../financial-entries/financial-entry.repository.js";
+import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult } from "./cash-out-payment.service.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { linkedYardIdsTx } from "../financial-entries/financial-entry-prisma.repository.js";
@@ -21,6 +26,98 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
   run<T>(tenantId: string, work: (ctx: CashSessionTransaction) => Promise<T>): Promise<T> {
     return withTenantRls(this.prisma, tenantId, async (tx) => work(new PrismaCashSessionRepository(tx).context()));
   }
+}
+
+/** A saída e o lançamento usam o mesmo callback RLS e, portanto, o mesmo commit. */
+export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async run<T>(tenantId: string, work: (ctx: CashOutPaymentTransaction) => Promise<T>): Promise<T> {
+    const attempt = () => withTenantRls(this.prisma, tenantId, async (tx) => {
+      const cash = new PrismaCashSessionRepository(tx).context();
+      const fin = createFinancialUowContextForTx(tx, tenantId, this.prisma);
+      const ctx: CashOutPaymentTransaction = {
+        findOpenForUpdate: cash.findOpenForUpdate,
+        findSessionWithYard: cash.findSessionWithYard,
+        lockActorScope: async (_tenant, user) => { await fin.lockActorYardScope(user); },
+        canAccessYard: cash.canAccessYard,
+        sumCashMovements: cash.sumCashMovements,
+        lockFinancialPeriod: (tenant, period) => acquirePeriodLockShared(tx, tenant, period),
+        lockYardForCashOut: async (tenant, yard) => {
+          await tx.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${tenant}::uuid AND id = ${yard}::uuid FOR UPDATE`;
+        },
+        findCashOutByClientAction: async (tenant, action) => {
+          const row = await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, client_action_id: action, deleted_at: null } });
+          return row ? cashOutResult(row) : undefined;
+        },
+        receiptAvailable: async (tenant, session, user, receipt) => {
+          const attachments = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM attachments WHERE tenant_id = ${tenant}::uuid AND id = ${receipt}::uuid
+              AND entity_type = 'financial_cash_session' AND entity_id = ${session}::uuid
+              AND uploaded_by = ${user}::uuid AND deleted_at IS NULL AND status = 'stored' FOR UPDATE
+          `;
+          if (attachments.length !== 1) return false;
+          return !(await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, receipt_id: receipt }, select: { id: true } }));
+        },
+        getCashOutLimit: async (tenant) => {
+          const row = await tx.tenantSetting.findUnique({ where: { tenant_id_key: { tenant_id: tenant, key: "cash_out_limit_cents" } } });
+          const text = row?.value ?? "";
+          const value = /^[0-9]+$/.test(text) ? Number(text) : NaN;
+          return Number.isSafeInteger(value) && value >= 100 && value <= 1000000 ? value : 5000;
+        },
+        sumCashOutsByDestinationDay: async (tenant, yard, destination, start, end) => {
+          const rows = await tx.$queryRaw<Array<{ cents: bigint }>>`
+            SELECT COALESCE(SUM(amount) * 100, 0)::bigint AS cents FROM cash_out_requests
+             WHERE tenant_id = ${tenant}::uuid AND yard_id = ${yard}::uuid
+               AND status IN ('pending', 'paid') AND deleted_at IS NULL
+               AND requested_at >= ${start} AND requested_at < ${end}
+               AND lower(btrim(regexp_replace(destination, '\\s+', ' ', 'g'))) = ${destination}
+          `;
+          return rows[0]?.cents ?? 0n;
+        },
+        createCashOut: async (tenant, session, user, input, status, requestedAt) => {
+          const row = await tx.cashOutRequest.create({ data: {
+            tenant_id: tenant, yard_id: session.yardId, cash_session_id: session.id,
+            kind: input.kind, amount: (input.amountCents / 100).toFixed(2), destination: input.destination,
+            responsible_name: input.responsibleName ?? null, description: input.description ?? null,
+            status, requested_at: requestedAt, requested_by: user, client_action_id: input.clientActionId, receipt_id: input.receipt ?? null,
+          } });
+          return cashOutResult(row);
+        },
+        createCashOutEntry: async (tenant, session, user, input, requestId, now) => {
+          const period = deriveCompetencia(now);
+          await fin.assertPeriodOpenShared(period, periodClosedError);
+          const accounts = await fin.reserveLedgerAccounts([session.accountId]);
+          if (!accounts[0].is_active) throw accountInactiveError();
+          if (accounts[0].currency !== "BRL") throw currencyMismatchError();
+          const entry = await fin.entries.create({
+            tenantId: tenant, accountId: session.accountId, yardId: session.yardId, cashOutRequestId: requestId,
+            reserved: { cashSessionId: session.id, accountsReserved: true }, direction: "out",
+            amount: input.amountCents / 100, currency: "BRL", paymentMethod: "cash", occurredAt: now,
+            competencia: period, description: input.description ?? input.destination, createdBy: user, updatedBy: user,
+          });
+          return entry.id;
+        },
+        markCashOutPaid: async (tenant, requestId, entryId) => {
+          const updated = await tx.cashOutRequest.updateMany({ where: { tenant_id: tenant, id: requestId, status: "registered", deleted_at: null }, data: { status: "paid", entry_id: entryId } });
+          if (updated.count !== 1) throw new Error("cash-out status changed during payment");
+          const row = await tx.cashOutRequest.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } });
+          return cashOutResult(row);
+        },
+      };
+      return work(ctx);
+    });
+    try { return await attempt(); }
+    catch (error) {
+      // Outra sessão pode ter reivindicado a mesma ação; a primeira transação já foi revertida.
+      if ((error as { code?: unknown } | null)?.code === "P2002") return attempt();
+      throw error;
+    }
+  }
+}
+
+function cashOutResult(row: { id: string; status: string; entry_id: string | null; requested_by: string; cash_session_id: string }): CashOutResult {
+  return { id: row.id, status: row.status, ...(row.entry_id ? { entryId: row.entry_id } : {}), requestedBy: row.requested_by, cashSessionId: row.cash_session_id };
 }
 
 /**
