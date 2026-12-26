@@ -211,6 +211,41 @@ if (!databaseUrl) {
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
+  test("[FI-01-db] conta automática e replay no mesmo ato", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const request = {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
+      total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
+    };
+    const first = await call(w.autorA, "POST", "/fuel-logs", request);
+    const replay = await call(w.autorA, "POST", "/fuel-logs", request);
+    assert.deepEqual([first.status, replay.status], [201, 200], JSON.stringify([first.body, replay.body]));
+    assert.equal(first.body.data.id, replay.body.data.id);
+    const actual = await rows<{ amount: number; source_id: string; competencia: string }>(
+      `SELECT amount::float8 AS amount, source_id::text, competencia FROM financial_titles
+        WHERE tenant_id = $1::uuid AND source_type = 'fuel_log' AND deleted_at IS NULL`, w.tenantId,
+    );
+    assert.deepEqual(actual, [{ amount: 123.45, source_id: first.body.data.id, competencia: "2026-01" }]);
+  });
+
+  test("[FI-07-db] mês fechado recusa pela rota e não grava gasto nem conta", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, '2026-01', 'closed')`, w.tenantId);
+    const reply = await call(w.autorA, "POST", "/fuel-logs", {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
+      total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
+    });
+    assert.equal(reply.status, 422, JSON.stringify(reply));
+    assert.equal(reply.body.error?.reason, "period_closed");
+    const actual = await rows<{ fuels: number; titles: number }>(
+      `SELECT (SELECT count(*)::int FROM fuel_logs WHERE tenant_id = $1::uuid) fuels,
+              (SELECT count(*)::int FROM financial_titles WHERE tenant_id = $1::uuid) titles`, w.tenantId,
+    );
+    assert.deepEqual(actual, [{ fuels: 0, titles: 0 }]);
+  });
+
   test("[F0-17] item de estoque da oficina repetido: um item, um movimento, saldo uma vez", async () => {
     for (const concurrent of [false, true]) {
       const w = await seedFrota();
