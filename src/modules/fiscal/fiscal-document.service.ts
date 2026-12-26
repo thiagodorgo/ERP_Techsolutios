@@ -84,7 +84,7 @@ export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOp
 // A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
 // `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
 // nunca transportada ao banco.
-type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean };
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date };
 
 function invalidListQuery(): FiscalDocumentError {
   return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
@@ -127,6 +127,17 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
   const yardId = parseOptionalListUuid(raw.yardId);
   const processId = parseOptionalListUuid(raw.processId);
   const archived = parseOptionalListArchived(raw.archived);
+  const from = raw.issued_from;
+  const to = raw.issued_to;
+  if ((from === undefined) !== (to === undefined)) throw invalidListQuery();
+  let issuedFrom: Date | undefined;
+  let issuedTo: Date | undefined;
+  if (from !== undefined || to !== undefined) {
+    if (typeof from !== "string" || typeof to !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(from) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(to)) throw invalidListQuery();
+    issuedFrom = new Date(from);
+    issuedTo = new Date(to);
+    if (!Number.isFinite(issuedFrom.getTime()) || !Number.isFinite(issuedTo.getTime()) || issuedFrom > issuedTo) throw invalidListQuery();
+  }
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
     pageSize: parseListIntegerParam(raw.pageSize, 50, 1, 100),
@@ -134,6 +145,7 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
     ...(yardId ? { yardId } : {}),
     ...(processId ? { processId } : {}),
     ...(archived ? { archived } : {}),
+    ...(issuedFrom && issuedTo ? { issuedFrom, issuedTo } : {}),
   };
 }
 

@@ -175,6 +175,8 @@ export type FiscalDocumentListQuery = {
   // B-NFSE-TELA F5 — nota arquivada só aparece no filtro explícito (`P-07B-D4 = A`). Ausente/false: as arquivadas ficam
   // fora dos itens, da contagem e do resumo; true: só elas. Entra no UNIVERSO, como o processo.
   readonly archived?: boolean;
+  readonly issuedFrom?: Date;
+  readonly issuedTo?: Date;
   // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
   // sem grant ORGANIZATION não enxerga nada.
   readonly scopeYardIds: readonly string[] | null;
@@ -264,7 +266,7 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
     if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
     amounts.push(row.totalAmount);
   }
-  const filtered = universe.filter((row) => (!query.status || row.status === query.status) && (!query.yardId || row.yardId === query.yardId));
+  const filtered = universe.filter((row) => (!query.status || row.status === query.status) && (!query.yardId || row.yardId === query.yardId) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
   const ordered = [...filtered].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
   const totalItems = ordered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));

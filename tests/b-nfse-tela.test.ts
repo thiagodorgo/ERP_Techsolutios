@@ -232,3 +232,9 @@ test("T-01/T-02 M07-07: total em centavos cobre o conjunto filtrado inteiro", as
   const response = await controller.list({ tenantContext: actor(tenantId), query: { status: "CONFIRMED", pageSize: "12", page: "2" } } as never);
   assert.equal(response.data.total_amount_cents, 275, "a resposta HTTP publica o total do conjunto, não da página");
 });
+
+test("T-02 M07-07: periodo incompleto deve ser recusado", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  await assert.rejects(createMemoryFiscalDocumentService().listFiscalDocuments(actor(randomUUID()), { issued_from: "2026-01-01T00:00:00.000Z" }));
+});
