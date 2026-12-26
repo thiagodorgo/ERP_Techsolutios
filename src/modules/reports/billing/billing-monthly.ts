@@ -29,3 +29,20 @@ export function projectMonthlyDailies(facts: readonly MonthlyChargeFact[], compe
   });
   return { days: included.filter((fact) => fact.kind === "DAILY").length, totals: sumCanonicalMoney(included), items: included };
 }
+
+export function buildMonthlySeries(competence: string, facts: readonly { competence: string; amount: string; currency: string }[]) {
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(competence)) throw new Error("INVALID_BILLING_QUERY");
+  const end = new Date(`${competence}-01T00:00:00.000Z`);
+  const months: string[] = [];
+  for (let offset = 11; offset >= 0; offset--) {
+    const month = new Date(end);
+    month.setUTCMonth(month.getUTCMonth() - offset);
+    months.push(month.toISOString().slice(0, 7));
+  }
+  const accepted = facts.filter((fact) => months.includes(fact.competence));
+  sumCanonicalMoney(accepted.map((fact) => ({ ...fact, processId: "series" })));
+  return months.map((month) => ({
+    competence: month,
+    total: sumCanonicalMoney(accepted.filter((fact) => fact.competence === month).map((fact) => ({ ...fact, processId: "series" }))).total,
+  }));
+}
