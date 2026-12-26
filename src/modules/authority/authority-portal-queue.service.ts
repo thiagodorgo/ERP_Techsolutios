@@ -204,6 +204,15 @@ export class AuthorityPortalQueueService {
     return this.settle(startMs, { kind: "ok", value: { queues: entries } });
   }
 
+  // Busca de CEP do formulário do portal (D-DONO-2612-CEP-POR-TELA): quem vê a tela usa. Só confere a sessão e o limite
+  // de abuso; não lê dado da organização.
+  async allowCepLookup(ctx: PortalQueueRequestContext): Promise<PortalQueueResult<null>> {
+    const startMs = this.clock();
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+    if ("kind" in authorized) return this.settle(startMs, authorized);
+    return this.settle(startMs, { kind: "ok", value: null });
+  }
+
   // Piso de latência constante (normaliza timing — mesmo padrão do login/custody).
   private async settle<T>(startMs: number, result: T): Promise<T> {
     const remaining = this.deps.minLatencyMs - (this.clock() - startMs);

@@ -76,6 +76,25 @@ export async function requestRemoval(session: string, input: RemovalInput): Prom
   }
 }
 
+// D-DONO-2612-CEP-POR-TELA — busca de CEP do formulário de remoção. Falha nunca trava o pedido.
+export type CepAddress = { readonly logradouro: string; readonly bairro: string; readonly cidade: string; readonly uf: string };
+export type CepOutcome =
+  | { readonly kind: "found"; readonly address: CepAddress }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "unavailable" };
+
+export async function lookupCep(session: string, cep: string): Promise<CepOutcome> {
+  try {
+    const response = await fetch(`/portal/v1/authority/cep/${cep.replace(/\D/g, "")}`, { headers: { authorization: `Bearer ${session}` } });
+    if (response.status === 404) return { kind: "not_found" };
+    if (response.status !== 200) return { kind: "unavailable" };
+    const body = (await response.json()) as { data: CepAddress };
+    return { kind: "found", address: body.data };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
 // Ω5P PR-19 — fila de aprovações pendentes + decisão (APPROVE|REJECT), só nos processos que a PRÓPRIA credencial
 // originou. Resposta MINIMIZADA (§2.8): SEM releaseId (id interno de custódia).
 export type PendingApprovalItem = {

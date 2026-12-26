@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import { CepError } from "../registry/geo/cep.types.js";
 import type { AuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
 import type { AuthorityPortalService } from "./authority-portal.service.js";
 import {
@@ -260,6 +261,20 @@ export class AuthorityPortalQueueController {
     const result = await service.listQueue(ctx, queueId);
     if (result.kind !== "ok") return this.deny(result.kind);
     return { status: 200, body: { data: toPortalQueuePageDto(result.value) } };
+  }
+
+  async cep(request: Request, lookup: (cep: string) => Promise<unknown>): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.allowCepLookup(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    try {
+      return { status: 200, body: { data: await lookup(String(request.params.cep ?? "")) } };
+    } catch (error) {
+      if (!(error instanceof CepError)) throw error;
+      return { status: error.statusCode, body: { error: { code: error.code, message: error.message } } };
+    }
   }
 
   async presentations(request: Request): Promise<ControllerResult> {

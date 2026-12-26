@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
+import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { normalizeDigits } from "../../../../lib/mascaras-br";
 import { validateCustomer } from "../customers.adapter";
@@ -124,7 +125,27 @@ export function CustomerFormModal({
           </div>
           <Field id={FIELD_ID.city} label="Cidade" value={city} onChange={setCity} error={fieldErrors.city} />
           <Field id={FIELD_ID.state} label="UF" value={state} onChange={(next) => setState(next.toUpperCase())} error={fieldErrors.state} maxLength={2} />
-          <Field id={FIELD_ID.zipCode} label="CEP" value={zipCode} onChange={setZipCode} error={fieldErrors.zipCode} maxLength={9} inputMode="numeric" />
+          <div>
+            <CepField
+              id={FIELD_ID.zipCode}
+              label="CEP"
+              context={context}
+              value={zipCode}
+              onValueChange={setZipCode}
+              line={{ value: address, onChange: setAddress }}
+              aria-invalid={fieldErrors.zipCode ? true : undefined}
+              aria-describedby={fieldErrors.zipCode ? `${FIELD_ID.zipCode}-error` : undefined}
+              onFound={(found) => {
+                if (found.cidade) setCity(found.cidade);
+                if (found.uf) setState(found.uf);
+              }}
+            />
+            {fieldErrors.zipCode ? (
+              <small className="form-error" id={`${FIELD_ID.zipCode}-error`}>
+                {fieldErrors.zipCode}
+              </small>
+            ) : null}
+          </div>
           {isEdit ? (
             <div style={fullWidth}>
               <Checkbox label="Cliente ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { CepField } from "../../../components/patterns/CepField";
 import { Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { todayInSaoPaulo } from "../cloud-billing/cloud-billing.service";
@@ -193,9 +194,15 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
           <label className="ui-field"><span>Razão social</span><input className="ui-input" value={profile.legalName ?? ""} onChange={(event) => updateProfile({ legalName: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>Documento</span><input className="ui-input" value={profile.document ?? ""} onChange={(event) => updateProfile({ document: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>E-mail de cobrança</span><input className="ui-input" value={profile.email ?? ""} onChange={(event) => updateProfile({ email: event.currentTarget.value || null })} /></label>
-          <label className="ui-field"><span>CEP</span><input className="ui-input" value={profile.address.postalCode ?? ""} onChange={(event) => updateAddress("postalCode", event.currentTarget.value)} /></label>
+          <CepField label="CEP" context={{}} value={profile.address.postalCode ?? ""} onValueChange={(next) => updateAddress("postalCode", next)} focusId="organization-address-number" onFound={(found) => {
+            if (found.logradouro) updateAddress("street", found.logradouro);
+            if (found.bairro) updateAddress("district", found.bairro);
+            if (found.cidade) updateAddress("city", found.cidade);
+            if (found.uf) updateAddress("state", found.uf);
+            if (found.ibge) updateAddress("cityIbge", found.ibge);
+          }} />
           <label className="ui-field"><span>Logradouro</span><input className="ui-input" value={profile.address.street ?? ""} onChange={(event) => updateAddress("street", event.currentTarget.value)} /></label>
-          <label className="ui-field"><span>Número</span><input className="ui-input" value={profile.address.number ?? ""} onChange={(event) => updateAddress("number", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>Número</span><input id="organization-address-number" className="ui-input" value={profile.address.number ?? ""} onChange={(event) => updateAddress("number", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Bairro</span><input className="ui-input" value={profile.address.district ?? ""} onChange={(event) => updateAddress("district", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Cidade</span><input className="ui-input" value={profile.address.city ?? ""} onChange={(event) => updateAddress("city", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Código IBGE</span><input className="ui-input" value={profile.address.cityIbge ?? ""} onChange={(event) => updateAddress("cityIbge", event.currentTarget.value)} /></label>

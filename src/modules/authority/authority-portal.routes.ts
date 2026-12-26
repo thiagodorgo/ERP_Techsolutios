@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 
+import { createDefaultCepService, type CepService } from "../registry/geo/cep.service.js";
 import {
   AuthorityPortalController,
   AuthorityPortalQueueController,
@@ -52,6 +53,7 @@ export function createAuthorityPortalRouter(
   resolveReportService: AuthorityReportServiceResolver = createDefaultAuthorityReportService,
   resolveTrackingService: AuthorityRemovalTrackingServiceResolver = createDefaultAuthorityRemovalTrackingService,
   resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver = createDefaultAuthorityAccessLinkRedeemService,
+  resolveCepService: () => Promise<CepService> = createDefaultCepService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService, resolveRedeemService);
@@ -124,6 +126,11 @@ export function createAuthorityPortalRouter(
     handle((request) => repairPhotoController.download(request)),
   );
   // Ω5P PR-18b — solicitar remoção → origina WorkOrder(open) → (na conclusão) custódia. Bearer JWE obrigatório.
+  // D-DONO-2612-CEP-POR-TELA: a tela "Solicitar remoção" tem endereço, então usa a busca de CEP.
+  router.get(
+    "/cep/:cep",
+    handle((request) => queueController.cep(request, async (cep) => (await resolveCepService()).lookupByCep(cep))),
+  );
   router.post(
     "/removals",
     handle((request) => controller.requestRemoval(request)),

@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useRef, useState } from "react";
 
+import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import {
@@ -336,7 +337,31 @@ export function YardFormModal({
           <Field id={FIELD_ID.addressNeighborhood} label="Bairro" value={addressNeighborhood} onChange={setAddressNeighborhood} error={fieldErrors.addressNeighborhood} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.addressCity} label="Cidade" value={addressCity} onChange={setAddressCity} error={fieldErrors.addressCity} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.addressState} label="UF" value={addressState} onChange={setAddressState} error={fieldErrors.addressState} maxLength={2} autoComplete="off" helper="Ex.: SP" />
-          <Field id={FIELD_ID.zipCode} label="CEP" value={zipCode} onChange={setZipCode} error={fieldErrors.zipCode} maxLength={9} inputMode="numeric" autoComplete="off" helper="Somente números (8 dígitos)." />
+          <div>
+            <CepField
+              id={FIELD_ID.zipCode}
+              label="CEP"
+              helper="Preenche o endereço."
+              context={context}
+              value={zipCode}
+              onValueChange={setZipCode}
+              focusId={FIELD_ID.addressNumber}
+              aria-invalid={fieldErrors.zipCode ? true : undefined}
+              aria-describedby={fieldErrors.zipCode ? `${FIELD_ID.zipCode}-error` : undefined}
+              onFound={(found) => {
+                if (found.logradouro) setStreet(found.logradouro);
+                if (found.bairro) setAddressNeighborhood(found.bairro);
+                if (found.cidade) setAddressCity(found.cidade);
+                if (found.uf) setAddressState(found.uf);
+                if (found.ibge) setCityIbgeCode(found.ibge);
+              }}
+            />
+            {fieldErrors.zipCode ? (
+              <small className="form-error" id={`${FIELD_ID.zipCode}-error`}>
+                {fieldErrors.zipCode}
+              </small>
+            ) : null}
+          </div>
 
           <div style={sectionStyle}>Contato e responsável</div>
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={16} inputMode="tel" autoComplete="off" helper="Com DDD; somente números." />

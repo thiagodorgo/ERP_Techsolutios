@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { StatePanel } from "../../../../components/patterns";
+import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Input, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { actionMessage, contentEntries, formOf, missingIn, PENDING_LABELS, reasonOf, triagePatch } from "../requests.adapter";
@@ -223,6 +224,16 @@ export function RequestDetail({
             <Input {...fieldProps("ownerName", "Proprietário", "owner_name")} maxLength={160} onChange={(event) => set("ownerName")(event.target.value)} />
             <Input {...fieldProps("vehicleModel", "Modelo", "vehicle_model")} maxLength={60} onChange={(event) => set("vehicleModel")(event.target.value)} />
             <Input {...fieldProps("vehicleColor", "Cor", "vehicle_color")} maxLength={30} onChange={(event) => set("vehicleColor")(event.target.value)} />
+            <CepField
+              label="CEP (preenche o endereço)"
+              context={context}
+              disabled={busy !== null}
+              line={{ value: form.address, onChange: set("address") }}
+              onFound={(found) => {
+                if (found.cidade) set("city")(found.cidade);
+                if (found.uf) set("state")(found.uf);
+              }}
+            />
             <Input {...fieldProps("address", "Endereço da remoção")} maxLength={500} onChange={(event) => set("address")(event.target.value)} />
             <Input {...fieldProps("city", "Cidade")} maxLength={80} onChange={(event) => set("city")(event.target.value)} />
             <Input {...fieldProps("state", "UF")} maxLength={2} onChange={(event) => set("state")(event.target.value.toUpperCase())} />

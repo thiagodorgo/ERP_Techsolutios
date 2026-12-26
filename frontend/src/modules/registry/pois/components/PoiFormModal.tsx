@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
+import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { validatePoi } from "../pois.adapter";
@@ -148,6 +149,7 @@ export function PoiFormModal({
             max="180"
             helper="Entre -180 e 180. Ex.: -46.63331"
           />
+          <CepField label="CEP (preenche o endereço)" context={context} line={{ value: address, onChange: setAddress, withCity: true }} />
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} helper="Opcional. Endereço de referência do ponto." />
           </div>

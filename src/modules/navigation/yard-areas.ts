@@ -77,6 +77,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /payouts/yards/:yardId/rules/:ruleId/activate",
   ]),
 
+  // D-DONO-2612-CEP-POR-TELA: a busca de CEP não pede permissão nem pátio. Quem é restrito a pátio ou filial, ou não
+  // tem pátio nenhum, também cadastra endereço; a resposta é o dado público do CEP, sem escrita e sem dado da organização.
+  { method: "GET", pattern: "/geo/cep/:cep", area: "busca-de-cep", class: "DA_ORGANIZACAO",
+    owner: null, reach: ANY_SIGNED_IN, evidence: null },
+
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
@@ -1093,7 +1098,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /geographic-codes",
     "GET /geographic-codes/:codeId",
     "PATCH /geographic-codes/:codeId",
-    "GET /geo/cep/:cep",
     "GET /financial-institutions",
     "GET /financial-institutions/:financialInstitutionId",
     "GET /expense-categories",
