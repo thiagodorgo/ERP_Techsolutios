@@ -1,4 +1,4 @@
-import type { FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat, StockOrder, StockRecorte, StockReportFilters } from "./report.types.js";
+import type { CashFlowProjectionFilters, FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat, StockOrder, StockRecorte, StockReportFilters } from "./report.types.js";
 import { ReportError, STOCK_ORDERS } from "./report.types.js";
 import type { NotificationEdictFilters, NotificationEdictStatus } from "./notification-edict.types.js";
 import { NOTIFICATION_EDICT_STATUSES } from "./notification-edict.types.js";
@@ -8,6 +8,23 @@ const DATE_TYPES = new Set<ReportDateType>(["issue", "due", "payment"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Competência "YYYY-MM" (mês civil 01–12). Round-trip via Date.UTC descarta rolagem silenciosa do JS.
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+
+export function parseCashFlowProjectionFilters(query: Record<string, unknown>): CashFlowProjectionFilters {
+  const civil = (value: unknown, reason: string): string => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "1000-01-01") invalid(reason);
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) invalid(reason);
+    return value;
+  };
+  const from = civil(query.from, "from_invalid");
+  const to = civil(query.to, "to_invalid");
+  const duration = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+  if (duration < 0 || duration / 86_400_000 + 1 > 366) invalid("period_invalid");
+  const currency = query.currency ?? "BRL";
+  if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) invalid("currency_invalid");
+  return { from, to, currency, ...optionalUuid(query.branch_id ?? query.branchId, "branch_id_invalid", "branchId"), ...optionalUuid(query.yard_id ?? query.yardId, "yard_id_invalid", "yardId") };
+}
 
 export function parseFinancialReportFilters(query: Record<string, unknown>): FinancialReportFilters {
   if (query.tenant_id !== undefined || query.tenantId !== undefined) invalid("tenant_filter_forbidden");
