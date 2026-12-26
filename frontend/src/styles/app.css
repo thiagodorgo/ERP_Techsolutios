@@ -9745,6 +9745,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .dados-pessoais__campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-12) var(--space-16); align-items: start; }
 .dados-pessoais__campo { display: grid; gap: var(--space-6); align-content: start; }
 .dados-pessoais .ui-input { min-height: 44px; }
+.dados-pessoais .ui-input[readonly] { background: var(--surface-panel-muted); }
 .dados-pessoais .ui-input[aria-invalid="true"] { border-color: var(--border-critical); }
 .dados-pessoais__ajuda { font-size: var(--text-sm); color: var(--text-secondary); }
 .dados-pessoais__erro { margin: 0; font-size: var(--text-sm); font-weight: 700; color: var(--color-status-danger); }

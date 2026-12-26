@@ -67,12 +67,12 @@ export function formatPhoneTyping(value: string): string {
 export const CPF_INVALID_MESSAGE = "CPF inválido. Confira os números.";
 export const CPF_USED_MESSAGE = "Este CPF já está cadastrado para outra pessoa da organização. Confira os números ou fale com o administrador.";
 export const PHONE_INVALID_MESSAGE = "Informe o DDD e o número.";
-export const EMAIL_INVALID_MESSAGE = "E-mail inválido. Use o formato nome@empresa.com.br.";
+export const EMAIL_CHANGED_MESSAGE = "Este não é mais o seu e-mail de entrada. Saia e entre de novo para ver o atual.";
 export const NOTHING_TO_SEND_MESSAGE = "Preencha pelo menos um dos campos.";
 export const INVALID_DATA_MESSAGE = "Algum dado não foi aceito. Confira os campos e tente de novo.";
 export const NETWORK_MESSAGE = "Não foi possível falar com o sistema. O que você digitou continua aqui: confira a conexão e tente de novo.";
 export const SERVER_MESSAGE = "O sistema não conseguiu salvar agora. Tente de novo em instantes.";
-export const EMAIL_MAYBE_USED_MESSAGE = "O sistema não conseguiu salvar. Se você trocou o e-mail, ele pode já estar em uso: confira e tente de novo.";
+export const ALREADY_COMPLETE_MESSAGE = "O seu cadastro já está completo. Saia e entre de novo para continuar.";
 
 /** O que vai ao servidor: só os campos que faltam e foram preenchidos. Campo vazio fica para depois. */
 export function buildPatch(fields: readonly PersonalField[], values: PersonalValues): { patch: PersonalValues; errors: PersonalErrors } {
@@ -88,11 +88,9 @@ export function buildPatch(fields: readonly PersonalField[], values: PersonalVal
       const digits = onlyDigits(value);
       if (digits.length === 10 || digits.length === 11) patch.phone = digits;
       else errors.phone = PHONE_INVALID_MESSAGE;
-    } else if (field === "email") {
-      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) patch.email = value;
-      else errors.email = EMAIL_INVALID_MESSAGE;
     } else {
-      patch.name = value;
+      // O e-mail vai como está na sessão: serve só para confirmar.
+      patch[field] = value;
     }
   }
   return { patch, errors };

@@ -141,3 +141,28 @@ test('GET me devolve prazo e campos pessoais faltantes', async () => {
     assert.deepEqual((await response.json()).data.personalData, personal);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
+
+test('sem conseguir conferir o prazo, o portão falha fechado: 503 e a rota não roda', async () => {
+  const express = (await import('express')).default;
+  const { attachAuthenticatedActor, personalDataAccess } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { signAccessToken } = await import('../src/modules/auth/services/jwt.service.js');
+  const { sessionLiveness } = await import('../src/modules/auth/services/session-liveness.service.js');
+  const original = sessionLiveness.check;
+  const oldCheck = personalDataAccess.check;
+  sessionLiveness.check = async () => 'alive';
+  personalDataAccess.check = async () => { throw new Error('leitura indisponível'); };
+  let atendidas = 0;
+  const app = express(); app.use('/api/v1', attachAuthenticatedActor(), (_req, res) => { atendidas += 1; res.sendStatus(204); });
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('endereço ausente');
+    const token = await signAccessToken({ user_id: 'user', tenant_id: 'tenant', email: 'person@example.invalid', roles: ['tenant_admin'] });
+    for (const [method, path] of [['GET', '/users'], ['POST', '/users'], ['PATCH', '/users/me/personal-data']]) {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+      assert.equal(response.status, 503, `${method} ${path}`);
+      assert.equal((await response.json()).error.reason, 'session_check_unavailable');
+    }
+    assert.equal(atendidas, 0);
+  } finally { personalDataAccess.check = oldCheck; sessionLiveness.check = original; await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});

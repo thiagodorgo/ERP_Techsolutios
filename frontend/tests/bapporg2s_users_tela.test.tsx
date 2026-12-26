@@ -233,6 +233,7 @@ test("W3: cada recusa da concessão tem a frase fixa; nome vazio não chama o se
     [{ status: 404, reason: "login_not_found_in_group" }, /^Não há login com este e-mail no grupo\.$/],
     [{ status: 409, reason: "login_ambiguous_in_group" }, /^Há mais de um login com este e-mail no grupo\. Fale com o gestor do grupo\.$/],
     [{ status: 409, reason: "user_email_conflict" }, /^Este e-mail já tem usuário neste pátio\.$/],
+    [{ status: 409, reason: "cpf_already_used" }, /^Este CPF já está cadastrado para outra pessoa da organização\.$/],
     [{ status: 403, reason: "forbidden" }, /^Você não tem permissão para dar acesso a usuários neste pátio\.$/],
     [{ status: 503, reason: "grant_unavailable" }, /^Não foi possível dar acesso agora\. Nada foi criado\. Tente novamente\.$/],
   ];

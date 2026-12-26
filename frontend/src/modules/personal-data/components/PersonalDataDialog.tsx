@@ -35,7 +35,7 @@ const INPUT_PROPS: Readonly<Record<PersonalField, { type: string; autoComplete: 
 
 const HELPERS: Readonly<Partial<Record<PersonalField, string>>> = {
   name: "Confira e corrija se precisar.",
-  email: "É o e-mail que você usa para entrar.",
+  email: "Este é o seu e-mail de entrada. Se estiver errado, fale com quem administra os usuários.",
   phone: "Com o DDD.",
 };
 
@@ -167,8 +167,10 @@ export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSign
                 label={PERSONAL_FIELD_LABELS[field]}
                 value={values[field] ?? ""}
                 disabled={busy}
+                // O e-mail só se confirma: trocá-lo não é por esta janela (o servidor recusa).
+                readOnly={field === "email"}
                 aria-invalid={errors[field] ? true : undefined}
-                aria-describedby={errors[field] ? `dados-pessoais-erro-${field}` : undefined}
+                aria-describedby={errors[field] ? `dados-pessoais-erro-${field}` : HELPERS[field] ? `dados-pessoais-ajuda-${field}` : undefined}
                 onChange={(event) => {
                   const next = format(field, event.target.value);
                   setValues((current) => ({ ...current, [field]: next }));
@@ -180,7 +182,7 @@ export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSign
                   {errors[field]}
                 </small>
               ) : HELPERS[field] ? (
-                <small className="dados-pessoais__ajuda">{HELPERS[field]}</small>
+                <small id={`dados-pessoais-ajuda-${field}`} className="dados-pessoais__ajuda">{HELPERS[field]}</small>
               ) : null}
             </div>
           ))}

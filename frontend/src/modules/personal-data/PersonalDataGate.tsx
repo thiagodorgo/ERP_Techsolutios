@@ -11,7 +11,7 @@ import { getStoredAuthSession, personalDataRestrictedEvent, setStoredAuthSession
 import { PersonalDataDialog } from "./components/PersonalDataDialog";
 import { PersonalDataDone } from "./components/PersonalDataDone";
 import { PERSONAL_FIELDS, type PersonalDataPending, type PersonalValues } from "./personal-data";
-import { describeFailure, type PersonalFailure } from "./personal-data.errors";
+import { describeFailure, isNothingPending, type PersonalFailure } from "./personal-data.errors";
 import { getMyPersonalData, patchPersonalData } from "./personal-data.service";
 
 /** Telas de entrada e de link por e-mail: a janela não cobre. */
@@ -27,7 +27,7 @@ export function PersonalDataGate() {
   const { activeContext, setActiveContext, clearContext } = useTenantContext();
   const location = useLocation();
   const navigate = useNavigate();
-  const [done, setDone] = useState<{ newEmail: string | null } | null>(null);
+  const [done, setDone] = useState(false);
 
   const restrictedByPassword = session?.mustChangePassword === true;
   const pending = session && !restrictedByPassword ? session.personalData ?? null : null;
@@ -74,24 +74,23 @@ export function PersonalDataGate() {
   }, [person, waiting, deadline]);
 
   if (!session || restrictedByPassword || PUBLIC_PATHS.includes(location.pathname)) return null;
-  if (done) return <PersonalDataDone newEmail={done.newEmail} onClose={() => setDone(null)} />;
+  if (done) return <PersonalDataDone onClose={() => setDone(false)} />;
   if (!pending || (pending.adiado && !pending.bloqueado)) return null;
 
   const initial: PersonalValues = { name: session.user.name, email: session.user.email };
 
   async function submit(patch: PersonalValues): Promise<PersonalFailure | null> {
-    const emailChanged = !!patch.email && patch.email.toLowerCase() !== session!.user.email.toLowerCase();
     try {
       const saved = await patchPersonalData(patch);
       const current = getStoredAuthSession();
       if (!current) return null;
-      const user = { ...current.user, name: patch.name ?? current.user.name, email: patch.email?.toLowerCase() ?? current.user.email };
+      const user = { ...current.user, name: patch.name ?? current.user.name };
       if (!saved.completed) {
         setStoredAuthSession({ ...current, user, personalData: saved.pending });
         return null;
       }
       // Aviso e sessão nova no mesmo passo: a janela troca de "preencher" para "pronto" sem piscar.
-      setDone({ newEmail: emailChanged ? user.email : null });
+      setDone(true);
       const next = saved.session ? applyIssuedSession({ ...current, user }, saved.session) : { ...current, user };
       setStoredAuthSession({ ...next, personalData: null });
       // A organização escolhida antes pode ter sido gravada sem as permissões (sessão restrita): elas voltam agora.
@@ -100,7 +99,12 @@ export function PersonalDataGate() {
       }
       return null;
     } catch (error) {
-      return describeFailure(error, { emailChanged });
+      // Já completou em outro aparelho: a janela sai. Com a sessão restrita, só uma entrada nova devolve o acesso.
+      if (isNothingPending(error) && !pending!.bloqueado) {
+        storePending(null);
+        return null;
+      }
+      return describeFailure(error);
     }
   }
 

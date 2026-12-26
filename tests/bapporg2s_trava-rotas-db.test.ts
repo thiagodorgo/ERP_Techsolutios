@@ -14,6 +14,7 @@ import {
   getBaseUrl,
   requestJson,
 } from "./helpers/auth-identity-fixture.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S — a trava do dev HK1 PELAS ROTAS (plano 1.8.3 §6; arquivo declarado "nasce no bloco"
@@ -131,13 +132,13 @@ if (!connectionString) {
       requestJson(baseUrl, "/api/v1/users", {
         method: "POST",
         headers: actorHeaders(p),
-        body: { cpf: "11144477735", name: "Técnico novo", email, roles: ["field_technician"], scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: cpfDeTeste(), name: "Técnico novo", email, roles: ["field_technician"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
     const grant = (p: Patio, email: string) =>
       requestJson(baseUrl, "/api/v1/users/access-grants", {
         method: "POST",
         headers: actorHeaders(p),
-        body: { cpf: "11144477735", name: "Técnico do grupo", email, scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: cpfDeTeste(), name: "Técnico do grupo", email, scopes: [{ scope_type: "ORGANIZATION" }] },
       });
     const identitiesOf = async (email: string, tenantIds: string[]) => {
       const links = await admin.authIdentityLink.findMany({

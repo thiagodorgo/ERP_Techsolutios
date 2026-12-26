@@ -12,23 +12,40 @@ export type SavedPersonalRecord = PersonalRecord & { session?: PersonalSession }
 export interface PersonalDataStore {
   patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null>;
 }
+
+/** Pendência do sistema antigo: a mesma condição que liga o prazo. Só quem a tem completa os próprios dados. */
+export function hasLegacyPersonalDataPending(origin: string | null, completedAt: Date | null): boolean {
+  return origin === "legacy" && completedAt === null;
+}
+
+// O e-mail de entrada não muda por esta porta: o que chega só confirma o atual.
+function assertMayPatch(current: { origin: string | null; completedAt: Date | null; email: string }, patch: PersonalPatch): void {
+  if (!hasLegacyPersonalDataPending(current.origin, current.completedAt)) throw new Error("personal_data_not_pending");
+  if (patch.email !== undefined && patch.email.trim().toLowerCase() !== current.email.trim().toLowerCase()) throw new Error("email_confirmation_mismatch");
+}
+
 export class MemoryPersonalDataStore implements PersonalDataStore {
   private readonly rows = new Map<string, PersonalRecord>();
   private key(scope: PersonalScope): string { return `${scope.tenantId}:${scope.userId}`; }
   seed(row: PersonalScope & { name: string; email: string; origin: string | null }): void {
     this.rows.set(this.key(row), { ...row, cpf: null, phone: null, clockStartedAt: null, completedAt: null, nameConfirmedAt: null, emailConfirmedAt: null });
   }
+  read(scope: PersonalScope): PersonalRecord | undefined {
+    const row = this.rows.get(this.key(scope));
+    return row && { ...row };
+  }
   async beginSession(scope: PersonalScope, now: Date) {
     const row = this.rows.get(this.key(scope));
-    if (!row || row.origin !== "legacy" || row.completedAt) return null;
+    if (!row || !hasLegacyPersonalDataPending(row.origin, row.completedAt)) return null;
     row.clockStartedAt ??= now;
     return personalDataDeadline(row.clockStartedAt, now);
   }
   async patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null> {
     const row = this.rows.get(this.key(scope));
     if (!row) return null;
+    assertMayPatch(row, patch);
     if (patch.cpf && [...this.rows.values()].some(other => other.tenantId === scope.tenantId && other.userId !== scope.userId && other.cpf === patch.cpf)) throw new Error("cpf_already_used");
-    const updated = { ...row, cpf: patch.cpf ?? row.cpf, phone: patch.phone ?? row.phone, name: patch.name ?? row.name, email: patch.email ?? row.email, nameConfirmedAt: patch.name ? new Date() : row.nameConfirmedAt, emailConfirmedAt: patch.email ? new Date() : row.emailConfirmedAt };
+    const updated = { ...row, cpf: patch.cpf ?? row.cpf, phone: patch.phone ?? row.phone, name: patch.name ?? row.name, nameConfirmedAt: patch.name ? new Date() : row.nameConfirmedAt, emailConfirmedAt: patch.email ? new Date() : row.emailConfirmedAt };
     if (updated.cpf && updated.phone && updated.nameConfirmedAt && updated.emailConfirmedAt) updated.completedAt = updated.completedAt ?? new Date();
     const session = updated.completedAt && finalize ? await finalize(updated) : undefined;
     this.rows.set(this.key(scope), updated);
@@ -40,8 +57,11 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
   async patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null> {
     const result = await withTenantRls(this.prisma, scope.tenantId, async tx => {
       await acquireNamedLockExclusive(tx, `personal-data:${scope.tenantId}`);
+      // Antes de ler a pessoa: a linha fica travada, e a conferência vale para o que será gravado.
+      const confirmations = await tx.$queryRaw<Array<{ name_at: Date | null; email_at: Date | null }>>`SELECT personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid FOR UPDATE`;
       const row = await tx.user.findFirst({ where: { id: scope.userId, tenant_id: scope.tenantId }, select: { id: true, tenant_id: true, name: true, email: true, document_key: true, phone: true, personal_data_origin: true, personal_data_clock_started_at: true, personal_data_completed_at: true } });
       if (!row) return null;
+      assertMayPatch({ origin: row.personal_data_origin, completedAt: row.personal_data_completed_at, email: row.email }, patch);
       if (patch.cpf) {
         const duplicate = await tx.user.findFirst({ where: { tenant_id: scope.tenantId, document_key: patch.cpf, id: { not: scope.userId } }, select: { id: true } });
         if (duplicate) {
@@ -49,16 +69,12 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
           return "duplicate" as const;
         }
       }
-      const confirmations = await tx.$queryRaw<Array<{ name_at: Date | null; email_at: Date | null; blocked_at: Date | null }>>`SELECT personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
       const nameConfirmedAt = patch.name ? new Date() : confirmations[0]?.name_at ?? null;
       const emailConfirmedAt = patch.email ? new Date() : confirmations[0]?.email_at ?? null;
       const cpf = patch.cpf ?? row.document_key;
       const phone = patch.phone ?? row.phone;
-      const completedAt = cpf && phone && nameConfirmedAt && emailConfirmedAt ? row.personal_data_completed_at ?? new Date() : null;
-      if (patch.email && patch.email !== row.email) {
-        await tx.localAuthCredential.updateMany({ where: { tenant_id: scope.tenantId, user_id: scope.userId }, data: { email: patch.email } });
-      }
-      const saved = await tx.user.update({ where: { id: row.id }, data: { document_key: cpf, phone, name: patch.name ?? row.name, email: patch.email ?? row.email, personal_data_completed_at: completedAt } });
+      const completedAt = cpf && phone && nameConfirmedAt && emailConfirmedAt ? new Date() : null;
+      const saved = await tx.user.update({ where: { id: row.id }, data: { document_key: cpf, phone, name: patch.name ?? row.name, personal_data_completed_at: completedAt } });
       await tx.$executeRaw`UPDATE users SET personal_data_name_confirmed_at = ${nameConfirmedAt}, personal_data_email_confirmed_at = ${emailConfirmedAt} WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
       await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_updated", entity: "user", entity_id: scope.userId, metadata: { completed: !!completedAt } } });
       const record: PersonalRecord = { tenantId: saved.tenant_id, userId: saved.id, name: saved.name, email: saved.email, origin: saved.personal_data_origin, cpf: saved.document_key, phone: saved.phone, clockStartedAt: saved.personal_data_clock_started_at, completedAt: saved.personal_data_completed_at, nameConfirmedAt, emailConfirmedAt };
@@ -94,7 +110,7 @@ export async function personalDataStatusInTransaction(tx: Prisma.TransactionClie
     SELECT personal_data_origin AS origin, document_key AS cpf, phone, personal_data_clock_started_at AS started_at, personal_data_completed_at AS completed_at, personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at, personal_data_blocked_at AS blocked_at
     FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
   const row = rows[0];
-  if (!row || row.origin !== "legacy" || row.completed_at) return null;
+  if (!row || !hasLegacyPersonalDataPending(row.origin, row.completed_at)) return null;
   const falta = [!row.cpf && "cpf", !row.phone && "phone", !row.name_at && "name", !row.email_at && "email"].filter((v): v is string => typeof v === "string");
   const deadline = personalDataDeadline(row.started_at, now);
   if (deadline.bloqueado && !row.blocked_at) {

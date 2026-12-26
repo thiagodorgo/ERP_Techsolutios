@@ -31,8 +31,7 @@ export class PersonalDataService {
       if (body[field] !== undefined) {
         const value = body[field];
         if (typeof value !== "string" || !value.trim() || value.length > 255 || /[\r\n]/.test(value)) throw new AccountError(422, "invalid_personal_data", "invalid_personal_data", "Dados inválidos.");
-        if (field === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) throw new AccountError(422, "invalid_personal_data", "invalid_personal_data", "Dados inválidos.");
-        patch[field] = field === "email" ? value.trim().toLowerCase() : value.trim();
+        patch[field] = value.trim();
       }
     }
     if (!Object.keys(patch).length) throw new AccountError(422, "invalid_personal_data", "invalid_personal_data", "Dados inválidos.");
@@ -40,6 +39,8 @@ export class PersonalDataService {
     try { saved = await this.store.patch(scope, patch, (record, tx) => this.prepare(record, tx, scope)); }
     catch (error) {
       if (error instanceof Error && error.message === "cpf_already_used") throw new AccountError(409, "cpf_already_used", "cpf_already_used", "CPF já utilizado.");
+      if (error instanceof Error && error.message === "personal_data_not_pending") throw new AccountError(409, "personal_data_not_pending", "personal_data_not_pending", "Não há dados pessoais a completar.");
+      if (error instanceof Error && error.message === "email_confirmation_mismatch") throw new AccountError(422, "email_confirmation_mismatch", "email_confirmation_mismatch", "O e-mail informado não é o e-mail atual da conta.");
       throw error;
     }
     if (!saved) throw new AccountError(404, "NOT_FOUND", "account_not_found", "Conta não encontrada.");

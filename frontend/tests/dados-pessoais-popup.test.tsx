@@ -175,18 +175,15 @@ test("envio parcial: vai só o que foi preenchido, em dígitos, e ficam os campo
   await view.close();
 });
 
-test("conferência antes de enviar: CPF, celular e e-mail errados, ou tudo vazio, não chamam o servidor", async () => {
-  const view = await mount({ falta: ["cpf", "phone", "email"], prazoEm: PRAZO, bloqueado: false });
-  await view.type("email", "");
+test("conferência antes de enviar: CPF e celular errados, ou tudo vazio, não chamam o servidor", async () => {
+  const view = await mount({ falta: ["cpf", "phone"], prazoEm: PRAZO, bloqueado: false });
   await view.submit();
   assert.match(view.text(), /Preencha pelo menos um dos campos/);
   await view.type("cpf", "11111111111");
   await view.type("phone", "119");
-  await view.type("email", "sem-arroba");
   await view.submit();
   assert.match(view.text(), /CPF inválido/);
   assert.match(view.text(), /Informe o DDD e o número/);
-  assert.match(view.text(), /E-mail inválido/);
   assert.equal(view.input("cpf").getAttribute("aria-invalid"), "true");
   assert.equal(patches().length, 0);
   await view.close();
@@ -211,13 +208,33 @@ test("cada recusa do servidor vira uma frase, e o que foi digitado continua", as
   await view.close();
 });
 
-test("e-mail trocado e falha do servidor: a frase avisa que o e-mail pode estar em uso", async () => {
-  const view = await mount({ falta: ["email"], prazoEm: PRAZO, bloqueado: false });
-  patch = { status: 500, body: {} };
-  await view.type("email", "outra@example.com");
+test("o e-mail aparece só para leitura, com a confirmação e a quem pedir a correção", async () => {
+  const view = await mount({ falta: ["email", "cpf"], prazoEm: PRAZO, bloqueado: false });
+  assert.equal(propsOf(view.input("email")).readOnly, true);
+  assert.equal(propsOf(view.input("cpf")).readOnly, false);
+  assert.equal(view.input("email").value, "pessoa@example.com");
+  assert.match(view.text(), /Este é o seu e-mail de entrada/);
+  assert.match(view.text(), /fale com quem administra os usuários/);
+  patch = { status: 422, body: { error: { code: "email_confirmation_mismatch", reason: "email_confirmation_mismatch" } } };
   await view.submit();
-  assert.match(view.text(), /já estar em uso/);
+  assert.deepEqual(patches()[0]!.body, { email: "pessoa@example.com" });
+  assert.match(view.text(), /Este não é mais o seu e-mail de entrada/);
+  assert.equal(getStoredAuthSession()?.user.email, "pessoa@example.com");
   await view.close();
+});
+
+test("cadastro já completado em outro aparelho: antes do prazo a janela sai; bloqueada, pede para entrar de novo", async () => {
+  const refusal: Reply = { status: 409, body: { error: { code: "personal_data_not_pending", reason: "personal_data_not_pending" } } };
+  for (const bloqueado of [false, true]) {
+    const view = await mount({ falta: ["cpf"], prazoEm: PRAZO, bloqueado });
+    patch = refusal;
+    await view.type("cpf", "52998224725");
+    await view.submit();
+    if (bloqueado) assert.match(view.text(), /já está completo\. Saia e entre de novo/);
+    else assert.equal(view.dialog(), undefined);
+    assert.equal(getStoredAuthSession()?.personalData?.bloqueado ?? null, bloqueado ? true : null);
+    await view.close();
+  }
 });
 
 test("completou: a sessão nova substitui a atual sem derrubar a pessoa", async () => {

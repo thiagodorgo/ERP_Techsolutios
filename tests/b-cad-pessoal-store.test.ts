@@ -11,8 +11,8 @@ test("persistência pessoal isola organização e rejeita CPF repetido", async (
   const saved = await store.patch({ tenantId: "a", userId: "1" }, data);
   assert.equal(saved?.cpf, data.cpf);
   assert.ok(saved?.completedAt);
-  await assert.rejects(store.patch({ tenantId: "a", userId: "2" }, data), /cpf_already_used/);
-  assert.equal((await store.patch({ tenantId: "b", userId: "3" }, data))?.cpf, data.cpf);
+  await assert.rejects(store.patch({ tenantId: "a", userId: "2" }, { cpf: data.cpf }), /cpf_already_used/);
+  assert.equal((await store.patch({ tenantId: "b", userId: "3" }, { cpf: data.cpf }))?.cpf, data.cpf);
 });
 
 test("CPF e telefone não completam cadastro sem confirmação de nome e email", async () => {
@@ -69,4 +69,39 @@ test('primeiro bloqueio grava auditoria sem dados pessoais', async () => {
   assert.equal(audits.length, 1);
   assert.equal((audits[0] as { data: { action: string } }).data.action, 'account.personal_data_restricted');
   assert.deepEqual((audits[0] as { data: { metadata: unknown } }).data.metadata, {});
+});
+
+test('só quem tem pendência do sistema antigo atualiza: os demais são recusados sem escrita', async () => {
+  const { PersonalDataService } = await import('../src/modules/account/personal-data.service.js');
+  const store = new MemoryPersonalDataStore();
+  const service = new PersonalDataService(store, async () => ({ accessToken: 's', access_token: 's', expiresIn: 900, roles: [], permissions: [], must_change_password: false }));
+  store.seed({ tenantId: 'a', userId: 'novo', name: 'Pessoa', email: 'novo@example.invalid', origin: null });
+  store.seed({ tenantId: 'a', userId: 'antigo', name: 'Pessoa', email: 'antigo@example.invalid', origin: 'legacy' });
+  const recusado = (error: { statusCode?: number; reason?: string }) => error.statusCode === 409 && error.reason === 'personal_data_not_pending';
+  for (const body of [{ email: 'outro@example.invalid' }, { email: 'novo@example.invalid' }, { name: 'Trocado' }, { cpf: '52998224725' }, { phone: '11999999999' }]) {
+    await assert.rejects(service.patch({ tenantId: 'a', userId: 'novo' }, body), recusado, JSON.stringify(body));
+  }
+  assert.deepEqual([store.read({ tenantId: 'a', userId: 'novo' })!].map(({ name, email, cpf, phone }) => ({ name, email, cpf, phone })), [{ name: 'Pessoa', email: 'novo@example.invalid', cpf: null, phone: null }]);
+  const completo = { cpf: '52998224725', phone: '11999999999', name: 'Pessoa', email: 'antigo@example.invalid' };
+  assert.equal((await service.patch({ tenantId: 'a', userId: 'antigo' }, completo)).completed, true);
+  const depois = store.read({ tenantId: 'a', userId: 'antigo' });
+  await assert.rejects(service.patch({ tenantId: 'a', userId: 'antigo' }, { name: 'Trocado' }), recusado);
+  assert.deepEqual(store.read({ tenantId: 'a', userId: 'antigo' }), depois);
+});
+
+test('o e-mail só confirma o atual: diferente é recusado sem escrita; maiúsculas e espaços não contam', async () => {
+  const { PersonalDataService } = await import('../src/modules/account/personal-data.service.js');
+  const store = new MemoryPersonalDataStore();
+  const service = new PersonalDataService(store, async () => ({ accessToken: 's', access_token: 's', expiresIn: 900, roles: [], permissions: [], must_change_password: false }));
+  const scope = { tenantId: 'a', userId: '1' };
+  store.seed({ ...scope, name: 'Pessoa', email: 'Pessoa@Example.invalid', origin: 'legacy' });
+  const antes = store.read(scope);
+  await assert.rejects(
+    service.patch(scope, { cpf: '52998224725', phone: '11999999999', name: 'Trocado', email: 'outro@example.invalid' }),
+    (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === 'email_confirmation_mismatch',
+  );
+  assert.deepEqual(store.read(scope), antes);
+  const confirmado = await service.patch(scope, { email: '  PESSOA@example.INVALID ' });
+  assert.deepEqual(confirmado.personalData.falta, ['cpf', 'phone', 'name']);
+  assert.equal(store.read(scope)?.email, 'Pessoa@Example.invalid');
 });
