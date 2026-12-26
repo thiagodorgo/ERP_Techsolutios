@@ -127,3 +127,82 @@ test("recusa em memória: guincho somente quando explicitamente solicitado", asy
     resetYardRuntimeForTests();
   }
 });
+
+// T-TP-01/04 M: exercita a rota e confere a ocupação e a passagem persistida.
+test("T-TP-01 e T-TP-04 M: início preserva a passagem e recusa destinos inválidos", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetYardRuntimeForTests();
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
+    import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização" });
+  const foreignTenant = core.createTenant({ name: "Outra organização" });
+  const user = core.createUser({ tenantId: tenant.id, name: "Gestão", email: "gestao@example.test", roles: ["tenant_admin"] });
+  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const yards = getMemoryYardRepositoryForTests();
+    const place = async (tenantId: string, name: string) => {
+      const yard = await yards.createYard({ tenantId, branchId: randomUUID(), name, address: "Rua", timezone: "America/Sao_Paulo" });
+      const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Q" });
+      const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "1" });
+      return { yard, spot };
+    };
+    const from = await place(tenant.id, "Origem");
+    const to = await place(tenant.id, "Destino");
+    const inactive = await place(tenant.id, "Inativo");
+    const other = await place(tenant.id, "Outro");
+    const foreign = await place(foreignTenant.id, "Externo");
+    await yards.updateYard({ tenantId: tenant.id, yardId: inactive.yard.id, active: false });
+    const repo = getMemoryImpoundRepositoryForTests();
+    const now = new Date();
+    const enteredAt = new Date(now.getTime() - 60_000);
+    const processId = randomUUID();
+    repo.seedProcessForTests({ id: processId, tenantId: tenant.id, yardId: from.yard.id, vehicleUnidentified: false,
+      profileId: randomUUID(), status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt,
+      custodySeqHead: 0, createdAt: now, updatedAt: now });
+    await repo.assignSpotAtomic({ tenantId: tenant.id, processId, spotId: from.spot.id, actorId: user.id, occurredAt: now });
+    const authorization = await authorizedExit({ tenantId: tenant.id }, processId);
+    const post = async (destinationYardId: string, destinationSpotId: string) => {
+      const response = await fetch(`${base}/api/v1/impound-processes/${processId}/exits`, {
+        method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
+          "x-role": "tenant_admin", "x-permissions": "impound:read,impound:transition,release:approve" },
+        body: JSON.stringify({ ...authorization, destination_type: "SAME_TENANT_YARD", destination_yard_id: destinationYardId,
+          destination_spot_id: destinationSpotId, exit_at: new Date().toISOString(), reason: "Mudança de pátio" }),
+      });
+      const body = await response.json() as { error?: { reason?: string } };
+      return [response.status, body.error?.reason] as const;
+    };
+    const invalid = [
+      { yard: from.yard.id, spot: from.spot.id, expected: [422, "destination_yard_invalid"] },
+      { yard: inactive.yard.id, spot: inactive.spot.id, expected: [404, "destination_yard_not_found"] },
+      { yard: foreign.yard.id, spot: foreign.spot.id, expected: [404, "destination_yard_not_found"] },
+      { yard: to.yard.id, spot: other.spot.id, expected: [400, "destination_spot_yard_mismatch"] },
+    ] as const;
+    for (const row of invalid) {
+      assert.deepEqual(await post(row.yard, row.spot), row.expected);
+      assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.currentProcessId, processId);
+      assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
+      assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
+    }
+    assert.deepEqual(await post(to.yard.id, to.spot.id), [201, undefined]);
+    assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.status, "FREE");
+    assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
+    const after = await repo.findProcessById(tenant.id, processId);
+    assert.equal(after?.yardId, from.yard.id);
+    assert.equal(after?.status, "ACTIVE_CUSTODY");
+    assert.equal(after?.enteredAt?.getTime(), enteredAt.getTime());
+    const events = await repo.listEvents(tenant.id, processId);
+    assert.equal(events.filter((event) => event.type === "YARD_TRANSFER" &&
+      (event.payload as { phase?: string }).phase === "started").length, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    resetYardRuntimeForTests();
+  }
+});
