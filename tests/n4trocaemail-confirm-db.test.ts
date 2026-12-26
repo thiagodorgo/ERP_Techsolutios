@@ -32,7 +32,7 @@ test("confirmação muda usuário e credencial, revoga sessão e aceita o link u
     await repo.cancel(org.tenantId, target.id, org.userId);
     assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: cancelledHash, now }), false);
     await repo.replace({ ...input, tokenHash: previousHash, expiresAt: new Date(now.getTime() + 3600000) });
-    await assert.rejects(repo.replace({ ...input, actorUserId: target.id, tokenHash: hash, expiresAt: new Date(now.getTime() + 3600000) }), /self_change_forbidden/);
+    await assert.rejects(repo.replace({ ...input, actorUserId: target.id, tokenHash: hash, expiresAt: new Date(now.getTime() + 3600000) }), (error: unknown) => (error as { reason?: string }).reason === "self_change_forbidden");
     await repo.replace({ tenantId: org.tenantId, userId: target.id, actorUserId: org.userId, newEmail: email, tokenHash: hash, expiresAt: new Date(now.getTime() + 3600000) });
     assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: previousHash, now }), false);
     assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: hash, now }), true);
