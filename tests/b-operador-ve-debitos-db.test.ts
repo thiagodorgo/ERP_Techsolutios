@@ -25,13 +25,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString = process.env.DATABASE_URL?.trim();
 const PASSWORD = "SenhaOperadorPatio!1";
 const OPERATOR = "legacy_yard_operator";
-// As cinco leituras de débito que o bloco abre. Escrita à mão: rota nova fora daqui deixa o T-04 vermelho.
+// As cinco leituras de débito que o bloco abre e os itens da entrada, que o dono deu ao operador (B-J5-PERM-OPERADOR,
+// D-DONO-2012-J5PERM-E-TREM). Escrita à mão: rota nova fora daqui deixa o T-04 vermelho.
 const OPENED = [
   "GET /api/v1/impound-processes/:processId/charge-comments",
   "GET /api/v1/impound-processes/:processId/charges",
   "GET /api/v1/impound-processes/:processId/charges/statement",
+  "GET /api/v1/impound-processes/:processId/entry-charge-options",
   "GET /api/v1/impound-processes/:processId/entry-charges",
   "GET /api/v1/impound-processes/entry-charge-preview",
+  "POST /api/v1/impound-processes/:processId/entry-charges",
 ];
 
 type Reply = { status: number; body: any; text: string };
@@ -110,7 +113,7 @@ if (!connectionString) {
     };
     await run(
       `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, expires_at, reason, created_by, updated_by)
-       SELECT $1::uuid, $2::uuid, id, 'deny', now() + interval '30 days', 'Negação sintética', $2::uuid, $2::uuid FROM permissions WHERE key = 'charging:read'`,
+       SELECT $1::uuid, $2::uuid, id, 'deny', now() + interval '30 days', 'Negação sintética', $2::uuid, $2::uuid FROM permissions WHERE key IN ('charging:read', 'charging:entry_items')`,
       a.tenantId, people.negado.userId);
   });
 
@@ -360,7 +363,7 @@ if (!connectionString) {
     const before = await refusedRoutes();
     assert.equal(await run(grant!), 2, "a concessão");
     const after = await refusedRoutes();
-    assert.deepEqual([...before].filter((route) => !after.has(route)).sort(), OPENED, "só as leituras de débito se abrem");
+    assert.deepEqual([...before].filter((route) => !after.has(route)).sort(), OPENED, "só as leituras de débito e os itens da entrada se abrem");
     assert.deepEqual([...after].filter((route) => !before.has(route)), [], "nenhuma se fecha");
 
     const wide = await person(a, OPERATOR);
@@ -370,7 +373,7 @@ if (!connectionString) {
       ["POST", `${base}/charges/settle`, {}],
       ["POST", `${base}/settlement-receipt/${randomUUID()}/reverse`, {}],
       ["POST", `${base}/charges`, { kind: "ADDITIONAL", quantity: "1", unit_amount: "1.00" }],
-      ["POST", `${base}/entry-charges`, {}],
+      ["POST", `${base}/charges/removal`, {}],
       ["POST", `${base}/charge-comments`, { body: "Observação" }],
       ["GET", `${base}/charges/statement?asOf=2026-12-31`, undefined],
       ["GET", `${base}/settlement-receipts`, undefined],
