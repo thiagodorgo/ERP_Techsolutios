@@ -31,6 +31,8 @@ test("B-J5-PERM CA-7: migração e provisionamento idempotentes preservam conces
     // Só no banco descartável do drill: platform_admin é pseudo-papel e o provisionador não o cria.
     // A linha sintética mede o predicado da migração para uma eventual cópia global preexistente.
     await client.query("INSERT INTO roles (id,tenant_id,key,name,scope) VALUES ($1,NULL,'platform_admin','platform_admin','platform')", [randomUUID()]);
+    const provision = () => execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: { ...process.env, DATABASE_URL: target.toString() }, timeout: 900_000, stdio: "pipe" });
+    provision(); // Cria charging:create antes de semear as concessões individuais antigas.
     const tenant = randomUUID();
     await client.query("INSERT INTO tenants (id,name,slug) VALUES ($1,$2,$2)", [tenant, `bj5-${tenant}`]);
     for (const role of [...roles, "operator"]) {
@@ -39,11 +41,10 @@ test("B-J5-PERM CA-7: migração e provisionamento idempotentes preservam conces
     for (const effect of ["allow", "deny"]) {
       const user = randomUUID();
       await client.query("INSERT INTO users (id,tenant_id,name,email,status) VALUES ($1,$2,'test',$3,'active')", [user, tenant, `${user}@example.invalid`]);
-      await client.query("INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,reason,created_by,updated_by) SELECT $1,$2,id,$3,'teste',$2,$2 FROM permissions WHERE key='charging:create'", [tenant, user, effect]);
+      await client.query("INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,expires_at,reason,created_by,updated_by) SELECT $1,$2,id,$3,now() + interval '1 day','teste',$2,$2 FROM permissions WHERE key='charging:create'", [tenant, user, effect]);
     }
     const original = () => client.query("SELECT g.* FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id WHERE p.key='charging:create' ORDER BY g.id").then(r => JSON.stringify(r.rows));
     const before = await original();
-    const provision = () => execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: { ...process.env, DATABASE_URL: target.toString() }, timeout: 900_000, stdio: "pipe" });
     const snapshot = async () => {
       const grants = await client.query("SELECT r.key, CASE WHEN r.tenant_id IS NULL THEN 'global' ELSE 'org' END AS scope FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key='charging:entry_items' ORDER BY 1,2");
       const users = await client.query("SELECT g.user_id,g.effect FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id WHERE p.key='charging:entry_items' ORDER BY 1,2");
