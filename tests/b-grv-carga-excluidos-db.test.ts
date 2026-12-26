@@ -130,7 +130,8 @@ if (!connectionString) {
       assert.equal(await world.db.processCharge.count({ where: { tenant_id: world.tenantId } }), 0);
       assert.equal(await world.db.yardSpot.count({ where: { tenant_id: world.tenantId, current_process_id: { not: null } } }), 0);
       assert.deepEqual(await world.db.historicalRecord.findMany({ where: { tenant_id: world.tenantId }, orderBy: { id: "asc" } }), before, "o arquivo fica igual byte a byte");
-      assert.equal(before.length, 49);
+      assert.equal(before.filter((record) => record.source_table === "veiculos").length, 49);
+      assert.equal(before.filter((record) => record.source_table === "veiculos_adicional").length, 1);
       assert.equal(await world.db.party.count({ where: { tenant_id: world.tenantId } }), 1, "a pessoa existe só pelos não excluídos, uma vez");
 
       // O mesmo lote de novo não muda os totais: o excluído e o já carregado contam uma vez só.
@@ -613,7 +614,7 @@ async function createWorld(label: string) {
     /** M08 de verdade: grava o arquivo `veiculos@2` e as pessoas. */
     async archive(rows: readonly Row[], target: { readonly id: string } = batch, additional: readonly Row[] = [{ vea_id: "999999", vea_id_veic: "999999", vea_empresa: "E1" }]) {
       return applyLegacyM08People({
-        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additional.map((row) => ({ ...Object.fromEntries(ADDITIONAL_COLUMNS.map((column) => [column, ""])), ...row })) },
+        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additional.map((row) => ({ ...Object.fromEntries(ADDITIONAL_COLUMNS.map((column) => [column, ""])), vea_comprador_nome: "Pessoa Ficticia", vea_comprador_cpfcnpj: "52998224725", ...row })) },
         target: await createPrismaM08PeopleTarget(role.client as PrismaClient, { actor, importBatchId: target.id, accessScopeReader }),
       });
     },

@@ -301,7 +301,7 @@ test("carga: codigo desconhecido de bloqueio gera aviso", async () => {
   const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
   const result = planM01Restrictions([{ vea_id: "90", vea_id_veic: "1", vea_bloqueio: "99" }]);
   assert.equal(result.get("1")?.restrictions.length, 0);
-  assert.ok(result.get("1")?.notices.length);
+  assert.deepEqual(result.get("1")?.notices, ["codigo_bloqueio_desconhecido:99"]);
 });
 
 test("carga: situacoes bloqueada e furto produzem restricao mesmo sem marca adicional", async () => {
