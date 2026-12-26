@@ -55,6 +55,7 @@ test("closed open dirty and credential rows choose archive work hold and removed
 
 test("Legacy card screening covers every text and JSON carrier by property", async () => {
   const { readFileSync } = await import("node:fs");
+  const { legacyCarrierFormatClass } = await import("../src/modules/legacy-import/card-screening.mjs");
   const fixture = JSON.parse(readFileSync(new URL("./fixtures/legacy-card-carriers.json", import.meta.url), "utf8")) as {
     table: string; column: string; type_base: string; format_class: string;
   }[];
@@ -68,6 +69,7 @@ test("Legacy card screening covers every text and JSON carrier by property", asy
   for (const { table, column, type_base, format_class } of fixture) {
     assert.ok(validTypes.has(type_base), table + "." + column);
     assert.ok(validFormats.has(format_class), table + "." + column);
+    assert.equal(legacyCarrierFormatClass(column, table), format_class, table + "." + column);
     for (const value of ["reference " + pan, JSON.stringify({ entries: [{ note: pan, cvc: 839 }] })]) {
       const safe = sanitizeLegacyCardRow({ [column]: value }, table);
       assert.equal(JSON.stringify(safe).includes(pan), false, table + "." + column);

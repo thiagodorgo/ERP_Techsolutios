@@ -87,7 +87,15 @@ function isBoleto(text) {
   return Number(digits[4]) === (remainder > 9 || remainder === 0 ? 1 : remainder);
 }
 
-export function legacyCarrierFormatClass(column) {
+const TABLE_FORMATS_BY_CONTRACT = {
+  "veiculos_pessoas.vp_docto": "cnpj_cpf",
+  "conta_corrente.cc_bloq_intermediador_id": "cnpj_cpf",
+  "documentos_fiscais.df_id_nota": "nfe_key",
+};
+
+export function legacyCarrierFormatClass(column, table = "") {
+  const id = table + "." + column;
+  if (Object.hasOwn(TABLE_FORMATS_BY_CONTRACT, id)) return TABLE_FORMATS_BY_CONTRACT[id];
   if (/cpf|cnpj/i.test(column)) return "cnpj_cpf";
   if (/(?:^|_)(?:fone|telefone|celular|contato_fone)/i.test(column)) return "phone";
   if (/digitableline|linha_digitavel|barcode|cod(?:igo)?_?barras/i.test(column)) return "boleto_line";
@@ -215,7 +223,7 @@ export function sanitizeLegacyCardRow(row, table = "", occurrences = []) {
         return result === parsed ? value : JSON.stringify(result);
       }
       if (CARD_LABEL.test(value)) return redact();
-      const formatClass = depth === 0 ? legacyCarrierFormatClass(column) : "none";
+      const formatClass = depth === 0 ? legacyCarrierFormatClass(column, table) : "none";
       const benignIdentifier = isOwnFormatIdentifier(value, formatClass);
       const ambiguousCard = benignIdentifier && formatClass === "cnpj_cpf" && isCardCandidate(value.replace(/\D/g, ""));
       if (ambiguousCard) return redact();
