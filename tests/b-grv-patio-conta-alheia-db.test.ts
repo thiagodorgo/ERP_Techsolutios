@@ -23,6 +23,7 @@ const PERMISSIONS = [
   "charging:read",
   "charging:project",
   "charging:settle",
+  "financial_entries:create",
   "impound:read",
   "screen:impound_charges",
   "screen:impound_settlement",

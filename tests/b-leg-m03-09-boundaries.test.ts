@@ -374,7 +374,7 @@ test("T-F1-03/HTTP · a porta de quitação responde 422 hosted e não ecoa o ca
     const address = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/charges/settle`, {
       method: "POST",
-      headers: { ...routeHeaders("manager", tenantId, userId), connection: "close" },
+      headers: { ...routeHeaders("tenant_admin", tenantId, userId), connection: "close" },
       body,
     });
     assert.equal(response.status, 422);

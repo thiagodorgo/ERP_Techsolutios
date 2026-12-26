@@ -136,6 +136,14 @@ if (!connectionString) {
         ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }),
       },
     });
+    // Apenas as pessoas designadas para os cenários de recebimento ganham a escrita financeira individual.
+    if (roleKey === "manager" || roleKey === "legacy_release_operator") {
+      const permission = await ensurePermission(h.admin, "financial_entries:create");
+      await h.admin.userPermissionGrant.create({ data: {
+        tenant_id: org.tenantId, user_id: created.userId, permission_id: permission.id, effect: "allow",
+        reason: "Concessão sintética para o teste", created_by: created.userId, updated_by: created.userId,
+      } });
+    }
     const session = await entrar(h, { tenantId: org.tenantId, email: created.email, password: created.password });
     return { userId: created.userId, headers: portador(session.accessToken) };
   }

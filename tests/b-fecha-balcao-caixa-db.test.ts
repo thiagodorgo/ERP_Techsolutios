@@ -784,6 +784,8 @@ test("caixa: receber enquanto fecha nao deixa dinheiro fora", opcoes(180_000), a
 test("caixa: dinheiro na quitacao so com o caixa do patio aberto", opcoes(120_000), async () => {
   const h = await harness();
   const c = await seedCounter(h);
+  const permission = await ensurePermission(h.admin, "financial_entries:create");
+  await h.admin.userPermissionGrant.create({ data: { tenant_id: c.tenantId, user_id: c.userId, permission_id: permission.id, effect: "allow", reason: "Concessão sintética para o teste", created_by: c.userId, updated_by: c.userId } });
   // Processo do pátio com uma cobrança em aberto, semeado como administrador do banco.
   const [profile] = await h.admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
@@ -901,7 +903,7 @@ after(async () => {
           await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
         }
         await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'origin'`);
-      });
+      }, { maxWait: 30_000, timeout: 200_000 });
     }
     await cleanupIdentityFixture(h.admin, h.tenantIds);
   } finally {

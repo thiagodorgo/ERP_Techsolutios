@@ -391,6 +391,10 @@ if (!connectionString) {
       pessoa(nome, papel, (ROLE_PERMISSIONS as Record<string, readonly string[]>)[papel]!, { tipo: "YARD", id: a.patio });
     const gestor = await doPatioA("gestor-a", "manager");
     const supervisor = await doPatioA("supervisor-a", "legacy_yard_supervisor");
+    const writePermission = await ensurePermission(admin, "financial_entries:create");
+    for (const receiver of [gestor, supervisor]) {
+      await admin.userPermissionGrant.create({ data: { tenant_id: org, user_id: receiver.userId, permission_id: writePermission.id, effect: "allow", reason: "Concessão sintética para o teste", created_by: receiver.userId, updated_by: receiver.userId } });
+    }
     const operador = await doPatioA("operador-a", "operator");
     const tecnico = await cadastrar("tecnico-a", "field_technician", ROLE_PERMISSIONS.field_technician, { tipo: "YARD", id: a.patio });
     await admin.$executeRawUnsafe(`INSERT INTO operator_profiles (tenant_id, user_id) VALUES ($1::uuid, $2::uuid)`, org, tecnico.userId);

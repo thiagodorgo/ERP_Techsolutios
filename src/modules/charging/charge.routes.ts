@@ -145,6 +145,7 @@ export function createChargeRouter(
   router.post(
     "/impound-processes/:processId/charges/settle",
     requirePermission(CHARGING_PERMISSIONS.settle),
+    requirePermission("financial_entries:create"),
     requirePermission(M03_SCREEN_PERMISSIONS.settlement),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.settle(request));

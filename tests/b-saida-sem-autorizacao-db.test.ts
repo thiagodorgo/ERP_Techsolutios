@@ -122,6 +122,10 @@ if (!connectionString) {
     };
     await run(
       `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, expires_at, reason, created_by, updated_by)
+       SELECT $1::uuid, $2::uuid, id, 'allow', now() + interval '30 days', 'Concessão sintética', $2::uuid, $2::uuid FROM permissions WHERE key = 'financial_entries:create'`,
+      a.tenantId, people.liberacao.userId);
+    await run(
+      `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, expires_at, reason, created_by, updated_by)
        SELECT $1::uuid, $2::uuid, id, 'deny', now() + interval '30 days', 'Negação sintética', $2::uuid, $2::uuid FROM permissions WHERE key = 'release:approve'`,
       a.tenantId, people.negado.userId);
   });
