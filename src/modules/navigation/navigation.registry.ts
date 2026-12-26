@@ -615,6 +615,21 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/impound-inspection-review",
     ],
   },
+  // Pedidos das autoridades: a tela da triagem (/patios/pedidos, destino do aviso do servidor). Sem relatedEndpoints:
+  // a autoridade da API segue nas permissões authority_removals:*, a chave de tela só classifica o menu e a rota.
+  {
+    id: "patios.authorityRemovals",
+    label: "Pedidos das autoridades",
+    description: "Remoções pedidas pelos órgãos: completar os dados, juntar e aceitar.",
+    path: "/patios/pedidos",
+    icon: "Siren",
+    group: "tenant",
+    order: 262,
+    status: "implemented",
+    requiredPermissions: ["authority_removals:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
   // Ω5P PR-11 — Liberações (console de operação): path GOVERNADO por impound:read (esconde-fino, ESPELHA
   // patios.processes). SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) (permissão pura). Quem não tem impound:read (finance/inventory/support)
   // NÃO vê o item e segue barrado no 403 do backend. As AÇÕES de liberação (start/consume/for-repair) exigem

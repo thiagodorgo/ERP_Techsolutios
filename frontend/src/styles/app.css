@@ -9737,6 +9737,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .caixa-patio__quem { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* fim B-FECHA-BALCAO-QUITACAO-TELA (C1b) */
 
+<<<<<<< HEAD
 /* B-CADASTROS-COMPLETOS F11a — janela em paisagem dos dados pessoais: duas colunas e o botão à vista sem rolar. */
 .ui-modal--lg:has(> .ui-modal__body > .dados-pessoais) { width: min(720px, 96vw); }
 .dados-pessoais { display: grid; gap: var(--space-12); padding-top: var(--space-12); }
@@ -9752,3 +9753,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .dados-pessoais__rodape { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-8); }
 .dados-pessoais__rodape .ui-button { min-height: 44px; }
 @media (max-width: 560px) { .dados-pessoais__campos { grid-template-columns: minmax(0, 1fr); } }
+=======
+/* Pedidos das autoridades: em tela estreita, órgão e proprietário ficam só no detalhe da linha. */
+@media (max-width: 1100px) {
+  .pedidos-table col:nth-child(4), .pedidos-table col:nth-child(5) { width: 0 !important; }
+  .pedidos-table col:nth-child(1) { width: 21% !important; }
+  .pedidos-table col:nth-child(2) { width: 17% !important; }
+  .pedidos-table col:nth-child(3), .pedidos-table col:nth-child(6) { width: 16% !important; }
+  .pedidos-table col:nth-child(7) { width: 10% !important; }
+  .pedidos-table col:nth-child(8) { width: 16% !important; }
+  .pedidos-table .pat-ab-table > thead th:nth-child(4), .pedidos-table .pat-ab-table > thead th:nth-child(5),
+  .pedidos-table .pat-ab-row > td:nth-child(4), .pedidos-table .pat-ab-row > td:nth-child(5) { padding: 0; font-size: 0; overflow: hidden; }
+  .pedidos-table .pat-ab-table > thead th, .pedidos-table .pat-ab-row > td { padding-inline: 6px; }
+}
+>>>>>>> feat/tela-triagem-pedidos
