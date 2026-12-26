@@ -85,3 +85,11 @@ test("M04 lê conta sintética e projeta valor sem criar valor ausente", async (
   if (missing.kind === "ready") assert.equal(missing.amount, undefined);
   assert.equal(projectLegacyM04AccountRow(plan, { ct_valor: "1,234" }).kind, "hold");
 });
+
+test("M04 exige descrição nas entradas e saídas", async () => {
+  const { compileLegacyM04EntryPlan } = await import("../src/modules/legacy-import/importers/m04.js");
+  const csv = readFileSync(new URL("../docs/migracao-legado/entradas-saidas-m04.csv", import.meta.url), "utf8").trimEnd().split(/\r?\n/).slice(1);
+  const entries = csv.map((line) => { const parts = line.split(";"); return { id: parts[0]!, description: parts[3]! }; });
+  assert.equal(compileLegacyM04EntryPlan(entries).length, 23);
+  assert.throws(() => compileLegacyM04EntryPlan(entries.map((entry, i) => i === 0 ? { ...entry, description: "" } : entry)), /legacy_m04_entry_destination/);
+});

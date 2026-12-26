@@ -123,3 +123,12 @@ export function projectLegacyM04AccountRow(plan: readonly LegacyColumnPlan[], in
   if (amount.kind === "hold") return { kind: "hold", reason: amount.reason };
   return { kind: "ready", values: read.values, amount };
 }
+
+/** Compila o inventário descritivo; não executa os destinos das entradas. */
+export function compileLegacyM04EntryPlan(entries: readonly { readonly id: string; readonly description: string }[]): readonly { readonly id: string; readonly description: string }[] {
+  validateLegacyM04Entries(entries.map((entry) => entry.id));
+  return Object.freeze(entries.map((entry) => {
+    if (!entry.description.trim()) throw new Error(`legacy_m04_entry_destination:${entry.id}`);
+    return Object.freeze({ ...entry });
+  }));
+}
