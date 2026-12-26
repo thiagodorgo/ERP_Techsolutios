@@ -83,6 +83,9 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const mounted = await post("/for-repair/start", { recipient_name: "Pessoa de teste", repair_deadline: new Date(Date.now() + 20 * 86_400_000).toISOString() });
     assert.equal(mounted.status, 201, JSON.stringify(mounted.body));
     const initialVersion = mounted.body.data.version as string;
+    const replacedBeforeApproval = await post("/for-repair/start", { expected_version: randomUUID() + ":1" });
+    assert.deepEqual([replacedBeforeApproval.status, replacedBeforeApproval.body.error.reason], [409, "release_replaced"]);
+    assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
     const document = await attachReleaseDocument({ tenantId }, processId);
     const approved = await post("/approve", { authority_reference: "OFICIO-TESTE", ...document });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
