@@ -4,13 +4,16 @@
 // classificações de X e as gerais (sem filial), nunca as de Y; CRIAR em X exige a filial X; criar a geral exige a
 // organização inteira; a criação recusada não grava nada (403 branch_scope_forbidden — a MESMA resposta para a
 // filial alheia e para a filial inexistente do ator restrito). Sem leitor de alcance: 503 scope_reader_unavailable
-// antes de qualquer consulta ou escrita, mesmo para ORGANIZATION. O list() interno — caminho da emissão de nota —
+// antes de qualquer consulta ou escrita, mesmo para ORGANIZATION. Quem tem a filial alcança os pátios dela (leitor
+// canônico) e por isso lê também as gerais; só a filial SEM pátio não as ganha. O POST ainda é área FECHADA da trava
+// por área: pelo app o restrito recebe 403 area_needs_whole_company antes do portão, e o portão é provado pelo
+// serviço da fábrica de produção, no mesmo papel sem bypass. O list() interno — caminho da emissão de nota —
 // segue sem recorte.
 //
 // Subtestes (nomes da R2-RESP para a F03):
 //   T-F03-WIRE-DB/default          · app real + fábrica default: 200 a quem alcança (503 sem o leitor da fiação);
 //   T-F03-DB/configuration-X-null-Y · GET /fiscal/configuration: X + geral ao pátio A; filial X não ganha a geral;
-//   T-F03-DB/create-X-null-403     · POST /fiscal/service-classifications: matriz de recusas e escrita nula;
+//   T-F03-DB/create-X-null-403     · trava de área no POST + portão de filial no serviço: recusas e escrita nula;
 //   T-F03-DB/no-grant              · sem concessão: nada vê, nada cria;
 //   T-F03-NO-READER-DB             · serviço direto sem leitor: 503 nas duas portas, nada muda;
 //   T-F03-REG-DB                   · list() interno devolve a organização inteira (emissão não mudou).
@@ -50,8 +53,8 @@ if (!connectionString) {
 
   const seed = {} as {
     tenantA: string; tenantZ: string; branchX: string; branchY: string; yardA: string; yardNoBranch: string; owner: string;
-    soA: Actor; soSemFilial: Actor; daFilialX: Actor; org: Actor; nada: Actor;
-    tokens: Record<"soA" | "soSemFilial" | "daFilialX" | "org" | "nada", string>;
+    soA: Actor; soSemFilial: Actor; daFilialX: Actor; daFilialY: Actor; org: Actor; nada: Actor;
+    tokens: Record<"soA" | "soSemFilial" | "daFilialX" | "daFilialY" | "org" | "nada", string>;
     cls: { x: string; y: string; geral: string; other: string };
   };
 
@@ -118,6 +121,7 @@ if (!connectionString) {
     seed.soA = await newUser("so-a");
     seed.soSemFilial = await newUser("so-sem-filial");
     seed.daFilialX = await newUser("da-filial-x");
+    seed.daFilialY = await newUser("da-filial-y");
     seed.org = await newUser("org");
     seed.nada = await newUser("nada");
 
@@ -129,6 +133,7 @@ if (!connectionString) {
     await scopeOf(seed.soA, "YARD", null, seed.yardA);
     await scopeOf(seed.soSemFilial, "YARD", null, seed.yardNoBranch);
     await scopeOf(seed.daFilialX, "BRANCH", seed.branchX, null);
+    await scopeOf(seed.daFilialY, "BRANCH", seed.branchY, null);
     await scopeOf(seed.org, "ORGANIZATION", null, null);
 
     // Autorização persistida real das rotas (molde b-seg-rotas-fiscal-config-patio-db): papel da organização +
@@ -143,7 +148,7 @@ if (!connectionString) {
     )) as Array<{ id: string; key: string }>;
     assert.deepEqual(permissionRows.map((row) => row.key), ["fiscal_config:manage", "fiscal_documents:read"], "as 2 chaves das rotas existem no banco");
     const permissionId = (key: string) => permissionRows.find((row) => row.key === key)!.id;
-    for (const actor of [seed.soA, seed.soSemFilial, seed.daFilialX, seed.org, seed.nada]) {
+    for (const actor of [seed.soA, seed.soSemFilial, seed.daFilialX, seed.daFilialY, seed.org, seed.nada]) {
       await admin.userRoleAssignment.create({ data: { tenant_id: seed.tenantA, user_id: actor.userId, role_id: roleId } });
       for (const key of ["fiscal_config:manage", "fiscal_documents:read"] as const) {
         await admin.$executeRawUnsafe(
@@ -157,6 +162,7 @@ if (!connectionString) {
       soA: await signAccessToken({ user_id: seed.soA.userId, tenant_id: seed.soA.tenantId, email: seed.soA.email, roles: ["manager"] }),
       soSemFilial: await signAccessToken({ user_id: seed.soSemFilial.userId, tenant_id: seed.soSemFilial.tenantId, email: seed.soSemFilial.email, roles: ["manager"] }),
       daFilialX: await signAccessToken({ user_id: seed.daFilialX.userId, tenant_id: seed.daFilialX.tenantId, email: seed.daFilialX.email, roles: ["manager"] }),
+      daFilialY: await signAccessToken({ user_id: seed.daFilialY.userId, tenant_id: seed.daFilialY.tenantId, email: seed.daFilialY.email, roles: ["manager"] }),
       org: await signAccessToken({ user_id: seed.org.userId, tenant_id: seed.org.tenantId, email: seed.org.email, roles: ["manager"] }),
       nada: await signAccessToken({ user_id: seed.nada.userId, tenant_id: seed.nada.tenantId, email: seed.nada.email, roles: ["manager"] }),
     };
@@ -185,10 +191,11 @@ if (!connectionString) {
     return (reply.body.data.serviceClassifications as Json[]).map((item) => item.serviceCode as string).sort();
   };
 
-  test("T-F03-DB/configuration-X-null-Y: pátio A vê X e a geral, nunca Y nem outra organização; filial X não ganha a geral; organização vê tudo", async () => {
+  test("T-F03-DB/configuration-X-null-Y: pátio A vê X e a geral, nunca Y nem outra organização; quem tem filial com pátio lê a geral, filial sem pátio não; organização vê tudo", async () => {
     assert.deepEqual(await configCodes(seed.tokens.soA), ["REM-GERAL", "REM-X"], "pátio A (filial X) lê X e as gerais");
     assert.deepEqual(await configCodes(seed.tokens.soSemFilial), ["REM-GERAL"], "pátio sem filial lê só as gerais");
-    assert.deepEqual(await configCodes(seed.tokens.daFilialX), ["REM-X"], "filial sem pátio não ganha as gerais");
+    assert.deepEqual(await configCodes(seed.tokens.daFilialX), ["REM-GERAL", "REM-X"], "filial X alcança o pátio A: lê X e as gerais, nunca Y");
+    assert.deepEqual(await configCodes(seed.tokens.daFilialY), ["REM-Y"], "filial sem pátio não ganha as gerais");
     assert.deepEqual(await configCodes(seed.tokens.org), ["REM-GERAL", "REM-X", "REM-Y"], "organização inteira vê tudo da própria organização, nunca a de outra");
   });
 
@@ -207,27 +214,41 @@ if (!connectionString) {
     ...(branchId ? { branch_id: branchId } : {}),
   });
 
-  async function assertForbiddenWithoutWrite(token: string, body: Json, label: string): Promise<Reply> {
+  /** A trava por área (POST ainda FECHADO para quem não vê a empresa inteira): recusa no app, antes do portão. */
+  async function assertAreaClosedWithoutWrite(token: string, body: Json, label: string): Promise<void> {
     const before = await snapshot();
     const reply = await call(token, "POST", "/fiscal/service-classifications", body);
     assert.equal(reply.status, 403, `${label}: ${JSON.stringify(reply.body)}`);
-    assert.equal(reply.body.error.reason, "branch_scope_forbidden", label);
+    assert.equal(reply.body.error.reason, "area_needs_whole_company", label);
     assert.deepEqual(await snapshot(), before, `${label}: nada gravado`);
-    return reply;
+  }
+
+  /** O portão de filial, pelo serviço da fábrica de produção ligado ao papel sem bypass. */
+  async function assertForbiddenWithoutWrite(actor: Actor, body: Json, label: string): Promise<Record<string, unknown>> {
+    const before = await snapshot();
+    let refusal: Record<string, unknown> = {};
+    await assert.rejects(fiscalService.buildPrismaFiscalService(role.client).createServiceClassification(actor, body), (error: any) => {
+      refusal = { statusCode: error.statusCode, code: error.code, reason: error.reason, message: error.message };
+      return error.statusCode === 403 && error.reason === "branch_scope_forbidden";
+    }, label);
+    assert.deepEqual(await snapshot(), before, `${label}: nada gravado`);
+    return refusal;
   }
 
   test("T-F03-DB/create-X-null-403: pátio A não cria; filial X cria só em X; a geral exige organização; a recusa não grava", async () => {
-    await assertForbiddenWithoutWrite(seed.tokens.soA, newClassification(seed.branchX), "pátio A em X (vê, mas não edita)");
-    await assertForbiddenWithoutWrite(seed.tokens.soA, newClassification(seed.branchY), "pátio A em Y");
-    await assertForbiddenWithoutWrite(seed.tokens.soA, newClassification(), "pátio A na geral");
-    await assertForbiddenWithoutWrite(seed.tokens.soSemFilial, newClassification(), "pátio sem filial na geral");
-    const alheia = await assertForbiddenWithoutWrite(seed.tokens.daFilialX, newClassification(seed.branchY), "filial X em Y");
-    const inexistente = await assertForbiddenWithoutWrite(seed.tokens.daFilialX, newClassification(randomUUID()), "filial X em filial inexistente");
-    assert.deepEqual(inexistente.body, alheia.body, "filial inexistente: a MESMA resposta da filial alheia para o restrito");
-    await assertForbiddenWithoutWrite(seed.tokens.daFilialX, newClassification(), "filial X na geral (sem organização inteira)");
-    const propria = await call(seed.tokens.daFilialX, "POST", "/fiscal/service-classifications", newClassification(seed.branchX));
-    assert.equal(propria.status, 201, JSON.stringify(propria.body));
-    assert.equal(propria.body.data.branchId, seed.branchX, "filial X cria na própria filial");
+    for (const actor of ["soA", "soSemFilial", "daFilialX", "nada"] as const) {
+      await assertAreaClosedWithoutWrite(seed.tokens[actor], newClassification(seed.branchX), `trava de área, ${actor}`);
+    }
+    await assertForbiddenWithoutWrite(seed.soA, newClassification(seed.branchX), "pátio A em X (vê, mas não edita)");
+    await assertForbiddenWithoutWrite(seed.soA, newClassification(seed.branchY), "pátio A em Y");
+    await assertForbiddenWithoutWrite(seed.soA, newClassification(), "pátio A na geral");
+    await assertForbiddenWithoutWrite(seed.soSemFilial, newClassification(), "pátio sem filial na geral");
+    const alheia = await assertForbiddenWithoutWrite(seed.daFilialX, newClassification(seed.branchY), "filial X em Y");
+    const inexistente = await assertForbiddenWithoutWrite(seed.daFilialX, newClassification(randomUUID()), "filial X em filial inexistente");
+    assert.deepEqual(inexistente, alheia, "filial inexistente: a MESMA resposta da filial alheia para o restrito");
+    await assertForbiddenWithoutWrite(seed.daFilialX, newClassification(), "filial X na geral (sem organização inteira)");
+    const propria = await fiscalService.buildPrismaFiscalService(role.client).createServiceClassification(seed.daFilialX, newClassification(seed.branchX));
+    assert.equal(propria.branchId, seed.branchX, "filial X cria na própria filial");
     const geralOrg = await call(seed.tokens.org, "POST", "/fiscal/service-classifications", newClassification());
     assert.equal(geralOrg.status, 201, JSON.stringify(geralOrg.body));
     assert.equal(geralOrg.body.data.branchId ?? null, null, "a organização cria a geral, sem filial");
@@ -238,8 +259,9 @@ if (!connectionString) {
 
   test("T-F03-DB/no-grant: sem concessão não vê classificação alguma e não cria nada", async () => {
     assert.deepEqual(await configCodes(seed.tokens.nada), [], "a configuração do ator sem concessão vem sem classificações");
-    await assertForbiddenWithoutWrite(seed.tokens.nada, newClassification(seed.branchX), "sem concessão em X");
-    await assertForbiddenWithoutWrite(seed.tokens.nada, newClassification(), "sem concessão na geral");
+    await assertAreaClosedWithoutWrite(seed.tokens.nada, newClassification(), "sem concessão na geral, pelo app");
+    await assertForbiddenWithoutWrite(seed.nada, newClassification(seed.branchX), "sem concessão em X");
+    await assertForbiddenWithoutWrite(seed.nada, newClassification(), "sem concessão na geral");
   });
 
   test("T-F03-NO-READER-DB: sem leitor de alcance, as duas portas respondem 503 antes de consulta ou escrita, mesmo para a organização", async () => {
