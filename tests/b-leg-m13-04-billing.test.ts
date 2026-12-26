@@ -156,3 +156,9 @@ test("F1: resposta do serviço identifica a visão solicitada", async () => {
   const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
   assert.equal(result.view, "vehicles");
 });
+
+test("F1: total de moedas acompanha os totais financeiros", async () => {
+  const { buildBillingReport } = await import("../src/modules/reports/billing/billing.report.js");
+  const report = buildBillingReport([{ processId: "p", amount: "10.00", currency: "BRL" }]);
+  assert.equal(report.currency, "BRL");
+});
