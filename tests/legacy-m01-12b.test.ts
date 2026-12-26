@@ -34,3 +34,18 @@ test("M01-12b: pátio ausente do mapa gera espera", () => {
   assert.equal(decision.kind, "hold");
   assert.equal(decision.kind === "hold" && decision.reason, "patio_nao_mapeado");
 });
+
+test("M01-12b: fixture distingue processo, histórico e as duas esperas", async () => {
+  const { vehicles, inspections, additional, patios, sentinels } = await import("./fixtures/legacy-m01/rows.js");
+  const steps = planM01Projection(vehicles.map((row) => ({ ...row, sourceKey: row.ve_id })), {
+    ...context,
+    yardMap: new Map([["P1", "yard-a"], ["P2", "yard-y"]]),
+    profileByYardMap: new Map([["P1", "profile-a"], ["P2", "profile-y"]]),
+  });
+  assert.deepEqual(steps.map((step) => step.kind === "process" ? step.status : step.kind === "hold" ? step.reason : step.kind),
+    ["ACTIVE_CUSTODY", "CLOSED", "dependencia_bloqueada:M06", "patio_nao_mapeado"]);
+  assert.equal(additional[0].vea_id_veic, vehicles[2].ve_id);
+  assert.equal(additional[0].vea_bloqueio, "S");
+  assert.deepEqual([patios[0].pa_s2p_token, patios[0].pa_s2p_secretkey], sentinels);
+  assert.deepEqual(inspections.map((row) => row.vev_id_veiculo), ["5", "6"]);
+});
