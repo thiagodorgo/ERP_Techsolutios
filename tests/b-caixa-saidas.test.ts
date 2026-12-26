@@ -57,7 +57,7 @@ test("limite acumula pedidos mesmo quando valor individual e inferior", () => {
  test("o insert financeiro recebe o pedido de saida", async () => {
   const { PrismaFinancialEntryRepository } = await import("../src/modules/financial-entries/financial-entry-prisma.repository.js");
   let captured: Record<string, unknown> | undefined;
-  const client = { financialEntry: { create: async ({ data }: { data: Record<string, unknown> }) => { captured = data; throw new Error("capturado"); } } };
+  const client = { $queryRaw: async () => [{ insufficient: false }], financialEntry: { create: async ({ data }: { data: Record<string, unknown> }) => { captured = data; throw new Error("capturado"); } } };
   const repository = new PrismaFinancialEntryRepository(client as never);
   await assert.rejects(repository.create({ tenantId: action, accountId: action, direction: "out", amount: 1, currency: "BRL", paymentMethod: "cash", occurredAt: new Date(), competencia: "2026-12", reserved: { cashSessionId: action }, cashOutRequestId: receipt } as never));
   assert.equal(captured?.cash_out_request_id, receipt);
