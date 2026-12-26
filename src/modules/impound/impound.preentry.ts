@@ -4,7 +4,7 @@ export const SIMPLE_PREENTRY_MODE = "simple_preentry";
 
 // Apenas os campos do contrato da recepção. tenant_id é aceito e ignorado, nunca é autoridade.
 const allowed = new Set([
-  "entry_mode", "tenant_id", "profile_id", "origin_authority", "vehicle_unidentified", "yard_id",
+  "entry_mode", "client_action_id", "clientActionId", "tenant_id", "profile_id", "origin_authority", "vehicle_unidentified", "yard_id",
   "vehicle_plate", "vehicle_chassis", "vehicle_renavam", "unidentified_reason", "vehicle_brand",
   "vehicle_model", "vehicle_color", "removal_document_number", "vehicle_year", "vehicle_category",
   "vehicle_type_id", "seal_number", "engine_number", "removal_called_time", "removal_arrival_time",
@@ -24,7 +24,7 @@ export function assertOpeningRequirements(body: Record<string, unknown>): void {
   const aliases = { owner_name: "ownerName", vehicle_plate: "vehiclePlate", vehicle_model: "vehicleModel", vehicle_color: "vehicleColor" } as const;
   const missing = REQUIRED_AT_OPENING.filter((field) => {
     const value = body[field] ?? body[aliases[field]];
-    return typeof value !== "string" || value.trim() === "";
+    return typeof value !== "string" || value.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim() === "";
   });
   if (missing.length > 0) {
     throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", missing[0], { missing });

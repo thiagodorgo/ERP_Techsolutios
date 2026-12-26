@@ -145,3 +145,18 @@ test("edicao recebida recusa apagar os quatro criterios", async () => {
     await assert.rejects(() => service.update(actor, process.id, { [field]: null }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing", field);
   }
 });
+
+test("preentrada rejeita invisiveis, registra motivo e aceita reenvio idempotente", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
+  const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), client_action_id: randomUUID(), declared_entered_at: new Date().toISOString(), entry_date_reason: "Justificativa" };
+  await assert.rejects(() => service.create(actor, { ...body, owner_name: "\u200b" }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing");
+  const first = await service.openOrReplay(actor, body);
+  const second = await service.openOrReplay(actor, body);
+  assert.equal(second.replayed, true);
+  assert.equal(second.process.id, first.process.id);
+  assert.equal((await service.list(actor, {})).total, 1);
+  const event = (await service.listEvents(actor, first.process.id))[0];
+  assert.equal((event?.payload as { entryDate?: { reason?: string } }).entryDate?.reason, "Justificativa");
+});

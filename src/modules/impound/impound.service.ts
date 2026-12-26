@@ -861,7 +861,7 @@ export class ImpoundService {
   // primeiro envio não transformam a repetição em erro.
   async openOrReplay(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
     const mode = body.entry_mode;
-    if (mode === SIMPLE_PREENTRY_MODE) return this.createSimplePreentry(actor, body); // EM-M1003-B-R2:web-gate
+    if (mode === SIMPLE_PREENTRY_MODE) body = normalizeSimplePreentry(body); // EM-M1003-B-R2:web-gate
     assertOpeningRequirements(body);
     const opening = await this.resolveOpening(actor, body);
     const openActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
@@ -877,12 +877,6 @@ export class ImpoundService {
       if (late === undefined) throw error;
       return { process: late, replayed: true };
     }
-  }
-
-  private async createSimplePreentry(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
-    const input = normalizeSimplePreentry(body);
-    const opening = await this.resolveOpening(actor, input);
-    return { process: await this.createOnce(actor, input, opening, undefined), replayed: false };
   }
 
   // A chave só devolve o processo ao MESMO autor, com o MESMO pedido, com o pátio ainda ao alcance e se ele não foi anulado. Fora disso, 409; o
@@ -1036,7 +1030,7 @@ export class ImpoundService {
           to: "IN_REMOVAL",
           reason: simple ? "simple_preentry_created" : "process_opened",
           ...(simple ? { source: "RECEPTION_WEB" } : {}),
-          ...(!simple && entryDate.declaredAt
+          ...(entryDate.declaredAt
             ? {
                 entryDate: {
                   declaredAt: entryDate.declaredAt.toISOString(),
@@ -1628,7 +1622,7 @@ export class ImpoundService {
       for (const key of [snake, camel]) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
           const value = body[key];
-          if (typeof value !== "string" || value.trim() === "") {
+          if (typeof value !== "string" || value.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim() === "") {
             throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", snake, { missing: [snake] });
           }
         }
