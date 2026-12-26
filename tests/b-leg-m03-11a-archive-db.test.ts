@@ -15,6 +15,7 @@ import { canonicalJson } from "../src/modules/legacy-import/legacy-row.transform
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { M03ArchiveSource } from "../src/modules/legacy-import/importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES, type M03SourceTable } from "../src/modules/legacy-import/importers/m03.js";
@@ -159,7 +160,10 @@ test("M03 archive route error rolls back archive map issue and checkpoint", { sk
       }],
     })),
   }, lease);
-  await assert.rejects(h.runner.run(h.input), /legacy_import_issues_severity_check|23514|check constraint/i);
+  const service = new LegacyImportService(h.runner);
+  await assert.rejects(service.run({
+    ...financialActor(h.tenantId), roles: ["platform_admin"], permissions: ["platform:legacy-import:run"],
+  }, h.input), /legacy_import_issues_severity_check|23514|check constraint/i);
   const where = { tenant_id: h.tenantId };
   assert.equal(await client!.historicalRecord.count({ where }), 0);
   assert.equal(await client!.legacyRecordMap.count({ where }), 0);
@@ -377,12 +381,23 @@ test("M03 commits a shared page cursor and its counters once", { skip: !url }, a
   const write = h.repository.projectM03Archive.bind(h.repository);
   let rejected = 0;
   h.repository.projectM03Archive = async (tenantId, input, lease) => {
-    const batch = await write(tenantId, input, lease);
-    if (!input.complete) {
-      await assert.rejects(write(tenantId, input, lease), /legacy_m03_cursor_conflict/);
-      rejected++;
-    }
-    return batch;
+    if (input.complete) return write(tenantId, input, lease);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => { release = resolve; });
+    const submit = async () => {
+      await ready;
+      return write(tenantId, input, lease);
+    };
+    const pending = [submit(), submit()];
+    release();
+    const results = await Promise.allSettled(pending);
+    const accepted = results.filter((result) => result.status === "fulfilled");
+    const refused = results.filter((result) => result.status === "rejected");
+    assert.equal(accepted.length, 1);
+    assert.equal(refused.length, 1);
+    assert.match(String(refused[0]!.reason), /legacy_m03_cursor_conflict/);
+    rejected++;
+    return accepted[0]!.value;
   };
   const result = await h.runner.run(h.input);
   assert.equal(rejected, 2);
