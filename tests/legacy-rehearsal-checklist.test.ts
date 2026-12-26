@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 
 import { computeCutoverWindow } from "../src/modules/legacy-import/cutover-gates.js";
 
@@ -58,3 +59,130 @@ test("T-10A-04: versão e transformador dos dois ensaios devem coincidir", async
   assert.equal(compareIntegralRehearsals(sample, { ...sample, contract_version: "2" }).consistent, false);
 });
 
+
+test("T-10A-01: prontidão ausente ou incompleta bloqueia", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(typeof validateCutoverReadiness, "function");
+  assert.equal(validateCutoverReadiness({}).status, "blocked");
+  assert.equal(validateCutoverReadiness(null).status, "blocked");
+});
+
+
+const receiptPayload = { module: "M01", contract_version: "1", test_run: "ci-test", ci_run: "ci-run", source_count: "1", target_count: "1", held_count: "0", structure_only_count: "0", money_difference_cents: "0", blocking_issues: 0, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"], capability_id: "core", kind: "acceptance", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1", head_reachable: true, current: true };
+const receiptHash = createHash("sha256").update(JSON.stringify(receiptPayload)).digest("hex");
+const validReadiness = {
+  evaluated_at_utc: "2027-01-01T00:00:00.000Z", acceptance_at_utc: "2026-12-22T03:00:00.000Z", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1",
+  expected_capabilities: ["core"], receipts: [{ ...receiptPayload, integrity_sha256: receiptHash }],
+  administrative_record: { accepted: true, responsible_ref: "admin-1", at_utc: "2026-12-22T03:00:00.000Z" },
+  expected_areas: ["operations", "finance"], area_approvals: [{ area: "operations", accepted: true, responsible_ref: "area-1", at_utc: "2026-12-22T03:00:00.000Z" }, { area: "finance", accepted: true, responsible_ref: "area-2", at_utc: "2026-12-22T03:00:00.000Z" }],
+  source_frozen: true, snapshot_matches: true, manifest_matches: true, versions_match: true,
+  money_difference_cents: "0", fiscal_difference_count: "0", source_count: "100", target_count: "90", held_count: "8", structure_only_count: "2",
+  indispensable_media_pending: 0, optional_media_pending: 0, non_blocking_issues: 0, optional_media_accepted: true, blocking_issues: 0, approved_flow_count: 89,
+  rollback_proofs: [{ mode: "pre_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) }, { mode: "post_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) }],
+  t5_accepted: true, t7_accepted: true, restore_passed: true, pre_open_passed: true, post_open_passed: true,
+  acceptance_rehearsal: true, phase_durations_ms: [100, 201], tests_and_acceptance_ms: 40, proposed_window_ms: 342, area_approvals_complete: true, administrative_approval: true,
+  old_key_rotated: true, public_evidence_safe: true, external_effects: 0,
+};
+
+test("T-10A-06 a 11: cada condição obrigatória bloqueia individualmente", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness(validReadiness).status, "ready");
+  for (const [field, value] of Object.entries({ money_difference_cents: "1", target_count: "89", fiscal_difference_count: "1", indispensable_media_pending: 1, approved_flow_count: 88, t5_accepted: false, t7_accepted: false, restore_passed: false, pre_open_passed: false, post_open_passed: false, area_approvals_complete: false, administrative_approval: false })) {
+    assert.equal(validateCutoverReadiness({ ...validReadiness, [field]: value }).status, "blocked", field);
+  }
+});
+
+
+test("T-10A-02 e 03: exige recibos únicos do snapshot e ensaio de aceite", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const receipt = validReadiness.receipts[0];
+  for (const receipts of [[], [receipt, receipt], [{ ...receipt, snapshot_sha256: "c".repeat(64) }], [{ ...receipt, kind: "technical_provisional" }], [{ ...receipt, integrity_sha256: "0".repeat(64) }]]) {
+    assert.equal(validateCutoverReadiness({ ...validReadiness, receipts }).status, "blocked");
+  }
+});
+
+test("T-10A-05: janela proposta menor que a medida bloqueia", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, proposed_window_ms: 341 }).status, "blocked");
+});
+
+test("T-10A-02: conjunto esperado vazio ou duplicado não autoriza", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, expected_capabilities: [] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, expected_capabilities: ["core", "core"] }).status, "blocked");
+});
+
+test("T-10A-02: recibo malformado não interrompe relatório fechado", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const receipt: Record<string, unknown> = { ...validReadiness.receipts[0] };
+  receipt.extra = receipt;
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+});
+
+test("T-10A-10: prova de rollback exige o modo pedido e identificadores válidos", async () => {
+  const { validateRollbackProof } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const proof = { mode: "pre_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) };
+  assert.equal(validateRollbackProof(proof, "pre_open").status, "passed");
+  assert.equal(validateRollbackProof(proof, "post_open").status, "blocked");
+  assert.equal(validateRollbackProof({}, "pre_open").status, "blocked");
+});
+
+test("T-10A-08: mídia opcional pendente exige aceite, prazo e responsável", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, optional_media_pending: 1 }).status, "blocked");
+});
+
+test("T-10A-01: pendência não bloqueante exige aceite formal com prazo", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, non_blocking_issues: 1 }).status, "blocked");
+});
+
+test("T-10A-08: aceite formal identifica pendência, responsável e prazo", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const approval = { issue_id: "issue-1", written: true, responsible_ref: "area-1", deadline_utc: "2027-01-20T00:00:00.000Z" };
+  assert.equal(validateCutoverReadiness({ ...validReadiness, optional_media_pending: 1, optional_media_ids: ["issue-1"], optional_media_approvals: [approval], evaluated_at_utc: "2027-01-01T00:00:00.000Z" }).status, "ready");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, non_blocking_issues: 1, non_blocking_issue_ids: ["issue-1"], non_blocking_approvals: [approval], evaluated_at_utc: "2027-01-01T00:00:00.000Z" }).status, "ready");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, non_blocking_issues: 1, non_blocking_issue_ids: ["issue-1"], non_blocking_approvals: [{ ...approval, deadline_utc: "2026-01-01T00:00:00.000Z" }], evaluated_at_utc: "2027-01-01T00:00:00.000Z" }).status, "blocked");
+});
+
+test("T-10A-10: provas de rollback devem estar vinculadas ao snapshot e head do gate", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const pre = { mode: "pre_open", status: "passed", snapshot_sha256: validReadiness.snapshot_sha256, approved_head: validReadiness.approved_head };
+  const post = { ...pre, mode: "post_open" };
+  assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre, post] }).status, "ready");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre, { ...post, snapshot_sha256: "c".repeat(64) }] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre] }).status, "blocked");
+});
+
+test("T-10A-14: decisões respondidas devem constar no contrato", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const payload = { ...receiptPayload, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2"] };
+  const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+});
+
+test("T-10A-14: ensaio de aceite não antecede prazo de mídia decidido", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, acceptance_at_utc: "2026-12-22T02:59:59.000Z" }).status, "blocked");
+});
+
+test("T-10A-02 e 03: recibo coerente mas de outro snapshot ou ensaio provisório bloqueia", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  for (const payload of [{ ...receiptPayload, snapshot_sha256: "c".repeat(64) }, { ...receiptPayload, kind: "technical_provisional" }]) {
+    const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
+    assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+  }
+});
+
+test("T-10A-11: cada área precisa de aceite escrito identificado e datado", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const scope = { expected_areas: ["operations", "finance"], area_approvals: [{ area: "operations", accepted: true, responsible_ref: "area-1", at_utc: "2026-12-22T03:00:00.000Z" }, { area: "finance", accepted: true, responsible_ref: "area-2", at_utc: "2026-12-22T03:00:00.000Z" }] };
+  assert.equal(validateCutoverReadiness({ ...validReadiness, ...scope }).status, "ready");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, ...scope, area_approvals: [scope.area_approvals[0]] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, ...scope, area_approvals: [scope.area_approvals[0], scope.area_approvals[0]] }).status, "blocked");
+});
+
+test("T-10A-11: consolidado administrativo exige responsável e aceite datado", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, administrative_record: undefined }).status, "blocked");
+});

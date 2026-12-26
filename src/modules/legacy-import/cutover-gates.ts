@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /** Computes the planned window from measured phase durations and acceptance time, in milliseconds. */
 export function computeCutoverWindow(phaseDurationsMs: readonly number[], testsAndAcceptanceMs: number): number {
   if (phaseDurationsMs.length === 0 || !isDuration(testsAndAcceptanceMs) || !phaseDurationsMs.every(isDuration)) {
@@ -69,4 +71,102 @@ export function sanitizeCutoverEvidence(input: unknown): PublicCutoverEvidence {
     else throw new Error("legacy_cutover_invalid_public_evidence");
   }
   return result;
+}
+
+export type CutoverGateReport = { readonly status: "ready" | "blocked"; readonly blockers: readonly string[] };
+
+/** Evaluates only supplied evidence; this report does not authorize production. */
+export function validateCutoverReadiness(input: unknown): CutoverGateReport {
+  if (!isRecord(input)) return { status: "blocked", blockers: ["invalid_input"] };
+  const blockers: string[] = [];
+  const requiredTrue = ["source_frozen", "snapshot_matches", "manifest_matches", "versions_match", "optional_media_accepted", "t5_accepted", "t7_accepted", "restore_passed", "pre_open_passed", "post_open_passed", "acceptance_rehearsal", "area_approvals_complete", "administrative_approval", "old_key_rotated", "public_evidence_safe"];
+  for (const key of requiredTrue) if (input[key] !== true) blockers.push(key);
+  for (const key of ["money_difference_cents", "fiscal_difference_count"]) if (input[key] !== "0") blockers.push(key);
+  for (const key of ["indispensable_media_pending", "blocking_issues", "external_effects"]) if (input[key] !== 0) blockers.push(key);
+  if (!Number.isSafeInteger(input.approved_flow_count) || (input.approved_flow_count as number) < 89) blockers.push("approved_flow_count");
+  if (!hasAcceptedPending(input, "optional_media_pending", "optional_media_ids", "optional_media_approvals")) blockers.push("optional_media_pending");
+  if (!hasAcceptedPending(input, "non_blocking_issues", "non_blocking_issue_ids", "non_blocking_approvals")) blockers.push("non_blocking_issues");
+  const requiredRollbackModes = ["pre_open", "post_open"] as const;
+  if (!Array.isArray(input.rollback_proofs) || input.rollback_proofs.length !== 2 || requiredRollbackModes.some((mode) => {
+    const matches = (input.rollback_proofs as unknown[]).filter((proof) => isRecord(proof) && proof.mode === mode);
+    return matches.length !== 1 || validateRollbackProof(matches[0], mode).status !== "passed" || !isRecord(matches[0]) || matches[0].snapshot_sha256 !== input.snapshot_sha256 || matches[0].approved_head !== input.approved_head;
+  })) blockers.push("rollback_proofs");
+  const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
+  if (!countKeys.every((key) => typeof input[key] === "string" && /^(0|[1-9][0-9]*)$/.test(input[key] as string))) {
+    blockers.push("invalid_counts");
+  } else if (BigInt(input.source_count as string) !== BigInt(input.target_count as string) + BigInt(input.held_count as string) + BigInt(input.structure_only_count as string)) {
+    blockers.push("count_partition");
+  }
+  try {
+    if (!Array.isArray(input.phase_durations_ms) || typeof input.tests_and_acceptance_ms !== "number" || typeof input.proposed_window_ms !== "number" || !Number.isSafeInteger(input.proposed_window_ms) || input.proposed_window_ms < computeCutoverWindow(input.phase_durations_ms, input.tests_and_acceptance_ms)) blockers.push("window");
+  } catch { blockers.push("window"); }
+  if (!validAreaApprovals(input)) blockers.push("area_approvals");
+  const admin = input.administrative_record;
+  if (!isRecord(admin) || admin.accepted !== true || typeof admin.responsible_ref !== "string" || !/^[a-zA-Z0-9_-]+$/.test(admin.responsible_ref) || !isUtcTimestamp(admin.at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(admin.at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("administrative_record");
+  if (!isUtcTimestamp(input.acceptance_at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(input.acceptance_at_utc) < Date.parse("2026-12-22T03:00:00.000Z") || Date.parse(input.acceptance_at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("acceptance_date");
+  const expected = input.expected_capabilities;
+  const receipts = input.receipts;
+  if (!Array.isArray(expected) || expected.length === 0 || !expected.every((id) => typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id)) || new Set(expected).size !== expected.length || !Array.isArray(receipts)) {
+    blockers.push("capabilities");
+  } else {
+    const seenCapabilities = new Set<string>();
+    const seenDecisions = new Set<string>();
+    for (const receipt of receipts) {
+      if (!isRecord(receipt) || typeof receipt.capability_id !== "string" || !expected.includes(receipt.capability_id) || seenCapabilities.has(receipt.capability_id)) { blockers.push("capability_set"); continue; }
+      seenCapabilities.add(receipt.capability_id);
+      if (Array.isArray(receipt.decision_refs)) for (const ref of receipt.decision_refs) if (typeof ref === "string") seenDecisions.add(ref);
+      const { integrity_sha256, ...payload } = receipt;
+      let hash: string;
+      try { hash = createHash("sha256").update(JSON.stringify(payload)).digest("hex"); }
+      catch { blockers.push("receipt_invalid"); continue; }
+      const requiredStrings = ["module", "contract_version", "test_run", "ci_run"];
+      if (integrity_sha256 !== hash || requiredStrings.some((key) => typeof receipt[key] !== "string" || (receipt[key] as string).length === 0) || receipt.status !== "passed" || receipt.kind !== "acceptance" || receipt.snapshot_sha256 !== input.snapshot_sha256 || receipt.approved_head !== input.approved_head || receipt.transformer_version !== input.transformer_version || receipt.head_reachable !== true || receipt.current !== true || receipt.blocking_issues !== 0 || receipt.money_difference_cents !== "0" || !Array.isArray(receipt.decision_refs) || receipt.decision_refs.length === 0) blockers.push("receipt_invalid");
+      if (!countKeys.every((key) => typeof receipt[key] === "string" && /^(0|[1-9][0-9]*)$/.test(receipt[key] as string))) blockers.push("receipt_counts");
+      else if (BigInt(receipt.source_count as string) !== BigInt(receipt.target_count as string) + BigInt(receipt.held_count as string) + BigInt(receipt.structure_only_count as string)) blockers.push("receipt_counts");
+    }
+    if (seenCapabilities.size !== expected.length) blockers.push("capabilities_missing");
+    for (const ref of ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"]) if (!seenDecisions.has(ref)) blockers.push("decision_missing");
+  }
+  if (typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head) || typeof input.transformer_version !== "string" || !input.transformer_version) blockers.push("versions");
+  return { status: blockers.length ? "blocked" : "ready", blockers };
+}
+
+export function validateRollbackProof(input: unknown, mode: "pre_open" | "post_open"): { readonly status: "passed" | "blocked" } {
+  if (!isRecord(input) || input.mode !== mode || input.status !== "passed" || typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head)) return { status: "blocked" };
+  return { status: "passed" };
+}
+
+function hasAcceptedPending(input: Record<string, unknown>, countKey: string, idsKey: string, approvalsKey: string): boolean {
+  const count = input[countKey];
+  if (!Number.isSafeInteger(count) || (count as number) < 0) return false;
+  if (count === 0) return true;
+  const ids = input[idsKey];
+  const approvals = input[approvalsKey];
+  const evaluatedAt = input.evaluated_at_utc;
+  if (!Array.isArray(ids) || !Array.isArray(approvals) || ids.length !== count || approvals.length !== count || !ids.every((id) => typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id)) || new Set(ids).size !== count || !isUtcTimestamp(evaluatedAt)) return false;
+  return ids.every((id) => {
+    const matches = approvals.filter((approval) => isRecord(approval) && approval.issue_id === id);
+    if (matches.length !== 1 || !isRecord(matches[0])) return false;
+    const approval = matches[0];
+    return approval.written === true && typeof approval.responsible_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(approval.responsible_ref) && isUtcTimestamp(approval.deadline_utc) && Date.parse(approval.deadline_utc) >= Date.parse(evaluatedAt);
+  });
+}
+
+function isUtcTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+}
+
+function validAreaApprovals(input: Record<string, unknown>): boolean {
+  const areas = input.expected_areas;
+  const approvals = input.area_approvals;
+  if (!Array.isArray(areas) || areas.length === 0 || new Set(areas).size !== areas.length || !areas.every((area) => typeof area === "string" && /^[a-zA-Z0-9_-]+$/.test(area)) || !Array.isArray(approvals) || approvals.length !== areas.length || !isUtcTimestamp(input.evaluated_at_utc)) return false;
+  const evaluationTime = Date.parse(input.evaluated_at_utc);
+  return areas.every((area) => {
+    const matches = approvals.filter((approval) => isRecord(approval) && approval.area === area);
+    if (matches.length !== 1 || !isRecord(matches[0])) return false;
+    const approval = matches[0];
+    return approval.accepted === true && typeof approval.responsible_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(approval.responsible_ref) && isUtcTimestamp(approval.at_utc) && Date.parse(approval.at_utc) <= evaluationTime;
+  });
 }
