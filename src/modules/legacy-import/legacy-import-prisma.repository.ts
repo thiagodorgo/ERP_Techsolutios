@@ -1,6 +1,7 @@
-import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable, LegacyArchiveProjectionError, type LegacyArchiveSourceTable } from "../legacy-archive/legacy-archive.types.js";
+import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable } from "../legacy-archive/legacy-archive.types.js";
 import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.js";
-import { composePhysicalPayload, M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
+import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
+import { assertM03Projection, completeM03Record } from "./importers/m03-physical-record.js";
 import { m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput } from "./importers/m03.import.js";
 import { canonicalJson } from "./legacy-row.transformer.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
@@ -2160,64 +2161,6 @@ async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tena
   return batch;
 }
 
-async function completeM03Record(
-  tx: Prisma.TransactionClient,
-  tenantId: string,
-  batch: LegacyImportBatch,
-  candidate: HistoricalRecord,
-  record: LegacyHistoricalRecordInput,
-  yardId: string | null,
-): Promise<HistoricalRecord> {
-  await tx.$queryRaw`
-    SELECT id FROM historical_records WHERE tenant_id = ${tenantId}::uuid AND id = ${candidate.id}::uuid FOR UPDATE
-  `;
-  let saved = await tx.historicalRecord.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenantId, id: candidate.id } } });
-  const origin = saved.import_batch_id === batch.id ? batch : saved.import_batch_id && await tx.legacyImportBatch.findFirst({
-    where: { tenant_id: tenantId, id: saved.import_batch_id },
-  });
-  if (!origin || origin.source_snapshot !== batch.source_snapshot || saved.source_system !== record.sourceSystem
-    || saved.branch_id !== (record.branchId ?? null)) throw new Error("legacy_m03_origin_conflict");
-  if (!isLegacyArchiveSourceTable(record.sourceTable)) throw new Error("legacy_m03_invalid_page");
-  const previous: unknown = saved.payload;
-  assertM03Projection(record.sourceTable, previous, saved.payload_schema_version);
-  if (sanitizeLegacyCardRow(previous, record.sourceTable) !== previous ||
-    createHash("sha256").update(canonicalJson(previous), "utf8").digest("hex") !== saved.integrity_sha256) {
-    throw new Error("legacy_m03_payload_conflict");
-  }
-  const payload = composePhysicalPayload([previous, record.payload]);
-  assertM03Projection(record.sourceTable, payload, record.payloadSchemaVersion);
-  const integrity = createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex");
-  if (integrity !== saved.integrity_sha256 || saved.payload_schema_version !== record.payloadSchemaVersion) {
-    const updated = await tx.historicalRecord.updateMany({
-      where: { tenant_id: tenantId, id: saved.id, integrity_sha256: saved.integrity_sha256, payload_schema_version: saved.payload_schema_version },
-      data: {
-        payload: payload as Prisma.InputJsonObject,
-        payload_schema_version: record.payloadSchemaVersion,
-        integrity_sha256: integrity,
-      },
-    });
-    if (updated.count !== 1) throw new Error("legacy_m03_payload_conflict");
-    saved = await tx.historicalRecord.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenantId, id: saved.id } } });
-  }
-  const link = {
-    tenant_id: tenantId, historical_record_id: saved.id, target_entity_type: "Yard", relation: "record_yard",
-  };
-  const linked = await tx.historicalLink.findMany({ where: link, select: { target_entity_id: true } });
-  if (linked.some(({ target_entity_id }) => target_entity_id !== yardId)) throw new Error("legacy_m03_yard_conflict");
-  if (yardId && linked.length === 0) {
-    const key = { ...link, target_entity_id: yardId };
-    await tx.historicalLink.upsert({
-      where: { tenant_id_historical_record_id_target_entity_type_target_entity_id_relation: key },
-      create: {
-        ...key, match_confidence: "exact", import_batch_id: batch.id,
-        created_by: saved.created_by, updated_by: saved.updated_by,
-      },
-      update: {},
-    });
-  }
-  return saved;
-}
-
 function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string): Prisma.InputJsonValue {
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
@@ -2230,13 +2173,4 @@ function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: numb
 function assertM03CheckpointUnchanged(previous: Prisma.JsonValue, incoming: Readonly<Record<string, unknown>>): void {
   if (previous && typeof previous === "object" && !Array.isArray(previous) && previous.m03
     && !isDeepStrictEqual(previous.m03, incoming.m03)) throw new Error("legacy_m03_cursor_conflict");
-}
-
-function assertM03Projection(table: LegacyArchiveSourceTable, payload: unknown, version: string): asserts payload is Readonly<Record<string, unknown>> {
-  try {
-    assertLegacyArchiveProjection(table, payload, version);
-  } catch (error) {
-    if (error instanceof LegacyArchiveProjectionError) throw new Error("legacy_m03_payload_invalid");
-    throw error;
-  }
 }

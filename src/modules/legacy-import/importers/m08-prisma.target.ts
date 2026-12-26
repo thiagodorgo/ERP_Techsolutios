@@ -8,6 +8,8 @@ import type { PlannedParty } from "./m08.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { LegacyImportError } from "../legacy-import.types.js";
+import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "../card-sanitizer.js";
+import { completeM03Record } from "./m03-physical-record.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -233,7 +235,7 @@ export async function createPrismaM08PeopleTarget(
   const accessScope = await resolveActorAccessScope(accessScopeReader, actor);
   const batch = await withTenantRls(client, actor.tenantId, (tx) => tx.legacyImportBatch.findFirst({
     where: { id: importBatchId, tenant_id: actor.tenantId },
-    select: { id: true, tenant_id: true, operator_id: true },
+    select: { id: true, tenant_id: true, operator_id: true, source_snapshot: true },
   }));
   if (!batch || batch.tenant_id !== actor.tenantId || (batch.operator_id && batch.operator_id !== actor.userId)) {
     throw new Error("legacy_m08_batch_actor_mismatch");
@@ -308,6 +310,27 @@ export async function createPrismaM08PeopleTarget(
             await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
             await assertNoExistingLegacyVehicleArchiveVersion(tx, tenantId);
             const existingId = await resolveMap(record.sourceTable, record.sourceKey, "HistoricalRecord");
+            const shared = record.sourceTable === "veiculos" || record.sourceTable === "veiculos_adicional" || record.sourceTable === "plataforma_pessoa";
+            if (shared) {
+              if (sanitizeLegacyCardRow(record.payload, record.sourceTable) !== record.payload
+                || isLegacyCardRedaction(record.sourceKey) || record.recordMaps.some((map) => isLegacyCardRedaction(map.sourceKey))) {
+                throw new Error("legacy_archive_sensitive_payload");
+              }
+              const origin = await tx.historicalRecord.findFirst({
+                where: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey },
+              });
+              if (existingId && existingId !== origin?.id) throw new Error("legacy_m03_origin_conflict");
+              if (origin) {
+                if (archivedInThisRun.has(origin.id)) return;
+                const saved = await completeM03Record(tx, tenantId, batch, origin, record);
+                await putMap({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, targetModel: "HistoricalRecord", targetId: saved.id, relationType: "1:1" });
+                for (const map of record.recordMaps) {
+                  await putMap({ sourceTable: map.sourceTable, sourceKey: map.sourceKey, targetModel: "HistoricalRecord", targetId: saved.id, relationType: map.relationType });
+                }
+                archivedInThisRun.add(saved.id);
+                return;
+              }
+            }
             if (existingId) {
               // Chave repetida dentro da própria execução é da reconciliação da tabela (rows_not_reconciled).
               if (archivedInThisRun.has(existingId)) return;
