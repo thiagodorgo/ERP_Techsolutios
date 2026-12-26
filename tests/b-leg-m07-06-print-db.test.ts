@@ -324,8 +324,9 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, u
   const taxRule = randomUUID();
   const issuer = randomUUID();
   await db.$executeRawUnsafe("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid,$2::uuid,'Perfil sintético','PUBLIC_AGREEMENT')", profile, tenant);
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant);
   for (const x of [a, b]) {
-    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio sintético','Rua sintética, 1')", x.yard, tenant);
+    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3::uuid,'Pátio sintético','Rua sintética, 1')", x.yard, tenant, branchId);
   }
   await db.$executeRawUnsafe(
     "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)",

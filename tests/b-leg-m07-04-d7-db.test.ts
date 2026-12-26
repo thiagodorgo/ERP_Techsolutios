@@ -126,9 +126,10 @@ async function seedProfile(tenantId: string): Promise<string> {
 }
 
 async function seedYard(tenantId: string): Promise<string> {
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
   const [yard] = await admin.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-    VALUES (${tenantId}::uuid, 'Patio Sintetico', 'Rua X, 1', '3550308')
+    INSERT INTO yards (tenant_id, branch_id, name, address, city_ibge_code)
+    VALUES (${tenantId}::uuid, ${branchId}::uuid, 'Patio Sintetico', 'Rua X, 1', '3550308')
     RETURNING id`;
   return yard.id;
 }
@@ -398,7 +399,7 @@ const TEARDOWN_TABLES = [
   "daily_accrual_runs", "impound_late_entry_grants", "impound_daily_suspensions", "authority_removal_requests",
   "custody_events", "impound_processes", "work_orders", "fiscal_service_classifications", "fiscal_tax_rules",
   "tenant_fiscal_settings", "tariffs", "price_tables", "service_catalog", "user_access_scopes", "audit_logs",
-  "authority_credentials", "authority_units", "portal_access_logs", "yards", "jurisdiction_profiles", "parties", "users",
+  "authority_credentials", "authority_units", "portal_access_logs", "yards", "branches", "jurisdiction_profiles", "parties", "users",
 ];
 
 async function teardownTenant(tenantId: string): Promise<void> {
