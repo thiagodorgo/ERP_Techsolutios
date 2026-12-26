@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as users from "../src/modules/users/users.service";
+
+test("liberação grava allow antes de remover deny e confirma consulta", async () => {
+  const calls: string[] = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = (async (_url, options) => {
+    const method = options?.method ?? "GET";
+    calls.push(method);
+    if (method === "GET") return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const change = (users as unknown as { setWorkOrderCreateGrant: (context: object, id: string, effect: string, reason: string, expiresAt: null, oppositeId: string) => Promise<unknown> }).setWorkOrderCreateGrant;
+    assert.equal(typeof change, "function");
+    await change({ token: "test", tenantId: "org" }, "user", "allow", "motivo", null, "deny-id");
+    assert.deepEqual(calls, ["POST", "DELETE", "GET"]);
+  } finally { globalThis.fetch = previous; }
+});
+
+test("falha ao remover deny não confirma liberação", async () => {
+  const calls: string[] = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = (async (_url, options) => {
+    const method = options?.method ?? "GET";
+    calls.push(method);
+    return new Response(JSON.stringify({ data: {} }), { status: method === "DELETE" ? 500 : 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const change = (users as unknown as { setWorkOrderCreateGrant: (context: object, id: string, effect: string, reason: string, expiresAt: null, oppositeId: string) => Promise<unknown> }).setWorkOrderCreateGrant;
+    assert.equal(typeof change, "function");
+    await assert.rejects(() => change({ token: "test", tenantId: "org" }, "user", "allow", "motivo", null, "deny-id"));
+    assert.deepEqual(calls, ["POST", "DELETE"]);
+  } finally { globalThis.fetch = previous; }
+});
