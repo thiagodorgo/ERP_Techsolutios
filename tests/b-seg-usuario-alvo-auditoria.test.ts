@@ -31,7 +31,7 @@ test("auditoria filtra atores invisíveis antes de paginar", async () => {
 });
 
 test("auditoria financeira conta e pagina só os ajustes de quem o leitor enxerga", async () => {
-  const { CoreSaasService } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
   const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
   const store = new InMemoryCoreSaasStore();
   ["oculto", "visivel", "oculto"].forEach((actor_user_id, i) => store.saveAuditEvent({
@@ -42,7 +42,7 @@ test("auditoria financeira conta e pagina só os ajustes de quem o leitor enxerg
     req.tenantContext = { tenantId: "org", userId: "autor", roles: ["tenant_admin"], permissions: ["audit.read"] } as never;
     next();
   });
-  app.use("/audit", createAuditRouter(new CoreSaasService(store) as never, async (_actor: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id === "visivel"))));
+  app.use("/audit", createAuditRouter(new CoreSaasRegistry(store) as never, async (_actor: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id === "visivel"))));
   const server = app.listen(0, "127.0.0.1");
   try {
     await new Promise<void>((resolve) => server.once("listening", resolve));
