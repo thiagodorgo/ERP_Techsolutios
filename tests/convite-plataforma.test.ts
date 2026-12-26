@@ -146,3 +146,14 @@ test("limite do servico impede substituir convite existente", async () => {
     assert.deepEqual(h.counts(), { writes: 0, sends: 0, activeInvitations: 1, previousRevoked: false });
   } finally { await h.close(); }
 });
+
+test("UUID de usuario invalido segue a validacao da rota de convite existente", async () => {
+  const h = await fixture();
+  try {
+    const res = await h.post(url(TENANT).replace(USER, "20000000-0000-0000-0000-000000000000"));
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.reason, "invalid_request");
+    assert.equal(h.counts().writes, 0);
+    assert.equal(h.counts().sends, 0);
+  } finally { await h.close(); }
+});

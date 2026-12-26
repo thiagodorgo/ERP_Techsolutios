@@ -219,7 +219,7 @@ export function createPlatformRouter(
     handleAsyncRoute(async (request, response) => {
       const tenantId = readRouteParam(request.params.tenantId);
       const userId = readRouteParam(request.params.userId);
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
         response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "userId must be a valid UUID." } });
         return;
       }
