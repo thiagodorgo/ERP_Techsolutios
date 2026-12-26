@@ -176,6 +176,7 @@ export const PERMISSION_CATALOG = [
   "impound:create",
   // Ω5P PR-07 — registrar REMOVAL/ADDITIONAL/ADJUSTMENT manual (gestão+admins, = impound:create).
   "charging:create",
+  "charging:entry_items",
   // Ω5P PR-10a (D-Ω5P-07) — registrar QUITAÇÃO (settled_* — ATO DE DINHEIRO; reconcilia por estorno + SETTLEMENT).
   // Distribuição gestão+admins (= charging:create); NUNCA altera amount (ledger amount-imutável).
   "charging:settle",
@@ -438,6 +439,9 @@ export const PERMISSION_CATALOG = [
   "tow_drivers:read",
   "tow_drivers:create",
   "tow_drivers:update",
+  // Pedidos de remoção enviados pelos órgãos (decisoes-dono.md:1951 e :3034): ver a fila; completar, juntar e aceitar.
+  "authority_removals:read",
+  "authority_removals:receive",
   "parties:external_lookup",
   // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
   // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
@@ -917,10 +921,10 @@ const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
 // de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
 // dos gestores (authority_credentials:manage segue só admins).
 const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
-  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
-  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
-  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
-  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read", "authority_removals:receive"],
+  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
   legacy_yard_supervisor: [
     "authority_units:read",
     "provider_vehicles:read",
@@ -929,6 +933,8 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "tow_drivers:read",
     "tow_drivers:create",
     "tow_drivers:update",
+    "authority_removals:read",
+    "authority_removals:receive",
   ],
   legacy_unit_manager: [
     "authority_units:read",
@@ -940,6 +946,8 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "tow_drivers:read",
     "tow_drivers:create",
     "tow_drivers:update",
+    "authority_removals:read",
+    "authority_removals:receive",
   ],
   legacy_unit_authority_manager: [
     "authority_units:read",
@@ -951,6 +959,8 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "tow_drivers:read",
     "tow_drivers:create",
     "tow_drivers:update",
+    "authority_removals:read",
+    "authority_removals:receive",
   ],
   legacy_finance: ["provider_vehicles:read", "tow_drivers:read"],
   legacy_complement_transport_authorizations: [
@@ -1019,9 +1029,10 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202|2631)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1032,6 +1043,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "screen:patios.presentations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "authority_removals:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:receive", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1951" },
   { permission: "legacy_import:media_upload", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1742" },
   { permission: "impound:read_dashboard", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "impound:read_judicial_removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
@@ -1061,6 +1074,11 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
+  // Triagem: as duas chaves são reservadas ao administrador da organização, não à plataforma.
+  { permission: "authority_removals:read", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:receive", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:read", role: "platform_admin", decisionRef: "decisoes-dono.md:1951" },
+  { permission: "authority_removals:receive", role: "platform_admin", decisionRef: "decisoes-dono.md:1951" },
   { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
   // B-LEG-M03-08a — estornar a quitação do pátio devolve o mesmo dinheiro: a regra do estorno do Financeiro vale aqui
@@ -1118,6 +1136,8 @@ export const ROLE_PERMISSIONS = {
   tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
     "faq:read",
+    "authority_removals:read",
+    "authority_removals:receive",
     "faq:manage",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
@@ -1225,6 +1245,7 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:create",
     "impound:create",
     "charging:create",
+    "charging:entry_items", // B-J5-PERM-OPERADOR gestor
     // Ω5P PR-10a — gestão registra a quitação (dinheiro) e conduz o dossiê/ato de liberação I5.
     "charging:settle",
     // B-PATIO-REC-01 — gerar a cobrança on-line da taxa de pátio (= charging:settle).
@@ -1418,6 +1439,8 @@ export const ROLE_PERMISSIONS = {
   ],
   field_dispatcher: [
     "faq:read",
+    "authority_removals:read",
+    "authority_removals:receive",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1475,6 +1498,7 @@ export const ROLE_PERMISSIONS = {
   ],
   viewer: [
     "faq:read",
+    "authority_removals:read", // TRI:m-08
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1537,6 +1561,8 @@ export const ROLE_PERMISSIONS = {
   platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
     "faq:read",
+    "authority_removals:read",
+    "authority_removals:receive",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",
@@ -1860,6 +1886,7 @@ export const ROLE_PERMISSIONS = {
   ],
   auditor: [
     "faq:read",
+    "authority_removals:read",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
     "geographic:read",

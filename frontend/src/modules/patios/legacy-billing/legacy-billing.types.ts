@@ -64,7 +64,16 @@ export type LegacyErpCharge = {
   readonly settled: boolean;
 };
 
-export type LegacyEffect = {
+/** Pagou tudo no sistema antigo: a diária parou nesse dia. Sempre calculado pelo servidor. */
+export type LegacyPaidStop = {
+  readonly paidStopDay: string | null;
+  /** Pararia, mas ainda há cobrança em aberto no ERP. */
+  readonly stopBlockedByOpenCharges: boolean;
+  /** O que está em aberto no ERP fora as diárias. */
+  readonly openAmount: string | null;
+};
+
+export type LegacyEffect = LegacyPaidStop & {
   readonly firstErpDay: string | null;
   readonly dailies: number;
   /** Diárias do ERP que este registro estornaria. */
@@ -87,8 +96,12 @@ export type LegacyReview = {
   readonly entryDay: string | null;
   readonly today: string | null;
   readonly paidOn: string | null;
+  /** A data do sistema antigo não serve: dia que não existe ou no futuro. */
+  readonly paidOnIssue: "invalid" | "future" | null;
   readonly charges: readonly LegacyErpCharge[];
   readonly effect: LegacyEffect | null;
+  /** A parada que vale hoje pelo registro atual; nulo sem conferência válida. */
+  readonly currentPaidStop: LegacyPaidStop | null;
   /** O servidor diz se a pessoa pode lançar cobrança nova com valor digitado (charging:create + organização inteira). */
   readonly canPostNewItems: boolean;
 };

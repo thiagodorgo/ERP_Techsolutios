@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-triagem-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Triagem do pedido do órgão: precisa de banco migrado, com papel sem bypass de RLS e base própria no ensaio."
+}

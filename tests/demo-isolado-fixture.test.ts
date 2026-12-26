@@ -57,7 +57,8 @@ const TECNICOS: Record<string, RegExp> = {
   set: /^[A-Z_]{1,40}$/,
   procedimento: /^EXM-[A-Z0-9-]{1,30}$/,
   chassi: /^EXM[0-9A-Z]{1,30}$/,
-  documento: /^EXM-[A-Z0-9-]{1,30}$/,
+  // Além do código EXM, só o CNPJ fictício do cliente de exemplo (nenhum outro documento).
+  documento: /^(EXM-[A-Z0-9-]{1,30}|12\.345\.678\/0001-95)$/,
   direcao: /^(receivable|payable)$/,
   tipo_parte: /^[a-z_]{1,40}$/,
   meio: /^[a-z_]{1,40}$/,

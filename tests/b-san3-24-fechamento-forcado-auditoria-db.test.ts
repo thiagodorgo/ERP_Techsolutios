@@ -83,7 +83,7 @@ if (!connectionString) {
       assert.deepEqual(postura, [{ rolsuper: false, rolbypassrls: false }], "o app roda sem superusuário e sem atravessar a RLS");
 
       const financeGlobais = await client.role.findMany({ where: { key: "finance", tenant_id: null }, select: { id: true, _count: { select: { role_permissions: true } } } });
-      const braco: 1 | 2 = financeGlobais.some((r) => r._count.role_permissions > 0) ? 1 : 2;
+      const braco: 1 | 2 = financeGlobais.some((r) => r._count.role_permissions >= 20) ? 1 : 2;
 
       const tenant = await client.tenant.create({ data: { name: `SAN3-24 B7 ${suffix}`, slug: `san3-24-b7-${suffix}`, modules: DEMO_MODULES } });
       tenantId = tenant.id;

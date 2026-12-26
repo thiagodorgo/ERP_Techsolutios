@@ -1,9 +1,11 @@
-import { buildAccrualParams, computeDuePeriods } from "../charging/charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, localDateStr } from "../charging/charge.accrual.js";
 import type { AccrualContext, ProcessCharge } from "../charging/charge.types.js";
-import { dailyNetCents } from "../charging/charge.repository.js";
+import { confirmLegacyPaidStop, dailyNetCents, openNonDailyCents } from "../charging/charge.repository.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "../charging/charge.validators.js";
-import type { LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
+import { checkLegacyPaidOn, legacyPaidStopCandidate, type LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
 import { legacyHorizon, type LegacyCheckDays } from "./legacy-billed-period-check.validators.js";
+
+export { parseLegacyPaidOn } from "./release-legacy-billed-period.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — o que as rotas da conferência devolvem. Lista fechada (§2.8): nunca a
 // organização, a chave de origem do antigo, CPF, telefone ou caminho. O valor que o antigo guarda em "ve_valor_pago" é o
@@ -38,12 +40,19 @@ export type LegacyCheckReviewSource = {
   readonly status: LegacyBilledPeriodStatus;
   readonly block: LegacyCheckBlock | null;
   readonly history: readonly LegacyCheckRecord[]; // do mais novo para o mais antigo
-  readonly legacy: { readonly paidOn: string | null };
+  readonly legacy: { readonly paidOn: string | null }; // o texto como está no antigo; quem mostra confere a data
   readonly lines: readonly ProcessCharge[];
   readonly context: AccrualContext | undefined;
 };
 
-export type LegacyCheckEffect = {
+// B-PAGOU-PARA-DIARIA (F2) — pagou tudo no antigo: a diária parou em `paidStopDay` e não há diária a cobrar.
+export type LegacyPaidStopView = {
+  readonly paidStopDay: string | null;
+  readonly paidStopBlockedBy: "erp_charges_open" | null; // pararia, mas o ERP ainda tem cobrança em aberto
+  readonly openAmount: string; // o que está em aberto no ERP fora as diárias
+};
+
+export type LegacyCheckEffect = LegacyPaidStopView & {
   readonly legacyBilledThrough: string | null;
   readonly requiresPrepaid: boolean;
   readonly firstErpDay: string | null; // nulo: o teto já acabou com os dias do antigo
@@ -65,7 +74,12 @@ const LIVE_OTHER_KINDS: Readonly<Record<string, string>> = { REMOVAL: "Reboque",
 /** Diárias do ERP que passam a ser dias do antigo: com valor em pé e data até o último dia informado. */
 export function dailiesCoveredByLegacy(lines: readonly ProcessCharge[], through: string | null): readonly ProcessCharge[] {
   if (through === null) return [];
-  return lines.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate <= through && dailyNetCents(line.id, lines) > 0);
+  return standingDailies(lines).filter((line) => line.refDate! <= through);
+}
+
+/** Todas as diárias do ERP com valor em pé. */
+export function standingDailies(lines: readonly ProcessCharge[]): readonly ProcessCharge[] {
+  return lines.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && dailyNetCents(line.id, lines) > 0);
 }
 
 /** Reboque e adicionais do processo com valor em pé (o que a pessoa pode apontar como "já lançada"). */
@@ -73,32 +87,72 @@ export function standingOtherCharges(lines: readonly ProcessCharge[]): readonly 
   return lines.filter((line) => line.kind in LIVE_OTHER_KINDS && dailyNetCents(line.id, lines) > 0);
 }
 
+/** A parada que a resposta em edição daria se fosse registrada agora: a MESMA conta do registro e do motor. */
+export function previewPaidStop(input: {
+  readonly paidOnText: string | null;
+  readonly through: string | null;
+  readonly otherCharges: string | null;
+  readonly lines: readonly ProcessCharge[];
+  readonly timezone: string;
+  readonly now: Date;
+}): LegacyPaidStopView {
+  const { lines, through, otherCharges, now } = input;
+  const openCents = openNonDailyCents(lines, { checkedAt: now });
+  const candidate = legacyPaidStopCandidate({ through, otherCharges, checkedAt: now }, input.paidOnText);
+  const paidStopDay = candidate && confirmLegacyPaidStop(candidate, lines, input.timezone);
+  // Pararia se o livro estivesse zerado: o que segura é a cobrança em aberto, não a data.
+  const onlyDebtHolds = candidate !== null && paidStopDay === null && confirmLegacyPaidStop(candidate, [], input.timezone) !== null;
+  return { paidStopDay, paidStopBlockedBy: onlyDebtHolds ? "erp_charges_open" : null, openAmount: centsToMoney(openCents) };
+}
+
+/** A parada que vale HOJE, do motor. A diária que voltou a correr por dívida aberta na conferência não vira "quitado". */
+export function currentPaidStop(source: LegacyCheckReviewSource, now: Date): LegacyPaidStopView | null {
+  const [check] = source.history;
+  const { context, lines } = source;
+  if (!check || check.status !== "confirmed" || !context) return null;
+  const preview = previewPaidStop({
+    paidOnText: source.legacy.paidOn, through: check.legacyBilledThrough, otherCharges: check.otherCharges, lines, timezone: context.timezone, now,
+  });
+  const paidStopDay = context.legacyPaidStopAt ? context.legacyBilledThrough ?? null : null; // LEGACY_CURRENT_STOP_FROM_ENGINE
+  if (paidStopDay === null) return { ...preview, paidStopDay };
+  // Diária lançada antes de a parada valer continua devida até a correção da conferência: entra no que está em aberto.
+  const unpaidDailies = standingDailies(lines).filter((line) => line.settledAt === undefined);
+  const owedCents = unpaidDailies.reduce((sum, line) => sum + dailyNetCents(line.id, lines), openNonDailyCents(lines, { checkedAt: now }));
+  return { paidStopDay, paidStopBlockedBy: null, openAmount: centsToMoney(owedCents) };
+}
+
 /** O efeito sai do MOTOR, com a resposta informada no lugar da gravada; nunca de conta própria. */
 export function buildLegacyCheckEffect(input: {
   readonly context: AccrualContext & { readonly enteredAt: Date };
   readonly lines: readonly ProcessCharge[];
   readonly through: string | null;
+  readonly otherCharges: string | null; // resposta em edição; nula = ainda não respondeu
+  readonly paidOnText: string | null;
   readonly days: LegacyCheckDays;
   readonly unitPrice: number | undefined;
   readonly now: Date;
 }): LegacyCheckEffect {
   const { context, lines, through, now } = input;
+  const paidStop = previewPaidStop({ paidOnText: input.paidOnText, through, otherCharges: input.otherCharges, lines, timezone: context.timezone, now });
+  const stopped = paidStop.paidStopDay !== null;
   const asOf = context.frozenAt ? new Date(Math.min(now.getTime(), context.frozenAt.getTime())) : now;
-  const due = computeDuePeriods(buildAccrualParams({ ...context, legacyBilledThrough: through }, asOf));
-  const horizon = legacyHorizon(context, through, now);
-  const covered = dailiesCoveredByLegacy(lines, through);
+  // A parada GRAVADA sai da conta: aqui vale a resposta que a pessoa está editando.
+  const due = stopped ? [] : computeDuePeriods(buildAccrualParams({ ...context, legacyBilledThrough: through, legacyPaidStopAt: undefined }, asOf));
+  const horizon = stopped ? [] : legacyHorizon(context, through, now);
+  const covered = stopped ? standingDailies(lines) : dailiesCoveredByLegacy(lines, through);
   const unitAmount = input.unitPrice === undefined ? null : toMoneyString(input.unitPrice);
   return {
+    ...paidStop,
     legacyBilledThrough: through,
     requiresPrepaid: through !== null && through > input.days.today,
     firstErpDay: due[0]?.refDate ?? horizon[0] ?? null,
     dailyCount: due.length,
     unitAmount,
-    total: unitAmount === null ? null : centsToMoney(moneyToCents(unitAmount) * due.length),
+    total: stopped ? "0.00" : unitAmount === null ? null : centsToMoney(moneyToCents(unitAmount) * due.length),
     remainingCapDays: Math.max(0, horizon.length - due.length),
     reversedDailies: covered.filter((line) => line.settledAt === undefined).length,
     settledDays: settledDays(covered),
-    blocked: unitAmount === null ? "no_current_tariff" : null,
+    blocked: unitAmount === null && !stopped ? "no_current_tariff" : null,
   };
 }
 
@@ -106,8 +160,16 @@ export function settledDays(dailies: readonly ProcessCharge[]): readonly string[
   return [...new Set(dailies.filter((line) => line.settledAt !== undefined).map((line) => line.refDate!))].sort();
 }
 
-export function toLegacyCheckReviewDto(source: LegacyCheckReviewSource, days: LegacyCheckDays | null, effect: LegacyCheckEffect | null, canPostNewItems: boolean) {
-  const { legacy, lines } = source;
+export function toLegacyCheckReviewDto(
+  source: LegacyCheckReviewSource,
+  days: LegacyCheckDays | null,
+  effect: LegacyCheckEffect | null,
+  canPostNewItems: boolean,
+  now: Date,
+) {
+  const { lines } = source;
+  const today = localDateStr(now, source.context?.timezone ?? "America/Sao_Paulo");
+  const paidOn = checkLegacyPaidOn(source.legacy.paidOn, today);
   return {
     status: source.status,
     blockedReason: source.block,
@@ -117,7 +179,8 @@ export function toLegacyCheckReviewDto(source: LegacyCheckReviewSource, days: Le
     today: days?.today ?? null,
     lastCapDay: days?.lastCapDay ?? null,
     legacy: {
-      paidOn: legacy.paidOn, // LEGACY_REVIEW_PAID
+      paidOn: paidOn.day, // LEGACY_REVIEW_PAID
+      paidOnIssue: paidOn.issue,
       items: null, // os itens do sistema antigo ainda não são carregados
     },
     otherCharges: standingOtherCharges(lines).map((line) => ({
@@ -130,6 +193,7 @@ export function toLegacyCheckReviewDto(source: LegacyCheckReviewSource, days: Le
     })),
     canPostNewItems, // LEGACY_CHECK_CAN_POST
     effect,
+    currentPaidStop: currentPaidStop(source, now),
   };
 }
 
@@ -183,10 +247,4 @@ export function toLegacyCheckQueueDto(queue: LegacyCheckQueue, page: { readonly 
     })),
     meta: { total: queue.total, limit: page.limit, offset: page.offset, counts: queue.counts, pendingByYard: queue.pendingByYard },
   };
-}
-
-/** Data de pagamento do veículo no antigo. "0000-00-00" é o vazio do banco de origem. */
-export function parseLegacyPaidOn(value: unknown): string | null {
-  const day = typeof value === "string" ? /^(\d{4}-\d{2}-\d{2})/.exec(value.trim())?.[1] : undefined;
-  return day && !Number.isNaN(Date.parse(`${day}T00:00:00.000Z`)) ? day : null;
 }

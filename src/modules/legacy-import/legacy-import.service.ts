@@ -10,7 +10,7 @@ export class LegacyImportService {
       actor.permissions.includes("platform:legacy-import:run");
     const isOrganizationRunner =
       actor.roles.some((role) => role === "tenant_admin") && actor.permissions.includes("legacy_import:run");
-    if (!isPlatformRunner && !isOrganizationRunner) {
+    if (!isPlatformRunner && (!isOrganizationRunner || actor.tenantId !== input.tenantId)) {
       throw new LegacyImportAuthorizationError();
     }
     return this.runner.run(input);

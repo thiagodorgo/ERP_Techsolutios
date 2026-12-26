@@ -78,6 +78,7 @@
   "POST /api/v1/platform/cloud-costs/imports/manual-csv": "platform:cloud-costs:import",
   "POST /api/v1/platform/tenants": "platform:tenants:create",
   "POST /api/v1/platform/tenants/:tenantId/admin-user": "platform:users:create_admin",
+  "POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite": "platform:users:create_admin",
   "PUT /api/v1/platform/billing/economic-groups/:groupId/members": "platform:billing:manage",
   "PUT /api/v1/platform/billing/fx-rates/:month": "platform:billing:manage",
   "PUT /api/v1/platform/billing/providers/:provider": "platform:billing-providers:manage",

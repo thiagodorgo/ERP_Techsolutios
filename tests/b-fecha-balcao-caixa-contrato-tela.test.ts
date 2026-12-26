@@ -27,8 +27,8 @@ test("caixa do balcão: o que o servidor real monta é aceito pela tela, aberto 
       findReceiptRows: async () => rows,
       findUserNames: async () => new Map([["u-ana", "Ana"], ["u-bia", "Bia"]]),
       findBoardRows: async () => [
-        { yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta", accountIsActive: true, openSessionId: CASH_ID, openSessionOpenedAt: new Date(NOW), openSessionOpenedBy: "u-ana", openSessionOpeningCents: 5000n },
-        { yardId: "yard-2", yardName: "Pátio Sul", accountName: null, accountIsActive: null, openSessionId: null, openSessionOpenedAt: null, openSessionOpenedBy: null, openSessionOpeningCents: null },
+        { yardId: "yard-1", yardName: "Pátio Norte", yardActive: true, accountName: "Conta", accountIsActive: true, openSessionId: CASH_ID, openSessionOpenedAt: new Date(NOW), openSessionOpenedBy: "u-ana", openSessionOpeningCents: 5000n, previousCountedCents: 2500n, previousClosedAt: new Date(NOW), previousClosedBy: "u-bia", otherOpenSessions: [{ id: "s-outra", openedAt: new Date(NOW), openedBy: "u-ana", accountName: "Conta antiga" }] },
+        { yardId: "yard-2", yardName: "Pátio Sul", yardActive: false, accountName: null, accountIsActive: null, openSessionId: null, openSessionOpenedAt: null, openSessionOpenedBy: null, openSessionOpeningCents: null, previousCountedCents: null, previousClosedAt: null, previousClosedBy: null, otherOpenSessions: [] },
       ],
     };
     return new YardCashSessionService({ run: async (_tenant: string, work: (value: unknown) => unknown) => work(ctx) } as never, {} as never);
@@ -38,7 +38,9 @@ test("caixa do balcão: o que o servidor real monta é aceito pela tela, aberto 
 
   const [north, south] = adaptYardCashBoard(overTheWire(await serverFor(session).board(actor)));
   assert.deepEqual(north!.current, { id: CASH_ID, openedAt: NOW, openedBy: "Ana", received: "300.00", expected: "350.00" });
-  assert.deepEqual([south!.problem, south!.current], ["yard_account_missing", null]);
+  assert.deepEqual(north!.previous, { counted: "25.00", closedAt: NOW, closedBy: "Bia" });
+  assert.deepEqual(north!.others, [{ id: "s-outra", openedAt: NOW, openedBy: "Ana", accountName: "Conta antiga" }]);
+  assert.deepEqual([south!.problem, south!.current], ["yard_disabled", null]);
   const open = adaptYardCashDetail(overTheWire(await serverFor(session).detail(actor, CASH_ID, {})));
   assert.deepEqual([open.opening, open.received, open.otherInflow, open.otherOutflow, open.expected, open.closedAt], ["50.00", "300.00", "20.00", "20.00", "350.00", null]);
   assert.deepEqual(open.receipts.map((item) => [item.amount, item.receivedBy]), [["350.00", "Ana"], ["-50.00", "Usuário removido"]]);

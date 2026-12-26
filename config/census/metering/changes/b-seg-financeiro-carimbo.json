@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-seg-financeiro-carimbo",
+  "reason": "B-SEG-FINANCEIRO-CARIMBO F1 cria o lote e as linhas da marcação de pátio do dinheiro antigo, com RLS forçado por organização; as duas tabelas entram no censo de medição.",
+  "decisionRef": "B-SEG-FINANCEIRO-CARIMBO-F1",
+  "operations": [
+    { "kind": "include", "table": "financial_yard_stamp_batches" },
+    { "kind": "include", "table": "financial_yard_stamp_items" }
+  ]
+}

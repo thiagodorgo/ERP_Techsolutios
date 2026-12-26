@@ -150,3 +150,50 @@ test("Correção, baixa e lista ocultam outro pátio com 404 e zero escrita", as
   assert.equal((await repository.findById(user.tenantId, blocked.id, created.id))?.version, 1);
   assert.equal(repository.listVersionsForTests(created.id).length, 0);
 });
+
+test("M05-08a criação exige acesso ao pátio e não grava fora do escopo", async () => {
+  const { impound, repository } = setup();
+  const user = actor();
+  const yard = randomUUID();
+  const allowed = processRow(user.tenantId, yard);
+  const blocked = processRow(user.tenantId, randomUUID());
+  for (const process of [allowed, blocked]) {
+    impound.seedProcessForTests(process);
+    repository.registerForRepairReleaseForTests({
+      id: randomUUID(), tenantId: user.tenantId, processId: process.id, kind: "FOR_REPAIR", status: "AUTHORIZED",
+      repairDeadline: new Date("2026-12-20T12:00:00.000Z"),
+    });
+  }
+  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, yard, blocked.profileId));
+  await assert.rejects(() => service.create(user, blocked.id),
+    (error: unknown) => error instanceof PresentationError && error.statusCode === 404 && error.reason === "presentation_not_found");
+  assert.equal((await repository.list({ tenantId: user.tenantId, limit: 25, offset: 0, now: new Date() })).total, 0);
+  assert.equal((await impound.listEvents(user.tenantId, blocked.id)).length, 0);
+  assert.equal((await service.create(user, allowed.id)).processId, allowed.id);
+});
+
+test("M05-08a anulação exige acesso ao pátio e não altera outro pátio", async () => {
+  const { impound, repository } = setup();
+  const user = actor();
+  const yard = randomUUID();
+  const allowed = processRow(user.tenantId, yard);
+  const blocked = processRow(user.tenantId, randomUUID());
+  for (const process of [allowed, blocked]) {
+    impound.seedProcessForTests(process);
+    repository.registerForRepairReleaseForTests({
+      id: randomUUID(), tenantId: user.tenantId, processId: process.id, kind: "FOR_REPAIR", status: "AUTHORIZED",
+      repairDeadline: new Date("2026-12-20T12:00:00.000Z"),
+    });
+  }
+  const unrestricted = new PresentationService(repository, undefined, impound);
+  const blockedPresentation = await unrestricted.create(user, blocked.id);
+  const allowedPresentation = await unrestricted.create(user, allowed.id);
+  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, yard, blocked.profileId));
+  const before = await repository.findById(user.tenantId, blocked.id, blockedPresentation.id);
+  const eventsBefore = await impound.listEvents(user.tenantId, blocked.id);
+  await assert.rejects(() => service.void(user, blocked.id, blockedPresentation.id, { reason: "Duplicidade" }),
+    (error: unknown) => error instanceof PresentationError && error.statusCode === 404 && error.reason === "presentation_not_found");
+  assert.deepEqual(await repository.findById(user.tenantId, blocked.id, blockedPresentation.id), before);
+  assert.deepEqual(await impound.listEvents(user.tenantId, blocked.id), eventsBefore);
+  assert.ok((await service.void(user, allowed.id, allowedPresentation.id, { reason: "Duplicidade" })).voidedAt);
+});

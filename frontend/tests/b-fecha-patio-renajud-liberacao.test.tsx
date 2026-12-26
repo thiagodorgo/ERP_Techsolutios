@@ -56,6 +56,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const release = (kind: string) => ({
   id: "rel-1", processId: "proc-1", kind, status: "IN_PROGRESS", authorityApprovedAt: null, recipientName: null, recipientDocument: null, recipientRelationship: null,
   repairDeadline: kind === "FOR_REPAIR" ? at(20) : null, releasedAt: null, settledTotal: null, createdAt: at(-1), updatedAt: at(-1),
+  version: "rel-1:1",
 });
 const auction = (status: string) => ({ data: { attempts: [], edicts: [], strike_count: 0, max_attempts: 2, status, resale_pending: false, custody_seq: 1 } });
 

@@ -52,6 +52,13 @@ if (!connectionString) {
   const tenants: string[] = [];
 
   async function request(actor: Actor, method: string, path: string, body?: Json): Promise<Reply> {
+    const versioned = method === "POST" && /^([^/]+)\/release\/(?:recipient|transport|consume)$/.exec(path);
+    if (versioned) {
+      const current = await request(actor, "GET", `${versioned[1]}/release`);
+      const version = current.body.data?.version;
+      if (current.status !== 200 || typeof version !== "string") throw new Error(`Falha lendo versão: ${current.status}`);
+      body = { ...body, expected_version: version };
+    }
     const response = await fetch(`${baseUrl}/api/v1/impound-processes/${path}`, {
       method, headers: { "content-type": "application/json", authorization: `Bearer ${actor.token}` },
       ...(body ? { body: JSON.stringify(body) } : {}),

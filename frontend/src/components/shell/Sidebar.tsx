@@ -1,4 +1,4 @@
-import { Bell, ChevronLeft, ChevronRight, LogOut, Search, type LucideIcon } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, LogOut, Search, Settings, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -36,6 +36,10 @@ export type SidebarProps = {
   readonly bell?: { readonly href: string; readonly unread: number } | null;
   /** Encaixe do gatilho do menu de aparência de cada shell. */
   readonly appearance?: ReactNode;
+  /** A engrenagem de "Minhas configurações" no cartão de quem entrou. */
+  readonly settingsHref?: string;
+  /** A foto da própria pessoa; sem ela, as iniciais. */
+  readonly photoUrl?: string | null;
 };
 
 const SEARCH_LABEL = "Buscar ou ir para…";
@@ -87,6 +91,8 @@ export function Sidebar({
   onOpenSearch,
   bell,
   appearance,
+  settingsHref,
+  photoUrl,
 }: SidebarProps) {
   const toggleLabel = collapsed ? "Expandir menu" : "Recolher menu";
   const displayName = userName?.trim() ? userName.trim() : roleLabel;
@@ -129,24 +135,37 @@ export function Sidebar({
 
       <div className="ps-sb__usuario">
         <span className="ps-sb__avatar" aria-hidden="true">
-          {initials(displayName)}
+          {photoUrl ? <img src={photoUrl} alt="" /> : initials(displayName)}
         </span>
         <div className="ps-sb__info">
           <b>{displayName}</b>
           {displayName !== roleLabel ? <small>{roleLabel}</small> : null}
         </div>
-        {appearance ? <span className="ps-sb__aparencia">{appearance}</span> : null}
+        {settingsHref ? (
+          <Link
+            className="ps-sb__btn ps-sb__ajustes ps-alvo"
+            to={settingsHref}
+            title="Minhas configurações"
+            aria-label="Minhas configurações"
+            aria-current={activePath === settingsHref ? "page" : undefined}
+          >
+            <Settings size={16} aria-hidden="true" focusable="false" />
+          </Link>
+        ) : null}
       </div>
 
-      {onOpenSearch ? (
-        <button type="button" className="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K" title={collapsed ? SEARCH_LABEL : undefined} onClick={onOpenSearch}>
-          <Search size={16} aria-hidden="true" focusable="false" />
-          <span className="ps-sb__busca-texto">{SEARCH_LABEL}</span>
-          <kbd className="ps-sb__kbd" aria-hidden="true">
-            Ctrl K
-          </kbd>
-        </button>
-      ) : null}
+      <div className="ps-sb__linha">
+        {onOpenSearch ? (
+          <button type="button" className="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K" title={collapsed ? SEARCH_LABEL : undefined} onClick={onOpenSearch}>
+            <Search size={16} aria-hidden="true" focusable="false" />
+            <span className="ps-sb__busca-texto">{SEARCH_LABEL}</span>
+            <kbd className="ps-sb__kbd" aria-hidden="true">
+              Ctrl K
+            </kbd>
+          </button>
+        ) : null}
+        {appearance ? <span className="ps-sb__aparencia">{appearance}</span> : null}
+      </div>
 
       <nav className="ps-sb__menu" aria-label={navLabel}>
         {groups.map((group, index) => {

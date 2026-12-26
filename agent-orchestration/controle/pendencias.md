@@ -19241,3 +19241,21 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
 - **fato:** `authority_removal_requests.yard_id` não muda quando o pátio da OS é trocado; a fila do órgão não foi alterada neste bloco.
 - **critério de encerramento:** resposta do dono sobre a fila do órgão, aplicada com teste ou registrada como mantida.
+
+## P-CRED-LINK-SES-LIGACAO (2026-12-26) — o envio do link de criar senha da autoridade está desligado — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **dono:** `B-CRED-AUTORIDADE-LINK` (fatia de ligação) · **bloqueia:** sim, o uso do cadastro novo em produção.
+- **fato:** a porta de e-mail do link nasce desligada: a credencial fica em Aguardando envio e o reenvio responde 503. A porta única de e-mail (`src/infra/email/create-email-sender.ts`) já existe (`P-EMAIL-AUTORIDADE-LINK`), mas pede corpo em HTML e limite de envios por organização. A página do portal que o link abre está pronta neste mesmo ramo.
+- **critério de encerramento:** a porta do link usa a porta única e `AUTHORITY_PORTAL_PUBLIC_URL`, com teste, e um envio real conferido.
+
+## P-CRED-TELAS-CONTRATO-NOVO (2026-12-26) — a tela atual de credenciais usa o contrato antigo — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **dono:** `B-CRED-AUTORIDADE-LINK` (fatia de telas) · **bloqueia:** sim, publicar o servidor sem a tela.
+- **fato:** o formulário manda `authority_unit_id` e a tela oferece trocar a senha; o servidor agora responde 400 e 409. As telas do console e a página do portal em que o agente cria a senha estão prontas neste mesmo ramo, com teste (T-15 a T-18); falta publicar tudo junto com o servidor.
+- **critério de encerramento:** telas do console e do portal no contrato novo, publicadas junto com o servidor.
+
+## P-CRED-4 (2026-12-26) — corrigir o e-mail do agente no reenvio do link — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
+- **fato:** o reenvio vai sempre para o e-mail gravado; e-mail digitado errado e credencial antiga sem e-mail não têm correção.
+- **critério de encerramento:** resposta do dono, aplicada com teste ou registrada como mantida.

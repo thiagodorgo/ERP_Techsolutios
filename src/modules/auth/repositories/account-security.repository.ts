@@ -14,7 +14,7 @@ import type {
   SecurityUser,
   StoredMfaEnrollment,
 } from "../services/account-security.service.js";
-import { lockPasswordFamily, readActorPasswordFamily } from "../services/password-family.js";
+import { lockPasswordFamily, passwordFamilyLockKey, readActorPasswordFamily } from "../services/password-family.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 
@@ -256,15 +256,15 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     return withTenantRls(this.client, tenantId, async (tx) => readEnrollmentRow(tx, tenantId, userId));
   }
 
-  // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator: sob as travas `mfa` e `mfa-login` do par (a mesma ordem
-  // da revogação), tudo o que `work` fizer pelo repositório recebido roda nesta ÚNICA transação — reconferir o
-  // passe, gastar código, consumir o passe, ativar, zerar falhas e abrir a sessão (pelo `tx` entregue) valem juntos ou não valem.
+  // A família vem primeiro, como na troca e na recuperação de senha. Depois tomamos `mfa` e `mfa-login`,
+  // na ordem da revogação. Reconferir, consumir, ativar e abrir sessão usam esta ÚNICA transação.
   runSecondFactorUnit<R>(
     tenantId: string,
     userId: string,
     work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient) => Promise<R>,
   ): Promise<R> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await lockPasswordFamily(tx, tenantId, userId);
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
       return work(new PrismaAccountSecurityRepository(joinedTo(tx)), tx);
@@ -437,6 +437,24 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     return withTenantRls(this.client, tenantId, (tx) => tx.mfaRecoveryCode.count({
       where: { tenant_id: tenantId, user_id: userId, used_at: null },
     }));
+  }
+
+  // A conclusão relê a credencial na transação que abre a sessão. A unidade já tomou a trava da família
+  // antes das travas do fator; o try-lock também preserva a falha fechada se este método for usado isoladamente.
+  async recheckPasswordUnchanged(tenantId: string, userId: string, sinceMs: number): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const key = await passwordFamilyLockKey(tx, tenantId, userId);
+      const [row] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(hashtext(${key})) AS locked
+      `;
+      if (row?.locked !== true) return false;
+      const user = await tx.user.findFirst({
+        where: { id: userId, tenant_id: tenantId },
+        include: { local_auth_credentials: { select: { password_updated_at: true }, take: 1 } },
+      });
+      const updatedAt = user?.local_auth_credentials[0]?.password_updated_at ?? null;
+      return !(updatedAt && updatedAt.getTime() > sinceMs);
+    });
   }
 
   readLoginPair(tenantId: string, userId: string) {

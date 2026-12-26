@@ -51,9 +51,6 @@ const SUBMITTERS: Readonly<Record<AccountLinkKind, (token: string, password: str
   recovery: completePasswordRecovery,
 };
 
-/** O login já mostra este aviso (`LoginPage.tsx`, estado da navegação): "Senha alterada. Entre com a nova senha." */
-const SUCCESS_NOTICE: LoginNotice = "senha-alterada";
-
 const EMPTY_VALUES: Readonly<Record<AccountLinkField, string>> = { next: "", confirm: "" };
 
 export function useAccountLinkForm(kind: AccountLinkKind): AccountLinkViewModel {
@@ -138,7 +135,9 @@ export function useAccountLinkForm(kind: AccountLinkKind): AccountLinkViewModel 
         if (link.current.token !== token) return;
         link.current.token = null;
         inFlight.current = false;
-        navigate("/login", { replace: true, state: { aviso: SUCCESS_NOTICE } });
+        // B-SENHA-CONVITE (F4): o convite cria a senha, a recuperação troca; o login avisa cada um.
+        const aviso: LoginNotice = kind === "invitation" ? "senha-criada" : "senha-alterada";
+        navigate("/login", { replace: true, state: { aviso } });
         return;
       } catch (error) {
         if (link.current.token !== token) return;

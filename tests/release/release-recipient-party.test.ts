@@ -16,6 +16,7 @@ import type { ReleaseActorContext } from "../../src/modules/release/release.type
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../../src/modules/tariffs/tariff.service.js";
 import { attachReleaseDocument } from "../helpers/release-approval-document.js";
+import { contatoEmail, contatosDoProprietario } from "../helpers/pessoa-completa.js";
 
 // B-LEG-M08-03 — quem retira entre as pessoas do processo: relação derivada do papel, procuração exigida para
 // procurador, terceiro com autorização explícita, quem recebe a nota, isolamento e cadeia sem PII. Fixtures sintéticas.
@@ -108,7 +109,7 @@ async function expectReason(promise: Promise<unknown>, reason: string): Promise<
   await assert.rejects(promise, (error: unknown) => (error as { reason?: string }).reason === reason, `expected reason ${reason}`);
 }
 
-const ownerInput = { role: "OWNER", display_name: "Proprietário Sintético Alfa", document_type: "CPF", document: "52998224725" };
+const ownerInput = { contacts: contatosDoProprietario(), role: "OWNER", display_name: "Proprietário Sintético Alfa", document_type: "CPF", document: "52998224725" };
 
 test("quem retira escolhido entre as pessoas do processo: retrato preenchido da pessoa e relação derivada do papel", async () => {
   const tenantId = reset();
@@ -124,7 +125,7 @@ test("quem retira escolhido entre as pessoas do processo: retrato preenchido da 
     assert.equal(started.release.recipientDocument, "52998224725");
     assert.equal(started.release.recipientRelationship, "OWNER");
     // Troca para condutor via setRecipient (papel DRIVER da mesma pessoa em outro processo não vale).
-    const driver = await parties.register(partyActor(tenantId), processId, { role: "DRIVER", display_name: "Condutor Sintético Beta", document_type: "CPF", document: "11144477735" });
+    const driver = await parties.register(partyActor(tenantId), processId, { contacts: [contatoEmail()], role: "DRIVER", display_name: "Condutor Sintético Beta", document_type: "CPF", document: "11144477735" });
     const updated = await release.setRecipient(who, processId, { recipient_party_id: driver.party.id });
     assert.equal(updated.recipientRelationship, "DRIVER");
     assert.equal(updated.recipientName, "Condutor Sintético Beta");
@@ -140,11 +141,11 @@ test("procurador: procuração no retrato libera; sem procuração o backend rec
     const parties = createMemoryProcessPartyService();
     const release = createMemoryReleaseService();
     await release.start(who, processId, {});
-    const attorney = await parties.register(partyActor(tenantId), processId, { role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "11144477735", procuracao_reference: "PROC-2026-0001" });
+    const attorney = await parties.register(partyActor(tenantId), processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sintético", document_type: "CPF", document: "11144477735", procuracao_reference: "PROC-2026-0001" });
     const ok = await release.setRecipient(who, processId, { recipient_party_id: attorney.party.id });
     assert.equal(ok.recipientRelationship, "ATTORNEY");
     // Papel ATTORNEY sem procuração no retrato (inserido direto no repositório) → a liberação recusa mesmo assim.
-    const bare = await parties.register(partyActor(tenantId), processId, { role: "ATTORNEY", display_name: "Procurador Sem Procura", document_type: "CPF", document: "39053344705", procuracao_reference: "PROC-X" });
+    const bare = await parties.register(partyActor(tenantId), processId, { contacts: [contatoEmail()], role: "ATTORNEY", display_name: "Procurador Sem Procura", document_type: "CPF", document: "39053344705", procuracao_reference: "PROC-X" });
     await getMemoryProcessPartyRoleRepositoryForTests().create({
       tenantId, processId, partyId: bare.party.id, role: "ATTORNEY",
       snapshot: { displayName: "Procurador Sem Procura", documentType: "CPF", documentKey: "39053344705", documents: [], contacts: [], recordedAt: new Date().toISOString() },
@@ -164,7 +165,7 @@ test("terceiro fora das pessoas do processo exige autorização explícita e vir
     const who = actor(tenantId);
     const release = createMemoryReleaseService();
     await release.start(who, processId, {});
-    const stranger = await createMemoryPartyService().create(partyActor(tenantId), { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [], kinds: [] });
+    const stranger = await createMemoryPartyService().create(partyActor(tenantId), { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [contatoEmail()], kinds: [] });
     await expectReason(release.setRecipient(who, processId, { recipient_party_id: stranger.id }), "third_party_authorization_required");
     const ok = await release.setRecipient(who, processId, { recipient_party_id: stranger.id, recipient_authorization: "AUT-2026-0001" });
     assert.equal(ok.recipientRelationship, "THIRD_PARTY");

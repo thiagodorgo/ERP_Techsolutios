@@ -86,6 +86,10 @@ export type ReleaseRequirementCheck = {
   readonly updatedAt: Date;
 };
 
+// B-LIBERACAO-VERSAO (F1) — carimbo de quem gravou cada campo, em qual versão. NUNCA guarda valor (§2.8).
+export type FieldVersionStamp = { readonly v: number; readonly by: string | null };
+export type FieldVersions = Record<string, FieldVersionStamp>;
+
 // Dossiê da liberação. settledTotal = string canônica "0.00" (Decimal(12,2)).
 export type ImpoundRelease = {
   readonly id: string;
@@ -132,6 +136,10 @@ export type ImpoundRelease = {
   readonly releasedAt?: Date;
   readonly repairDeadline?: Date;
   readonly settledTotal?: string;
+  // B-LIBERACAO-VERSAO (F1) — versão de conteúdo (sobe a cada gravação ACEITA de campo digitado) e carimbos por campo.
+  // contentVersion alimenta o token de leitura; fieldVersions fica FORA da resposta (usa-se só na conferência).
+  readonly contentVersion: number;
+  readonly fieldVersions: FieldVersions;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -256,6 +264,8 @@ export type ExitForRepairInput = {
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY
   readonly actorId?: string;
   readonly occurredAt: Date;
+  // B-LIBERACAO-VERSAO (F1) — token de leitura (opcional por dentro; a rota exige quando já há saída montada).
+  readonly expectedVersion?: string;
 };
 
 // Ω5P PR-10b — RETORNO atômico: lock (expectedFrom RELEASED_FOR_REPAIR) + dossiê→RETURNED + STATUS_CHANGE (não congela).
@@ -283,6 +293,7 @@ export type RecipientContactFields = {
 
 export type SetRecipientInput = RecipientContactFields & {
   readonly tenantId: string;
+  readonly processId: string;
   readonly releaseId: string;
   readonly recipientName?: string;
   readonly recipientDocument?: string;
@@ -292,6 +303,12 @@ export type SetRecipientInput = RecipientContactFields & {
   // B-LEG-M01-06a (§1 item 7) — contato do retirador e data informada (T-09/T-10).
   readonly releaseDateInformed?: Date;
   readonly actorId?: string;
+  // B-LIBERACAO-VERSAO (F1) — token de leitura `<id>:<número>` (opcional por dentro: chamada interna não confere).
+  readonly expectedVersion?: string;
+  // Terceiro a registrar NO PROCESSO, dentro da transação da gravação (depois da conferência da versão).
+  readonly recipientRegistration?: RecipientRegistration;
+  // Se o ator lê dado pessoal (parties:read_personal): habilita a exceção "repeti a minha própria gravação".
+  readonly readsPersonal?: boolean;
 };
 
 // B-LEG-M01-06a (§1 item 3) — POST …/release/transport: SOBRESCREVE modo + placa normalizada do release ATIVO. Após o
@@ -303,6 +320,9 @@ export type SetTransportInput = {
   readonly transportMode: TransportMode;
   readonly carrierPlate: string | null;
   readonly actorId?: string;
+  // B-LIBERACAO-VERSAO (F1) — token de leitura `<id>:<número>` (opcional por dentro).
+  readonly expectedVersion?: string;
+  readonly readsPersonal?: boolean;
 };
 
 export type SetRequirementCheckInput = {
@@ -354,6 +374,8 @@ export type ConsumeReleaseInput = {
   readonly chargeBasis: ReleaseChargeBasis;
   /** Somente a rota real ativa o fechamento; callers probatórios legados do repositório mantêm o snapshot. */
   readonly closeDailiesInsideTransaction?: boolean;
+  // B-LIBERACAO-VERSAO (F1) — token de leitura (opcional por dentro; a rota exige na borda).
+  readonly expectedVersion?: string;
 };
 
 // B-LEG-M09-05 — ato de revogação da liberação pela autoridade/console. O APPROVED original fica intacto;
@@ -387,6 +409,14 @@ export type RevertReleaseInput = {
   readonly clientActionId: string;
   readonly requestHash: string;
   readonly occurredAt: Date;
+};
+
+// B-LIBERACAO-VERSAO (F1) — dados do terceiro a registrar NO PROCESSO dentro da transação da gravação.
+export type RecipientRegistration = {
+  readonly partyId: string;
+  readonly processId: string;
+  readonly snapshot: PartyRoleSnapshot;
+  readonly source: string;
 };
 
 // B-AUTORIZACAO-INTERNA-DESFAZER — desfaz uma autorização dada POR DENTRO (release:approve), sem apagar história.

@@ -104,7 +104,7 @@ test("B-LEG-M07-08 R2: a carga só escreve arquivo, correspondência e espera; n
     globalThis.fetch = originalFetch;
   }
   assert.equal(networkCalls, 0);
-  const allowed = new Set(["createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranchIds", "countOpenBlockingIssues"]);
+  const allowed = new Set(["createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranches", "readLegacyImportBranchBinding", "countOpenBlockingIssues"]);
   assert.deepEqual([...new Set(calls)].filter((name) => !allowed.has(name)), [], "só chamadas de carga");
   assert.ok(calls.includes("commitTable"));
   for (const commit of repository.commits) {
@@ -160,9 +160,13 @@ class RecordingRepository implements LegacyImportRepository {
     return { batch: this.batch, records: input.records.map((record) => ({ id: randomUUID(), source_key: record.sourceKey }) as never) };
   }
 
-  async listTenantBranchIds(): Promise<readonly string[]> {
-    this.calls.push("listTenantBranchIds");
+  async listTenantBranches(): Promise<readonly { id: string; kind: string; status: string }[]> {
+    this.calls.push("listTenantBranches");
     return [];
+  }
+  async readLegacyImportBranchBinding(): Promise<string | null> {
+    this.calls.push("readLegacyImportBranchBinding");
+    return null;
   }
 
   async countOpenBlockingIssues(): Promise<number> {

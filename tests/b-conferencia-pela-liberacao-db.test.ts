@@ -101,7 +101,7 @@ if (!url) {
   }
 
   async function seed(org: Org = own, options: {
-    yard?: 0 | 1; promoted?: boolean; noYard?: boolean; entry?: Date; paidOn?: string; profileId?: string;
+    yard?: 0 | 1; promoted?: boolean; noYard?: boolean; entry?: Date; paidOn?: string | null; profileId?: string;
   } = {}): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
       tenant_id: org.tenantId, profile_id: options.profileId ?? org.profileId, origin_authority: "Autoridade",
@@ -114,7 +114,7 @@ if (!url) {
     const key = randomUUID();
     const record = await admin.historicalRecord.create({ data: {
       tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, record_class: "work", period_state: "historical",
-      payload: { ve_data_pagto: options.paidOn ?? "2026-06-15", ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: org.batchId,
+      payload: { ve_data_pagto: options.paidOn === undefined ? "2026-06-15" : options.paidOn, ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: org.batchId,
     } });
     if (options.promoted) {
       await admin.historicalLink.create({ data: {
@@ -129,6 +129,9 @@ if (!url) {
     }
     return process.id;
   }
+
+  // Sem data de pagamento no antigo a diária corre depois do último dia cobrado (quem já pagou: b-pagou-para-diaria-legado-db).
+  const seedUnpaid = (): Promise<string> => seed(own, { paidOn: null });
 
   const lines = (processId: string) => admin.processCharge.findMany({ where: { process_id: processId }, orderBy: [{ kind: "asc" }, { ref_date: "asc" }, { created_at: "asc" }] });
   const checks = (processId: string) => admin.legacyBilledPeriodCheck.findMany({ where: { impound_process_id: processId }, orderBy: { seq: "asc" } });
@@ -197,7 +200,6 @@ if (!url) {
         accessScopes: new RlsUserAccessScopeRepository(role.client),
         yards: { findYardById: async (tenantId: string, yardId: string) => ({ id: yardId, tenant_id: tenantId, name: "Pátio", address: "Rua", timezone: "America/Sao_Paulo", branch_id: null }) },
       } as never,
-      undefined,
       undefined,
       createPrismaLegacyBilledPeriodReader(role.client),
     );
@@ -427,7 +429,7 @@ if (!url) {
   });
 
   test("outro patio e outra organizacao: o mesmo 404 e nada gravado", async () => {
-    const mine = await seed();
+    const mine = await seedUnpaid();
     const registered = await service.register(own.actor, mine, confirmed("2026-06-14"));
     assert.deepEqual(registered.effect, { reversedDailies: 0, postedDailies: 5, postingBlocked: false });
 
@@ -565,8 +567,8 @@ if (!url) {
 
   test("conferencia da liberacao e do gestor dao o mesmo livro", async () => {
     // Dois veículos gêmeos: mesma entrada, mesmo recibo. Gestor confere um, Liberação confere o outro.
-    const gestorProcess = await seed();
-    const liberacaoProcess = await seed();
+    const gestorProcess = await seedUnpaid();
+    const liberacaoProcess = await seedUnpaid();
     const gestor = actorOf(own.tenantId, await createUser(own.tenantId, { scope_type: "ORGANIZATION" }), { roles: ["manager"] });
     const liberacao = actorOf(own.tenantId, await createUser(own.tenantId, { scope_type: "ORGANIZATION" }), {
       roles: ["legacy_release_operator"], permissions: ["charging:settle", "release:process"],
@@ -608,7 +610,7 @@ if (!url) {
     assert.equal(mounted.transitioned, false);
     assert.equal(mounted.view.release.kind, "FOR_REPAIR");
     // Autoridade registra (equivalente ao approve, sem o ato de documento de teste) e a SAÍDA transiciona.
-    await admin.impoundRelease.update({ where: { id: mounted.view.release.id }, data: { authority_approved_at: saturdayNight, authority_approved_by: own.userId } });
+    await admin.impoundRelease.update({ where: { id: mounted.view.release.id }, data: { status: "AUTHORIZED", authority_approved_at: saturdayNight, authority_approved_by: own.userId } });
     const exited = await release.startForRepair(who, repairable, repairBody);
     assert.equal(exited.transitioned, true);
     assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: repairable } })).status, "RELEASED_FOR_REPAIR");

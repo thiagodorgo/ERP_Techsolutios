@@ -347,4 +347,60 @@ if (!connectionString) {
       current = makeService();
     }
   });
+
+  test("T-B-DB01/04: pré-entrada da recepção usa o tenant do ator e não grava dinheiro", { timeout: CASE_TIMEOUT_MS }, async () => {
+    current = makeService();
+    const org = await seedOrg();
+    const other = await seedOrg();
+    const body = entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false, tenant_id: other.tenantId });
+    const response = await post(org, body);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    assert.equal(response.body.data.status, "IN_REMOVAL");
+    assert.equal(response.body.data.enteredAt, null);
+    assert.equal(response.body.data.serviceOrderId, null);
+    assert.equal(response.body.data.preentrySource, "RECEPTION_WEB");
+    assert.equal("tenant_id" in response.body.data, false);
+    assert.equal("custodyHashHead" in response.body.data, false);
+    assert.deepEqual(await counts(org.tenantId), { processes: 1, charges: 0, events: 1 });
+    assert.deepEqual(await counts(other.tenantId), { processes: 0, charges: 0, events: 0 });
+    const events = await admin.custodyEvent.findMany({ where: { tenant_id: org.tenantId } });
+    assert.deepEqual(events[0]?.payload, { from: null, to: "IN_REMOVAL", reason: "simple_preentry_created", source: "RECEPTION_WEB" });
+  });
+
+  test("T-B-DB01: pátio ou perfil de outro tenant são 404 sem gravação", { timeout: CASE_TIMEOUT_MS }, async () => {
+    current = makeService();
+    const org = await seedOrg();
+    const other = await seedOrg();
+    for (const patch of [{ yard_id: other.yardId }, { profile_id: other.profileId }]) {
+      const response = await post(org, entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false, ...patch }));
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.error?.reason, "not_found");
+      assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
+      assert.deepEqual(await counts(other.tenantId), { processes: 0, charges: 0, events: 0 });
+    }
+  });
+
+  test("T-B-DB04: falha no evento após INSERT reverte o processo pela rota", { timeout: CASE_TIMEOUT_MS }, async () => {
+    const org = await seedOrg();
+    const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const { RlsPrismaBranchRepository } = await import("../src/modules/branches/branch-prisma.repository.js");
+    const real = new RlsPrismaImpoundRepository(role.client);
+    const failing = new Proxy(real, {
+      get(target, property) {
+        if (property === "createProcess") return (input: Parameters<typeof real.createProcess>[0]) =>
+          real.createProcess({ ...input, openingEvent: { ...input.openingEvent, actorId: randomUUID() } });
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    current = new ImpoundService(failing, undefined, undefined, undefined, undefined, new RlsPrismaBranchRepository(role.client));
+    try {
+      const response = await post(org, entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false }));
+      assert.ok(response.status >= 400, JSON.stringify(response.body));
+      assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
+      const anchors = await admin.auditLog.count({ where: { tenant_id: org.tenantId, action: "impound.custody_event.appended" } });
+      assert.equal(anchors, 0);
+    } finally { current = makeService(); }
+  });
 }

@@ -33,7 +33,8 @@ const LEGACY_IMPORT_DISPATCH_WRITER = "src/modules/legacy-import/legacy-import-p
 // Medido por `grep -rn "new PrismaWorkOrderRepository(" src` em origin/main 07898adf (fatia 0 do bloco), mais o escopo de
 // escrita da fatia 6 (`work-order-scope.ts`: a OS criada dentro da transação da aprovação do orçamento).
 const WORK_ORDER_REPOSITORY_FACTORIES: readonly string[] = [
-  "src/modules/authority/authority-removal.repository.ts",
+  // A triagem moveu o aceite para a unidade transacional, sem adicionar fábrica.
+  "src/modules/authority/authority-removal-unit.ts",
   "src/modules/work-orders/work-order-prisma.repository.ts",
   "src/modules/work-orders/work-order-scope.ts",
 ];

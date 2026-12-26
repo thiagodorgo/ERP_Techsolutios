@@ -23,7 +23,9 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
   }
   async updateDraft(input: UpdatePurchaseOrderDraftInput, at: Date) {
     const result = await this.client.purchaseOrder.updateMany({ where: { tenant_id: input.tenantId, id: input.id, status: "draft" }, data: { ...(input.supplierId !== undefined ? { supplier_id: input.supplierId, supplier_name: input.supplierName ?? null } : {}), ...(input.vehicleId !== undefined ? { vehicle_id: input.vehicleId } : {}), ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}), ...(input.title !== undefined ? { title: input.title } : {}), ...(input.notes !== undefined ? { notes: input.notes } : {}), updated_at: at } });
-    if (!result.count) return undefined; if (input.items) { await this.client.purchaseOrderItem.deleteMany({ where: { tenant_id: input.tenantId, purchase_order_id: input.id } }); await this.writeItems(input.tenantId, input.id, input.items); } return this.mustFind(input.tenantId, input.id);
+    if (!result.count) return undefined;
+    // A gravação acima já trava o rascunho: os itens lidos aqui são os que valem até o fim da transação.
+    if (input.items) { const items = typeof input.items === "function" ? input.items((await this.mustFind(input.tenantId, input.id)).items) : input.items; await this.client.purchaseOrderItem.deleteMany({ where: { tenant_id: input.tenantId, purchase_order_id: input.id } }); await this.writeItems(input.tenantId, input.id, items); } return this.mustFind(input.tenantId, input.id);
   }
   async transition(input: PurchaseOrderTransition) {
     const result = await this.client.purchaseOrder.updateMany({ where: { tenant_id: input.tenantId, id: input.id, status: { in: [...input.from] } }, data: { status: input.to, ...(input.approvalId !== undefined ? { approval_id: input.approvalId } : {}), ...(input.to === "submitted" ? { submitted_at: input.at } : {}), ...(["approved", "rejected"].includes(input.to) ? { decided_at: input.at } : {}), ...(input.to === "ordered" ? { ordered_at: input.at } : {}), ...(input.to === "canceled" ? { canceled_at: input.at } : {}), updated_at: input.at } });

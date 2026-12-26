@@ -109,7 +109,7 @@ async function bootstrap(connection: string) {
   return { client, reconcile };
 }
 
-type TenantCtx = { tenantId: string; profileId: string; catalogId: string };
+type TenantCtx = { tenantId: string; profileId: string; catalogId: string; yardId: string };
 type BootstrapClient = Awaited<ReturnType<typeof bootstrap>>["client"];
 
 async function seedTenant(client: BootstrapClient, suffix: string): Promise<TenantCtx> {
@@ -129,7 +129,9 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
     `;
     return rows[0].id;
   });
-  return { tenantId: tenant.id, profileId, catalogId };
+  // B-CADASTROS-COMPLETOS F2 — a varredura só abre OS com pátio (AND wo.yard_id IS NOT NULL); a semente dá um pátio.
+  const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${suffix}`, address: "Rua Sintética" }, select: { id: true } });
+  return { tenantId: tenant.id, profileId, catalogId, yardId: yard.id };
 }
 
 async function seedRemovalWorkOrder(
@@ -141,8 +143,8 @@ async function seedRemovalWorkOrder(
   const detailsJson = JSON.stringify({ plate: input.plate });
   return withTenantRls(client, ctx.tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, service_details)
-      VALUES (${ctx.tenantId}::uuid, ${input.code}, 'Remoção', 'completed', ${input.completedAt}, ${ctx.catalogId}::uuid, ${detailsJson}::jsonb)
+      INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, service_details, yard_id)
+      VALUES (${ctx.tenantId}::uuid, ${input.code}, 'Remoção', 'completed', ${input.completedAt}, ${ctx.catalogId}::uuid, ${detailsJson}::jsonb, ${ctx.yardId}::uuid)
       RETURNING id
     `;
     return rows[0].id;
@@ -206,6 +208,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM checklist_runs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);

@@ -851,3 +851,35 @@ test("T-11R rota real recusa cada permissão isolada e aceita somente create E t
   assert.equal(response.status, 201, response.text);
   assert.equal(await admin.impoundReentry.count({ where: { tenant_id: origin.tenantId } }), before + 1);
 });
+
+test("T-B-DB01/06: sessão persistida aplica impound:create e recorte de pátio na pré-entrada", async () => {
+  const seed = await seedOrigin();
+  const yardB = await admin.yard.create({ data: {
+    tenant_id: seed.tenantId, name: "Outro pátio", address: "Endereço sintético", timezone: "America/Sao_Paulo",
+  } });
+  const manager = await admin.user.create({ data: {
+    tenant_id: seed.tenantId, name: "Gestor sintético", email: `${randomUUID()}@example.invalid`,
+  } });
+  const auditor = await admin.user.create({ data: {
+    tenant_id: seed.tenantId, name: "Consulta sintética", email: `${randomUUID()}@example.invalid`,
+  } });
+  const scope = [{ type: "YARD" as const, yardId: seed.yardId }, { type: "AUTHORITY" as const, profileId: seed.profileId }];
+  const allowed = await seedActorRole(seed.tenantId, manager.id, "manager", ["impound:create", "impound:read"], scope);
+  const denied = await seedActorRole(seed.tenantId, auditor.id, "auditor", ["impound:read"], scope);
+  const body = {
+    entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: seed.profileId, yard_id: seed.yardId,
+    origin_authority: "Autoridade sintética", vehicle_unidentified: false, vehicle_plate: "ABC1D23",
+    vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123",
+  };
+  const before = await admin.impoundProcess.count({ where: { tenant_id: seed.tenantId } });
+  const unauthorized = await postJson("/impound-processes", denied, body);
+  assert.equal(unauthorized.status, 403, unauthorized.text);
+  const outOfScope = await postJson("/impound-processes", allowed, { ...body, yard_id: yardB.id });
+  assert.equal(outOfScope.status, 404, outOfScope.text);
+  assert.equal(outOfScope.json?.error?.reason, "not_found");
+  assert.equal(await admin.impoundProcess.count({ where: { tenant_id: seed.tenantId } }), before);
+  const created = await postJson("/impound-processes", allowed, body);
+  assert.equal(created.status, 201, created.text);
+  assert.equal(created.json.data.preentrySource, "RECEPTION_WEB");
+  assert.equal(await admin.impoundProcess.count({ where: { tenant_id: seed.tenantId } }), before + 1);
+});

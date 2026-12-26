@@ -1,3 +1,4 @@
+import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
 import type {
   Customer,
   CustomerCreatePayload,
@@ -47,32 +48,37 @@ export function filterCustomers(items: readonly Customer[], filters: CustomersFi
 
     return [item.name, item.document, item.phone, item.email, item.city, item.state]
       .filter(Boolean)
-      .some((value) => normalize(String(value)).includes(search));
+      .some((value) => normalize(String(value)).includes(search)) || (/^[0-9./-]+$/.test(search) && normalizeDigits(item.document).includes(normalizeDigits(search)));
   });
 }
 
-export function validateCustomer(input: CustomerCreatePayload): CustomerFieldError[] {
+/** Sem `current` é cadastro novo. Na edição só se valida o que mudou, e apagar um valor existente é recusado. */
+export function validateCustomer(input: CustomerCreatePayload, current?: Customer): CustomerFieldError[] {
   const errors: CustomerFieldError[] = [];
+  const changed = (value: string, before: string | null | undefined) => !current || value !== (before ?? "").trim();
 
   const name = (input.name ?? "").trim();
   if (!name) errors.push({ field: "name", message: "Nome é obrigatório." });
   else if (name.length > NAME_MAX) errors.push({ field: "name", message: `Nome deve ter no máximo ${NAME_MAX} caracteres.` });
 
   const document = (input.document ?? "").trim();
-  if (document && (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX)) {
+  if (!document) {
+    if (!current || current.document) errors.push({ field: "document", message: "Informe o CPF ou o CNPJ." });
+  } else if (changed(document, current?.document) && (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX)) {
     errors.push({ field: "document", message: `Documento deve ter entre ${DOCUMENT_MIN} e ${DOCUMENT_MAX} caracteres.` });
   }
 
   const phone = (input.phone ?? "").trim();
-  if (phone && (phone.length < PHONE_MIN || phone.length > PHONE_MAX)) {
+  if (changed(phone, current?.phone) && phone && (phone.length < PHONE_MIN || phone.length > PHONE_MAX)) {
     errors.push({ field: "phone", message: `Telefone deve ter entre ${PHONE_MIN} e ${PHONE_MAX} caracteres.` });
   }
 
   const email = (input.email ?? "").trim();
-  if (email && !EMAIL_PATTERN.test(email)) errors.push({ field: "email", message: "E-mail inválido." });
+  if (changed(email, current?.email) && email && !EMAIL_PATTERN.test(email)) errors.push({ field: "email", message: "E-mail inválido." });
+  if (!phone && !email && (!current || current.phone || current.email)) errors.push({ field: "phone", message: "Informe um contato (telefone ou e-mail)." });
 
   const state = (input.state ?? "").trim();
-  if (state && state.length !== STATE_LEN) errors.push({ field: "state", message: "UF deve ter 2 letras." });
+  if (changed(state, current?.state) && state && state.length !== STATE_LEN) errors.push({ field: "state", message: "UF deve ter 2 letras." });
 
   const notes = input.notes ?? "";
   if (notes.length > NOTES_MAX) errors.push({ field: "notes", message: `Observações devem ter no máximo ${NOTES_MAX} caracteres.` });
@@ -120,7 +126,7 @@ function adaptCustomer(input: unknown): Customer | null {
   return {
     id,
     name,
-    document: readNullableString(item, ["document"]),
+    document: formatDocumentBr(readString(item, ["document"])) || null,
     phone: readNullableString(item, ["phone"]),
     email: readNullableString(item, ["email"]),
     address: readNullableString(item, ["address"]),

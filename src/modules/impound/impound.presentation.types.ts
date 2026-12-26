@@ -45,6 +45,7 @@ export type PresentationState = "OPEN" | "OVERDUE" | "PRESENTED" | "VOIDED";
 export type PresentationListItem = {
   readonly presentation: ImpoundPresentation;
   readonly state: PresentationState;
+  readonly overdue: boolean;
   readonly plate?: string;
   readonly brand?: string;
   readonly model?: string;

@@ -238,6 +238,22 @@ if (!connectionString) {
     }
     const issuedOpen = all.items.find((item) => item.presentation.processId === seeded[2]!.processId)!;
     assert.equal(issuedOpen.notification?.status, "ISSUED");
+    assert.equal((issuedOpen as typeof issuedOpen & { overdue?: boolean }).overdue, false);
+    const issuedOverdue = all.items.find((item) => item.presentation.processId === seeded[0]!.processId)!;
+    assert.equal((issuedOverdue as typeof issuedOverdue & { overdue?: boolean }).overdue, true);
+
+    // O filtro próprio deve atuar antes de count/offset e incluir o aviso emitido.
+    const filtered = await repository.list({ tenantId: escoped.tenantId, overdue: true, limit: 1, offset: 0, now });
+    const filteredNext = await repository.list({ tenantId: escoped.tenantId, overdue: true, limit: 1, offset: 1, now });
+    assert.equal(filtered.total, 2);
+    assert.equal(filteredNext.total, 2);
+    assert.equal(new Set([...filtered.items, ...filteredNext.items].map((item) => item.presentation.id)).size, 2);
+    const filteredQuiet = await repository.list({ tenantId: escoped.tenantId, overdue: true, notified: false, limit: 100, offset: 0, now });
+    assert.equal(filteredQuiet.total, 1);
+    assert.deepEqual(filteredQuiet.items.map((item) => item.presentation.processId), [seeded[1]!.processId]);
+    const filteredFuture = await repository.list({ tenantId: escoped.tenantId, overdue: false, limit: 100, offset: 0, now });
+    assert.equal(filteredFuture.total, 1);
+    assert.deepEqual(filteredFuture.items.map((item) => item.presentation.processId), [seeded[2]!.processId]);
 
     const overdueNotNotified = await repository.list({ tenantId: escoped.tenantId, state: "OVERDUE", notified: false, limit: 100, offset: 0, now });
     assert.equal(overdueNotNotified.total, 1);

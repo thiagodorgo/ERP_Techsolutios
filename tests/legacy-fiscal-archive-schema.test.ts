@@ -28,7 +28,9 @@ const partyMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "
 const m05MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261211090000_add_m05_legacy_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const geoMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261213130000_add_m12_geographic_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const aucMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261214120000_add_auction_legacy_import_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const f12MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261225233000_add_cadastros_completos_f12", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const m05E07MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261219224711_add_m05_e07_missing_payout_profile", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const patioFilialMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261226040100_add_patio_filial_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const expectedSchema = readFileSync(path.join(ROOT, "docs", "migracao-legado", "esquema-esperado.csv"), "utf8").replaceAll("\r\n", "\n").trim().split("\n").slice(1);
 
 test("B-LEG-M07-08 E1: as três tabelas fiscais têm versão própria e cobrem exatamente as colunas do esquema esperado", () => {
@@ -198,7 +200,26 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
   assert.equal(new Set(m05E07Codes).size, 41);
   assert.deepEqual(m05E07Codes.filter((code) => !aucCodes.includes(code)), ["M05_E07"], "a migração M05_E07 acrescenta exatamente um código de perfil de repasse ausente");
   assert.deepEqual(aucCodes.filter((code) => !m05E07Codes.includes(code)), []);
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), m05E07Codes, "o catálogo equivale à união cumulativa das migrações");
+  const f12List = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(
+    f12MigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n"),
+  );
+  assert.ok(f12List, "a migração 20261225233000 recria o CHECK com lista completa");
+  const f12Codes = [...f12List![1]!.matchAll(/'([A-Za-z0-9_]+)'/g)].map((match) => match[1]!).sort();
+  assert.deepEqual(f12Codes.filter((code) => !m05E07Codes.includes(code)), ["hold_missing_criteria"]);
+  assert.deepEqual(m05E07Codes.filter((code) => !f12Codes.includes(code)), []);
+  const patioFilialExecutable = patioFilialMigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const patioFilialLines = patioFilialExecutable.split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.equal(patioFilialLines[0], "BEGIN;");
+  assert.equal(patioFilialLines.at(-1), "COMMIT;");
+  assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(patioFilialExecutable), false);
+  const patioFilialList = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(patioFilialExecutable);
+  assert.ok(patioFilialList, "a migração do pátio recria o CHECK com lista completa");
+  const patioFilialCodes = [...patioFilialList![1]!.matchAll(/'([A-Za-z0-9_]+)'/g)].map((match) => match[1]!).sort();
+  assert.equal(patioFilialCodes.length, 43);
+  assert.equal(new Set(patioFilialCodes).size, 43);
+  assert.deepEqual(patioFilialCodes.filter((code) => !f12Codes.includes(code)), ["PATIO_FILIAL_DIVERGENTE"]);
+  assert.deepEqual(f12Codes.filter((code) => !patioFilialCodes.includes(code)), []);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), patioFilialCodes, "o catálogo equivale à união cumulativa das migrações");
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(migrationSql), false);
   assert.match(migrationSql, /ADD CONSTRAINT "legacy_import_issues_issue_code_check"/);
 });

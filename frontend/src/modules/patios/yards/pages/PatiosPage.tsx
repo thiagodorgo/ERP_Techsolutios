@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
+import { Alert, Button, Checkbox, Modal, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { usePatiosDashboardSummary } from "../../dashboard/usePatiosDashboardSummary";
+import { readsWholeCompany } from "../../../fleet/guincheiros/guincheiros.service";
 import { PatiosViewA } from "../components/aparencias/PatiosViewA";
 import { PatiosViewB } from "../components/aparencias/PatiosViewB";
 import { PatiosViewC } from "../components/aparencias/PatiosViewC";
 import type { PatiosViewProps } from "../components/aparencias/patiosAparencias.shared";
 import { YardFormModal } from "../components/YardFormModal";
-import type { YardItem, YardsFilters } from "../yards.types";
+import { YardGroupModal } from "../components/YardGroupModal";
+import { useYardGroups } from "../useYardGroups";
+import type { YardGroup, YardItem, YardsFilters, YardsApiContext } from "../yards.types";
 import { useYards } from "../useYards";
-import { getYard, listYardsFromApi } from "../yards.service";
+import { assignYardGroupToMany, getYard, listYardsFromApi } from "../yards.service";
 
 // Funções puras da tela (TELAS PR-D), agora no módulo compartilhado das aparências; seguem exportadas daqui.
 export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/aparencias/patiosAparencias.shared";
@@ -42,9 +46,15 @@ export function PatiosPage() {
   const { items, pagination, loading, error, refresh } = useYards(STABLE_FILTERS);
   const { summary, denied: summaryDenied } = usePatiosDashboardSummary();
   const { appearance } = useScreenAppearance("patios");
+  // B-CADASTROS-COMPLETOS (F4) — grupos de pátios: a janela (criar/renomear) e o filtro "Sem grupo" consomem a
+  // MESMA lista, carregada UMA vez. Modo mock/erro → lista vazia honesta (useYardGroups).
+  const { groups, loading: groupsLoading, error: groupsError, refresh: refreshGroups } = useYardGroups();
 
   const [editing, setEditing] = useState<YardItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [semGrupoOpen, setSemGrupoOpen] = useState(false);
+  const [wholeCompany, setWholeCompany] = useState<{ tenantId: string; token: string; value: boolean } | null>(null);
   const [missingOnly, setMissingOnly] = useState(false);
   // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
   const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number; error: boolean }>({ items: [], total: 0, error: false });
@@ -62,6 +72,19 @@ export function PatiosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // O mesmo alcance efetivo lido em /me pelas demais telas; resposta antiga de outra sessão não libera ações.
+  useEffect(() => {
+    if (!activeContext || !session?.accessToken || !(canCreate || canUpdate)) return;
+    let alive = true;
+    const tenantId = activeContext.tenantId;
+    const token = session.accessToken;
+    void readsWholeCompany(context).then((value) => {
+      if (alive) setWholeCompany({ tenantId, token, value });
+    });
+    return () => { alive = false; };
+  }, [activeContext, canCreate, canUpdate, context, session?.accessToken]);
+  const reachesAll = Boolean(wholeCompany && activeContext && session?.accessToken && wholeCompany.tenantId === activeContext.tenantId && wholeCompany.token === session.accessToken && wholeCompany.value);
 
   // B-LEG-M01-10 (N2/V8) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique). Falha da
   // consulta (o serviço devolve `source: "fallback"`) é ERRO declarado: o bloco mostra "—" e a lista filtrada mostra
@@ -115,6 +138,9 @@ export function PatiosPage() {
 
   const serverTotal = missingOnly ? (missingFiscal.total || missingFiscal.items.length) : pagination.total || items.length;
   const partialWindow = missingOnly ? missingFiscal.total > missingFiscal.items.length : pagination.total > items.length;
+  // B-CADASTROS-COMPLETOS (F4) — "Sem grupo" = pátio SEM grupo na janela carregada (o servidor passa `yard_group_id`
+  // nulo/ausente no item da lista). Seleção múltipla → um PATCH por pátio (assignYardGroupToMany).
+  const semGrupoItems = useMemo(() => items.filter((yard) => !yard.yardGroupId), [items]);
 
   const viewProps: PatiosViewProps = {
     items,
@@ -140,6 +166,27 @@ export function PatiosPage() {
 
   return (
     <>
+      {reachesAll && (canCreate || canUpdate) ? (
+        <div style={{ display: "flex", gap: "var(--space-8)", marginBottom: "var(--space-12)", alignItems: "center" }}>
+          {canCreate || canUpdate ? (
+            <button type="button" className="pat-btn" onClick={() => setGroupsOpen(true)}>
+              Grupos
+            </button>
+          ) : null}
+          {canUpdate ? (
+            <button
+              type="button"
+              className="pat-btn"
+              aria-pressed={semGrupoOpen}
+              onClick={() => setSemGrupoOpen(true)}
+              disabled={semGrupoItems.length === 0}
+            >
+              Sem grupo{` (${semGrupoItems.length})`}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {appearance === "A" ? <PatiosViewA {...viewProps} /> : appearance === "C" ? <PatiosViewC {...viewProps} /> : <PatiosViewB {...viewProps} />}
 
       {modalOpen ? (
@@ -147,6 +194,9 @@ export function PatiosPage() {
           key={editing?.id ?? "new"}
           yard={editing}
           context={context}
+          groups={groups}
+          groupsLoading={groupsLoading}
+          groupsError={groupsError}
           onClose={closeModal}
           onSaved={() => {
             closeModal();
@@ -155,7 +205,150 @@ export function PatiosPage() {
           }}
         />
       ) : null}
+
+      {reachesAll && (canCreate || canUpdate) && groupsOpen ? (
+        <YardGroupModal
+          context={context}
+          groups={groups}
+          onClose={() => setGroupsOpen(false)}
+          onChanged={() => {
+            void refreshGroups();
+            void refresh();
+          }}
+        />
+      ) : null}
+
+      {reachesAll && canUpdate && semGrupoOpen ? (
+        <PatiosSemGrupoWindow
+          context={context}
+          yards={semGrupoItems}
+          groups={groups}
+          onClose={() => setSemGrupoOpen(false)}
+          onChanged={() => {
+            void refresh();
+            void reloadMissingFiscal();
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------
+// B-CADASTROS-COMPLETOS (F4) — janela "Sem grupo": seleção múltipla dos pátios sem grupo e UM PATCH por
+// pátio com o grupo escolhido. Falha individual vira frase em PT-BR ao lado do pátio e a seleção NÃO se
+// perde: quem avançou sai da lista, quem falhou continua marcado para tentar de novo.
+// ------------------------------------------------------------------------------------------------
+function PatiosSemGrupoWindow({
+  context,
+  yards,
+  groups,
+  onClose,
+  onChanged,
+}: {
+  readonly context: YardsApiContext;
+  readonly yards: readonly YardItem[];
+  readonly groups: readonly YardGroup[];
+  readonly onClose: () => void;
+  readonly onChanged: () => void;
+}) {
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [targetGroup, setTargetGroup] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failures, setFailures] = useState<Readonly<Record<string, string>>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const activeGroups = useMemo(() => groups.filter((group) => group.active), [groups]);
+
+  function toggle(yardId: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(yardId)) next.delete(yardId);
+      else next.add(yardId);
+      return next;
+    });
+  }
+
+  async function aplicar() {
+    const ids = yards.filter((yard) => selected.has(yard.id)).map((yard) => yard.id);
+    if (!targetGroup || ids.length === 0 || saving) return;
+    setSaving(true);
+    setError(null);
+    setFailures({});
+    try {
+      const result = await assignYardGroupToMany(context, ids, targetGroup);
+      // Seleção não se perde: só os que avançaram saem da seleção; os que falharam continuam marcados.
+      const failed = new Set(result.failures.map((failure) => failure.yardId));
+      setSelected((current) => {
+        const next = new Set<string>();
+        for (const yardId of current) if (failed.has(yardId)) next.add(yardId);
+        return next;
+      });
+      setFailures(Object.fromEntries(result.failures.map((failure) => [failure.yardId, failure.message])));
+      if (result.failures.length === 0) setTargetGroup("");
+      else setError("Alguns pátios não puderam ser movidos; os que falharam continuam marcados.");
+      onChanged();
+    } catch {
+      setError("Não foi possível mover os pátios de grupo.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title="Pátios sem grupo" open onClose={onClose} size="md">
+      {error ? (
+        <Alert title="Atenção" tone="warning">
+          {error}
+        </Alert>
+      ) : null}
+
+      {yards.length === 0 ? (
+        <p style={{ color: "var(--text-secondary)" }}>Nenhum pátio sem grupo na lista.</p>
+      ) : (
+        <>
+          <ul className="pat-filtro-chip-bar" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "var(--space-8)", marginBottom: "var(--space-12)" }}>
+            {yards.map((yard) => (
+              <li key={yard.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <Checkbox
+                  label={yard.name}
+                  checked={selected.has(yard.id)}
+                  disabled={saving}
+                  onChange={() => toggle(yard.id)}
+                />
+                {failures[yard.id] ? (
+                  <small className="form-error" role="alert">
+                    {failures[yard.id]}
+                  </small>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+
+          <div style={{ display: "flex", gap: "var(--space-8)", alignItems: "flex-end" }}>
+            <div style={{ flex: 1 }}>
+              <Select
+                id="yard-group-assign-target"
+                label="Mover selecionados para o grupo"
+                value={targetGroup}
+                disabled={saving}
+                onChange={(event) => setTargetGroup(event.target.value)}
+              >
+                <option value="">Selecione…</option>
+                {activeGroups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <Button type="button" disabled={saving || !targetGroup || selected.size === 0} onClick={() => void aplicar()}>
+              {saving ? "Aplicando…" : "Aplicar grupo"}
+            </Button>
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }
 
