@@ -26,6 +26,7 @@ const SERVER_FIELD_ERRORS: Record<string, { readonly field: ServiceItemField; re
   invalid_base_price: { field: "basePrice", message: "Preço base deve ser igual ou maior que zero." },
   invalid_category: { field: "category", message: "Confira a categoria (até 80 caracteres)." },
   invalid_service_type: { field: "serviceType", message: "Escolha o tipo de serviço." },
+  duplicate_name: { field: "name", message: "Já existe um serviço com este nome." },
 };
 
 const gridStyle: CSSProperties = {
@@ -188,7 +189,7 @@ export function ServiceFormModal({
 
         <div style={gridStyle}>
           <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
-          <Field id={FIELD_ID.category} label="Categoria" required value={category} onChange={setCategory} error={fieldErrors.category} maxLength={60} />
+          <Field id={FIELD_ID.category} label="Categoria" required value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} />
           {/* Ω3F-2b — tipo de serviço (dirige campos dinâmicos + exigência de destino no form de OS) */}
           <div>
             <Select id="service-field-type" label="Tipo de serviço *" value={serviceType} aria-required aria-invalid={fieldErrors.serviceType ? true : undefined} onChange={(event) => setServiceType(event.target.value)}>

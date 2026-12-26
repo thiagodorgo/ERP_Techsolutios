@@ -27,6 +27,7 @@ const SERVER_ERRORS: Record<string, { readonly field?: TariffField; readonly mes
   billing_mode_required_on_create: { field: "billingMode", message: "Escolha a modalidade de cobrança." },
   invalid_billing_mode: { field: "billingMode", message: "Escolha a modalidade de cobrança." },
   tariff_incomplete: { message: "Confira o início da vigência e para quais serviços a tarifa vale." },
+  duplicate_tariff: { message: "Já existe uma tarifa igual a esta, com a mesma tabela, serviço e cliente." },
   tariff_overlap: { message: "Já existe outra tabela publicada, com vigência sobreposta, para este serviço." },
 };
 
@@ -50,6 +51,8 @@ function toDateInput(value: string | null | undefined): string {
 
 // Aceita vírgula ou ponto como separador decimal (usuário PT-BR digita "12,50").
 function parseUnitPrice(value: string): number {
+  // Em branco não é zero: a validação recusa e pede o valor.
+  if (!value.trim()) return Number.NaN;
   const normalized = value.trim().replace(/\./g, "").replace(",", ".");
   // Se já veio com ponto (input type=number), a limpeza acima não deve corromper — testa ambos.
   const direct = Number(value.trim());

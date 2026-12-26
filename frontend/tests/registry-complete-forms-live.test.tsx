@@ -252,6 +252,7 @@ for (const [reason, status, message] of [
   ["billing_mode_required_on_create", 422, "Escolha a modalidade de cobrança."],
   ["tariff_incomplete", 422, "Confira o início da vigência e para quais serviços a tarifa vale."],
   ["tariff_overlap", 409, "Já existe outra tabela publicada, com vigência sobreposta, para este serviço."],
+  ["duplicate_tariff", 409, "Já existe uma tarifa igual a esta, com a mesma tabela, serviço e cliente."],
 ] as const) {
   test(`recusa do servidor ${reason} aparece em português`, async () => {
     const view = await mount(tariff(fullTariff), () => Response.json({ error: { reason, message: "raw server text" } }, { status }));
@@ -262,3 +263,32 @@ for (const [reason, status, message] of [
     } finally { await view.close(); }
   });
 }
+
+test("tarifa com o valor em branco não grava como zero", async () => {
+  const view = await mount(tariff(fullTariff));
+  try {
+    await view.set("tariff-field-unit-price", "  ");
+    await view.submit();
+    assert.equal(view.sent.length, 0);
+    assert.match(text(view.container), /Valor unitário é obrigatório\./);
+  } finally { await view.close(); }
+});
+
+test("nome de serviço repetido aparece em português no campo", async () => {
+  const view = await mount(service(fixedService), () => Response.json({ error: { reason: "duplicate_name", message: "raw server text" } }, { status: 409 }));
+  try {
+    await view.submit();
+    assert.match(text(view.container), /Já existe um serviço com este nome\./);
+    assert.doesNotMatch(text(view.container), /raw server text/);
+  } finally { await view.close(); }
+});
+
+test("categoria do serviço aceita os mesmos 80 caracteres do servidor", async () => {
+  const view = await mount(service(fixedService));
+  try {
+    assert.equal(propsOf(view.byId("service-field-category")).maxLength, 80);
+    await view.set("service-field-category", "c".repeat(80));
+    await view.submit();
+    assert.equal(view.sent[0]?.body.category, "c".repeat(80));
+  } finally { await view.close(); }
+});

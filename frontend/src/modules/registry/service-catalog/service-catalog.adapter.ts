@@ -8,7 +8,7 @@ import type {
 } from "./service-catalog.types";
 
 const NAME_MAX = 120;
-const CATEGORY_MAX = 60;
+const CATEGORY_MAX = 80;
 const STATUS_MAX = 40;
 const DESCRIPTION_MAX = 2000;
 
