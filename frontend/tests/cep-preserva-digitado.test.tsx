@@ -261,3 +261,17 @@ test("preservação Retirador", async () => {
   try { await type(page.byId("retirador-recipientStreet"), "Rua digitada"); await type(page.byId("retirador-recipientPostalCode"), "01001000"); assert.equal(valueOf(page.byId("retirador-recipientStreet")), "Rua digitada"); } finally { await page.unmount(); }
 });
 
+
+// Regressões de preservação ao trocar o CEP e após correção manual.
+test("troca de CEP atualiza somente campos ainda preenchidos pela busca", async () => {
+  const page = await mount(h(MemoryRouter, null, h(YardFormModal, { yard: null, context: {}, branches: [], onClose: () => undefined, onSaved: () => undefined } as never)));
+  try {
+    await type(page.labelled("CEP"), "01001000");
+    assert.equal(valueOf(page.labelled("Cidade")), "São Paulo");
+    await type(page.labelled("CEP"), "50030230");
+    assert.equal(valueOf(page.labelled("Cidade")), "Recife");
+    await type(page.labelled("Cidade"), "Cidade corrigida");
+    await type(page.labelled("CEP"), "01001000");
+    assert.equal(valueOf(page.labelled("Cidade")), "Cidade corrigida");
+  } finally { await page.unmount(); }
+});
