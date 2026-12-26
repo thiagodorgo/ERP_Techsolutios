@@ -397,12 +397,16 @@ class PrismaCashSessionRepository {
                  round((CASE WHEN e.direction = 'out' THEN -e.amount ELSE e.amount END) * 100)::bigint AS amount_cents,
                  e.occurred_at AS occurred_at,
                  COALESCE(e.created_by::text, '') AS created_by,
+                 cor.id::text AS cash_out_request_id, cor.kind AS cash_out_kind, cor.destination,
+                 cor.requested_by::text AS requested_by, cor.receipt_file_id::text AS receipt_file_id,
+                 cor.receipt_attachment_id::text AS receipt_attachment_id,
                  CASE
                    WHEN e.direction = 'out' AND e.reversal_of IS NULL THEN 'other_out'
                    WHEN ${IS_SETTLEMENT} THEN 'settlement'
                    ELSE 'other'
                  END AS origin
             ${CASH_ENTRIES}
+            LEFT JOIN cash_out_requests cor ON cor.tenant_id = e.tenant_id AND cor.id = e.cash_out_request_id AND cor.entry_id = e.id AND cor.deleted_at IS NULL
            WHERE e.tenant_id = ${tenantId}::uuid AND e.cash_session_id = ${cashSessionId}::uuid
              AND e.payment_method = 'cash' AND e.deleted_at IS NULL
            ORDER BY e.occurred_at, e.id
@@ -413,6 +417,7 @@ class PrismaCashSessionRepository {
           amountCents: row.amount_cents,
           occurredAt: row.occurred_at,
           createdBy: row.created_by,
+          ...cashOutDisplay(row),
           origin: row.origin === "settlement" ? ("settlement" as const) : row.origin === "other_out" ? ("other_out" as const) : ("other" as const),
         }));
       },
@@ -469,6 +474,9 @@ class PrismaCashSessionRepository {
                  e.payment_method AS method,
                  round((CASE WHEN e.direction = 'out' THEN -e.amount ELSE e.amount END) * 100)::bigint AS amount_cents,
                  COALESCE(e.created_by::text, '') AS created_by,
+                 cor.id::text AS cash_out_request_id, cor.kind AS cash_out_kind, cor.destination,
+                 cor.requested_by::text AS requested_by, cor.receipt_file_id::text AS receipt_file_id,
+                 cor.receipt_attachment_id::text AS receipt_attachment_id,
                  CASE
                    WHEN ims.id IS NOT NULL THEN 'settlement'
                    WHEN sr.id IS NOT NULL THEN 'reversal'
@@ -657,7 +665,12 @@ type OtherOpenSessionSqlRow = {
   accountName: string | null;
 };
 
-type CounterReceiptSqlRow = {
+type CashOutDisplaySqlRow = {
+  cash_out_request_id: string | null; cash_out_kind: string | null; destination: string | null;
+  requested_by: string | null; receipt_file_id: string | null; receipt_attachment_id: string | null;
+};
+
+type CounterReceiptSqlRow = CashOutDisplaySqlRow & {
   id: string;
   amount_cents: bigint;
   occurred_at: Date;
@@ -665,7 +678,7 @@ type CounterReceiptSqlRow = {
   origin: string;
 };
 
-type MovementSqlRow = {
+type MovementSqlRow = CashOutDisplaySqlRow & {
   id: string;
   at: Date;
   yard_id: string;
@@ -699,6 +712,15 @@ type ClosedCashSessionSqlRow = {
   previous_counted_cents: bigint | null;
 };
 
+function cashOutDisplay(row: CashOutDisplaySqlRow) {
+  if (row.cash_out_request_id == null) return {};
+  return {
+    cashOutRequestId: row.cash_out_request_id, cashOutKind: row.cash_out_kind ?? undefined,
+    destination: row.destination ?? undefined, requestedBy: row.requested_by ?? undefined,
+    receiptFileId: row.receipt_file_id ?? undefined, receiptAttachmentId: row.receipt_attachment_id ?? undefined,
+  };
+}
+
 function mapMovementRow(row: MovementSqlRow): YardCashMovementRow {
   return {
     id: row.id,
@@ -707,6 +729,7 @@ function mapMovementRow(row: MovementSqlRow): YardCashMovementRow {
     method: row.method,
     amountCents: row.amount_cents,
     createdBy: row.created_by,
+    ...cashOutDisplay(row),
     kind: row.kind as YardCashMovementRow["kind"],
     inDrawer: row.in_drawer,
     paidOn: row.paid_on,
@@ -755,6 +778,7 @@ function movementRows(tenantId: string, yardIds: readonly string[] | null, start
             LEFT JOIN impound_manual_settlements ims ON ims.tenant_id = e.tenant_id AND ims.entry_id = e.id
             LEFT JOIN impound_settlement_reversals sr ON sr.tenant_id = e.tenant_id AND sr.counter_entry_id = e.id
             LEFT JOIN impound_processes p ON p.tenant_id = e.tenant_id AND p.id = COALESCE(ims.process_id, sr.process_id)
+            LEFT JOIN cash_out_requests cor ON cor.tenant_id = e.tenant_id AND cor.id = e.cash_out_request_id AND cor.entry_id = e.id AND cor.deleted_at IS NULL
            WHERE e.tenant_id = ${tenantId}::uuid
              ${yardFilter}
              AND ${dayRows(start, end)}

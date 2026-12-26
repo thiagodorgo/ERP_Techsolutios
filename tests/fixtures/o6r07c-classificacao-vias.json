@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 179
+  "n": 181
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 85
+  "n": 86
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -1735,6 +1735,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/yard-cash-sessions/cash-out-limit": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/yard-cash-sessions/cash-outs/pending": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/yard-cash-sessions/history": {
   "classe": "LEITURA",
   "n": 1
@@ -2060,6 +2068,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/yard-areas/:areaId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/yard-cash-sessions/cash-out-limit": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3279,7 +3291,23 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve": {
+  "classe": "LOTE",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3369,7 +3397,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 94
+  "n": 95
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

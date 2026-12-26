@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import express from "express";
 import { attachAuthenticatedActor, signAccessToken } from "../src/modules/auth/index.js";
-import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { applyCashOutBornBlock, resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { createCashOutRouter } from "../src/modules/financial-cash-sessions/cash-out.routes.js";
 
 const session = "9a1a2a3a-1111-4111-8111-111111111111";
@@ -21,6 +21,14 @@ test("concessões de saída e aprovação coincidem com a matriz de papéis", ()
     assert.equal(effective.includes("charging:cash_out"), register, `${role}: registro`);
     assert.equal(effective.includes("charging:cash_out_approve"), approve, `${role}: aprovação`);
   }
+});
+
+test("bloqueio de plataforma também barra concessão individual e respeita papel misto", () => {
+  const permissions = ["charging:cash_out", "charging:cash_out_approve"];
+  assert.deepEqual(applyCashOutBornBlock(permissions, ["platform_admin"]), []);
+  assert.deepEqual(applyCashOutBornBlock(permissions, ["super_admin"]), []);
+  assert.deepEqual(applyCashOutBornBlock(permissions, ["platform_admin", "legacy_release_operator"]), ["charging:cash_out"]);
+  assert.deepEqual(applyCashOutBornBlock(permissions, ["platform_admin", "manager"]), permissions);
 });
 
 test("matriz JWT positiva e negativa usa a identidade autenticada nas duas portas", async () => {

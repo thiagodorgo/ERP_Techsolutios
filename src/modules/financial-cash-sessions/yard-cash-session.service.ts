@@ -50,6 +50,12 @@ export type CounterReceiptDto = {
   readonly receivedBy: string | null;
   readonly origin: string;
   readonly postClosure: boolean;
+  readonly cashOutRequestId?: string;
+  readonly cashOutKind?: string;
+  readonly destination?: string;
+  readonly registeredBy?: string;
+  readonly receiptFileId?: string;
+  readonly receiptAttachmentId?: string;
 };
 
 export type CounterDetailDto = {
@@ -179,7 +185,7 @@ export class YardCashSessionService {
       const names = await ctx.findUserNames(actor.tenantId, [
         session.openedBy,
         session.closedBy ?? "",
-        ...receipts.map((movement) => movement.createdBy),
+        ...receipts.flatMap((movement) => [movement.createdBy, ...(movement.requestedBy ? [movement.requestedBy] : [])]),
       ]);
       return {
         opening: money(session.openingAmountCents),
@@ -196,7 +202,12 @@ export class YardCashSessionService {
         receipts: receipts.map((movement) => ({
           amount: money(movement.amountCents),
           occurredAt: movement.occurredAt.toISOString(),
-          receivedBy: movement.origin === "other_out" ? null : names.get(movement.createdBy) ?? REMOVED_USER_LABEL, // WHO_RECEIVED
+          receivedBy: movement.origin === "other_out" && movement.cashOutRequestId === undefined ? null : names.get(movement.createdBy) ?? REMOVED_USER_LABEL, // WHO_RECEIVED
+          ...(movement.cashOutRequestId === undefined ? {} : {
+            cashOutRequestId: movement.cashOutRequestId, cashOutKind: movement.cashOutKind, destination: movement.destination,
+            registeredBy: names.get(movement.requestedBy ?? movement.createdBy) ?? REMOVED_USER_LABEL,
+            receiptFileId: movement.receiptFileId, receiptAttachmentId: movement.receiptAttachmentId,
+          }),
           origin: movement.origin,
           postClosure:
             session.closedAt !== undefined && movement.occurredAt.getTime() > session.closedAt.getTime(),

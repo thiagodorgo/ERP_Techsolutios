@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
+import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaAttachmentRepository } from "../src/modules/attachments/attachment-prisma.repository.js";
-import { PrismaCashOutLimitUow, PrismaCashOutPaymentUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
+import { PrismaCashOutLimitUow, PrismaCashOutPaymentUow, PrismaFinancialCashSessionUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
 import { CashOutLimitService } from "../src/modules/financial-cash-sessions/cash-out-limit.js";
 import { CashOutReviewService } from "../src/modules/financial-cash-sessions/cash-out-review.service.js";
 import { CashOutPaymentService, type CashOutPaymentUow } from "../src/modules/financial-cash-sessions/cash-out-payment.service.js";
@@ -161,6 +162,24 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: concurrentReceipt.id } }), 0);
     assert.ok((await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } })).deleted_at);
   }
+
+  // T-09: movimento e detalhe identificam a saída sem duplicar o lançamento.
+  assert.ok(replay.entryId);
+  const posted = await admin.financialEntry.findUniqueOrThrow({ where: { id: replay.entryId } });
+  const dayStart = parseBusinessDate(deriveBusinessDate(posted.created_at));
+  const dayEnd = new Date(dayStart.getTime() + 86_400_000);
+  await new PrismaFinancialCashSessionUow(role.client).run(org.tenantId, async (tx) => {
+    const movements = await tx.findDayRows(org.tenantId, [yard.id], dayStart, dayEnd, {}, 100, 0);
+    const matching = movements.rows.filter((item) => item.id === replay.entryId);
+    assert.equal(matching.length, 1);
+    assert.equal(matching[0]?.cashOutRequestId, replay.id);
+    assert.equal(matching[0]?.destination, "Mercado");
+    assert.equal(matching[0]?.requestedBy, org.userId);
+    const receipts = await tx.findReceiptRows(org.tenantId, session.id, 100, 0);
+    const receipt = receipts.find((item) => item.id === replay.entryId);
+    assert.equal(receipt?.cashOutRequestId, replay.id);
+    assert.equal(receipt?.destination, "Mercado");
+  });
 
   // T-07: a saída e seu dono chegam do Prisma; rollback após as DUAS escritas preserva o estado anterior.
   assert.ok(replay.entryId);
