@@ -23,6 +23,7 @@ import {
 import { parseRequiredUuid } from "./impound.validators.js";
 import {
   createMemoryNotificationService,
+  getMemoryNotificationRepositoryForTests,
   type NotificationService,
 } from "./impound.notifications.service.js";
 
@@ -193,6 +194,8 @@ export class PresentationService {
             candidate.processId,
             candidate.dueAt,
             now,
+            undefined,
+            candidate.id,
           );
         if (result) marked += 1;
         // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
@@ -243,6 +246,8 @@ export class PresentationService {
 
 const memoryRepository = new InMemoryPresentationRepository(
   getMemoryImpoundRepositoryForTests(),
+  (tenantId, processId, notificationId, dueAt) =>
+    getMemoryNotificationRepositoryForTests().rescheduleRepairNotice(tenantId, processId, notificationId, dueAt),
 );
 let defaultServicePromise: Promise<PresentationService> | undefined;
 export function createMemoryPresentationService(

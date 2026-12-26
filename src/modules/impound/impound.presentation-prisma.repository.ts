@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
+import { lockProcessTx } from "./impound.notification-chain-tx.js";
 import {
   derivePresentationState,
   type CloseOpenForReleaseInput,
@@ -130,7 +131,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
           LEFT JOIN process_notifications pn
             ON pn.tenant_id = p.tenant_id AND pn.process_id = p.process_id
            AND pn.kind = 'REPAIR_PRESENTATION_OVERDUE'
-           AND date_trunc('milliseconds', pn.due_at) = date_trunc('milliseconds', p.due_at)
+           AND pn.id = p.notification_id
          CROSS JOIN params
          WHERE p.tenant_id = params.tenant_id
            AND (params.organization_wide
@@ -186,6 +187,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async complete(input: CompletePresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
     const result = await this.client.impoundPresentation.updateMany({
       where: { tenant_id: input.tenantId, process_id: input.processId, id: input.presentationId, presented_at: null, voided_at: null },
@@ -201,6 +203,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async correct(input: CorrectPresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const rows = await this.client.$queryRaw<Array<{
       id: string;
       due_at: Date;
@@ -246,6 +249,15 @@ export class PrismaPresentationRepository implements PresentationRepository {
       },
     });
     if (updated.count !== 1) throw versionConflict();
+    await this.client.$executeRaw`
+      UPDATE process_notifications n
+      SET due_at = ${input.dueAt}, updated_at = ${input.occurredAt}, updated_by = ${input.actorId}::uuid
+      FROM impound_presentations p
+      WHERE p.tenant_id = ${input.tenantId}::uuid AND p.process_id = ${input.processId}::uuid
+        AND p.id = ${input.presentationId}::uuid
+        AND n.tenant_id = p.tenant_id AND n.process_id = p.process_id AND n.id = p.notification_id
+        AND n.kind = 'REPAIR_PRESENTATION_OVERDUE' AND n.status = 'DUE'
+    `;
     await new PrismaImpoundRepository(this.client).appendEvent({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -260,6 +272,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async void(input: VoidPresentationInput): Promise<ImpoundPresentation> {
+    if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
     const result = await this.client.impoundPresentation.updateMany({
       where: { tenant_id: input.tenantId, process_id: input.processId, id: input.presentationId, presented_at: null, voided_at: null },

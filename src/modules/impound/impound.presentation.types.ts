@@ -17,6 +17,7 @@ export type ImpoundPresentation = {
   readonly processId: string;
   readonly releaseId: string;
   readonly dueAt: Date;
+  readonly notificationId?: string;
   readonly version: number;
   readonly presentedAt?: Date;
   readonly presentedBy?: string;

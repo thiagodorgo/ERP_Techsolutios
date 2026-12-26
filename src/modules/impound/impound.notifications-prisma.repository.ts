@@ -26,6 +26,7 @@ import {
 import {
   canRegisterPerformedResource,
   NotificationError,
+  repairNoticeConflict,
   type IssueNotificationInput,
   type ListNotificationsInput,
   type MarkDueInput,
@@ -70,6 +71,7 @@ const NOTIFICATION_STABLE_ORDER = Prisma.sql`ORDER BY pn.due_at DESC, pn.id ASC`
 // UPDATE da projeção + append do CustodyEvent NOTIFICATION (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
 // reusando só as PURAS computeEventHash/genesisHash — D-Ω5P-NOTIF-01: NÃO edita o código probatório mergeado do
 // impound) — tudo na MESMA tx (RLS wrapper).
+
 export class PrismaNotificationRepository implements NotificationRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
@@ -103,14 +105,21 @@ export class PrismaNotificationRepository implements NotificationRepository {
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    // Idempotência: sob o lock do processo, re-checa a existência do (tenant,process,kind). O índice único raw-only
-    // process_notifications_kind_idem_key é o backstop de DB — nunca é ALCANÇADO sob o lock (serializa os ticks).
-    const existing = await this.client.$queryRaw<Array<{ one: number }>>`
-      SELECT 1 AS one FROM process_notifications
+    // O lock serializa a escolha da obrigação, o aviso e o evento da cadeia.
+    const existing = await this.client.$queryRaw<Array<{ id: string; due_at: Date }>>`
+      SELECT id, due_at FROM process_notifications
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = ${input.kind}
       LIMIT 1
     `;
-    if (existing.length > 0) return { created: false };
+    const notice = existing[0];
+    const target = input.kind === "REPAIR_PRESENTATION_OVERDUE"
+      ? await this.findRepairNoticeTarget(input, notice)
+      : undefined;
+    if (input.presentationId && !target) return { created: false };
+    if (notice) {
+      if (target && !target.notification_id) await this.linkRepairNotice(input, target.id, notice.id);
+      return { created: false };
+    }
 
     let row;
     try {
@@ -131,8 +140,46 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw error;
     }
     const notification = mapNotification(row);
+    if (target) await this.linkRepairNotice(input, target.id, notification.id);
     await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "due"), input.occurredAt, input.actorId);
     return { created: true, notification };
+  }
+
+  private async findRepairNoticeTarget(input: MarkDueInput, notice?: { id: string; due_at: Date }) {
+    const candidates = await this.client.$queryRaw<Array<{ id: string; notification_id: string | null }>>`
+      SELECT id, notification_id FROM impound_presentations
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND (notification_id = ${notice?.id ?? null}::uuid OR (
+          presented_at IS NULL AND voided_at IS NULL
+          AND (${input.presentationId ?? null}::uuid IS NULL OR id = ${input.presentationId ?? null}::uuid)
+          AND date_trunc('milliseconds', due_at) = ${input.dueAt}::timestamptz
+        ))
+      FOR UPDATE
+    `;
+    const owner = notice && candidates.find((row) => row.notification_id === notice.id);
+    const eligible = candidates.filter((row) => row !== owner);
+    if (owner) {
+      if (input.presentationId && input.presentationId !== owner.id && eligible.length > 0) {
+        throw repairNoticeConflict();
+      }
+      // A chamada sem ID não reafeta aviso já vinculado.
+      return input.presentationId === owner.id ? owner : undefined;
+    }
+    if (eligible.length > 1) throw repairNoticeConflict();
+    const target = eligible[0];
+    if (target && (target.notification_id || (notice && notice.due_at.getTime() !== input.dueAt.getTime()))) {
+      throw repairNoticeConflict();
+    }
+    return target;
+  }
+
+  private async linkRepairNotice(input: MarkDueInput, presentationId: string, notificationId: string): Promise<void> {
+    await this.client.$executeRaw`
+      UPDATE impound_presentations
+      SET notification_id = ${notificationId}::uuid
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND id = ${presentationId}::uuid AND notification_id IS NULL
+    `;
   }
 
   async issue(input: IssueNotificationInput): Promise<ProcessNotification> {

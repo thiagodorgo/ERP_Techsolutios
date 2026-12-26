@@ -424,3 +424,32 @@ test("M05-08a T-A01: emissão distingue NOTIFIED de atraso e fechamento conserva
   assert.equal(closed.items[0]?.state, "PRESENTED");
   assert.equal(closed.items[0]?.overdue, false);
 });
+
+test("M05-08a T-A13: correção conserva o aviso emitido e atualiza só o prazo do DUE", async () => {
+  const deadline = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const future = new Date("2026-12-20T00:00:00.000Z");
+  const scene = await presentationScene(deadline);
+  const issued = await scene.add();
+  const pending = await scene.add();
+  assert.equal(await scene.service.markOverdueTenant(scene.user.tenantId, new Date("2026-12-02T00:00:00.000Z")), 2);
+  const issuedNotice = (await scene.notificationOf(issued.row.id))!;
+  const pendingNotice = (await scene.notificationOf(pending.row.id))!;
+  await scene.notification.issue(scene.notifier, issued.row.id, issuedNotice.id, {
+    channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z",
+  });
+  const issuedBefore = await scene.notificationOf(issued.row.id);
+
+  for (const entry of [issued, pending]) {
+    await scene.service.correct(scene.user, entry.row.id, entry.presentation.id, {
+      due_at: future.toISOString(), expected_version: 1, reason: "Novo prazo autorizado",
+    }, now);
+  }
+  const after = await scene.service.list(scene.user, { state: "NOTIFIED" }, now);
+  assert.equal(after.total, 1);
+  assert.equal(after.items[0]?.notification?.id, issuedNotice.id);
+  assert.equal(after.items[0]?.overdue, false);
+  assert.deepEqual(await scene.notificationOf(issued.row.id), issuedBefore);
+  assert.equal((await scene.notificationOf(pending.row.id))?.id, pendingNotice.id);
+  assert.deepEqual((await scene.notificationOf(pending.row.id))?.dueAt, future);
+});

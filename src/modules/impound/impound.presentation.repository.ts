@@ -17,7 +17,11 @@ import {
   type VoidPresentationInput,
 } from "./impound.presentation.types.js";
 
-import type { ProcessNotification } from "./impound.notifications.types.js";
+import {
+  repairNoticeConflict,
+  type MarkDueInput,
+  type ProcessNotification,
+} from "./impound.notifications.types.js";
 
 export type PresentationListQuery = {
   readonly tenantId: string;
@@ -76,7 +80,10 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     readonly recordedBy: string;
   }> = [];
 
-  constructor(private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent">) {}
+  constructor(
+    private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent">,
+    private readonly rescheduleNotification?: (tenantId: string, processId: string, notificationId: string, dueAt: Date) => void,
+  ) {}
 
   private notificationProvider?: PresentationNotificationProvider;
 
@@ -121,12 +128,36 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   }
 
   private async matchNotification(tenantId: string, row: ImpoundPresentation): Promise<PresentationListItem["notification"]> {
-    if (!this.notificationProvider) return undefined;
+    if (!this.notificationProvider || !row.notificationId) return undefined;
     const match = (await this.notificationProvider(tenantId, row.processId)).find(
-      (candidate) => candidate.kind === "REPAIR_PRESENTATION_OVERDUE" && candidate.dueAt.getTime() === row.dueAt.getTime(),
+      (candidate) => candidate.kind === "REPAIR_PRESENTATION_OVERDUE" && candidate.id === row.notificationId,
     );
     if (!match) return undefined;
     return { id: match.id, status: match.status, issuedAt: match.issuedAt, channel: match.channel, note: match.issueNote };
+  }
+
+  findRepairNoticeTarget(input: MarkDueInput, existingId?: string): ImpoundPresentation | undefined {
+    const inProcess = this.rows.filter((row) => row.tenantId === input.tenantId && row.processId === input.processId);
+    const owner = existingId ? inProcess.find((row) => row.notificationId === existingId) : undefined;
+    const candidates = inProcess.filter((row) =>
+      row !== owner && !row.presentedAt && !row.voidedAt &&
+      (!input.presentationId || row.id === input.presentationId) &&
+      row.dueAt.getTime() === input.dueAt.getTime(),
+    );
+    if (owner) {
+      if (input.presentationId && input.presentationId !== owner.id && candidates.length > 0) {
+        throw repairNoticeConflict();
+      }
+      return input.presentationId === owner.id ? owner : undefined;
+    }
+    if (candidates.length > 1 || candidates[0]?.notificationId) throw repairNoticeConflict();
+    return candidates[0];
+  }
+
+  linkRepairNotice(presentation: ImpoundPresentation, notificationId: string): void {
+    const index = this.rows.findIndex((row) => row.id === presentation.id && row.tenantId === presentation.tenantId);
+    const current = this.rows[index];
+    if (current && !current.notificationId) this.rows[index] = { ...current, notificationId };
   }
 
   async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
@@ -217,6 +248,9 @@ export class InMemoryPresentationRepository implements PresentationRepository {
         actorId: input.actorId,
       },
     });
+    if (current.notificationId) {
+      this.rescheduleNotification?.(input.tenantId, input.processId, current.notificationId, input.dueAt);
+    }
     return updated;
   }
 

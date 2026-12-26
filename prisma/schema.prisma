@@ -6866,6 +6866,7 @@ model ProcessNotification {
   tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process       ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   dispatches    ProcessNotificationDispatch[]
+  presentations ImpoundPresentation[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id, id], map: "process_notifications_tenant_process_id_key")
@@ -7014,8 +7015,11 @@ model ImpoundPresentation {
   process      ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   release      ImpoundRelease @relation(fields: [tenant_id, release_id], references: [tenant_id, id], onDelete: Restrict)
   versions     ImpoundPresentationVersion[]
+  notification_id String? @db.Uuid
+  notification ProcessNotification? @relation(fields: [tenant_id, process_id, notification_id], references: [tenant_id, process_id, id], onDelete: Restrict, map: "impound_presentations_tenant_process_notification_fk")
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, notification_id], map: "impound_presentations_tenant_notification_key")
   @@unique([tenant_id, release_id])
   @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
   @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")

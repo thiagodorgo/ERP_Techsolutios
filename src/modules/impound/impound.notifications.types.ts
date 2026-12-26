@@ -64,11 +64,16 @@ export type ListNotificationsInput = {
 export type MarkDueInput = {
   readonly tenantId: string;
   readonly processId: string;
+  readonly presentationId?: string;
   readonly kind: NotificationKind;
   readonly dueAt: Date;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+export function repairNoticeConflict(): NotificationError {
+  return new NotificationError(409, "NOTIFICATION_CONFLICT", "repair_presentation_notice_conflict", "The repair notice does not uniquely match the presentation obligation.");
+}
 
 export type MarkDueResult = {
   readonly created: boolean;

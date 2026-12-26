@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
+import { getMemoryPresentationRepositoryForTests } from "./impound.presentation.service.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -453,12 +454,14 @@ export class NotificationService {
     dueAt: Date,
     now: Date,
     actorId?: string,
+    presentationId?: string,
   ): Promise<boolean> {
     if (dueAt.getTime() >= now.getTime()) return false;
     const result = await this.repository.markDue({
       tenantId,
       processId,
       kind: "REPAIR_PRESENTATION_OVERDUE",
+      presentationId,
       dueAt,
       actorId,
       occurredAt: now,
@@ -523,6 +526,7 @@ const memoryDispatchRepository = new InMemoryNotificationDispatchRepository(getM
 const memoryRepository = new InMemoryNotificationRepository(
   getMemoryImpoundRepositoryForTests(),
   memoryDispatchRepository,
+  getMemoryPresentationRepositoryForTests,
 );
 let defaultNotificationServicePromise: Promise<NotificationService> | undefined;
 
