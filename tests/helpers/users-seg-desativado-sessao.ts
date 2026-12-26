@@ -163,7 +163,7 @@ export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {
 
           await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
         }
-      }, { maxWait: 30_000, timeout: 60_000 });
+      }, { maxWait: 30_000, timeout: 200_000 });
     }
 
     await cleanupIdentityFixture(h.admin, h.tenantIds);
