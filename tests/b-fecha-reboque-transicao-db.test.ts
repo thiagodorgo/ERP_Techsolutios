@@ -80,3 +80,24 @@ test("T-03 aplicação exige operador autorizado, registra auditoria e não sobr
     assert.equal(await f.db.auditLog.count({ where: { tenant_id: f.tenant.id, action: "provider_vehicle.authorization_recovered" } }), 1);
   } finally { await f.db.$disconnect(); }
 });
+
+test("T-03 falha da auditoria desfaz toda a recuperação", async () => {
+  const { applyTransition } = await import("../scripts/reboques-sem-autorizacao.js");
+  const f = await fixture();
+  // A restrição afeta somente a organização sintética desta rodada; a transação do produto deve voltar inteira.
+  assert.match(f.tenant.id, /^[0-9a-f-]{36}$/i);
+  let installed = false;
+  try {
+    await f.db.$executeRawUnsafe(`ALTER TABLE audit_logs ADD CONSTRAINT b_fecha_reboque_audit_test CHECK (tenant_id <> '${f.tenant.id}'::uuid OR action <> 'provider_vehicle.authorization_recovered') NOT VALID`);
+    installed = true;
+    await assert.rejects(() => applyTransition(f.db, {
+      tenantId: f.tenant.id, operatorId: f.user.id, authorization: "aprovação para recuperação",
+      authorizations: f.authorizations, mapping: f.mapping,
+    }), /b_fecha_reboque_audit_test/);
+    assert.equal((await f.db.providerVehicle.findUniqueOrThrow({ where: { id: f.vehicle.id } })).authorized_until, null);
+    assert.equal(await f.db.auditLog.count({ where: { tenant_id: f.tenant.id, action: "provider_vehicle.authorization_recovered" } }), 0);
+  } finally {
+    if (installed) await f.db.$executeRaw`ALTER TABLE audit_logs DROP CONSTRAINT b_fecha_reboque_audit_test`;
+    await f.db.$disconnect();
+  }
+});
