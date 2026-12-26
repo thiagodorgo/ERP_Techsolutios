@@ -179,7 +179,10 @@ test("diálogo de chamado trata carga, erro, 403, repetição e resposta tardia 
     try {
       await key(rowOf(page.container, "Ana Gestora"), "Enter");
       const open = () => press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Inserir chamado")[0]);
+      const trigger = elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Inserir chamado")[0];
+      trigger.focus();
       await open();
+      assert.equal(dom.doc.activeElement.getAttribute("aria-label"), "Fechar", "foco entra no diálogo");
       assert.match(text(page.container), /Consultando liberação/);
       assert.equal(grantRequests.length, 1);
       await act(async () => grantRequests.shift()!(json(500, { error: { code: "INTERNAL", message: "falha" } })));
@@ -193,6 +196,7 @@ test("diálogo de chamado trata carga, erro, 403, repetição e resposta tardia 
       await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Tentar novamente")[0]);
       const oldResponse = grantRequests.shift()!;
       await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Fechar")[0]);
+      assert.equal(dom.doc.activeElement, trigger, "foco volta ao acionador");
       await open();
       assert.equal(grantRequests.length, 1);
       await act(async () => oldResponse(json(200, { data: [] })));
