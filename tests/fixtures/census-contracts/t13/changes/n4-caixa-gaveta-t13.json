@@ -7,7 +7,7 @@
     {
       "kind": "add",
       "key": "L1\tsrc/modules/financial-entries/financial-entry-prisma.repository.ts\t-.assertCashDrawerBalanceTx\tclient\tRAW-SQL($queryRaw)\tfinancial_cash_sessions\tPARAMETRO(client)\t×1",
-      "reason": "D-T13-2612-CAIXA-CARGA-3: trava e lê a sessão de caixa da própria organização antes de saída ou estorno."
+      "reason": "D-T13-2612-CAIXA-CARGA-3: lê a sessão de caixa da própria organização antes de saída ou estorno."
     },
     {
       "kind": "add",
