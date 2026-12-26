@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import type { Server } from "node:http";
 import test, { after } from "node:test";
 
@@ -124,7 +125,6 @@ if (!connectionString) {
   type Harness = Awaited<ReturnType<typeof boot>>;
 
   const uniqueEmail = (tag: string) => `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.test`;
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   async function newOrg(h: Harness, tag: string, email = uniqueEmail(tag), roleKey?: string): Promise<OrgFixture> {
     const suffix = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -165,45 +165,39 @@ if (!connectionString) {
   const enrollmentStatus = (h: Harness, org: OrgFixture) =>
     h.admin.mfaEnrollment.findFirst({ where: { tenant_id: org.tenantId, user_id: org.userId }, select: { status: true } });
 
-  type Method = "findEnrollment" | "activateEnrollment" | "consumeLoginChallenge";
-
-  // Segura o método do repositório que roda DENTRO da unidade travada do 2º fator (depois de o passe ter sido
-  // conferido e antes de gravar/abrir a sessão): a etapa fica parada enquanto o `reset` roda no meio.
+  // A etapa já examinou o desafio, mas ainda não tomou as travas da transação. Assim a redefinição
+  // termina de verdade antes de a conclusão tentar entrar; não há espera por relógio nem reset bloqueado.
   async function raca(
     h: Harness,
-    method: Method,
     fire: () => Promise<{ status: number; body: Record<string, unknown> }>,
     reset: () => Promise<unknown>,
   ): Promise<{ status: number; body: Record<string, unknown> }> {
-    const repoModule = await import("../src/modules/auth/repositories/account-security.repository.js");
-    const proto = repoModule.PrismaAccountSecurityRepository.prototype as Record<string, (...args: never[]) => unknown> & {
-      [k: string]: unknown;
-    };
-    const orig = proto[method] as (...args: never[]) => unknown;
+    const { PrismaAccountSecurityRepository } = await import("../src/modules/auth/repositories/account-security.repository.js");
+    const proto = PrismaAccountSecurityRepository.prototype;
+    const orig = proto.runSecondFactorUnit;
     let reached!: () => void;
     let release!: () => void;
     const atGate = new Promise<void>((r) => (reached = r));
     const gate = new Promise<void>((r) => (release = r));
-    let armed = true;
-    (proto as Record<string, (...args: unknown[]) => unknown>)[method] = async function (this: unknown, ...args: unknown[]) {
-      if (armed) {
-        armed = false;
-        reached();
-        await gate;
-      }
+    proto.runSecondFactorUnit = async function (...args) {
+      reached();
+      await gate;
       return orig.apply(this, args);
     };
 
     const fired = fire();
-    await atGate;
-    const resetted = reset();
-    await Promise.race([resetted.catch(() => undefined), sleep(4000)]);
-    release();
-    const [firedResult, resetResult] = await Promise.allSettled([fired, resetted]);
-    (proto as Record<string, (...args: unknown[]) => unknown>)[method] = orig;
-    assert.equal(resetResult.status, "fulfilled", `redefinição falhou: ${String((resetResult as PromiseRejectedResult).reason)}`);
-    assert.equal(firedResult.status, "fulfilled", `2º fator falhou: ${String((firedResult as PromiseRejectedResult).reason)}`);
-    return (firedResult as PromiseFulfilledResult<{ status: number; body: Record<string, unknown> }>).value;
+    let resetResult: PromiseSettledResult<unknown> | undefined;
+    try {
+      await Promise.race([atGate, fired.then(() => { throw new Error("conclusão terminou antes da barreira"); })]);
+      [resetResult] = await Promise.allSettled([reset()]);
+    } finally {
+      release();
+      proto.runSecondFactorUnit = orig;
+    }
+    const firedResult = await Promise.allSettled([fired]);
+    assert.equal(resetResult?.status, "fulfilled", `redefinição falhou: ${inspect((resetResult as PromiseRejectedResult)?.reason, { depth: 8 })}`);
+    assert.equal(firedResult[0].status, "fulfilled", `2º fator falhou: ${inspect((firedResult[0] as PromiseRejectedResult).reason, { depth: 8 })}`);
+    return (firedResult[0] as PromiseFulfilledResult<{ status: number; body: Record<string, unknown> }>).value;
   }
 
   async function resetPorLink(h: Harness, recoveryOrg: OrgFixture): Promise<void> {
@@ -227,7 +221,7 @@ if (!connectionString) {
     for (let n = 0; n < 10; n += 1) {
       const [a, b] = await newFamily(h, `vlink${n}`);
       const secret = await enrollActive(h, b);
-      const response = await raca(h, "findEnrollment", await firedVerify(h, b, secret), async () => resetPorLink(h, a));
+      const response = await raca(h, await firedVerify(h, b, secret), async () => resetPorLink(h, a));
       statuses.push(response.status);
       if (await usableSessions(h, b)) usable += 1;
     }
@@ -248,7 +242,7 @@ if (!connectionString) {
       assert.ok(secret, JSON.stringify(started.body));
       const code = h.crypto.generateTotp(secret).code;
       const fire = () => requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/confirm", { method: "POST", body: { challengeToken: issued.challengeToken, code } });
-      const response = await raca(h, "activateEnrollment", fire, async () => resetPorLink(h, a));
+      const response = await raca(h, fire, async () => resetPorLink(h, a));
       statuses.push(response.status);
       if (await usableSessions(h, b)) usable += 1;
       if ((await enrollmentStatus(h, b))?.status === "active") active += 1;
@@ -286,7 +280,7 @@ if (!connectionString) {
     let usable = 0;
     for (let n = 0; n < 10; n += 1) {
       const { admin, target, secret } = await targetNoAdmin(h, `vadm${n}`);
-      const response = await raca(h, "findEnrollment", await firedVerify(h, target, secret), async () => {
+      const response = await raca(h, await firedVerify(h, target, secret), async () => {
         await h.identityLinks.resetPasswordByAdmin({ tenantId: admin.tenantId, userId: admin.userId, roles: ["tenant_admin"] } as never, target.userId);
       });
       statuses.push(response.status);
@@ -303,14 +297,100 @@ if (!connectionString) {
     let enrollmentRevoked = 0;
     for (let n = 0; n < 10; n += 1) {
       const { admin, target, secret } = await targetNoAdmin(h, `v2fa${n}`);
-      const response = await raca(h, "findEnrollment", await firedVerify(h, target, secret), async () => {
+      const response = await raca(h, await firedVerify(h, target, secret), async () => {
         await h.identityLinks.resetSecondFactorByAdmin({ tenantId: admin.tenantId, userId: admin.userId, roles: ["tenant_admin"] } as never, target.userId);
       });
       statuses.push(response.status);
       if (await usableSessions(h, target)) usable += 1;
       if ((await enrollmentStatus(h, target))?.status !== "revoked") enrollmentRevoked += 1;
     }
+    assert.deepEqual([...new Set(statuses)].sort(), [401], `respostas: ${JSON.stringify(statuses)}`);
     assert.equal(usable, 0, "nenhuma sessão utilizável sobrevive à redefinição do segundo fator");
     assert.equal(enrollmentRevoked, 0, `o fator fica revogado em todas as voltas (status: ${JSON.stringify(statuses)})`);
   });
+
+  test("a trava da família precede as travas de segundo fator e a conclusão honesta verifica com 200", async () => {
+    const h = await harness();
+    const [, b] = await newFamily(h, "ordem");
+    const identity = await h.admin.authIdentityLink.findFirstOrThrow({ where: { tenant_id: b.tenantId, user_id: b.userId } });
+    const key = `password_family:identity:${identity.identity_id}`;
+    const secret = await enrollActive(h, b);
+    const fire = await firedVerify(h, b, secret);
+    const { PrismaAccountSecurityRepository } = await import("../src/modules/auth/repositories/account-security.repository.js");
+    const proto = PrismaAccountSecurityRepository.prototype;
+    const original = proto.findEnrollment;
+    let reached!: () => void;
+    let release!: () => void;
+    const atGate = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    proto.findEnrollment = async function (...args) {
+      reached();
+      await gate;
+      return original.apply(this, args);
+    };
+    const fired = fire();
+    let held = false;
+    try {
+      await Promise.race([atGate, fired.then(() => { throw new Error("conclusão terminou antes da barreira"); })]);
+      // Consulta de outra conexão: o try-lock só falha quando a transação de conclusão segura a mesma chave.
+      // A função usa o int4 convertido a bigint (inclusive hash negativo), sem pressupor os campos de pg_locks.
+      const [row] = await h.admin.$queryRaw<Array<{ held: boolean }>>`
+        SELECT NOT pg_try_advisory_xact_lock(hashtext(${key})) AS held
+      `;
+      held = row.held;
+    } finally {
+      release();
+      proto.findEnrollment = original;
+    }
+    const response = await fired;
+    assert.equal(held, true, "família deve estar travada antes de consultar o fator");
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(await usableSessions(h, b), 1);
+  });
+
+  async function negarReconferencia<T>(work: () => Promise<T>): Promise<T> {
+    const { PrismaAccountSecurityRepository } = await import("../src/modules/auth/repositories/account-security.repository.js");
+    const proto = PrismaAccountSecurityRepository.prototype;
+    const original = proto.recheckPasswordUnchanged;
+    proto.recheckPasswordUnchanged = async () => false;
+    try { return await work(); } finally { proto.recheckPasswordUnchanged = original; }
+  }
+
+  test("reconferência negada impede verificar e abrir sessão", async () => {
+    const h = await harness();
+    const org = await newOrg(h, "recheck-verifica");
+    const secret = await enrollActive(h, org);
+    const fire = await firedVerify(h, org, secret);
+    const response = await negarReconferencia(fire);
+    assert.equal(response.status, 401, "a reconferência deve recusar a conclusão");
+    assert.equal(await usableSessions(h, org), 0);
+  });
+
+  test("reconferência negada impede ativar fator e abrir sessão", async () => {
+    const h = await harness();
+    const org = await newOrg(h, "recheck-cadastra");
+    const issued = await h.security.issueLoginChallenge({ tenantId: org.tenantId, userId: org.userId, purpose: "enroll", origin: "login" });
+    const started = await requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/enroll", { method: "POST", body: { challengeToken: issued.challengeToken } });
+    const secret = (started.body as { data?: { secret?: string } })?.data?.secret;
+    assert.ok(secret, JSON.stringify(started.body));
+    const fire = () => requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/confirm", { method: "POST", body: { challengeToken: issued.challengeToken, code: h.crypto.generateTotp(secret).code } });
+    const response = await negarReconferencia(fire);
+    assert.equal(response.status, 401, "a reconferência deve recusar a conclusão");
+    assert.equal(await usableSessions(h, org), 0);
+    assert.notEqual((await enrollmentStatus(h, org))?.status, "active");
+  });
+
+  test("cadastro honesto conclui com 200 e sessão", async () => {
+    const h = await harness();
+    const org = await newOrg(h, "honesto-cadastra");
+    const issued = await h.security.issueLoginChallenge({ tenantId: org.tenantId, userId: org.userId, purpose: "enroll", origin: "login" });
+    const started = await requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/enroll", { method: "POST", body: { challengeToken: issued.challengeToken } });
+    const secret = (started.body as { data?: { secret?: string } })?.data?.secret;
+    assert.ok(secret, JSON.stringify(started.body));
+    const response = await requestJson(h.baseUrl, "/api/v1/auth/mfa/challenge/confirm", { method: "POST", body: { challengeToken: issued.challengeToken, code: h.crypto.generateTotp(secret).code } });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(await usableSessions(h, org), 1);
+    assert.equal((await enrollmentStatus(h, org))?.status, "active");
+  });
+
 }

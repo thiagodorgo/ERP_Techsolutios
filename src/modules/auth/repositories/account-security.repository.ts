@@ -256,15 +256,15 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     return withTenantRls(this.client, tenantId, async (tx) => readEnrollmentRow(tx, tenantId, userId));
   }
 
-  // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator: sob as travas `mfa` e `mfa-login` do par (a mesma ordem
-  // da revogação), tudo o que `work` fizer pelo repositório recebido roda nesta ÚNICA transação — reconferir o
-  // passe, gastar código, consumir o passe, ativar, zerar falhas e abrir a sessão (pelo `tx` entregue) valem juntos ou não valem.
+  // A família vem primeiro, como na troca e na recuperação de senha. Depois tomamos `mfa` e `mfa-login`,
+  // na ordem da revogação. Reconferir, consumir, ativar e abrir sessão usam esta ÚNICA transação.
   runSecondFactorUnit<R>(
     tenantId: string,
     userId: string,
     work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient) => Promise<R>,
   ): Promise<R> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await lockPasswordFamily(tx, tenantId, userId);
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
       return work(new PrismaAccountSecurityRepository(joinedTo(tx)), tx);
@@ -439,10 +439,8 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     }));
   }
 
-  // B-SEG-2FA-ANDAMENTO-SENHA — a conclusão do 2º fator reconfere a senha NA MESMA transação que abre a sessão e
-  // sob a MESMA trava da família de senha que a redefinição toma primeiro: `pg_try_advisory_xact_lock` não espera —
-  // se a redefinição de senha já segura a trava, devolve `false` (401 uniforme na conclusão) sem impasse. Com a
-  // trava na mão, relê a credencial e confirma que `password_updated_at` não passou de `sinceMs`.
+  // A conclusão relê a credencial na transação que abre a sessão. A unidade já tomou a trava da família
+  // antes das travas do fator; o try-lock também preserva a falha fechada se este método for usado isoladamente.
   async recheckPasswordUnchanged(tenantId: string, userId: string, sinceMs: number): Promise<boolean> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const key = await passwordFamilyLockKey(tx, tenantId, userId);
