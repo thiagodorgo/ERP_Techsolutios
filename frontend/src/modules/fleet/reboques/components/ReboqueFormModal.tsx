@@ -8,6 +8,7 @@ import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { describeReboqueError } from "../reboques.adapter";
 import { createReboque, updateReboque } from "../reboques.service";
+import { reboqueChanges } from "../reboques.changes";
 import { getProviderVehicleKindLabel, PROVIDER_VEHICLE_KINDS } from "../reboques.types";
 import type { ReboqueCreatePayload, ReboqueItem, ReboqueUpdatePayload, ReboquesApiContext } from "../reboques.types";
 
@@ -60,18 +61,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   // aberta há tempo desfaria o que outra pessoa gravou (a data nula tira a autorização; `isActive` reativaria).
   // O legado pode ter pátio nulo: vazio no formulário NÃO é "trocar para vazio", é "deixar como está".
   function buildChanges(): ReboqueUpdatePayload {
-    const next = buildCreatePayload();
-    const authorizationChanged = authorizedUntil !== initialAuthorizedUntil;
-    const nextSupplierId = supplierId || null;
-    const nextYardId = yardId || null;
-    return {
-      ...(next.plate !== reboque?.plate ? { plate: next.plate } : {}),
-      ...(next.kind !== reboque?.kind ? { kind: next.kind } : {}),
-      ...(next.isActive !== reboque?.isActive ? { isActive: next.isActive } : {}),
-      ...(nextSupplierId !== (reboque?.supplierId ?? null) ? { supplierId: nextSupplierId } : {}),
-      ...(nextYardId !== (reboque?.yardId ?? null) && nextYardId !== null ? { yardId: nextYardId } : {}),
-      ...(authorizationChanged ? { authorizedUntil: next.authorizedUntil ? next.authorizedUntil : null } : {}),
-    };
+    return reboqueChanges(buildCreatePayload(), reboque!, initialAuthorizedUntil);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
