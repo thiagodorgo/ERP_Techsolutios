@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { getEmailChangeService } from "../../auth/auth-runtime.js";
 
 import {
   canGrantUserAccessScopes,
@@ -83,7 +84,7 @@ async function assertMayGrantCreationScopes(
   }
 }
 
-export function createUsersRouter(service: ICoreSaasService): Router {
+export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeService: typeof getEmailChangeService = getEmailChangeService): Router {
   const router = Router();
 
   // B-LEG-M09-02 / B-GRAVE-M02-404-ENTRE-ORGS — resolução do usuário-alvo com 404 UNIFORME
@@ -233,6 +234,34 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     }),
   );
 
+  router.post(
+    "/:userId/email-change",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const requestedId = readRouteParam(request.params.userId);
+      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      if (isSamePerson(target.id, actor.userId)) throw new CoreSaasError(403, "FORBIDDEN", "self_change_forbidden", "A pessoa não pode alterar o próprio e-mail.");
+      await assertManages(actor, target, requestedId);
+      const body = request.body as Record<string, unknown> | undefined;
+      const result = await (await resolveEmailChangeService()).request({ tenantId: actor.tenantId, userId: target.id, actorUserId: actor.userId, newEmail: readString(body?.email) });
+      response.status(202).json({ data: result });
+    }),
+  );
+
+  router.delete(
+    "/:userId/email-change",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const requestedId = readRouteParam(request.params.userId);
+      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      if (isSamePerson(target.id, actor.userId)) throw new CoreSaasError(403, "FORBIDDEN", "self_change_forbidden", "A pessoa não pode alterar o próprio e-mail.");
+      await assertManages(actor, target, requestedId);
+      await (await resolveEmailChangeService()).cancel(actor.tenantId, target.id, actor.userId);
+      response.status(204).end();
+    }),
+  );
   router.patch(
     "/:userId",
     requirePermission("users.manage"),
