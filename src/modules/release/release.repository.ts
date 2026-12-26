@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
-import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
@@ -61,7 +61,8 @@ import {
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
 export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent">
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
 export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate" | "findYardById">;
@@ -258,6 +259,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    this.impound.assertNoOpenYardTransfer?.(input.tenantId, input.processId);
     // Anti-dupla-liberação (backstop app; o partial-unique é o backstop de DB no Prisma).
     if (await this.hasActiveRelease(input.tenantId, input.processId)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");

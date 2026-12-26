@@ -426,6 +426,15 @@ test("memória conserva a primeira entrada, retém documentos e bloqueia vagas e
     assert.doesNotThrow(() => impound.assertNoOpenYardTransfer(randomUUID(), processId));
     assert.throws(() => impound.assertNoOpenYardTransfer(tenantId, processId),
       (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    const [{ getMemoryReleaseRepositoryForTests }, { getMemoryAuctionRepositoryForTests }] = await Promise.all([
+      import("../src/modules/release/release.service.js"), import("../src/modules/auction/auction.service.js"),
+    ]);
+    const operation = { tenantId, processId, actorId, expectedFrom: "ACTIVE_CUSTODY", occurredAt: now };
+    await assert.rejects(() => getMemoryReleaseRepositoryForTests().startReleaseAtomic(operation as never),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    await assert.rejects(() => getMemoryAuctionRepositoryForTests().markEligibleAtomic(operation as never),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
     const area = await yards.createArea({ tenantId, yardId: current.yard.id, kind: "BLOCK", name: "Q" });
     const occupied = await yards.createSpot({ tenantId, areaId: area.id, code: "1" });
     const free = await yards.createSpot({ tenantId, areaId: area.id, code: "2" });

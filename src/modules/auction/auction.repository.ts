@@ -4,7 +4,7 @@ import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventField
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
 import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
-import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
+import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ImpoundStatus } from "../impound/impound.types.js";
 import {
@@ -599,7 +599,8 @@ export function evaluateScrapEdictGate(
 // auction encadeia o CustodyEvent na cadeia EXISTENTE via impound.appendEvent/applyTransition (reusa o código
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
@@ -903,6 +904,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    this.impound.assertNoOpenYardTransfer?.(input.tenantId, input.processId);
     // Anti-corrida (single-thread InMemory prova a LÓGICA; a corrida real = teste DB-gated). expectedFrom deixa
     // exatamente 1 vencer entre eligibility×release/start (ambas partem de ACTIVE_CUSTODY).
     if (process.status !== input.expectedFrom) {
