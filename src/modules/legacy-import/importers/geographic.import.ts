@@ -8,13 +8,20 @@ type GeographicTx = Prisma.TransactionClient;
 
 export function compareLegacyGeographicProjection(
   projection: ProjectLegacyGeographicCatalogInput["projection"],
-  persisted: { codes: readonly { kind: string; code: string; name: string; uf?: string | null; version: string; isAttended: boolean }[]; historicalRecords: readonly unknown[]; maps: readonly unknown[]; issues: readonly unknown[]; structureOnlyTables: readonly unknown[] },
+  persisted: { codes: readonly { kind: string; code: string; name: string; uf?: string | null; version: string; isAttended: boolean }[]; historicalRecords: readonly { sourceTable: string; sourceKey: string; payload: Readonly<Record<string, unknown>> }[]; maps: readonly unknown[]; issues: readonly unknown[]; structureOnlyTables: readonly unknown[] },
 ) {
   const comparisons: Array<{ sourceTable: string; sourceKey: string; field: string; sourceValue: unknown; targetValue: unknown }> = [];
   for (const code of projection.codes) {
     const target = persisted.codes.find((row) => row.kind === code.kind && row.code === code.code && row.isAttended === code.isAttended);
     for (const field of ["kind", "code", "name", "uf", "version", "isAttended"] as const) {
       comparisons.push({ sourceTable: "geographic_codes", sourceKey: `${code.kind}:${code.code}:${code.isAttended}`, field, sourceValue: code[field] ?? null, targetValue: target ? target[field] ?? null : undefined });
+    }
+  }
+  for (const record of projection.historicalRecords) {
+    const target = persisted.historicalRecords.find((row) => row.sourceTable === record.sourceTable && row.sourceKey === record.sourceKey);
+    const source = record.payload as Record<string, unknown>;
+    for (const field of new Set([...Object.keys(source), ...Object.keys(target?.payload ?? {})])) {
+      comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field, sourceValue: source[field], targetValue: target?.payload[field] });
     }
   }
   return comparisons;

@@ -133,3 +133,10 @@ test("comparações geográficas identificam alteração no catálogo persistido
   const comparisons = compareLegacyGeographicProjection(projection, { codes: [{ ...projection.codes[0], name: "Outro" }], historicalRecords: [], maps: [], issues: [], structureOnlyTables: [] });
   assert.ok(comparisons.some((row) => row.field === "name" && row.sourceValue !== row.targetValue));
 });
+
+test("comparações identificam histórico divergente", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const projection = { codes: [], historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: { cid_nome: "Origem" } }], mapIntents: [], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] };
+  const rows = compareLegacyGeographicProjection(projection as never, { codes: [], historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: { cid_nome: "Alterado" } }], maps: [], issues: [], structureOnlyTables: [] });
+  assert.ok(rows.some((row) => row.sourceTable === "cidades" && row.field === "cid_nome" && row.sourceValue !== row.targetValue));
+});
