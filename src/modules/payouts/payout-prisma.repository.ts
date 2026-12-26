@@ -391,6 +391,16 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     );
   }
 
+  listRecipientsForYard(tenantId: string, yardId: string): Promise<PayoutRecipient[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.payoutRecipient.findMany({
+        where: { tenant_id: tenantId, yard_id: yardId },
+        orderBy: [{ created_at: "asc" }, { id: "asc" }],
+      });
+      return rows.map(mapRecipient);
+    });
+  }
+
   createDraftRule(input: CreatePayoutDraftRecord): Promise<PayoutRule> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       const rule = await new PrismaPayoutRepository(tx, this.faults).createDraftRule(input);

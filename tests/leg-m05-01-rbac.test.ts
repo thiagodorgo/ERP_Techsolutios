@@ -153,3 +153,20 @@ test("T-12 HTTP: erro de percentual conserva 422 e não expõe o percentual de e
   assert.equal(status, 422);
   assert.deepEqual(body, { error: { code: "UNPROCESSABLE_ENTITY", reason: "invalid_percentage", message: "Percentage must be an exact decimal from 0 to 100." } });
 });
+
+test("T-19: listagem de recebedores é filtrada por organização e pátio", async () => {
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const otherYard = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const repo = new InMemoryPayoutRepository();
+  const add = (t: string, y: string, name: string) => repo.createRecipient({ tenantId: t, yardId: y, displayName: name, actorId: actor.userId, occurredAt: new Date() });
+  const visible = await add(tenantId, yardId, "Visível");
+  await add(tenantId, otherYard, "Outro pátio");
+  await add(randomUUID(), yardId, "Outra organização");
+  const service = new PayoutService(repo, () => new Date(), { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardId }]; } });
+  const result = await service.listRecipients(actor, yardId);
+  assert.deepEqual(result.map((row) => row.id), [visible.id]);
+  await assert.rejects(service.listRecipients(actor, otherYard), (error: unknown) =>
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+});

@@ -55,6 +55,14 @@ export class PayoutService {
     private readonly scopes: UserAccessScopeReader,
   ) {}
 
+  async listRecipients(actor: PayoutActor, rawYardId: string): Promise<PayoutRecipient[]> {
+    const yardId = requiredUuid(rawYardId, "yardId");
+    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+      throw notFound("not_found");
+    }
+    return this.repository.listRecipientsForYard(actor.tenantId, yardId);
+  }
+
   async createRecipient(actor: PayoutActor, input: RecipientInput): Promise<PayoutRecipient> {
     const yardId = requiredUuid(input.yardId, "yardId");
     if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
