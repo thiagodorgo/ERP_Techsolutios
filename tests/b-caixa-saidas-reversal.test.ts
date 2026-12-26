@@ -139,3 +139,21 @@ test("adaptador Prisma usa o INSERT financeiro com sessão e trilha da saída", 
   );
   assert.equal(written, undefined);
 });
+
+test("repositório recusa saída sem saldo depois de travar a sessão", async () => {
+  const { PrismaFinancialEntryRepository } = await import("../src/modules/financial-entries/financial-entry-prisma.repository.js");
+  const calls: string[] = [];
+  const tx = {
+    $queryRaw: async (query: TemplateStringsArray | { sql: string }) => {
+      const sql = Array.isArray(query) ? query.join("?") : (query as { sql: string }).sql;
+      if (sql.includes("FOR UPDATE")) { calls.push("session-lock"); return [{ id: "session", account_id: "account" }]; }
+      if (sql.includes("opening_amount")) { calls.push("balance"); return [{ insufficient: true }]; }
+      throw new Error(`consulta inesperada: ${sql}`);
+    },
+    financialEntry: { create: async () => { calls.push("insert"); throw new Error("não deveria gravar"); } },
+  };
+  const repo = new PrismaFinancialEntryRepository(tx as never);
+  await assert.rejects(repo.create({ tenantId: "tenant", accountId: "account", yardId: "yard", direction: "out", amount: 50, currency: "BRL", paymentMethod: "cash", occurredAt: new Date(), competencia: "2026-12", reversalOf: "original" }),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 && (error as { reason?: string }).reason === "cash_drawer_insufficient");
+  assert.deepEqual(calls, ["session-lock", "balance"]);
+});
