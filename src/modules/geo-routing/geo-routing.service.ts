@@ -181,7 +181,7 @@ export async function consumeDailyCap(
     String(ttlSeconds),
   );
   const count = Number(raw);
-  if (!Number.isFinite(count)) throw new Error("invalid counter response");
+  if (raw === null || raw === "" || !Number.isInteger(count) || count < 1) throw new Error("invalid counter response");
   return count <= cap;
 }
 
