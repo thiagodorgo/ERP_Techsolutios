@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "TREM-04-2612-t13",
+  "reason": "Trem 04 de 26/12: acessos novos dos vagões, já autorizados na lista de acessos do dono.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.authorityCredential\tauthorityCredential.findMany\tauthority_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.authorityUnit\tauthorityUnit.findMany\tauthority_units\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.checklistRun\tchecklistRun.findMany\tchecklist_runs\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.fieldDispatchEvent\tfieldDispatchEvent.findMany\tfield_dispatch_events\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.fieldDispatchEvent\tfieldDispatchEvent.findMany.select.dispatch\tfield_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.geographicCode\tgeographicCode.findMany\tgeographic_codes\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê o nome do município de destino, da própria organização ou do catálogo comum, para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.providerVehicle\tproviderVehicle.findMany\tprovider_vehicles\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.supplier\tsupplier.findMany\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.towDriver\ttowDriver.findMany\ttow_drivers\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.workOrder\tworkOrder.findMany\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\t-.readTargets\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): lê, só pelos ids do de-para, os registros de destino para comparar com o arquivo antigo. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\tPrismaLegacyM10ParityRepository.deleteLeaseSentinel\ttx\tRAW-SQL($executeRaw)\tlegacy_import_tenant_leases\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): retira só a reserva que a própria conferência fez, pelo código dela. Corre no `tx` da conferência, com a organização já fixada, e repete `tenant_id` no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-m10-parity-prisma.repository.ts\tPrismaLegacyM10ParityRepository.insertLeaseSentinel\ttx\tRAW-SQL($queryRaw)\tlegacy_import_tenant_leases\tPARAMETRO(tx)\t×1",
+      "reason": "B-CONC-1005 (M10-05a): reserva a vez da organização para a conferência não correr junto com uma carga; se já houver reserva, não grava nada. Corre no `tx` da conferência, com a organização já fixada, e grava só a linha da própria organização."
+    }
+  ]
+}

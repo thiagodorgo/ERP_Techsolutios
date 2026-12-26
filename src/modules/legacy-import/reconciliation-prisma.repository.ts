@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import { M10_PARITY_REPORT_VERSION, type LegacyReconciliationReport } from "./reconciliation.types.js";
 import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { compareLegacyGeographicProjection, type PersistedGeographicState } from "./importers/geographic.import.js";
 
@@ -26,7 +26,7 @@ export async function saveLegacyReconciliationTx(
   });
   if (!batch) throw new Error("legacy_import_batch_not_found");
   const incompatible = await tx.legacyReconciliationResult.findFirst({
-    where: { tenant_id: tenantId, import_batch_id: report.batchId, report_version: { not: report.version } },
+    where: { tenant_id: tenantId, import_batch_id: report.batchId, report_version: { notIn: [report.version, M10_PARITY_REPORT_VERSION] } },
     select: { id: true },
   });
   if (incompatible) throw new Error("reconciliation_version_mismatch");
