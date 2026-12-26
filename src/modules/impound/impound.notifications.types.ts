@@ -90,6 +90,7 @@ export type IssueNotificationInput = {
   readonly presentationId?: string;
   readonly repairReason?: unknown;
   readonly repairProofId?: unknown;
+  readonly rawIssuedAt?: unknown;
   readonly channel: NotificationChannel;
   readonly recipientRef?: string;
   readonly issueNote?: string;

@@ -331,6 +331,9 @@ test("M05-08a T-A05: as duas entradas emitem uma vez e alimentam o histórico T-
     assert.equal((await notices.findNotificationById(tenantId, notice.id))?.status, "DUE");
     assert.equal((await call("POST", otherPath, actor, input)).status, 403);
     const proofId = await storedPresentationProof(tenantId, notice.id, "process_notification");
+    const invalidDate = "2026-11-31T23:00:00Z";
+    assert.equal((await call("POST", path, actor, { ...input, proofId, occurredAt: invalidDate, issuedAt: invalidDate })).status, 400);
+    assert.equal((await notices.findNotificationById(tenantId, notice.id))?.status, "DUE");
     assert.equal((await call("POST", path, actor, { ...input, proofId })).status, 200);
     assert.equal((await call("POST", path, actor, { ...input, proofId })).status, 409);
     const current = await notices.findNotificationById(tenantId, notice.id);

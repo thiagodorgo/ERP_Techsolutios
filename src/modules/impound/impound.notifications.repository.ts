@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { NOTIFICATION_PROOF_ENTITY, requirePresentationActEvidence, requirePresentationAuthor, requireStoredPresentationProofInMemory } from "./impound.presentation-proof.js";
+import {
+  NOTIFICATION_PROOF_ENTITY,
+  requirePresentationActEvidence,
+  requirePresentationAuthor,
+  requireStoredPresentationProofInMemory,
+  validateRepairIssueDate,
+} from "./impound.presentation-proof.js";
 import type { InMemoryPresentationRepository } from "./impound.presentation.repository.js";
 
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
@@ -300,6 +306,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     };
     let evidence: ReturnType<typeof requirePresentationActEvidence> | undefined;
     if (isRepair) {
+      validateRepairIssueDate(input.rawIssuedAt);
       validateOverdue();
       requirePresentationAuthor(input.actorId);
       evidence = requirePresentationActEvidence(input.repairReason, input.repairProofId);

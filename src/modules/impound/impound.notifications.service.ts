@@ -229,6 +229,7 @@ export class NotificationService {
       presentationId,
       repairReason: body.reason ?? body.note,
       repairProofId: body.proofId,
+      rawIssuedAt: body.issued_at ?? body.issuedAt,
       channel: parseNotificationChannel(body.channel),
       recipientRef: parseOptionalRecipientRef(
         body.recipient_ref ?? body.recipientRef,

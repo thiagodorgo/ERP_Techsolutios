@@ -42,7 +42,13 @@ import {
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
 
-import { NOTIFICATION_PROOF_ENTITY, requirePresentationActEvidence, requirePresentationAuthor, requireStoredPresentationProofTx } from "./impound.presentation-proof.js";
+import {
+  NOTIFICATION_PROOF_ENTITY,
+  requirePresentationActEvidence,
+  requirePresentationAuthor,
+  requireStoredPresentationProofTx,
+  validateRepairIssueDate,
+} from "./impound.presentation-proof.js";
 import { summarizeDelivery } from "./impound.notification-dispatch.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -294,6 +300,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw repairNoticeConflict();
     }
     if (row?.kind !== "REPAIR_PRESENTATION_OVERDUE") return undefined;
+    validateRepairIssueDate(input.rawIssuedAt);
     if (row.status !== "DUE" || row.presented_at || row.voided_at
         || input.issuedAt <= (row.presentation_due_at ?? row.notice_due_at) || input.issuedAt > input.occurredAt) {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only an overdue open obligation can receive this notification.");
