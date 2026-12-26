@@ -17,7 +17,7 @@ export function evaluateYardExitProof({ release, exitRun, recipientSignature, la
   if (!(latestAcknowledgement.recipientPartyId === release.recipientPartyId)) return result("recipient_mismatch");
   const acknowledgementIsCurrent = latestAcknowledgement.recipientVersion === release.recipientVersion;
   if (!acknowledgementIsCurrent) return result("acknowledgement_recipient_changed");
-  const witnesses = latestAcknowledgement.witnesses ?? [];
+  const witnesses = (latestAcknowledgement.witnesses ?? []).map((witness) => witness.trim()).filter(Boolean);
   if ((recipientSignature.status === "refused") !== (latestAcknowledgement.refused === true) || (recipientSignature.status === "refused" && (!latestAcknowledgement.refusalReason?.trim() || witnesses.length !== 2 || !(new Set(witnesses).size === 2)))) return result("refusal_incomplete");
   if (exitRun.status === "completed_with_divergence" && !latestAcknowledgement.observation?.trim()) return result("observation_missing");
   return result("satisfied");

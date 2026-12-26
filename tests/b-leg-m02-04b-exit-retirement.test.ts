@@ -27,3 +27,9 @@ test("ciência de saída com divergência exige observação", () => {
   assert.equal(evaluateYardExitProof({ ...input, recipientSignature: { ...input.recipientSignature, recipientVersion: 1 } }).status, "signature_recipient_changed");
   assert.equal(evaluateYardExitProof({ ...input, latestAcknowledgement: { ...input.latestAcknowledgement, recipientVersion: 1 } }).status, "acknowledgement_recipient_changed");
  });
+
+test("prova recusada exige motivo e duas testemunhas distintas", async () => {
+  const { evaluateYardExitProof } = await import("../src/modules/checklists/yard-exit-proof.js");
+  const proof = { release: { id: "r", createdAt: new Date(0), recipientPartyId: "p", recipientVersion: 1 }, exitRun: { status: "completed", startedAt: new Date(1) }, recipientSignature: { status: "refused" as const, attachmentPresent: false, recipientPartyId: "p", recipientVersion: 1 }, latestAcknowledgement: { recipientPartyId: "p", recipientVersion: 1, refused: true, refusalReason: "recusa", witnesses: ["", " "] } };
+  assert.equal(evaluateYardExitProof(proof).status, "refusal_incomplete");
+});
