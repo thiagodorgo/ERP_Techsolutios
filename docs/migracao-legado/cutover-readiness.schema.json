@@ -3,6 +3,32 @@
   "title": "Resumo público de prontidão de corte",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "passed_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "passed": {
+          "const": true
+        },
+        "evidence_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "passed",
+        "evidence_sha256"
+      ]
+    }
+  },
   "properties": {
     "schema_version": {
       "const": "1"
@@ -14,375 +40,547 @@
         "opening"
       ]
     },
-    "snapshot_sha256": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{64}$"
-    },
-    "manifest_sha256": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{64}$"
-    },
-    "approved_head": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{40,64}$"
-    },
-    "contract_version": {
-      "type": "string",
-      "minLength": 1
-    },
-    "transformer_version": {
-      "type": "string",
-      "minLength": 1
-    },
     "status": {
       "enum": [
         "blocked",
         "ready"
       ]
     },
-    "source_count": {
+    "decision_refs": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "D-DONO-0612-M14-LOTE1"
+        },
+        {
+          "const": "D-DONO-0712-M14-LOTE2"
+        },
+        {
+          "const": "D-DONO-0712-M14-MIDIA-PRAZO"
+        }
+      ],
+      "minItems": 3,
+      "items": false
+    },
+    "snapshot_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "manifest_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "approved_head": {
       "type": "string",
-      "pattern": "^(0|[1-9][0-9]*)$"
+      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "contract_version": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._@-]{1,64}$"
+    },
+    "transformer_version": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._@-]{1,64}$"
+    },
+    "source_count": {
+      "$ref": "#/$defs/count"
     },
     "target_count": {
-      "type": "string",
-      "pattern": "^(0|[1-9][0-9]*)$"
+      "$ref": "#/$defs/count"
     },
     "held_count": {
-      "type": "string",
-      "pattern": "^(0|[1-9][0-9]*)$"
+      "$ref": "#/$defs/count"
     },
     "structure_only_count": {
-      "type": "string",
-      "pattern": "^(0|[1-9][0-9]*)$"
+      "$ref": "#/$defs/count"
     },
     "gates": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "gate_01": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Fonte congelada",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "legacy_write_freeze_probe_missing",
+                    "legacy_write_freeze_probe_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Fonte congelada"
+          ]
         },
         "gate_02": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Snapshot, manifesto e versões consistentes",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "final_snapshot_manifest_and_versions_missing",
+                    "final_snapshot_manifest_and_versions_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Snapshot, manifesto e versões consistentes"
+          ]
         },
         "gate_03": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Dinheiro inexplicado zero",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "reconciliation_money_missing",
+                    "reconciliation_money_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Dinheiro inexplicado zero"
+          ]
         },
         "gate_04": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Fiscal íntegro",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "reconciliation_fiscal_missing",
+                    "reconciliation_fiscal_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Fiscal íntegro"
+          ]
         },
         "gate_05": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Partição das contagens",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "reconciliation_row_partition_missing",
+                    "reconciliation_row_partition_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Partição das contagens"
+          ]
         },
         "gate_06": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Mídia indispensável íntegra",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "required_media_manifest_missing",
+                    "required_media_manifest_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Mídia indispensável íntegra"
+          ]
         },
         "gate_07": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Mídia opcional aceita formalmente",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "optional_media_formal_requests_missing",
+                    "optional_media_formal_requests_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Mídia opcional aceita formalmente"
+          ]
         },
         "gate_08": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Pendências bloqueantes fechadas",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "blocking_and_accepted_issues_missing",
+                    "blocking_and_accepted_issues_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Pendências bloqueantes fechadas"
+          ]
         },
         "gate_09": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "89 fluxos aprovados",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "active_flow_inventory_and_results_missing",
+                    "active_flow_inventory_and_results_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "89 fluxos aprovados"
+          ]
         },
         "gate_10": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "T5 e T7 aceitos",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "t5_and_t7_acceptance_results_missing",
+                    "t5_and_t7_acceptance_results_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "T5 e T7 aceitos"
+          ]
         },
         "gate_11": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Restore comprovado",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "restore_drill_result_missing",
+                    "restore_drill_result_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Restore comprovado"
+          ]
         },
         "gate_12": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Duas provas de volta atrás",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "m14_11_rollback_receipts_missing",
+                    "m14_11_rollback_receipts_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Duas provas de volta atrás"
+          ]
         },
         "gate_13": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Ensaio de aceite",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "acceptance_rehearsal_and_capability_receipts_missing",
+                    "acceptance_rehearsal_and_capability_receipts_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Ensaio de aceite"
+          ]
         },
         "gate_14": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Janela suficiente",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "rehearsal_phase_timings_and_agreed_window_missing",
+                    "rehearsal_phase_timings_and_agreed_window_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Janela suficiente"
+          ]
         },
         "gate_15": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Aprovações de área e administrativa",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "area_roster_and_administrative_approval_missing",
+                    "area_roster_and_administrative_approval_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Aprovações de área e administrativa"
+          ]
         },
         "gate_16": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Chave antiga rotacionada",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "legacy_key_rotation_confirmation_missing",
+                    "legacy_key_rotation_confirmation_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Chave antiga rotacionada"
+          ]
         },
         "gate_17": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Evidência pública sanitizada",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "public_evidence_artifacts_missing",
+                    "public_evidence_artifacts_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Evidência pública sanitizada"
+          ]
         },
         "gate_18": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "passed": {
-              "type": "boolean"
+          "description": "Ausência de efeitos externos",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/passed_gate"
             },
-            "evidence_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "const": false
+                },
+                "reason": {
+                  "enum": [
+                    "rehearsal_external_effects_probe_missing",
+                    "rehearsal_external_effects_probe_invalid"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "reason"
+              ]
             }
-          },
-          "required": [
-            "passed",
-            "evidence_sha256"
-          ],
-          "description": "Ausência de efeitos externos"
+          ]
         }
       },
       "required": [
@@ -410,16 +608,144 @@
   "required": [
     "schema_version",
     "stage",
-    "snapshot_sha256",
-    "manifest_sha256",
-    "approved_head",
-    "contract_version",
-    "transformer_version",
     "status",
-    "source_count",
-    "target_count",
-    "held_count",
-    "structure_only_count",
+    "decision_refs",
     "gates"
-  ]
+  ],
+  "dependentRequired": {
+    "snapshot_sha256": [
+      "manifest_sha256",
+      "approved_head",
+      "contract_version",
+      "transformer_version"
+    ],
+    "manifest_sha256": [
+      "snapshot_sha256",
+      "approved_head",
+      "contract_version",
+      "transformer_version"
+    ],
+    "approved_head": [
+      "snapshot_sha256",
+      "manifest_sha256",
+      "contract_version",
+      "transformer_version"
+    ],
+    "contract_version": [
+      "snapshot_sha256",
+      "manifest_sha256",
+      "approved_head",
+      "transformer_version"
+    ],
+    "transformer_version": [
+      "snapshot_sha256",
+      "manifest_sha256",
+      "approved_head",
+      "contract_version"
+    ],
+    "source_count": [
+      "target_count",
+      "held_count",
+      "structure_only_count"
+    ],
+    "target_count": [
+      "source_count",
+      "held_count",
+      "structure_only_count"
+    ],
+    "held_count": [
+      "source_count",
+      "target_count",
+      "structure_only_count"
+    ],
+    "structure_only_count": [
+      "source_count",
+      "target_count",
+      "held_count"
+    ]
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "ready"
+      }
+    },
+    "required": [
+      "status"
+    ]
+  },
+  "then": {
+    "required": [
+      "snapshot_sha256",
+      "manifest_sha256",
+      "approved_head",
+      "contract_version",
+      "transformer_version",
+      "source_count",
+      "target_count",
+      "held_count",
+      "structure_only_count"
+    ],
+    "properties": {
+      "gates": {
+        "type": "object",
+        "properties": {
+          "gate_01": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_02": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_03": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_04": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_05": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_06": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_07": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_08": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_09": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_10": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_11": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_12": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_13": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_14": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_15": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_16": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_17": {
+            "$ref": "#/$defs/passed_gate"
+          },
+          "gate_18": {
+            "$ref": "#/$defs/passed_gate"
+          }
+        }
+      }
+    }
+  }
 }
