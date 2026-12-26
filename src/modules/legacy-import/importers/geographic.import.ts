@@ -6,35 +6,109 @@ import { LegacyImportError, type ProjectLegacyGeographicCatalogInput } from "../
 
 type GeographicTx = Prisma.TransactionClient;
 
+export type PersistedGeographicComparisonRow = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly field: string;
+  readonly sourceValue: unknown;
+  readonly targetValue: unknown;
+};
+
+export type PersistedGeographicState = {
+  readonly codes: readonly { readonly kind: string; readonly code: string; readonly name: string; readonly uf: string | null; readonly version: string; readonly isAttended: boolean }[];
+  readonly historicalRecords: readonly { readonly sourceTable: string; readonly sourceKey: string; readonly payload: Readonly<Record<string, unknown>> }[];
+  readonly maps: readonly { readonly sourceTable: string; readonly sourceKey: string; readonly targetModel: string; readonly targetKind: string | null; readonly targetCode: string | null; readonly isAttended: boolean | null }[];
+  readonly issues: readonly { readonly sourceTable: string; readonly sourceKeyRef: string; readonly issueCode: string; readonly severity: string; readonly reason: string }[];
+  readonly structureOnlyTables: readonly { readonly sourceTable: string; readonly sourceColumn: string; readonly destination: string; readonly observedRows: number }[];
+};
+
+// B-LEG-M12-01, fatia 01c — compara a projeção geográfica (esperado) contra o estado persistido
+// (observado), normalizando cada artefato pela chave natural ANTES de comparar. A divergência não
+// guarda valor cru: o engine agrega por tabela/campo e emite referência opaca.
 export function compareLegacyGeographicProjection(
   projection: ProjectLegacyGeographicCatalogInput["projection"],
-  persisted: { codes: readonly { kind: string; code: string; name: string; uf?: string | null; version: string; isAttended: boolean }[]; historicalRecords: readonly { sourceTable: string; sourceKey: string; payload: Readonly<Record<string, unknown>> }[]; maps: readonly unknown[]; issues: readonly unknown[]; structureOnlyTables: readonly unknown[] },
-) {
-  const comparisons: Array<{ sourceTable: string; sourceKey: string; field: string; sourceValue: unknown; targetValue: unknown }> = [];
+  persisted: PersistedGeographicState,
+): PersistedGeographicComparisonRow[] {
+  const comparisons: PersistedGeographicComparisonRow[] = [];
+
+  // 1. Códigos globais/atendidos — chave natural (kind, code, version, isAttended); campo a campo.
   for (const code of projection.codes) {
-    const target = persisted.codes.find((row) => row.kind === code.kind && row.code === code.code && row.isAttended === code.isAttended);
+    const target = persisted.codes.find(
+      (row) => row.kind === code.kind && row.code === code.code && row.version === code.version && row.isAttended === code.isAttended,
+    );
+    const sourceKey = `${code.kind}:${code.code}`;
     for (const field of ["kind", "code", "name", "uf", "version", "isAttended"] as const) {
-      comparisons.push({ sourceTable: "geographic_codes", sourceKey: `${code.kind}:${code.code}:${code.isAttended}`, field, sourceValue: code[field] ?? null, targetValue: target ? target[field] ?? null : undefined });
+      comparisons.push({
+        sourceTable: "geographic_codes",
+        sourceKey,
+        field,
+        sourceValue: field === "uf" ? code.uf ?? null : code[field],
+        targetValue: target ? target[field] : undefined,
+      });
     }
   }
+
+  // 2. Histórico integral — chave (sourceTable, sourceKey); payload campo a campo pela união de chaves.
   for (const record of projection.historicalRecords) {
     const target = persisted.historicalRecords.find((row) => row.sourceTable === record.sourceTable && row.sourceKey === record.sourceKey);
-    if (!target) comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field: "historical_record", sourceValue: true, targetValue: false });
-    const source = record.payload as Record<string, unknown>;
-    for (const field of new Set([...Object.keys(source), ...Object.keys(target?.payload ?? {})])) {
-      comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field, sourceValue: source[field], targetValue: target?.payload[field] });
+    if (!target) {
+      comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field: "historical_record", sourceValue: true, targetValue: false });
+      continue;
+    }
+    const source = record.payload as Readonly<Record<string, unknown>>;
+    for (const field of new Set([...Object.keys(source), ...Object.keys(target.payload)])) {
+      comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field, sourceValue: source[field], targetValue: target.payload[field] });
     }
   }
-  for (const [field, expected, actual] of [
-    ["map", projection.mapIntents, persisted.maps],
-    ["issue", projection.issues, persisted.issues],
-    ["structure_only", projection.structureOnlyTables, persisted.structureOnlyTables],
-  ] as const) {
-    for (const item of expected) {
-      const entry = item as unknown as { sourceTable: string; sourceKey?: string; sourceKeyRef?: string; sourceColumn?: string };
-      comparisons.push({ sourceTable: entry.sourceTable, sourceKey: entry.sourceKey ?? entry.sourceKeyRef ?? entry.sourceColumn ?? "", field, sourceValue: true, targetValue: actual.some((row) => isDeepStrictEqual(row, item)) });
-    }
+
+  // 3. Mapas — chave (sourceTable, sourceKey, targetModel); alvo já resolvido de UUID para kind/code/flag.
+  for (const intent of projection.mapIntents) {
+    const target = persisted.maps.find(
+      (row) => row.sourceTable === intent.sourceTable && row.sourceKey === intent.sourceKey && row.targetModel === intent.targetModel,
+    );
+    comparisons.push({
+      sourceTable: intent.sourceTable,
+      sourceKey: intent.sourceKey,
+      field: "map",
+      sourceValue: { targetKind: intent.targetKind, targetCode: intent.targetCode, isAttended: intent.isAttended },
+      targetValue: target ? { targetKind: target.targetKind, targetCode: target.targetCode, isAttended: target.isAttended } : false,
+    });
   }
+
+  // 4. Issues — chave (sourceTable, sourceKeyRef, issueCode); uma issue por espera; órfã persistida conta.
+  const issueKey = (row: { sourceTable: string; sourceKeyRef: string; issueCode: string }): string =>
+    `${row.sourceTable}\u001f${row.sourceKeyRef}\u001f${row.issueCode}`;
+  const byIssueKey = new Map(persisted.issues.map((row) => [issueKey(row), row] as const));
+  for (const issue of projection.issues) {
+    const key = issueKey(issue);
+    const target = byIssueKey.get(key);
+    comparisons.push({
+      sourceTable: issue.sourceTable,
+      sourceKey: issue.sourceKeyRef,
+      field: "issue",
+      sourceValue: { severity: issue.severity, reason: issue.reason },
+      targetValue: target ? { severity: target.severity, reason: target.reason } : false,
+    });
+    byIssueKey.delete(key);
+  }
+  for (const orphan of byIssueKey.values()) {
+    comparisons.push({ sourceTable: orphan.sourceTable, sourceKey: orphan.sourceKeyRef, field: "issue", sourceValue: false, targetValue: { severity: orphan.severity, reason: orphan.reason } });
+  }
+
+  // 5. Estrutura vazia — chave (sourceTable, sourceColumn); destino e linhas observadas.
+  for (const table of projection.structureOnlyTables) {
+    const target = persisted.structureOnlyTables.find(
+      (row) => row.sourceTable === table.sourceTable && row.sourceColumn === table.sourceColumn,
+    );
+    comparisons.push({
+      sourceTable: table.sourceTable,
+      sourceKey: table.sourceColumn,
+      field: "structure_only",
+      sourceValue: { destination: table.destination, observedRows: table.observedRows },
+      targetValue: target ? { destination: target.destination, observedRows: target.observedRows } : false,
+    });
+  }
+
   return comparisons;
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import test from "node:test";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 
@@ -173,4 +174,125 @@ test("comparações detectam histórico ausente mesmo com payload vazio", async 
   const projection = { codes: [], historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: {} }], mapIntents: [], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] };
   const rows = compareLegacyGeographicProjection(projection as never, { codes: [], historicalRecords: [], maps: [], issues: [], structureOnlyTables: [] });
   assert.ok(rows.some((row) => row.sourceTable === "cidades" && row.sourceKey === "1" && row.sourceValue !== row.targetValue));
+});
+
+test("comparações identificam mapa divergente mesmo com outros mapas presentes", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const map = { sourceTable: "cidades", sourceColumn: "cid_id", sourceKey: "1", targetModel: "GeographicCode", targetCode: "3550308", targetKind: "MUNICIPIO", isAttended: true };
+  const projection = { codes: [], historicalRecords: [], mapIntents: [map], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] };
+  const rows = compareLegacyGeographicProjection(projection as never, { codes: [], historicalRecords: [], maps: [{ ...map, targetCode: "9999999" }], issues: [], structureOnlyTables: [] });
+  assert.ok(rows.some((row) => row.field === "map" && row.sourceValue !== row.targetValue));
+});
+
+// --- Cenário íntegro: projeção e estado persistido casam por chave natural. ---
+
+function intactProjection() {
+  return {
+    codes: [{ kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "v1", isAttended: true }],
+    historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: { cid_id: "1", cid_nome: "São Paulo", cid_uf: "SP", cid_cod: "3550308" } }],
+    mapIntents: [{ sourceTable: "cidades", sourceColumn: "cid_id", sourceKey: "1", targetModel: "GeographicCode", targetCode: "3550308", targetKind: "MUNICIPIO", isAttended: true }],
+    issues: [],
+    structureOnlyTables: [{ sourceTable: "tabela_servicos", sourceColumn: "ts_cidade", destination: "structure_only", observedRows: 0 }],
+    counters: { total: 0, projected: 0, held: 0, structureOnly: 0 },
+    sourceAccounting: [],
+  };
+}
+
+function intactPersisted() {
+  return {
+    codes: [{ kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "v1", isAttended: true }],
+    historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: { cid_id: "1", cid_nome: "São Paulo", cid_uf: "SP", cid_cod: "3550308" } }],
+    maps: [{ sourceTable: "cidades", sourceKey: "1", targetModel: "GeographicCode", targetKind: "MUNICIPIO", targetCode: "3550308", isAttended: true }],
+    issues: [],
+    structureOnlyTables: [{ sourceTable: "tabela_servicos", sourceColumn: "ts_cidade", destination: "structure_only", observedRows: 0 }],
+  };
+}
+
+const INTEGRO_BATCH = "00000000-0000-4000-8000-000000000001";
+
+test("T-R-01 reconciliação fecha todos os campos no cenário íntegro", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const rows = compareLegacyGeographicProjection(intactProjection() as never, intactPersisted());
+  assert.ok(rows.length > 0, "o cenário íntegro produz comparações");
+  const divergent = rows.filter((row) => !isDeepStrictEqual(row.sourceValue, row.targetValue));
+  assert.deepEqual(divergent, []);
+  const report = reconcileLegacySnapshot({ batchId: INTEGRO_BATCH, tables: [], money: [], fiscal: [], media: [], parity: [], geography: rows });
+  assert.equal(report.version, "legacy_reconciliation@2");
+  assert.equal(report.status, "ready");
+  assert.deepEqual(report.geography, {});
+});
+
+test("T-R-02 mutação de cada campo do catálogo vira GEOGRAPHY_FIELD_MISMATCH", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const fieldMutations = {
+    name: "Outro",
+    uf: "RJ",
+    version: "v2",
+    isAttended: false,
+  } as const;
+  for (const [field, value] of Object.entries(fieldMutations)) {
+    const persisted = {
+      ...intactPersisted(),
+      codes: intactPersisted().codes.map((code) => ({ ...code, [field]: value })),
+    };
+    const rows = compareLegacyGeographicProjection(intactProjection() as never, persisted);
+    assert.ok(rows.some((row) => !isDeepStrictEqual(row.sourceValue, row.targetValue)), field);
+    const report = reconcileLegacySnapshot({ batchId: INTEGRO_BATCH, tables: [], money: [], fiscal: [], media: [], parity: [], geography: rows });
+    assert.equal(report.status, "blocked", field);
+    assert.ok(report.blockers.some((blocker) => blocker.code === "GEOGRAPHY_FIELD_MISMATCH"), field);
+  }
+});
+
+test("T-R-02 mutação de histórico, mapa, issue e estrutura vira GEOGRAPHY_FIELD_MISMATCH", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const scenarios = [
+    ["histórico", { ...intactPersisted(), historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: { cid_id: "1", cid_nome: "Outro", cid_uf: "SP", cid_cod: "3550308" } }] }],
+    ["mapa", { ...intactPersisted(), maps: [{ sourceTable: "cidades", sourceKey: "1", targetModel: "GeographicCode", targetKind: "MUNICIPIO", targetCode: "9999999", isAttended: true }] }],
+    ["issue", { ...intactPersisted(), issues: [] }],
+    ["estrutura", { ...intactPersisted(), structureOnlyTables: [{ sourceTable: "tabela_servicos", sourceColumn: "ts_cidade", destination: "structure_only", observedRows: 5 }] }],
+  ] as const;
+  const projectionComIssue = { ...intactProjection(), issues: [{ sourceTable: "cidades", sourceKeyRef: "ref", issueCode: "GEOGRAPHIC_NAME_MISMATCH", severity: "review", reason: "grafia" }] };
+  for (const [label, persisted] of scenarios) {
+    const projection = label === "issue" ? projectionComIssue : intactProjection();
+    const rows = compareLegacyGeographicProjection(projection as never, persisted);
+    assert.ok(rows.some((row) => !isDeepStrictEqual(row.sourceValue, row.targetValue)), label);
+    const report = reconcileLegacySnapshot({ batchId: INTEGRO_BATCH, tables: [], money: [], fiscal: [], media: [], parity: [], geography: rows });
+    assert.equal(report.status, "blocked", label);
+    assert.ok(report.blockers.some((blocker) => blocker.code === "GEOGRAPHY_FIELD_MISMATCH"), label);
+  }
+});
+
+test("T-R-02 mutação de versão/UF do catálogo não deixa a comparação vazar chave", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const rows = compareLegacyGeographicProjection(intactProjection() as never, {
+    ...intactPersisted(),
+    codes: intactPersisted().codes.map((code) => ({ ...code, name: "chave-secreta" })),
+  });
+  const report = reconcileLegacySnapshot({ batchId: INTEGRO_BATCH, tables: [], money: [], fiscal: [], media: [], parity: [], geography: rows });
+  assert.equal(report.status, "blocked");
+  assert.doesNotMatch(JSON.stringify(report), /chave-secreta/);
+});
+
+test("T-R-05 endereço e saída preservam cidade, UF e IBGE campo a campo", async () => {
+  const { planLegacyGeography } = await import("../src/modules/legacy-import/importers/geographic.js");
+  const plan = planLegacyGeography({
+    sourceSystem: "synthetic",
+    version: "v1",
+    cidades: [{ cid_id: "9", cid_nome: "São Paulo", cid_uf: "SP", cid_cod: "3550308" }],
+    cidadesIbge: [{ cid_cod: "3550308", cid_nome: "São Paulo", cid_uf: "SP" }],
+    ufAtendida: [],
+    unidFed: [],
+    tabelaServicos: [],
+  });
+  const attended = plan.codes.find((code) => code.isAttended && code.kind === "MUNICIPIO");
+  assert.ok(attended, "cidade atendida projetada");
+  assert.equal(attended.name, "São Paulo");
+  assert.equal(attended.uf, "SP");
+  assert.equal(attended.code, "3550308");
+  const record = plan.historicalRecords.find((row) => row.sourceTable === "cidades" && row.sourceKey === "9");
+  assert.ok(record, "acervo preserva a linha de cidades");
+  const payload = record.payload as Record<string, unknown>;
+  assert.equal(payload.cid_nome, "São Paulo");
+  assert.equal(payload.cid_uf, "SP");
+  assert.equal(payload.cid_cod, "3550308");
 });

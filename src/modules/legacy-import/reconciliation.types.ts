@@ -20,6 +20,7 @@ export type LegacyMoneyExplanation = {
 };
 
 export type LegacyReconciliationSnapshot = {
+  readonly geographicProjection?: import("./importers/geographic.js").LegacyGeographyProjection;
   readonly batchId: string;
   tables: Array<{
     readonly sourceTable: string;
