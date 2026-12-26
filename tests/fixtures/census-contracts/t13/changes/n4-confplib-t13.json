@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-confplib-t13",
+  "reason": "D-T13-2612-CONFPLIB-7: acessos autorizados pelo dono.",
+  "decisionRef": "D-T13-2612-CONFPLIB-7",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.assertNoMixedChargeDuplicates\ttx.serviceCatalog\tserviceCatalog.findMany\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: lê o catálogo da própria organização na transação da conferência, para recusar o mesmo serviço cobrado duas vezes."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.settleOtherCharges\ttx\tRAW-SQL($executeRaw)\tprice_tables\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: trava a tabela de preços durante o lançamento da cobrança; não lê nem devolve dado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.settleOtherCharges\ttx\tRAW-SQL($executeRaw)\ttariffs\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: trava a tabela de tarifas durante o lançamento da cobrança; não lê nem devolve dado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyChargeBasisTx\ttx.historicalLink\thistoricalLink.count\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: conta os vínculos históricos do processo na própria organização."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\tnew PrismaPriceTableRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: repositório da tabela de preços sobre a transação já com a organização definida."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\tnew PrismaServiceCatalogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: repositório do catálogo de serviços sobre a transação já com a organização definida."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\tnew PrismaTariffRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-CONFPLIB-7: repositório de tarifas sobre a transação já com a organização definida."
+    }
+  ]
+}
