@@ -185,18 +185,17 @@ if (!connectionString) {
     const novaOs = async (authorityUnitId: string | null, yardId: string | null) =>
       (await admin.workOrder.create({ data: { tenant_id: org, code: `OS${randomUUID().slice(0, 10)}`, title: "OS sintética", authority_unit_id: authorityUnitId, yard_id: yardId } })).id;
 
-    // As seis situações do §4.6 do plano do Financeiro (pátio efetivo da OS do orçamento).
+    // As situações do §4.6 do plano do Financeiro (pátio efetivo da OS do orçamento). "dois processos" é
+    // INATINGÍVEL: o índice parcial único impound_processes_tenant_service_order_key (tenant_id, service_order_id)
+    // permite no máx. 1 processo por OS — o ramo defensivo do SQL/JS fica, mas não há fixture para ele.
     const woGuardaB = await novaOs(unidadeA.id, null); // a unidade A sem custódia seria o pátio A;
     await abrirProcesso(woGuardaB, patioB.id, "ACTIVE_CUSTODY"); // 1. a custódia no B vence a unidade A → B
     const woSaiuB = await novaOs(null, null);
     await abrirProcesso(woSaiuB, patioB.id, "RELEASED"); // 2. veículo já saiu → último pátio (B)
     const woAbertoSemPatio = await novaOs(null, null);
     await abrirProcesso(woAbertoSemPatio, null, "IN_REMOVAL"); // 3. aberto sem pátio → nenhum
-    const woDois = await novaOs(null, null);
-    await abrirProcesso(woDois, patioB.id, "ACTIVE_CUSTODY");
-    await abrirProcesso(woDois, patio.id, "ACTIVE_CUSTODY"); // 4. dois processos com pátios diferentes → nenhum
-    const woSocorroA = await novaOs(unidadeA.id, null); // 5. nenhuma custódia → a unidade (pátio A)
-    const woSocorroSem = await novaOs(unidadeSem.id, null); // 6. nenhuma custódia e unidade sem pátio → nenhum
+    const woSocorroA = await novaOs(unidadeA.id, null); // 4. nenhuma custódia → a unidade (pátio A)
+    const woSocorroSem = await novaOs(unidadeSem.id, null); // 5. nenhuma custódia e unidade sem pátio → nenhum
 
     restritos["só do pátio B"] = await pessoa("orc-patio-b", { scope_type: "YARD", yard_id: patioB.id });
     orc.catalogo = catalogo.id;
@@ -204,7 +203,7 @@ if (!connectionString) {
     orc.patioB = patioB.id;
     orc.unidadeA = unidadeA.id;
     orc.unidadeSem = unidadeSem.id;
-    orc.wos = { guardaB: woGuardaB, saiuB: woSaiuB, abertoSemPatio: woAbertoSemPatio, dois: woDois, socorroA: woSocorroA, socorroSem: woSocorroSem };
+    orc.wos = { guardaB: woGuardaB, saiuB: woSaiuB, abertoSemPatio: woAbertoSemPatio, socorroA: woSocorroA, socorroSem: woSocorroSem };
     orc.doPatioB = restritos["só do pátio B"]!;
     orc.autorB = await pessoa("orc-patio-b-autor", { scope_type: "YARD", yard_id: patioB.id });
 
