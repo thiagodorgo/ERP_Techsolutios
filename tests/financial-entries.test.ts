@@ -1672,3 +1672,85 @@ test("reverse financeiro de saída de caixa exige motivo de 3 a 500 e preserva a
   assert.match(counter.description ?? "", /Motivo: Correção da saída/);
   await assert.rejects(() => entries.reverse(ctx, original.id, { reason: "outra tentativa" }), (e: unknown) => isDomainError(e, 409, "already_reversed"));
 });
+
+test("estorno financeiro de saída trava caixa original antes do lançamento", async () => {
+  const { accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const cashSessionId = randomUUID();
+  const now = new Date();
+  const original = await getMemoryFinancialEntryRepositoryForTests().create({
+    tenantId: ctx.tenantId, accountId: account.id, cashOutRequestId: randomUUID(),
+    reserved: { cashSessionId, accountsReserved: true }, direction: "out", amount: 25,
+    currency: "BRL", paymentMethod: "cash", occurredAt: now, competencia: deriveCompetencia(now),
+  });
+  const base = createMemoryFinancialUnitOfWork({
+    titles: getMemoryFinancialTitleRepositoryForTests(), entries: getMemoryFinancialEntryRepositoryForTests(),
+    cheques: getMemoryChequeRepositoryForTests(), workOrderItems: getMemoryWorkOrderFinancialRepositoryForTests(),
+    periodCloses: getMemoryFinancialPeriodCloseRepositoryForTests(),
+  });
+  const calls: string[] = [];
+  const instrumented: FinancialUnitOfWork = {
+    async run<T>(tenantId: string, work: (tx: FinancialUowContext) => Promise<T>): Promise<T> {
+      return base.run(tenantId, (tx) => {
+        const entries = new Proxy(tx.entries, {
+          get(target, property, receiver) {
+            if (property === "findByIdForUpdate") return async (...args: [string, string]) => { calls.push("entry"); return target.findByIdForUpdate(...args); };
+            const member = Reflect.get(target, property, receiver);
+            return typeof member === "function" ? member.bind(target) : member;
+          },
+        });
+        return work({ ...tx, entries, lockCashSessionIfOpen: async (id) => { calls.push(`session:${id}`); return true; } });
+      });
+    },
+  };
+  const accountReader: AccountReader = { async findAccount(tenantId, accountId) {
+    const found = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
+    return found ? { id: found.id, currency: found.currency, isActive: found.isActive, openingBalance: found.openingBalance } : undefined;
+  } };
+  const service = new FinancialEntryService(getMemoryFinancialEntryRepositoryForTests(), getMemoryFinancialPeriodCloseRepositoryForTests(), accountReader, () => Promise.resolve(createMemoryFinancialTitleService()), async () => instrumented);
+  await service.reverse(ctx, original.id, { reason: "Correção" });
+  assert.deepEqual(calls, [`session:${cashSessionId}`, "entry"]);
+});
+
+test("estorno financeiro após fechamento não cai em outro caixa aberto", async () => {
+  const { accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const now = new Date();
+  const original = await getMemoryFinancialEntryRepositoryForTests().create({
+    tenantId: ctx.tenantId, accountId: account.id, cashOutRequestId: randomUUID(),
+    reserved: { cashSessionId: randomUUID(), accountsReserved: true }, direction: "out", amount: 25,
+    currency: "BRL", paymentMethod: "cash", occurredAt: now, competencia: deriveCompetencia(now),
+  });
+  const base = createMemoryFinancialUnitOfWork({
+    titles: getMemoryFinancialTitleRepositoryForTests(), entries: getMemoryFinancialEntryRepositoryForTests(),
+    cheques: getMemoryChequeRepositoryForTests(), workOrderItems: getMemoryWorkOrderFinancialRepositoryForTests(),
+    periodCloses: getMemoryFinancialPeriodCloseRepositoryForTests(),
+  });
+  let reserved: unknown;
+  let accountReserved = false;
+  const instrumented: FinancialUnitOfWork = {
+    async run<T>(tenantId: string, work: (tx: FinancialUowContext) => Promise<T>): Promise<T> {
+      return base.run(tenantId, (tx) => {
+        const entries = new Proxy(tx.entries, {
+          get(target, property, receiver) {
+            if (property === "create") return async (input: Parameters<typeof target.create>[0]) => { reserved = input.reserved; return target.create(input); };
+            const member = Reflect.get(target, property, receiver);
+            return typeof member === "function" ? member.bind(target) : member;
+          },
+        });
+        return work({ ...tx, entries, lockCashSessionIfOpen: async () => false, reserveLedgerAccounts: async () => { accountReserved = true; return []; } });
+      });
+    },
+  };
+  const accountReader: AccountReader = { async findAccount(tenantId, accountId) {
+    const found = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
+    return found ? { id: found.id, currency: found.currency, isActive: found.isActive, openingBalance: found.openingBalance } : undefined;
+  } };
+  const service = new FinancialEntryService(getMemoryFinancialEntryRepositoryForTests(), getMemoryFinancialPeriodCloseRepositoryForTests(), accountReader, () => Promise.resolve(createMemoryFinancialTitleService()), async () => instrumented);
+  const counter = await service.reverse(ctx, original.id, { reason: "Correção" });
+  assert.equal(accountReserved, true);
+  assert.deepEqual(reserved, { accountsReserved: true });
+  assert.equal(counter.cashSessionId, undefined);
+});

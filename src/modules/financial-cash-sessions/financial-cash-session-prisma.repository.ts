@@ -4,6 +4,8 @@ import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive, acquirePeriodLockShared } from "../../database/financial-period-lock.js";
 import { deriveCompetencia } from "../../config/business-time.js";
 import { accountInactiveError, currencyMismatchError, periodClosedError } from "../financial-entries/financial-entry.repository.js";
+import { reverseEntryInUnit } from "../financial-entries/financial-entry.service.js";
+import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { effectiveCashOutLimit, type CashOutLimitTransaction, type CashOutLimitUow } from "./cash-out-limit.js";
 import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
@@ -141,6 +143,31 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
             competencia: period, description: input.description ?? input.destination, createdBy: user, updatedBy: user,
           });
           return entry.id;
+        },
+        reverseCashOutEntry: async (tenant, session, requestId, entryId, user, reason, now) => {
+          const period = deriveCompetencia(now);
+          await fin.assertPeriodOpenShared(period, periodClosedError);
+          const entry = await fin.entries.findByIdForUpdate(tenant, entryId);
+          if (!entry || entry.cashOutRequestId !== requestId || entry.accountId !== session.accountId ||
+              entry.yardId !== session.yardId || entry.direction !== "out" || entry.paymentMethod !== "cash" || entry.deletedAt != null) {
+            throw new FinancialCashSessionError(409, "cash_out_entry_mismatch", "O lançamento não pertence à saída.");
+          }
+          if (entry.cashSessionId !== session.id || session.status !== "open") throw new FinancialCashSessionError(409, "cash_session_closed", "O caixa original não está aberto."); // CASH_OUT_REVERSE_OPEN_SESSION
+          await fin.reserveLedgerAccounts([session.accountId]);
+          const { counter } = await reverseEntryInUnit(fin, {
+            tenantId: tenant, userId: user, entryId, occurredAt: now, competencia: period,
+            description: `Estorno de ${entryId}. Motivo: ${reason}`,
+            undo: { reason }, reserved: { cashSessionId: session.id, accountsReserved: true },
+          });
+          return counter.id;
+        },
+        markCashOutReversed: async (tenant, requestId, entryId) => {
+          const updated = await tx.cashOutRequest.updateMany({
+            where: { tenant_id: tenant, id: requestId, entry_id: entryId, status: "paid", deleted_at: null },
+            data: { status: "cancelled" },
+          });
+          if (updated.count !== 1) throw new FinancialCashSessionError(409, "already_reversed", "Saída já alterada.");
+          return cashOutResult(await tx.cashOutRequest.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } }));
         },
         markCashOutPaid: async (tenant, requestId, entryId) => {
           const updated = await tx.cashOutRequest.updateMany({ where: { tenant_id: tenant, id: requestId, status: "registered", deleted_at: null }, data: { status: "paid", entry_id: entryId } });

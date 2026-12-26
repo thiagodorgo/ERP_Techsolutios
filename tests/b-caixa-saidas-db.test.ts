@@ -6,7 +6,11 @@ import { RlsPrismaAttachmentRepository } from "../src/modules/attachments/attach
 import { PrismaCashOutLimitUow, PrismaCashOutPaymentUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
 import { CashOutLimitService } from "../src/modules/financial-cash-sessions/cash-out-limit.js";
 import { CashOutReviewService } from "../src/modules/financial-cash-sessions/cash-out-review.service.js";
-import { CashOutPaymentService } from "../src/modules/financial-cash-sessions/cash-out-payment.service.js";
+import { CashOutPaymentService, type CashOutPaymentUow } from "../src/modules/financial-cash-sessions/cash-out-payment.service.js";
+import { PrismaFinancialEntryRepository, RlsPrismaAccountReader, RlsPrismaFinancialEntryRepository } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
+import { FinancialEntryService } from "../src/modules/financial-entries/financial-entry.service.js";
+import { RlsPrismaFinancialPeriodCloseRepository } from "../src/modules/financial-titles/financial-title-prisma.repository.js";
+import { PrismaFinancialUnitOfWork } from "../src/modules/financial-uow/financial-uow-prisma.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const url = process.env.DATABASE_URL?.trim();
@@ -146,5 +150,89 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: concurrentReceipt.id } }), 0);
     assert.ok((await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } })).deleted_at);
   }
+
+  // T-07: a saída e seu dono chegam do Prisma; rollback após as DUAS escritas preserva o estado anterior.
+  assert.ok(replay.entryId);
+  const originalId = replay.entryId;
+  const mapped = await new PrismaFinancialEntryRepository(role.client).findById(org.tenantId, originalId);
+  // Este reader direto não instala contexto RLS; a leitura com o cliente administrador testa o mapeamento.
+  assert.equal(mapped, undefined);
+  const mappedAdmin = await new PrismaFinancialEntryRepository(admin).findById(org.tenantId, originalId);
+  assert.equal(mappedAdmin?.cashOutRequestId, replay.id);
+  const realUnit = new PrismaCashOutPaymentUow(role.client);
+  const failingUnit: CashOutPaymentUow = {
+    run: <T>(tenant: string, work: Parameters<CashOutPaymentUow["run"]>[1]) => realUnit.run(tenant, (tx) => work({
+      ...tx,
+      markCashOutReversed: async (...args) => {
+        await tx.markCashOutReversed(...args);
+        throw new Error("falha após cancelar");
+      },
+    })) as Promise<T>,
+  };
+  const failAfterWrites = new CashOutPaymentService(failingUnit);
+  await assert.rejects(failAfterWrites.reverse(actor, replay.id, { reason: "Correção necessária" }), /falha após cancelar/);
+  assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: replay.id } })).status, "paid");
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, reversal_of: originalId } }), 0);
+
+  // Concorrência real: uma contrapartida e um cancelamento; o perdedor recebe 409.
+  const reversals = await Promise.allSettled([
+    service.reverse(actor, replay.id, { reason: "Correção necessária" }),
+    service.reverse(actor, replay.id, { reason: "Correção necessária" }),
+  ]);
+  assert.equal(reversals.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(reversals.filter((item) => item.status === "rejected" && item.reason.reason === "already_reversed").length, 1);
+  const counters = await admin.financialEntry.findMany({ where: { tenant_id: org.tenantId, reversal_of: originalId } });
+  assert.equal(counters.length, 1);
+  assert.equal(counters[0]?.direction, "in");
+  assert.equal(counters[0]?.payment_method, "cash");
+  assert.equal(counters[0]?.cash_session_id, session.id);
+  assert.equal(Number(counters[0]?.amount), 40);
+  assert.equal(counters[0]?.created_by, org.userId);
+  assert.match(counters[0]?.description ?? "", /Motivo: Correção necessária/);
+  assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: replay.id } })).status, "cancelled");
+  assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: originalId } })).deleted_at, null);
+  const sessionEntries = await admin.financialEntry.findMany({ where: { tenant_id: org.tenantId, cash_session_id: session.id } });
+  const net = sessionEntries.reduce((sum, entry) => sum + (entry.direction === "in" ? Number(entry.amount) : -Number(entry.amount)), 0);
+  assert.equal(Number(session.opening_amount) + net, 50);
+
+  // As duas portas disputam o MESMO original; o banco só admite uma contrapartida.
+  const cross = await service.register(actor, session2.id, withdrawal("1.00", "Outro destino"));
+  assert.equal(cross.status, "paid");
+  assert.ok(cross.entryId);
+  const financial = new FinancialEntryService(
+    new RlsPrismaFinancialEntryRepository(role.client),
+    new RlsPrismaFinancialPeriodCloseRepository(role.client),
+    new RlsPrismaAccountReader(role.client),
+    async () => { throw new Error("saída não é título"); },
+    async () => new PrismaFinancialUnitOfWork(role!.client),
+    async () => ({ findActiveByLinkedEntry: async () => undefined }),
+  );
+  await assert.rejects(financial.delete(actor, cross.entryId), (error: unknown) => (error as { reason?: string }).reason === "cash_out_entry_immutable");
+  await assert.rejects(financial.reverse(actor, cross.entryId, {}), (error: unknown) => (error as { reason?: string }).reason === "cash_out_reason_invalid");
+  const crossRace = await Promise.allSettled([
+    financial.reverse(actor, cross.entryId, { reason: "Correção financeira" }),
+    service.reverse(actor, cross.id, { reason: "Correção no balcão" }),
+  ]);
+  assert.equal(crossRace.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(crossRace.filter((item) => item.status === "rejected" && item.reason.reason === "already_reversed").length, 1);
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, reversal_of: cross.entryId } }), 1);
+
+  // Fechar o MESMO caixa impede balcão e não altera valores congelados.
+  const anotherPaid = split.find((item) => item.status === "paid");
+  assert.ok(anotherPaid?.cashSessionId);
+  await admin.financialCashSession.update({ where: { id: anotherPaid.cashSessionId }, data: { status: "closed", expected_amount: 70, counted_amount: 70, closed_by: org.userId, closed_at: new Date() } });
+  const frozen = await admin.financialCashSession.findUniqueOrThrow({ where: { id: anotherPaid.cashSessionId } });
+  await assert.rejects(service.reverse(actor, anotherPaid.id, { reason: "Correção necessária" }), (error: unknown) => (error as { reason?: string }).reason === "cash_session_closed");
+  const stillFrozen = await admin.financialCashSession.findUniqueOrThrow({ where: { id: anotherPaid.cashSessionId } });
+  assert.deepEqual(stillFrozen, frozen);
+  assert.ok(anotherPaid.entryId);
+  const reopened = await admin.financialCashSession.create({ data: {
+    tenant_id: org.tenantId, yard_id: yard.id, account_id: frozen.account_id, opening_amount: 70, opened_by: org.userId,
+  } });
+  const outside = await financial.reverse(actor, anotherPaid.entryId, { reason: "Correção após fechamento" });
+  assert.equal(outside.cashSessionId, undefined);
+  assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: outside.id } })).cash_session_id, null);
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, cash_session_id: reopened.id } }), 0);
+  assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: frozen.id } }), frozen);
 
 });

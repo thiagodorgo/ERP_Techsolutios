@@ -7,6 +7,7 @@ export type CashOutResult = {
   readonly id: string;
   readonly status: string;
   readonly entryId?: string;
+  readonly counterEntryId?: string;
   readonly requestedBy?: string;
   readonly cashSessionId?: string;
 };
@@ -46,6 +47,8 @@ export interface CashOutPaymentTransaction {
   createCashOut(tenantId: string, session: FinancialCashSession, userId: string, input: CashOutInput, status: "pending" | "registered", requestedAt: Date): Promise<CashOutResult>;
   createCashOutEntry(tenantId: string, session: FinancialCashSession, userId: string, input: CashOutInput, requestId: string, now: Date): Promise<string>;
   markCashOutPaid(tenantId: string, requestId: string, entryId: string): Promise<CashOutResult>;
+  reverseCashOutEntry(tenantId: string, session: FinancialCashSession, requestId: string, entryId: string, userId: string, reason: string, at: Date): Promise<string>;
+  markCashOutReversed(tenantId: string, requestId: string, entryId: string): Promise<CashOutResult>;
 }
 
 export interface CashOutPaymentUow {
@@ -130,4 +133,42 @@ export class CashOutPaymentService {
       return ctx.markCashOutPaid(actor.tenantId, request.id, entryId);
     });
   }
+
+  /** Estorno do balcão: autorização e caixa são conferidos novamente na unidade que grava. */
+  async reverse(actor: FinancialCashSessionActor, requestId: string, body: Record<string, unknown>): Promise<CashOutResult> {
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (Object.keys(body).some((key) => key !== "reason") || reason.length < 3 || reason.length > 500) {
+      throw new FinancialCashSessionError(422, "cash_out_reason_invalid", "Motivo inválido.");
+    }
+    return runCashOutWithPeriod(this.uow, actor.tenantId, async (ctx, period) => {
+      await ctx.lockCashOutLimit(actor.tenantId);
+      await ctx.lockActorScope(actor.tenantId, actor.userId);
+      await ctx.lockFinancialPeriod(actor.tenantId, period);
+      const found = await ctx.findCashOutById(actor.tenantId, requestId);
+      if (!found || !(await ctx.canAccessYard(actor.tenantId, actor.userId, found.yardId))) {
+        throw new FinancialCashSessionError(404, "cash_out_not_found", "Saída não encontrada.");
+      }
+      const approvalPermission = "charging:cash_out_approve";
+      const mayReverseOthers = (actor.permissions as readonly string[]).includes(approvalPermission)
+        && !(actor.deniedPermissions as readonly string[] | undefined)?.includes(approvalPermission);
+      if (found.requestedBy !== actor.userId && !mayReverseOthers) {
+        throw new FinancialCashSessionError(403, "cash_out_reverse_forbidden", "Sem permissão para estornar a saída de outra pessoa.");
+      }
+      const session = await ctx.findOpenForUpdate(actor.tenantId, found.cashSessionId);
+      if (!session) throw new FinancialCashSessionError(409, "cash_session_closed", "O caixa está fechado.");
+      if (session.yardId !== found.yardId) throw new FinancialCashSessionError(404, "cash_out_not_found", "Saída não encontrada.");
+      await ctx.lockYardForCashOut(actor.tenantId, found.yardId);
+      const locked = await ctx.findCashOutForUpdate(actor.tenantId, requestId);
+      if (!locked || locked.yardId !== found.yardId || locked.cashSessionId !== session.id || locked.requestedBy !== found.requestedBy) {
+        throw new FinancialCashSessionError(404, "cash_out_not_found", "Saída não encontrada.");
+      }
+      if (locked.status === "cancelled") throw new FinancialCashSessionError(409, "already_reversed", "Saída já estornada.");
+      if (locked.status !== "paid" || !locked.entryId) throw new FinancialCashSessionError(409, "cash_out_not_paid", "Saída não paga.");
+      const now = cashOutBusinessInstant(period);
+      const counterEntryId = await ctx.reverseCashOutEntry(actor.tenantId, session, locked.id, locked.entryId, actor.userId, reason, now);
+      const result = await ctx.markCashOutReversed(actor.tenantId, locked.id, locked.entryId);
+      return { ...result, counterEntryId };
+    });
+  }
+
 }

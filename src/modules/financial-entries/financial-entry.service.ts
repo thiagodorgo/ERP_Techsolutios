@@ -649,7 +649,7 @@ export class FinancialEntryService {
   async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
     const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
-    if (entryHasOwnerField("cash_out", original) && (undoReason === undefined || undoReason.length < 3)) {
+    if (entryHasOwnerField("cash_out", original) && (undoReason === undefined || undoReason.length < 3)) { // CASH_OUT_REVERSE_REASON
       throw cashOutReasonInvalidError();
     }
     if (original.titleId != null) {
@@ -684,6 +684,12 @@ export class FinancialEntryService {
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
       // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
+      // Para a saída do balcão, ambas as portas tomam a sessão original antes do lançamento.
+      // Se já fechou, a trava retorna false e o estorno financeiro segue fora do caixa original.
+      let withoutCashSession = false;
+      if (original.cashOutRequestId !== undefined && original.cashSessionId !== undefined) {
+        withoutCashSession = !(await ctx.lockCashSessionIfOpen(original.cashSessionId));
+      }
       // B-GRV-FIN-DEADLOCK — o TÍTULO antes do lançamento e do INSERT: o INSERT prende a conta pela chave estrangeira, e a
       // baixa pede título → conta. Na ordem inversa as duas se travavam (40P01). O título do lançamento nunca muda depois
       // de criado, então o da leitura vale.
@@ -699,6 +705,7 @@ export class FinancialEntryService {
         competencia,
         description: undoReason === undefined ? undefined : `Estorno de ${original.id}. Motivo: ${undoReason}`,
         undo: { reason: undoReason },
+        withoutCashSession,
       });
       return counter;
     }));
@@ -1499,6 +1506,8 @@ export type ReverseEntryInUnitInput = {
   readonly competencia: string;
   readonly description?: string;
   readonly undo?: { readonly reason: string | undefined };
+  readonly reserved?: { readonly cashSessionId?: string; readonly accountsReserved: true };
+  readonly withoutCashSession?: boolean;
 };
 
 /**
@@ -1522,9 +1531,12 @@ export async function reverseEntryInUnit(
     throw alreadyReversedError();
   }
 
+  // Saída estornada depois do fechamento não pertence a um novo caixa da mesma conta.
+  if (input.withoutCashSession) await ctx.reserveLedgerAccounts([locked.accountId]);
   const counter = await ctx.entries.create({
     tenantId: input.tenantId,
     accountId: locked.accountId,
+    reserved: input.withoutCashSession ? { accountsReserved: true } : input.reserved,
     // B-J4 (ET-3 d) — o pátio é o do original e o caixa é o aberto AGORA (o do original pode já ter fechado).
     // Lançamento antigo sem pátio estorna sem caixa: o dinheiro dele nunca passou por caixa nenhum.
     yardId: locked.yardId,
