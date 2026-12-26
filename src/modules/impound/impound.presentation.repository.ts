@@ -99,6 +99,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       items.push({
         presentation: row,
         state,
+        overdue: isPresentationOverdue(row, input.now),
         plate: process.vehiclePlate,
         brand: process.vehicleBrand,
         model: process.vehicleModel,
@@ -280,6 +281,10 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     this.releases.length = 0;
     this.versions.length = 0;
   }
+}
+
+export function isPresentationOverdue(row: ImpoundPresentation, now: Date): boolean {
+  return !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < now.getTime();
 }
 
 export function derivePresentationState(row: ImpoundPresentation, now: Date): PresentationState {

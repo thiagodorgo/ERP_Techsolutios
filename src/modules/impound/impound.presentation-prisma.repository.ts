@@ -5,6 +5,7 @@ import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
 import {
   derivePresentationState,
   type CloseOpenForReleaseInput,
+  isPresentationOverdue,
   type PresentationListQuery,
   type PresentationRepository,
 } from "./impound.presentation.repository.js";
@@ -76,6 +77,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
       return {
         presentation,
         state: derivePresentationState(presentation, input.now),
+        overdue: isPresentationOverdue(presentation, input.now),
         plate: row.plate ?? undefined,
         brand: row.brand ?? undefined,
         model: row.model ?? undefined,
