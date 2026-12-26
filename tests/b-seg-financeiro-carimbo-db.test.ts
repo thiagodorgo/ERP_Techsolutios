@@ -1018,6 +1018,29 @@ if (!connectionString) {
     assert.deepEqual([await yardsOfTitle(t), await admin.cheque.count({ where: { title_id: t } })], [A, 0]);
   });
 
+  test("R6-controle sequencia depois do carimbo com pedido de outro patio", async () => {
+    const { org, A, B, both, boss, payer } = await twoYards();
+    const t = await org.title(null);
+    const ch = await org.cheque(null, both, { title_id: t, status: "deposited" });
+    const { batchId } = ok(await manual(boss, t, [["title", t, A], ["cheque", ch, A]]), 201);
+    ok(await applyBatch(boss, batchId));
+    const cleared = await call(payer, "POST", `/cheques/${ch}/clear`, { yard_id: B });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(await moneyOf(t), { yard: A, status: "paid", paid: 100, entries: [A] });
+    assert.deepEqual([(await chequeRow(ch)).yard_id, (await chequeRow(ch)).status], [A, "cleared"]);
+  });
+  test("R6 compensar cheque antigo atras do carimbo respeita a mesma decisao sequencial", async () => {
+    const { org, A, B, both, boss, payer } = await twoYards();
+    const t = await org.title(null);
+    const ch = await org.cheque(null, both, { title_id: t, status: "deposited" });
+    const { batchId } = ok(await manual(boss, t, [["title", t, A], ["cheque", ch, A]]), 201);
+    const clear = () => call(payer, "POST", `/cheques/${ch}/clear`, { yard_id: B });
+    const [applied, cleared] = await race(t, () => applyBatch(boss, batchId), clear);
+    assert.equal(applied.status, 200);
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(await moneyOf(t), { yard: A, status: "paid", paid: 100, entries: [A] });
+    assert.deepEqual([(await chequeRow(ch)).yard_id, (await chequeRow(ch)).status], [A, "cleared"]);
+  });
   test("P3a dois lotes do mesmo titulo ao mesmo tempo: um grava, o outro recebe 409 e nada fica pela metade", async () => {
     const { org, A, B, boss, payer } = await twoYards();
     for (let round = 0; round < 6; round += 1) {

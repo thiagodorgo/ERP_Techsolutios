@@ -1407,7 +1407,8 @@ o acervo e para portas internas fora das duas telas.
     alcance, a repetição nunca o devolve: `404 yard_not_found` quando o pedido escreve o pátio perdido, `409
     client_action_conflict` quando não escreve pátio.
   - `POST /cheques/:id/clear` e `/bounce` aceitam `yard_id` só para o cheque antigo sem pátio: vale o pedido ou o único pátio da
-    conta; conta de vários pátios sem escolha → `400 yard_id_required`. O pátio fica gravado no cheque e no lançamento.
+    conta; conta de vários pátios sem escolha → `400 yard_id_required`. O pátio fica gravado no cheque e no lançamento. Se o
+    cheque receber pátio enquanto a operação aguarda a trava do título, usa-se o pátio gravado, ignorando a escolha do pedido.
   - Cheque visível ligado a título que o usuário não vê: compensar e devolver o já compensado → `422 title_yard_pending`, e nada
     muda. A mensagem diz o que fazer: pedir a quem vê a empresa inteira para compensar ou devolver o cheque.
   - `GET /:origem/:id/payable` com título fora do alcance → `{ data: null }`; `DELETE` → `404 title_not_found`; `POST` segue `409

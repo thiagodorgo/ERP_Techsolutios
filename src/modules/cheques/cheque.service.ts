@@ -440,16 +440,28 @@ export class ChequeService {
     // B-SEG-FINANCEIRO-PATIO (§4.2-2) — a primeira trava é a da pessoa: concessão retirada antes é vista aqui (404, como o
     // cheque inexistente); retirada depois espera esta escrita.
     const scope = await ctx.lockActorYardScope(actor.userId);
-    const movingYardId = input.yardId;
+    let movingYardId = input.yardId;
     // O cheque e o pátio do dinheiro: o cheque antigo sem pátio só é movido por quem ainda vê a organização inteira.
     if (!canSeeFinancialRow(scope, cheque.yardId) || !canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
     // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
     // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.
     if (cheque.titleId !== undefined) {
+      const readTitle = await ctx.titles.findById(actor.tenantId, cheque.titleId);
       const title = await ctx.titles.findByIdForUpdate(actor.tenantId, cheque.titleId);
       // §4.2-6 — compensar e devolver têm a mesma recusa, antes de qualquer escrita.
       if (title !== undefined && title.deletedAt == null && !canSeeFinancialRow(scope, title.yardId)) throw chequeTitleYardPendingError();
+      const refreshed = await ctx.cheques.findById(actor.tenantId, cheque.id);
+      if (!refreshed || refreshed.deletedAt != null || !canSeeFinancialRow(scope, refreshed.yardId)) throw chequeNotFoundError();
+      if (refreshed.titleId !== cheque.titleId) throw transitionConflictError();
+      if (refreshed.yardId !== cheque.yardId) {
+        movingYardId = await this.resolveChequeYard(actor, refreshed.accountId, refreshed.yardId ?? input.yardId);
+      }
+      if (!canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
+      if (this.yardAccess !== undefined && title !== undefined) {
+        assertMoneyYardAfterLock({ readTitleYardId: readTitle?.yardId, lockedTitleYardId: title.yardId, requestedYardId: refreshed.yardId ?? input.yardId, moneyYardId: movingYardId, mismatchError: invalidTitleReferenceError });
+      }
+      cheque = refreshed;
     }
 
     const reserved = await ctx.cheques.transition({
