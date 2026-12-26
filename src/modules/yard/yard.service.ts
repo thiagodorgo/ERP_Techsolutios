@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -90,6 +91,14 @@ export class YardService {
         throw new YardError(422, "YARD_INCOMPLETE", "yard_incomplete", `${field} is required.`);
       }
     }
+    assertCreationRequirements("yard", {
+      branch_id: branchId,
+      yard_group_id: yardGroupId ?? body.yard_group_id ?? body.yardGroupId,
+      financial_account_id: rawFinancialAccount(body),
+      city_ibge_code: body.city_ibge_code ?? body.cityIbgeCode,
+      zip_code: body.zip_code ?? body.zipCode,
+      timezone: body.timezone,
+    });
     const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
