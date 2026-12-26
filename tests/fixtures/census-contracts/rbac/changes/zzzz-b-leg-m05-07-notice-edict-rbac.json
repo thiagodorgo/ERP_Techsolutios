@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-07-notice-edict-rbac",
+  "reason": "Prévia mensal de edital restrita aos perfis autorizados.",
+  "decisionRef": "decisoes-dono.md:2996",
+  "operations": [
+    { "kind": "catalog-only", "key": "impound:notice_edict", "after": "geographic:manage" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "impound:notice_edict", "after": "geographic:manage" },
+    { "kind": "grant", "role": "manager", "permission": "impound:notice_edict", "after": "faq:read" }
+  ]
+}

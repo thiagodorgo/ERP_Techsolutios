@@ -40,3 +40,29 @@ export async function loadNoticeEdictPreview(
   const previous = await repository.list({ ...scope, month: parsed.previousMonth });
   return { ...preview, previousMonthTotal: previous.length };
 }
+
+export async function createDefaultNoticeEdictRepository(): Promise<NoticeEdictRepository> {
+  const { env } = await import('../../config/env.js');
+  if (env.CORE_SAAS_PERSISTENCE !== 'prisma') return { list: async () => [] };
+  const [{ prisma }, { PrismaNoticeEdictRepository }] = await Promise.all([
+    import('../../database/prisma.js'), import('./impound.notification-edict.repository.js'),
+  ]);
+  return new PrismaNoticeEdictRepository(prisma);
+}
+
+export async function loadActorNoticeEdictPreview(actor: { tenantId: string; userId: string }, month: string) {
+  const { env } = await import('../../config/env.js');
+  const repository = await createDefaultNoticeEdictRepository();
+  if (env.CORE_SAAS_PERSISTENCE !== 'prisma') {
+    return loadNoticeEdictPreview(repository, month, { tenantId: actor.tenantId }, false);
+  }
+  const [{ prisma }, { RlsUserAccessScopeRepository }, { resolveActorAccessScope }] = await Promise.all([
+    import('../../database/prisma.js'), import('../core-saas/repositories/user-access-scope.repository.js'),
+    import('../core-saas/access-scope/user-access-scope.js'),
+  ]);
+  const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), actor);
+  return loadNoticeEdictPreview(repository, month, {
+    tenantId: actor.tenantId,
+    ...(scope.organizationWide ? {} : { yardIds: [...scope.yardIds], branchIds: [...scope.branchIds] }),
+  }, false);
+}

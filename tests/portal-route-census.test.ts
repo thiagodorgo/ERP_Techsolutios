@@ -12,6 +12,7 @@ const CLOSED_PORTAL_ROTAS = [
   "GET /portal/v1/authority/dashboard",
   "GET /portal/v1/authority/impound-queue",
   "GET /portal/v1/authority/location-notice",
+  "GET /portal/v1/authority/notification-edicts",
   "GET /portal/v1/authority/official-justice",
   "GET /portal/v1/authority/other-destinations",
   "GET /portal/v1/authority/presentations",

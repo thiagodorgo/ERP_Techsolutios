@@ -2719,3 +2719,9 @@ Nenhuma rota e nenhuma permissão nova.
     Campo ausente é falta de acesso, não lista vazia. Não dá acesso ao conteúdo do arquivo.
   - `exitAct`: o ato gravado, só para quem registra aquele tipo de saída (a judicial também para
     `impound:read_judicial_removals`), com `document`; `debtOpenAmount` só com `charging:read` (senão o campo não vem).
+
+### Prévia mensal de edital de notificações
+
+`GET /api/v1/reports/notification-edicts/monthly?month=YYYY-MM` exige `impound:notice_edict`. Retorna mês, itens, total, quantidade de linhas incompletas e total do mês anterior. A rota histórica permanece disponível com seu contrato próprio.
+
+`GET /portal/v1/authority/notification-edicts?month=YYYY-MM` exige sessão de autoridade ativa e limita os itens à unidade e descendentes; não retorna o total do mês anterior.

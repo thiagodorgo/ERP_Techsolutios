@@ -336,6 +336,14 @@ function isControllerResult(value: PortalReportRequestContext | ControllerResult
 export class AuthorityReportController {
   constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
 
+  async monthlyEdicts(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if (isControllerResult(ctx)) return ctx;
+    const result = await (await this.resolveReportService()).monthlyEdicts(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: result.value } };
+  }
+
   async listEdicts(request: Request): Promise<ControllerResult> {
     const ctx = this.context(request);
     if (isControllerResult(ctx)) return ctx;
