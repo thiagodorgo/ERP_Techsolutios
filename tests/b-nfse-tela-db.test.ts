@@ -295,7 +295,7 @@ if (!connectionString) {
     for (const doc of yardDocs) {
       const { processId, chargeId } = await makeProcessCharge(doc.amount);
       await insertDoc(ctx, {
-        yardId: ctx.yardId, processId, chargeId, status: "PROCESSING",
+        yardId: ctx.yardId, processId, chargeId, status: doc.number === "NFS-3" ? "UNKNOWN" : "PROCESSING",
         totalAmount: doc.amount, number: doc.number, issuedAt: doc.createdAt, createdAt: doc.createdAt,
       });
     }
@@ -340,6 +340,7 @@ if (!connectionString) {
     assert.equal(filtered.pagination.totalItems, 3);
     assert.equal(filtered.totalAmountCents, 8000);
     assert.equal(report.totalAmountCents, 8000);
+    assert.equal(report.items.find((item) => item.number === "NFS-3")?.status, "PROCESSING", "T-04f: UNKNOWN aparece como processamento também no relatório");
     assert.equal((await service.listFiscalDocuments(actor, { q: "%" })).pagination.totalItems, 0);
 
     const summary = page1.summary;
