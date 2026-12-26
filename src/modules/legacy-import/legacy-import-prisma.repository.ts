@@ -84,6 +84,12 @@ const HELD_BRANCH_REASONS = {
   missing_yard: "Falta o pátio.",
 } as const;
 
+const HELD_MEMBER_REASONS = {
+  department_held: "Equipe do usuário ainda espera cadastro.",
+  department_not_found: "Equipe do usuário não entrou.",
+  user_not_found: "Usuário não encontrado.",
+} as const;
+
 /**
  * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
  * (B-LEG-M14-05 C2/C4); quem compõe passa o leitor real (`legacyM05TaxReader`, em `legacy-import-m05-tax-reader.ts`).
@@ -657,7 +663,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         waiting.add(team.sourceKey);
         await hold("departamentos", team.sourceKey, "Equipe sem líder e sem filial de atuação.");
       }
-      await applyLegacyDepartmentTeams({
+      const applied = await applyLegacyDepartmentTeams({
         departmentRows: departmentRows.filter((row) => !waiting.has(String(row.dt_id ?? "").trim())),
         userRows: input.userRows as readonly LegacyDepartmentUserRow[],
         resolveUserId: async (legacyUserId) => {
@@ -730,23 +736,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             }
             return { id: target.id };
           },
-          ensureMember: async ({ teamId, userId }) => {
+          // O sistema antigo não diz a função do membro: quem ainda não é membro ESPERA o cadastro.
+          ensureMember: async ({ teamId, userId, userSourceKey }) => {
             const existing = await tx.teamMember.findFirst({
               where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
             });
-            if (!existing) {
-              await tx.teamMember.create({
-                data: {
-                  tenant_id: tenantId,
-                  team_id: teamId,
-                  user_id: userId,
-                  created_by: input.actorUserId ?? null,
-                },
-              });
-            }
+            if (!existing) await hold("usuarios", userSourceKey, "Membro de equipe sem função.");
           },
         },
       });
+      for (const item of applied.heldMembers) await hold("usuarios", item.userSourceKey, HELD_MEMBER_REASONS[item.reason]);
     });
   }
 

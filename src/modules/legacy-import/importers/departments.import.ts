@@ -22,7 +22,7 @@ export type DepartmentTeamTarget = {
     readonly isActive: boolean;
   }) => Promise<{ readonly id: string }>;
   /** Vincula o usuário à equipe sem duplicar (idempotente). */
-  readonly ensureMember: (input: { readonly teamId: string; readonly userId: string }) => Promise<void>;
+  readonly ensureMember: (input: { readonly teamId: string; readonly userId: string; readonly userSourceKey: string }) => Promise<void>;
 };
 
 export type AppliedDepartmentTeam = {
@@ -79,7 +79,7 @@ export async function applyLegacyDepartmentTeams(input: {
       });
       continue;
     }
-    await input.target.ensureMember({ teamId, userId });
+    await input.target.ensureMember({ teamId, userId, userSourceKey: member.userSourceKey });
     members.push({ teamSourceKey: member.teamSourceKey, userSourceKey: member.userSourceKey, userId });
   }
 
