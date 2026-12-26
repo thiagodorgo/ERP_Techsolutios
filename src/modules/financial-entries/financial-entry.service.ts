@@ -1,6 +1,6 @@
 import { env } from "../../config/env.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
+import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
@@ -917,6 +917,9 @@ export class FinancialEntryService {
         const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, title.id);
         if (!locked || !canSeeFinancialRow(scope, locked.yardId) || !canSeeFinancialRow(scope, yardId)) {
           throw titleNotFoundError();
+        }
+        if (this.extras.yardAccess !== undefined) {
+          assertMoneyYardAfterLock({ readTitleYardId: titleYardId, lockedTitleYardId: locked.yardId, requestedYardId, moneyYardId: yardId, mismatchError: titleNotFoundError });
         }
         return applyTitlePaymentInUnit(ctx, {
           tenantId: actor.tenantId,

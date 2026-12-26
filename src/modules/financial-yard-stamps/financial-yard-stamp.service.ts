@@ -24,6 +24,7 @@ import {
   batchNotFound,
   batchNotDraft,
   batchOutdated,
+  familyYardMismatch,
   groupStampItemsByType,
   organizationScopeRequired,
   stampError,
@@ -132,6 +133,9 @@ export class FinancialYardStampService {
       if (batch.status === "applied") return this.resultOf(batch); // repeticao
       if (batch.status !== "draft") throw batchAlreadyApplied();
 
+      const mixed = mixedYardFamilies(batch.items.filter((item) => item.status === "proposed").map((item) => ({ familyId: item.familyId, yardId: item.proposedYardId })));
+      if (mixed.length > 0) throw familyYardMismatch(mixed);
+
       // 2. Prende títulos, cheques e lançamentos por id (a ordem da baixa).
       await this.repository.lockFamilyRecords(tx, actor.tenantId, batch.items.flatMap((item) => [{ type: item.type, recordId: item.recordId }]));
 
@@ -181,11 +185,14 @@ export class FinancialYardStampService {
       const applied = groupByFamily(batch.items.filter((item) => item.status === "applied"));
       // Prende a família antes de conferir o uso: a devolução em curso termina primeiro e aparece na conferência.
       await this.repository.lockFamilyRecords(tx, actor.tenantId, applied.flatMap((family) => family.items));
+      const now = new Map((await withRecordStates({ tx, tenantId: actor.tenantId }, applied)).map((family) => [family.familyId, family]));
+      const stamped = new Map(applied.flatMap((family) => family.items.map((item) => [item.recordId, family.yardId] as const)));
       const undone: string[] = [];
       const kept: string[] = [];
       const keptReasons: Array<{ readonly familyId: string; readonly reason: StampUsedReason }> = [];
       for (const family of applied) {
-        const outcome = await this.undoFamily(tx, actor.tenantId, batch, family);
+        const linkedAfter = gainedCheque(family, now.get(family.familyId), stamped);
+        const outcome = await this.undoFamily(tx, actor.tenantId, batch, family, linkedAfter);
         if (outcome.kind === "kept") {
           kept.push(family.familyId);
           keptReasons.push({ familyId: family.familyId, reason: outcome.reason });
@@ -205,8 +212,9 @@ export class FinancialYardStampService {
     tenantId: string,
     batch: StoredStampBatch,
     family: StampFamily,
+    linkedAfter: boolean,
   ): Promise<UndoOutcome> {
-    const used = await this.repository.usedAfter(tx, family, batch.createdAt, batch.appliedAt);
+    const used = linkedAfter ? "linked_record_after" : await this.repository.usedAfter(tx, family, batch.createdAt, batch.appliedAt);
     if (used) return { kind: "kept", family, reason: used }; // usado depois
     for (const type of ["title", "cheque", "entry"] as const) {
       await this.repository.undoRecords(tx, tenantId, type, recordsOf(family, type));
@@ -270,7 +278,8 @@ export class FinancialYardStampService {
     const freshById = new Map(fresh.map((family) => [family.familyId, family]));
     const outdated: string[] = [];
     for (const family of proposed) {
-      if (!sameEvidence(family, freshById.get(family.familyId))) outdated.push(family.familyId); // prova na hora
+      const current = freshById.get(family.familyId);
+      if (!sameEvidence(family, current) || gainedCheque(family, current)) outdated.push(family.familyId); // prova na hora
       else if (batch.mode === "manual") {
         // À mão não há prova a refazer: o registro novo ligado à família aparece pela criação do rascunho.
         const used = await this.repository.usedAfter(ctx.tx, family, batch.createdAt, batch.createdAt);
@@ -354,6 +363,8 @@ export class FinancialYardStampService {
           occurredAt: null,
         });
       }
+      const mixed = mixedYardFamilies(result);
+      if (mixed.length > 0) throw familyYardMismatch(mixed);
       return withRecordStates({ tx, tenantId: actor.tenantId }, result);
     });
   }
@@ -450,6 +461,28 @@ function sameEvidence(proposed: StampFamily, fresh: StampFamily | undefined): bo
   return picture(fresh) === picture(proposed); // mesmos registros e valores
 }
 
+/** A família tem hoje um cheque ligado que o retrato do lote não tinha, ou que trocou de pátio? O pátio que o próprio lote
+ *  gravou (`stamped`) não conta como troca. */
+function gainedCheque(reviewed: StampFamily, now: StampFamily | undefined, stamped: ReadonlyMap<string, string | null> = new Map()): boolean {
+  const linksOf = (family: StampFamily | undefined) => (family?.items ?? []).flatMap((item) => (item.links ? item.links.split(",") : []));
+  const known = new Set(linksOf(reviewed));
+  return linksOf(now).some((link) => {
+    const [chequeId = "", titleId, yardId] = link.split(":");
+    return !known.has([chequeId, titleId, stamped.get(chequeId) === yardId ? "" : yardId].join(":"));
+  });
+}
+
+/** Famílias pedidas com dois pátios: gravar só um deles mudaria a escolha da pessoa sem avisar. */
+function mixedYardFamilies(records: ReadonlyArray<{ readonly familyId: string; readonly yardId: string | null }>): string[] {
+  const yards = new Map<string, Set<string>>();
+  for (const { familyId, yardId } of records) {
+    if (yardId === null) continue;
+    const key = familyId.toLowerCase(); // maiúsculas = mesma família
+    yards.set(key, (yards.get(key) ?? new Set<string>()).add(yardId.toLowerCase()));
+  }
+  return [...yards].filter(([, chosen]) => chosen.size > 1).map(([familyId]) => familyId);
+}
+
 let defaultService: Promise<FinancialYardStampService> | undefined;
 
 export function createDefaultFinancialYardStampService(): Promise<FinancialYardStampService> {
@@ -473,7 +506,7 @@ function groupByFamily(items: readonly StoredStampItem[]): StampFamily[] {
     unlinkedAccountId: null,
     origin: group[0]!.origin,
     proof: group[0]!.proof,
-    items: group.map((item) => ({ type: item.type, recordId: item.recordId, state: item.proof.recordState })),
+    items: group.map((item) => ({ type: item.type, recordId: item.recordId, state: item.proof.recordState, links: item.proof.recordLinks })),
     certain: group[0]!.status === "applied",
     reason: null,
     amountCents: 0,

@@ -17,6 +17,8 @@ export type StampRecordRef = {
   readonly recordId: string;
   /** Resumo (hash) do registro no momento da leitura; ausente quando ele não existe ou foi apagado. */
   readonly state?: string;
+  /** Os cheques ligados ao registro naquele momento, só ids: `cheque:título:pátio`, separados por vírgula. */
+  readonly links?: string;
 };
 
 export function stampRecordKey(item: StampRecordRef): string {
@@ -159,6 +161,10 @@ export function confirmationRequired(): FinancialYardStampError {
 
 export function tooManyFamilies(): FinancialYardStampError {
   return stampError(422, "too_many_families", "O lote tem mais de 100 famílias. Divida em lotes menores.");
+}
+
+export function familyYardMismatch(familyIds: readonly string[]): FinancialYardStampError {
+  return stampError(422, "family_yard_mismatch", "Os registros da mesma família foram enviados com pátios diferentes e nada foi gravado. Escolha um pátio só.", { families: familyIds });
 }
 
 export function stampTimeoutError(): FinancialYardStampError {
