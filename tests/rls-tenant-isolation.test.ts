@@ -1712,9 +1712,13 @@ if (!connectionString) {
       // 20260845000000). Prova: invisível sem contexto + cross-tenant updateMany count=0 + visível/intocado in-tenant.
       // tenant_id 1º de todo índice; partial-unique de (tenant,process) + (tenant,settlement,order_seq) raw-only.
       const insertSettlement = async (tx: typeof client, tenantId: string, processId: string) => {
+        await tx.$executeRaw`
+          INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount)
+          VALUES (${tenantId}::uuid, ${processId}::uuid, 2, 'SOLD', 9500.00)
+        `;
         const [settlement] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO settlements (tenant_id, process_id, sold_round, hammer_amount, owner_balance_amount, currency, status)
-          VALUES (${tenantId}::uuid, ${processId}::uuid, 1, '9500.00'::numeric, '9500.00'::numeric, 'BRL', 'DISTRIBUTED')
+          VALUES (${tenantId}::uuid, ${processId}::uuid, 2, '9500.00'::numeric, '9500.00'::numeric, 'BRL', 'DISTRIBUTED')
           RETURNING id
         `;
         const [allocation] = await tx.$queryRaw<Array<{ id: string }>>`

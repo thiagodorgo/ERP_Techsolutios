@@ -1202,6 +1202,7 @@ if (!connectionString) {
 
   test("L11e · DIRECT_RECYCLING com uma liquidação semeada à mão (estado que o produto não gera): --aplicar não lança nada", async () => {
     const ctx = await frozenRecycling("L11e", true);
+    await seedSoldAttempt(ctx);
     await seedSettlementRow(ctx);
     const applied = runCure(true, ctx.tenantId);
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), scriptExiste: !applied.out.includes("Cannot find module") }, { diarias: 0, scriptExiste: true }, `saída: código ${applied.code}; ${applied.out.slice(0, 300)}`);
