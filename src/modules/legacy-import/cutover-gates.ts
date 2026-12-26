@@ -25,12 +25,15 @@ export type RehearsalComparison = {
 
 /** Compare sanitized aggregate measurements without treating missing data as equal. */
 export function compareIntegralRehearsals(first: unknown, second: unknown): RehearsalComparison {
-  const fields = ["snapshot_sha256", "counts", "totals", "rejections"] as const;
+  const fields = ["snapshot_sha256", "contract_version", "transformer_version", "counts", "totals", "rejections"] as const;
   const a = isRecord(first) ? first : {};
   const b = isRecord(second) ? second : {};
   const differences = fields.filter((field) => {
     if (field === "snapshot_sha256") {
       return typeof a[field] !== "string" || !/^[a-f0-9]{64}$/.test(a[field]) || a[field] !== b[field];
+    }
+    if (field === "contract_version" || field === "transformer_version") {
+      return typeof a[field] !== "string" || a[field].length === 0 || a[field] !== b[field];
     }
     return !isAggregate(a[field]) || !isAggregate(b[field]) || aggregateKey(a[field]) !== aggregateKey(b[field]);
   });
