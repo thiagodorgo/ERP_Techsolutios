@@ -15,5 +15,3 @@ test("tariff creation requires billing mode and start date", async () => {
   assert.equal(saved.billingMode, "DAILY");
   assert.equal((await repository.list({ tenantId: actor.tenantId, limit: 20, offset: 0 })).total, 1);
 });
-
-

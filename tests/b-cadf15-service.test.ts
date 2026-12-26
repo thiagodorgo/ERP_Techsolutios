@@ -16,4 +16,3 @@ test("service creation requires category, pricing and explicit vehicle declarati
   assert.equal(saved.basePrice, undefined);
   assert.equal((await repository.list({ tenantId: actor.tenantId, limit: 20, offset: 0 })).total, 1);
 });
-
