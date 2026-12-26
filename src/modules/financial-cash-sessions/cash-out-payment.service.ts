@@ -1,5 +1,5 @@
 import { deriveBusinessDate, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
-import { cashOutInsufficientDrawerError, normalizeDestinationKey, parseCashOut, type CashOutInput } from "./cash-out.js";
+import { cashOutInsufficientDrawerError, parseCashOut, type CashOutInput } from "./cash-out.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { FinancialCashSession, FinancialCashSessionActor } from "./financial-cash-session.types.js";
 
@@ -94,7 +94,7 @@ export class CashOutPaymentService {
       const dayStart = parseBusinessDate(deriveBusinessDate(now));
       const dayEnd = new Date(dayStart.getTime() + 86_400_000);
       const limitCents = await ctx.getCashOutLimit(actor.tenantId);
-      const sameDestDayCents = await ctx.sumCashOutsByDestinationDay(actor.tenantId, session.yardId, normalizeDestinationKey(input.destination), dayStart, dayEnd);
+      const sameDestDayCents = await ctx.sumCashOutsByDestinationDay(actor.tenantId, session.yardId, input.destination, dayStart, dayEnd);
       const needsApproval = BigInt(input.amountCents) + sameDestDayCents > BigInt(limitCents);
       const request = await ctx.createCashOut(actor.tenantId, session, actor.userId, input, needsApproval ? "pending" : "registered", now);
       if (needsApproval) return request;

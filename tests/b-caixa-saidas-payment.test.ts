@@ -80,3 +80,15 @@ test("corpo não escolhe pessoa que autoriza", async () => {
   await assert.rejects(service.register(actor, "session", { ...withdrawal, approved_by: "other" }), (error: unknown) => (error as { reason?: string }).reason === "invalid_body_field");
   assert.deepEqual(calls, []);
 });
+
+test("normaliza espaços Unicode antes de gravar e consulta com a grafia original", async () => {
+  let summed: string | undefined;
+  let stored: string | undefined;
+  const { service } = harness({
+    sumCashOutsByDestinationDay: async (_tenant: string, _yard: string, destination: string) => { summed = destination; return 0n; },
+    createCashOut: async (_tenant: string, _session: unknown, _user: string, input: { destination: string }) => { stored = input.destination; return { id: "request", status: "registered" }; },
+  });
+  await service.register(actor, "session", { ...withdrawal, destination: "  SİMİT\u00a0  CENTRAL " });
+  assert.equal(stored, "SİMİT CENTRAL");
+  assert.equal(summed, stored);
+});

@@ -1,5 +1,5 @@
 import { deriveBusinessDate, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
-import { cashOutInsufficientDrawerError, normalizeDestinationKey } from "./cash-out.js";
+import { cashOutInsufficientDrawerError } from "./cash-out.js";
 import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { FinancialCashSessionActor } from "./financial-cash-session.types.js";
@@ -76,7 +76,7 @@ export class CashOutReviewService {
       if (BigInt(locked.input.amountCents) > drawer) throw cashOutInsufficientDrawerError(Number(drawer));
       const start = parseBusinessDate(deriveBusinessDate(now));
       const end = new Date(start.getTime() + 86_400_000);
-      const same = await ctx.sumCashOutsByDestinationDay(actor.tenantId, locked.yardId, normalizeDestinationKey(locked.input.destination), start, end);
+      const same = await ctx.sumCashOutsByDestinationDay(actor.tenantId, locked.yardId, locked.input.destination, start, end);
       const currentIsInSum = locked.requestedAt >= start && locked.requestedAt < end;
       const total = same + (currentIsInSum ? 0n : BigInt(locked.input.amountCents));
       if (total > BigInt(await ctx.getCashOutLimit(actor.tenantId))) {

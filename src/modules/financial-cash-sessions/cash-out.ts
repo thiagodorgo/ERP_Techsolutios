@@ -37,7 +37,7 @@ export function parseCashOut(raw: Record<string, unknown>): CashOutInput {
   const result: CashOutInput = {
     kind: raw.kind,
     amountCents,
-    destination: requiredText(raw.destination, 200),
+    destination: requiredText(raw.destination, 200).replace(/\s+/gu, " "),
     clientActionId: id(raw.client_action_id),
   };
   if (raw.kind === "expense") {

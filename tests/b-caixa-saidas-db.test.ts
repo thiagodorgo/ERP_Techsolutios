@@ -94,6 +94,14 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   assert.equal(approvedRow.approved_by, org.userId);
   assert.ok(approvedRow.approved_at);
 
+  // Espaço Unicode e diferença de caixa atravessam as duas contas como o mesmo destino.
+  await limit.write(actor, { limit_cents: 5000 });
+  const unicodeA = await service.register(actor, session2.id, withdrawal("30.00", "SİMİT\u00a0  CENTRAL"));
+  const unicodeB = await service.register(actor, session3.id, withdrawal("30.00", "SİMİT CENTRAL"));
+  assert.deepEqual([unicodeA.status, unicodeB.status], ["paid", "pending"]);
+  assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: unicodeA.id } })).destination, "SİMİT CENTRAL");
+  await limit.write(actor, { limit_cents: 10000 });
+
   const receipt = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId } });
   const expense = (action: string) => ({ kind: "expense", amount: "1.00", destination: "Diversos", description: "Material", client_action_id: action, receipt: receipt.id });
   const receiptRace = await Promise.allSettled([service.register(actor, session2.id, expense(randomUUID())), service.register(actor, session2.id, expense(randomUUID()))]);

@@ -78,3 +78,15 @@ test("filtro de pátio fora do alcance devolve 404 sem consultar pendências", a
   await assert.rejects(service.listPending(actor, { yard_id: "9a1a2a3a-1111-4111-8111-111111111111" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   assert.ok(!calls.some((call) => call.startsWith("list:")));
 });
+
+test("autorização consulta destino com mesma grafia gravada, sem converter no JavaScript", async () => {
+  let summed: string | undefined;
+  const mixed = { ...request, input: { ...request.input, destination: "SİMİT CENTRAL" } };
+  const { service } = harness({
+    findCashOutById: async () => mixed,
+    findCashOutForUpdate: async () => mixed,
+    sumCashOutsByDestinationDay: async (_tenant: string, _yard: string, destination: string) => { summed = destination; return 3000n; },
+  });
+  await service.approve(actor, "request");
+  assert.equal(summed, "SİMİT CENTRAL");
+});
