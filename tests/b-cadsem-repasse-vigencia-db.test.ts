@@ -23,7 +23,9 @@ test("perfil não publica partes de outro pátio ou sem conta confirmada", async
     await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$3::uuid,'A','Endereço'),($2::uuid,$3::uuid,'B','Endereço')", yardA, yardB, tenantId);
     const actor = { tenantId, userId };
     const service = new PayoutService(new RlsPrismaPayoutRepository(role.client));
+    await assert.rejects(service.createRecipient(actor, { yardId: yardA, displayName: "Sem vigência" }), { statusCode: 422, reason: "payout_recipient_vigency_required" });
     const other = await service.createRecipient(actor, { yardId: yardB, displayName: "Outro", effectiveFrom: "2026-01-01", paymentAccountRef: "conta" });
+    await assert.rejects(service.createRecipient(actor, { yardId: yardB, displayName: "Outro", effectiveFrom: "2026-01-01" }), { statusCode: 409, reason: "payout_recipient_name_exists" });
     await service.confirmRecipientAccount(actor, other.id);
     const pending = await service.createRecipient(actor, { yardId: yardA, displayName: "Pendente", effectiveFrom: "2026-01-01" });
     const publish = (recipientId: string) => service.publishYardPayoutProfile(actor, { yardId: yardA, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId, percentage: "100" }] });
