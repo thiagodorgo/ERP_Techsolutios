@@ -70,3 +70,11 @@ test("legacy all-services tariff alone remains inapplicable as before migration"
   const selected = await repository.findApplicable(actor.tenantId, "22222222-2222-4222-8222-222222222222", undefined, new Set([base.priceTableId]), new Date("2026-06-01"));
   assert.equal(selected, undefined);
 });
+
+test("tariff DTO distinguishes the inherited all-services scope", async () => {
+  const { toTariffDto, toTariffListDto } = await import("../src/modules/tariffs/tariff.dto.js");
+  const repo = new InMemoryTariffRepository();
+  const tariff = await repo.create({ tenantId: actor.tenantId, priceTableId: base.priceTableId, appliesToAllServices: true, legacyAllServices: true, unitPrice: 99, currency: "BRL", origin: "legacy", status: "active" });
+  assert.equal((toTariffDto(tariff) as any).legacyAllServices, true);
+  assert.equal((toTariffListDto(await repo.list({ tenantId: actor.tenantId, limit: 20, offset: 0 })).items[0] as any).legacyAllServices, true);
+});
