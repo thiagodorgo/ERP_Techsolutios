@@ -12,6 +12,6 @@ export class BillingReportService {
   async list(actor: { tenantId: string; userId: string }, query: BillingVehiclesQuery) {
     const scope = await resolveActorAccessScope(this.scopes, actor);
     const rows = await this.source.list(actor.tenantId, scope, query);
-    return { ...buildBillingReport(rows.filter((row) => canAccessRequiredYard(scope, row.yardId))), appliedFilters: { ...query } };
+    return { ...buildBillingReport(rows.filter((row) => canAccessRequiredYard(scope, row.yardId))), view: query.view, appliedFilters: { ...query } };
   }
 }
