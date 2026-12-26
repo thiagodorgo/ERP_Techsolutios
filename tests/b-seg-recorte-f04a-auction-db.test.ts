@@ -3,8 +3,13 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo, Server } from "node:net";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { env } from "../src/config/env.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+
+// B-SEG-RECORTE-PATIO F04a corte 2: reciclagem direta ligada para as rotas reclassify-* chegarem ao portão de
+// alcance (a trava global não tem dado de processo; desligada, o 404 uniforme não é alcançável nessas duas rotas).
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", async () => {
   const url = process.env.DATABASE_URL;
@@ -30,7 +35,7 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
     const b = await makeProcess(tenant, profile, yardB, "B");
     const other = await makeProcess(otherTenant, profileOther, yardOther, "C");
     const roleId = await one("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F04a','TENANT') RETURNING id::text", tenant);
-    for (const key of ["auction:manage", "impound:transition"]) {
+    for (const key of ["auction:manage", "auction:record_result", "auction:appraise", "auction:reclaim", "impound:transition"]) {
       const permission = await ensurePermission(admin as never, key);
       await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", roleId, permission.id);
     }
@@ -87,6 +92,42 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
     assert.notEqual((own.body as { error?: { reason?: string } }).error?.reason, "process_not_found");
     const organization = await request(b, orgToken);
     assert.equal(organization.status, 409, JSON.stringify(organization.body));
+
+    // ── T-F04a-DB/ações (corte 2): as 14 rotas de ação do processo protegem o processo antes de qualquer efeito. ──
+    // Pátio B, outra organização e id inexistente: 404 idêntico e zero escrita; sem permissão: 403; sem alcance:
+    // 404 idêntico; pátio A e ORGANIZATION alcançam a regra de negócio (o corpo {} recusa em validação/guarda,
+    // nunca em alcance).
+    const routes = ["edicts", "reclassify-scrap", "reclassify-unrecoverable", "attempts", "appraisal", "prep", "lot", "sale", "close", "default", "reclaim", "deserted", "relot", "withdraw-settled"] as const;
+    const post = async (id: string, route: string, accessToken: string) => {
+      const response = await fetch(`${base}/api/v1/impound-processes/${id}/auction/${route}`, { method: "POST", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" }, body: "{}" });
+      return { status: response.status, body: await response.json() };
+    };
+    const actionSnapshot = async () => ({
+      processes: await q("SELECT id::text,status,updated_at FROM impound_processes WHERE id = ANY($1::uuid[]) ORDER BY id", [a, b, other]),
+      charges: await q("SELECT id::text,process_id::text FROM process_charges WHERE process_id = ANY($1::uuid[]) ORDER BY id", [a, b, other]),
+      events: await q("SELECT id::text,process_id::text FROM custody_events WHERE process_id = ANY($1::uuid[]) ORDER BY id", [a, b, other]),
+      edicts: await q("SELECT id::text,process_id::text FROM auction_edicts WHERE process_id = ANY($1::uuid[]) ORDER BY id", [a, b, other]),
+      attempts: await q("SELECT id::text,process_id::text FROM auction_attempts WHERE process_id = ANY($1::uuid[]) ORDER BY id", [a, b, other]),
+    });
+    for (const route of routes) {
+      const before = await actionSnapshot();
+      const denied = await Promise.all([b, other, randomUUID()].map((id) => post(id, route, token)));
+      for (const result of denied) assert.equal(result.status, 404, `${route}: ${JSON.stringify(result.body)}`);
+      assert.deepEqual(denied[1]!.body, denied[0]!.body, `${route}: outra organização idêntica ao pátio B`);
+      assert.deepEqual(denied[2]!.body, denied[0]!.body, `${route}: inexistente idêntico ao pátio B`);
+      const forbidden = await post(a, route, unprivilegedToken);
+      assert.equal(forbidden.status, 403, `${route}: ${JSON.stringify(forbidden.body)}`);
+      const withoutScope = await post(a, route, noScopeToken);
+      assert.equal(withoutScope.status, 404, `${route}: ${JSON.stringify(withoutScope.body)}`);
+      assert.deepEqual(withoutScope.body, denied[0]!.body, `${route}: sem alcance idêntico ao inexistente`);
+      assert.deepEqual(await actionSnapshot(), before, `${route}: pedidos recusados não escrevem`);
+      for (const [label, id, accessToken] of [["pátio A", a, token], ["organização", b, orgToken]] as const) {
+        const business = await post(id, route, accessToken);
+        assert.ok([400, 409, 422].includes(business.status), `${route} (${label}): ${business.status} ${JSON.stringify(business.body)}`);
+        assert.notEqual((business.body as { error?: { reason?: string } }).error?.reason, "process_not_found", `${route} (${label})`);
+      }
+      assert.deepEqual(await actionSnapshot(), before, `${route}: a recusa de negócio com corpo {} não escreve`);
+    }
   } finally {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
     try {

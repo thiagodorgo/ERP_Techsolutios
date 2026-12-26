@@ -18,6 +18,7 @@ import {
 } from "../src/modules/charging/charge.service.js";
 import { toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
 import { createMemoryAuctionService, getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { toOwnerDossierDto, toOwnerPortalProcessDto } from "../src/modules/owner-portal/owner-portal.dto.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -164,8 +165,11 @@ const lines = (ctx: Ctx) => getMemoryChargeRepositoryForTests().listCharges({ te
 const reasonIs = (reason: string) => (error: unknown): boolean => (error as { reason?: string }).reason === reason;
 
 function actor(tenantId: string): ReleaseActorContext {
+  const userId = randomUUID();
+  // B-SEG-RECORTE-PATIO F04a corte 2: a reciclagem é ação de leilão e aplica o alcance — concessão ORGANIZATION (só preparação).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   return {
-    tenantId, userId: randomUUID(), roles: ["manager"],
+    tenantId, userId, roles: ["manager"],
     permissions: ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"],
   };
 }

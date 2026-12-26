@@ -33,8 +33,17 @@ function resetAll(): void {
   resetYardRuntimeForTests();
 }
 
+const headerUserIds = new Map<string, string>();
 function headers(tenantId: string, role: string): Record<string, string> {
-  return { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": role };
+  let userId = headerUserIds.get(tenantId);
+  if (userId === undefined) {
+    userId = randomUUID();
+    headerUserIds.set(tenantId, userId);
+  }
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação;
+  // repetida a cada chamada para sobreviver aos resets entre testes).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role };
 }
 
 async function call(baseUrl: string, path: string, init: { method?: string; headers: Record<string, string>; body?: unknown }): Promise<HttpResult> {

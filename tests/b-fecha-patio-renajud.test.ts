@@ -26,6 +26,7 @@ import {
   type AuctionEligibilityCandidateData,
 } from "../src/modules/auction/auction.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
@@ -346,6 +347,8 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
   resetAll();
   const tenantId = randomUUID();
   const who: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const auction = createMemoryAuctionService();
   // Congelado de verdade e com diária vencida: reciclar descongela e lança diária. É o efeito que a recusa não pode deixar.
   const frozenAt = new Date(Date.now() - 2 * DAY);

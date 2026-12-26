@@ -47,7 +47,10 @@ const TARIFF = 40;
 type Ctx = { tenantId: string; processId: string; profileId: string };
 
 function actor(tenantId: string): AuctionActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise"] };
+  const userId = randomUUID();
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return { tenantId, userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise"] };
 }
 
 async function reset(): Promise<string> {

@@ -22,9 +22,11 @@ if (!connectionString) {
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { withTenantRls } = await import("../src/database/rls.js");
   const { computeEventHash, genesisHash } = await import("../src/modules/impound/impound.hashchain.js");
-  const { createDefaultAuctionService } = await import("../src/modules/auction/auction.service.js");
+  const { createDefaultAuctionService, AuctionService } = await import("../src/modules/auction/auction.service.js");
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
-  const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+  const { RlsPrismaAuctionRepository, createPrismaAuctionRepository, createPrismaAuctionPorts } = await import("../src/modules/auction/auction-prisma.repository.js");
+  const { createPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+  const { createDefaultNotificationService } = await import("../src/modules/impound/impound.notifications.service.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
   const { ensurePermission } = await import("./helpers/db-permissions.js");
   const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
@@ -319,13 +321,46 @@ if (!connectionString) {
     assert.equal((await auction.closeAuction(actor(ctx), ctx.processId, confirm(3))).status, "AUCTION_CLOSED");
   });
 
+  // B-SEG-RECORTE-PATIO F04a corte 2 — o arremate "antigo" é sem autor de propósito (regra de segregação):
+  // o ator só tem tenant e não existe user_access_scopes para usuário vazio, então o portão de alcance não
+  // tem concessão real para ler. Espelho, no banco, da concessão ORGANIZATION que o gêmeo em memória dá ao
+  // ator sem usuário: um writer legado com leitor stub (só preparação; as asserções seguem pelo serviço
+  // padrão, com o leitor RLS real).
+  async function legacyWriter(): Promise<AuctionService> {
+    const [repository, impound, ports, charge, notificationService] = await Promise.all([
+      createPrismaAuctionRepository(),
+      createPrismaImpoundRepository(),
+      createPrismaAuctionPorts(),
+      createDefaultChargeService(),
+      createDefaultNotificationService(),
+    ]);
+    return new AuctionService(
+      repository,
+      impound,
+      ports.profile,
+      ports.notifications,
+      ports.verifyChain,
+      ports.hasActiveRelease,
+      (tenantId, processId, now, actorId) => charge.accrueProcess(tenantId, processId, now, actorId),
+      (tenantId, processId, now) => charge.getReleaseChargeState(tenantId, processId, now),
+      ports.inspectionComplete,
+      ports.removalPosted,
+      async (tenantId, processId, now) => {
+        const system = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
+        return charge.getStatement(system, processId, now).catch(() => undefined);
+      },
+      { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION", branch_id: null, yard_id: null, team_id: null, jurisdiction_profile_id: null }] },
+      (tenantId, processId) => notificationService.dispatchService!.getOwnerArSummary(tenantId, processId),
+    );
+  }
+
   // ───────────────────────── arremate antigo sem autor ─────────────────────────
   test("segregacao: arremate antigo sem autor sai pela nova rodada", async () => {
     const ctx = await seed("seg-andamento", "AUCTION_ELIGIBLE");
     const second = await secondUser(ctx);
     await toLotted(ctx, 1);
     const auction = await createDefaultAuctionService();
-    await auction.recordSale({ tenantId: ctx.tenantId }, ctx.processId, sale(1));
+    await (await legacyWriter()).recordSale({ tenantId: ctx.tenantId }, ctx.processId, sale(1));
     const before = await snapshot(ctx);
     assert.equal(await outcome(() => auction.closeAuction(actor(ctx, second), ctx.processId, confirm())), "409 sale_author_unknown");
     assert.deepEqual(await snapshot(ctx), before);

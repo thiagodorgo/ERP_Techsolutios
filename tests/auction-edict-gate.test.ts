@@ -90,6 +90,7 @@ test("recordAttempt sem edital da rodada ⇒ 409 auction_edict_missing; com edit
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01); F04a corte 2: as ações de leilão aplicam o mesmo alcance
 
   // SEM edital da rodada 1 → bloqueado.
   await assert.rejects(
@@ -97,7 +98,6 @@ test("recordAttempt sem edital da rodada ⇒ 409 auction_edict_missing; com edit
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 && (error as { reason?: string }).reason === "auction_edict_missing",
   );
   // Nenhum strike/AUCTION_CLOSED foi registrado.
-  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
   let view = await auction.get(who, ctx.processId);
   assert.equal(view.strikeCount, 0);
   assert.equal(view.attempts.length, 0);
@@ -128,6 +128,7 @@ test("registerEdict é PURO (status inalterado) + idempotente por round_number (
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // F04a corte 2: as ações de leilão aplicam o alcance do pátio
 
   const first = await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/001" });
   assert.equal(first.created, true);
@@ -151,6 +152,7 @@ test("edictRef MASCARADO amarra o strike ao edital (AUCTION_LOTTED + AUCTION_CLO
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // F04a corte 2: as ações de leilão aplicam o alcance do pátio
 
   await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/0777", business_days: 15, auctioneer_ref: "Leiloeiro João da Silva CPF 123" });
   await auction.recordAttempt(who, ctx.processId, { round_number: 1, notes: "nota interna sigilosa" });

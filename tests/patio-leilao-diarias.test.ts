@@ -103,7 +103,10 @@ function who(ctx: Ctx): Who {
 
 // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
 function closer(ctx: Ctx): Who {
-  return { ...who(ctx), userId: randomUUID() };
+  const userId = randomUUID();
+  // B-SEG-RECORTE-PATIO F04a corte 2: o encerramento é ação de leilão e aplica o alcance — concessão ORGANIZATION (só preparação).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId: ctx.tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return { ...who(ctx), userId };
 }
 
 function resetAll(): void {

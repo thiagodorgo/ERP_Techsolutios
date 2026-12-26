@@ -18,6 +18,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import {
   createMemoryAuctionService,
   getMemoryAuctionRepositoryForTests,
@@ -55,7 +56,10 @@ const TARIFF = 40;
 type Ctx = { tenantId: string; processId: string; profileId: string };
 
 function actor(tenantId: string): AuctionActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
+  const userId = randomUUID();
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return { tenantId, userId, roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
 }
 
 async function reset(): Promise<string> {
@@ -362,6 +366,7 @@ test("ACTIVE_CUSTODY→DIRECT_RECYCLING (inservível) com CADEIA QUEBRADA ⇒ 40
     async () => true,
     async () => true,
     async () => true,
+    getMemoryUserAccessScopeStoreForTests(), // F04a corte 2: o portão das ações exige o leitor de alcance (só preparação)
   );
   await assert.rejects(
     () => broken.reclassifyUnrecoverable(actor(tenantId), ctx.processId, { classification: "UNRECOVERABLE", reason: "Estrutura comprometida" }),
