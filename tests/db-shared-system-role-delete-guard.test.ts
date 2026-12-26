@@ -84,6 +84,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["auction-reclaim-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-grv-migracao-midia-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-frota-dano-aprovacao-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
+  ["b-caixa-saidas-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-j4-financeiro-dia-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["b-j4-financeiro-dia-migration-drill-db.test.ts", { count: 2, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-j5-perm-operador-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
