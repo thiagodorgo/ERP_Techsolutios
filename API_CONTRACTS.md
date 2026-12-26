@@ -1428,6 +1428,12 @@ o acervo e para portas internas fora das duas telas.
     cheque receber pátio enquanto a operação aguarda a trava do título, usa-se o pátio gravado, ignorando a escolha do pedido.
   - Cheque visível ligado a título que o usuário não vê: compensar e devolver o já compensado → `422 title_yard_pending`, e nada
     muda. A mensagem diz o que fazer: pedir a quem vê a empresa inteira para compensar ou devolver o cheque.
+  - Conta por pátio. `GET /financial-accounts` e o detalhe só trazem a conta que serve a algum pátio do usuário; a de fora responde
+    o mesmo 404 da conta inexistente. A conta que ele só vê em parte vem com o saldo de abertura `null`. Alterar ou inativar essa
+    conta → `403 account_scope_forbidden`, e nada muda. Criar conta só para quem vê a organização inteira: `403
+    organization_scope_required`.
+  - Resumo (`GET /financial-summary`): o caixa soma só as contas que o usuário vê inteiras. Quando alguma fica de fora, `cash` traz
+    `consolidated: false`; sem conta de fora, a chave não vem.
   - `GET /:origem/:id/payable` com título fora do alcance → `{ data: null }`; `DELETE` → `404 title_not_found`; `POST` segue `409
     source_already_launched`, porque a origem é visível.
 - **`POST /financial-title-settlement-batches`** — `{ yard_id, client_action_id, occurred_at, direction: "in"|"out", titles: [{

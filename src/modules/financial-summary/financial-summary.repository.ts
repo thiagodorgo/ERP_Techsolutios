@@ -17,7 +17,7 @@ export interface FinancialSummaryRepository {
 // tenant, não uma página.
 export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepository {
   async getSummary(input: FinancialSummaryInput): Promise<FinancialSummary> {
-    const { tenantId, now } = input;
+    const { tenantId, now, yardIds } = input;
     const titleRepository = getMemoryFinancialTitleRepositoryForTests();
     const entryRepository = getMemoryFinancialEntryRepositoryForTests();
     const accountRepository = getMemoryFinancialAccountRepositoryForTests();
@@ -30,9 +30,16 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
       chequeRepository.list({ tenantId, includeDeleted: false, limit: FULL_SCAN_LIMIT, offset: 0 }),
     ]);
 
+    // B-SEG-FINANCEIRO-PATIO (§4.4-2) — o caixa soma só contas vistas por inteiro (paridade com o Prisma).
+    const reach = input.reach ?? { organizationWide: true, reachable: new Set<string>(), consolidated: new Set(accountsResult.items.map((a) => a.id)) };
+    const visibleAccountItems = accountsResult.items.filter((account) => reach.consolidated.has(account.id)); // caixa inteiro
+    const cashConsolidated = visibleAccountItems.length === accountsResult.items.length;
+
+    const inScope = (yardId: string | undefined): boolean => yardId === undefined || yardIds === undefined || yardIds.includes(yardId);
+
     // Saldo por conta ATIVA (abertura + Σin − Σout) — reusa sumByAccount do lançamento.
     const accounts: AccountBalanceRow[] = await Promise.all(
-      accountsResult.items.map(async (account) => {
+      visibleAccountItems.map(async (account) => {
         const { inflow, outflow } = await entryRepository.sumByAccount(tenantId, account.id);
         return { openingBalance: account.openingBalance, inflow, outflow };
       }),
@@ -40,11 +47,11 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
     // currency = a da conta ativa MAIS ANTIGA — paridade com o Prisma (orderBy created_at asc). O list InMemory
     // ordena por created_at DESC, então re-seleciono a mais antiga aqui (latente hoje: v1 trava BRL, mas evita
     // divergência InMemory↔Prisma se multi-moeda for habilitado).
-    const oldestAccount = [...accountsResult.items].sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())[0];
+    const oldestAccount = [...visibleAccountItems].sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())[0];
     const currency = oldestAccount?.currency ?? "BRL";
 
-    return computeFinancialSummary({
-      titles: titlesResult.items.map((t) => ({
+    const result = computeFinancialSummary({
+      titles: titlesResult.items.filter((t) => inScope(t.yardId)).map((t) => ({
         id: t.id,
         direction: t.direction,
         status: t.status,
@@ -54,12 +61,13 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
         partyName: t.partyName,
         createdAt: t.createdAt,
       })),
-      entries: entriesResult.items.map((e) => ({ direction: e.direction, amount: e.amount, competencia: e.competencia, paymentMethod: e.paymentMethod })),
+      entries: entriesResult.items.filter((e) => inScope(e.yardId)).map((e) => ({ direction: e.direction, amount: e.amount, competencia: e.competencia, paymentMethod: e.paymentMethod })),
       // B-SAN3-12a (Emenda E1.F4) — o título vinculado entra na projeção (cheques.linkedPending* do resumo, paridade com o Prisma).
-      cheques: chequesResult.items.map((c) => ({ direction: c.direction, status: c.status, amount: c.amount, titleId: c.titleId ?? null })),
+      cheques: chequesResult.items.filter((c) => inScope(c.yardId)).map((c) => ({ direction: c.direction, status: c.status, amount: c.amount, titleId: c.titleId ?? null })),
       accounts,
       currency,
       now,
     });
+    return cashConsolidated ? result : { ...result, cash: { ...result.cash, consolidated: false } };
   }
 }
