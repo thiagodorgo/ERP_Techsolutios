@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
+
+test("geografia divergente bloqueia e não divulga valores", () => {
+  const report = reconcileLegacySnapshot({
+    batchId: "00000000-0000-4000-8000-000000000001",
+    tables: [], money: [], fiscal: [], media: [], parity: [],
+    geography: [{ sourceTable: "cidades", sourceKey: "chave-privada", field: "cid_nome", sourceValue: "origem-privada", targetValue: "destino-privado" }],
+  } as never);
+  assert.equal(report.version, "legacy_reconciliation@2");
+  assert.equal(report.status, "blocked");
+  assert.ok(report.blockers.some((blocker) => blocker.code === "GEOGRAPHY_FIELD_MISMATCH"));
+  assert.doesNotMatch(JSON.stringify(report), /chave-privada|origem-privada|destino-privado/);
+});
+
+test("geografia íntegra não bloqueia e mantém apenas agregados", () => {
+  const report = reconcileLegacySnapshot({
+    batchId: "00000000-0000-4000-8000-000000000001",
+    tables: [], money: [], fiscal: [], media: [], parity: [],
+    geography: [{ sourceTable: "cidades", sourceKey: "chave-privada", field: "cid_nome", sourceValue: "valor-privado", targetValue: "valor-privado" }],
+  } as never);
+  assert.equal(report.version, "legacy_reconciliation@2");
+  assert.equal(report.status, "ready");
+  assert.deepEqual(report.geography, {});
+  assert.doesNotMatch(JSON.stringify(report), /chave-privada|valor-privado/);
+});
+
+test("o relatório bloqueado agrega divergências sem guardar chaves de origem", () => {
+  const report = reconcileLegacySnapshot({
+    batchId: "00000000-0000-4000-8000-000000000001",
+    tables: [], money: [], fiscal: [], media: [], parity: [],
+    geography: [
+      { sourceTable: "cidades", sourceKey: "segredo-1", field: "cid_nome", sourceValue: "A", targetValue: "B" },
+      { sourceTable: "cidades", sourceKey: "segredo-2", field: "cid_nome", sourceValue: "C", targetValue: "D" },
+    ],
+  } as never);
+  assert.equal(report.geography?.["geography.cidades.cid_nome"], 2);
+  assert.doesNotMatch(JSON.stringify(report), /segredo/);
+});
+
+test("agrega bloqueadores geográficos sem repetição", () => {
+  const report = reconcileLegacySnapshot({
+    batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [],
+    geography: [
+      { sourceTable: "cidades", sourceKey: "1", field: "cid_nome", sourceValue: "A", targetValue: "B" },
+      { sourceTable: "cidades", sourceKey: "2", field: "cid_nome", sourceValue: "C", targetValue: "D" },
+    ],
+  } as never);
+  assert.deepEqual(report.blockers, [{ code: "GEOGRAPHY_FIELD_MISMATCH", dimension: "geography.cidades.cid_nome", differenceCount: 2 }]);
+});
+
+test("relatório geográfico mantém integridade determinística", () => {
+  const snapshot = { batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [], geography: [
+    { sourceTable: "cidades", sourceKey: "1", field: "cid_nome", sourceValue: "A", targetValue: "B" },
+    { sourceTable: "cidades", sourceKey: "2", field: "cid_uf", sourceValue: "C", targetValue: "D" },
+  ] };
+  assert.equal(reconcileLegacySnapshot(snapshot).integritySha256, reconcileLegacySnapshot({ ...snapshot, geography: [...snapshot.geography].reverse() }).integritySha256);
+});
+
+test("valor ausente difere de valor nulo", () => {
+  const report = reconcileLegacySnapshot({ batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [], geography: [
+    { sourceTable: "cidades", sourceKey: "1", field: "cid_nome", sourceValue: undefined, targetValue: null },
+  ] });
+  assert.equal(report.status, "blocked");
+});
+
+// A leitura rejeita relatórios com versões ou hashes inconsistentes.
+
+test("serviço rejeita dimensões de versões diferentes no mesmo lote", async () => {
+  const { LegacyReconciliationService, LegacyReconciliationHttpError } = await import("../src/modules/legacy-import/reconciliation.service.js");
+  const batchId = "00000000-0000-4000-8000-000000000001";
+  const row = { report_version: "legacy_reconciliation@1", integrity_sha256: "hash", status: "ready", dimension: "counts", result: {}, updated_at: new Date(0) };
+  const repository = { save: async () => {}, list: async () => [row, { ...row, report_version: "legacy_reconciliation@2", dimension: "geography" }] };
+  const actor = { tenantId: "tenant-synthetic", permissions: ["legacy_import:read", "legacy_import:read_reconciliation"] };
+  const service = new LegacyReconciliationService(repository as never);
+  await assert.rejects(service.get(actor as never, batchId), (error: unknown) => error instanceof LegacyReconciliationHttpError && error.statusCode === 409 && error.reason === "reconciliation_integrity_mismatch");
+});
+
+test("serviço rejeita dimensões com integridade divergente", async () => {
+  const { LegacyReconciliationService, LegacyReconciliationHttpError } = await import("../src/modules/legacy-import/reconciliation.service.js");
+  const batchId = "00000000-0000-4000-8000-000000000001";
+  const row = { report_version: "legacy_reconciliation@2", integrity_sha256: "hash-a", status: "ready", dimension: "counts", result: {}, updated_at: new Date(0) };
+  const repository = { save: async () => {}, list: async () => [row, { ...row, integrity_sha256: "hash-b", dimension: "geography" }] };
+  const actor = { tenantId: "tenant-synthetic", permissions: ["legacy_import:read", "legacy_import:read_reconciliation"] };
+  const service = new LegacyReconciliationService(repository as never);
+  await assert.rejects(service.get(actor as never, batchId), (error: unknown) => error instanceof LegacyReconciliationHttpError && error.statusCode === 409 && error.reason === "reconciliation_integrity_mismatch");
+});
+
+test("relatório legado sem geografia preserva a versão anterior", () => {
+  const report = reconcileLegacySnapshot({ batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [] });
+  assert.equal(report.version, "legacy_reconciliation@1");
+  assert.equal(Object.hasOwn(report, "geography"), false);
+});
+
+test("geografia vazia produz relatório da versão 2 sem bloqueios", () => {
+  const report = reconcileLegacySnapshot({ batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [], geography: [] });
+  assert.equal(report.version, "legacy_reconciliation@2");
+  assert.equal(report.status, "ready");
+  assert.deepEqual(report.geography, {});
+});
+
+test("geografia rejeita nome de tabela inválido", () => {
+  assert.throws(() => reconcileLegacySnapshot({ batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [], geography: [{ sourceTable: "inválida espaço", sourceKey: "1", field: "cid_nome", sourceValue: 1, targetValue: 2 }] }));
+});

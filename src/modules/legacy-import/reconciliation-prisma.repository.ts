@@ -16,7 +16,8 @@ export class PrismaLegacyReconciliationRepository implements LegacyReconciliatio
         select: { id: true },
       });
       if (!batch) throw new Error("legacy_import_batch_not_found");
-      for (const dimension of DIMENSIONS) {
+      const dimensions = report.version === "legacy_reconciliation@2" ? [...DIMENSIONS, "geography" as const] : DIMENSIONS;
+      for (const dimension of dimensions) {
         const payload = {
           data: report[dimension],
           blockers: report.blockers.filter((blocker) => belongsToDimension(blocker.dimension, dimension)),

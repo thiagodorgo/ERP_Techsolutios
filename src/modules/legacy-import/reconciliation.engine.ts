@@ -26,8 +26,23 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
   const fiscal = reconcileFiscal(snapshot.fiscal, blockers);
   const media = reconcileMedia(snapshot.media, blockers);
   const parity = reconcileParity(snapshot.parity, blockers);
+  const geography = snapshot.geography?.reduce<Record<string, number>>((counts, row) => {
+    assertCode(row.sourceTable, "source_table");
+    assertCode(row.field, "geography_field");
+    if (!isDeepStrictEqual(row.sourceValue, row.targetValue)) {
+      const dimension = `geography.${row.sourceTable}.${row.field}`;
+      counts[dimension] = (counts[dimension] ?? 0) + 1;
+    }
+    return counts;
+  }, {});
+  if (geography) {
+    for (const [dimension, differenceCount] of Object.entries(geography).sort(([a], [b]) => a.localeCompare(b))) {
+      blockers.push({ code: "GEOGRAPHY_FIELD_MISMATCH", dimension, differenceCount });
+    }
+  }
   const unsigned = {
-    version: "legacy_reconciliation@1" as const,
+    version: geography ? "legacy_reconciliation@2" as const : "legacy_reconciliation@1" as const,
+    ...(geography ? { geography } : {}),
     batchId: snapshot.batchId,
     status: blockers.length === 0 ? "ready" as const : "blocked" as const,
     counts,
