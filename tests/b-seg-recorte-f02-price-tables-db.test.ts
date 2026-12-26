@@ -18,7 +18,7 @@ if (!connectionString) {
 } else {
   type Json = Record<string, any>;
   type Reply = { readonly status: number; readonly body: Json };
-  type User = "yardA" | "yardNoBranch" | "branchX" | "branchEmpty" | "legacyX" | "org" | "none";
+  type User = "yardA" | "yardNoTables" | "branchX" | "branchEmpty" | "legacyX" | "org" | "none";
   type Table = "x1" | "x2" | "y1" | "y2" | "global" | "other";
 
   const admin = createPrismaClient(connectionString);
@@ -41,7 +41,8 @@ if (!connectionString) {
     const yard = (name: string, branchId: string | null) => id("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Rua F02')", seed.tenant, branchId, name);
     const yardA = await yard("Pátio A", seed.branchX);
     await yard("Pátio B", seed.branchY);
-    const yardNoBranch = await yard("Pátio sem filial", null);
+    const branchNoTables = await branch("Z");
+    const yardNoTables = await yard("Pátio sem tabelas próprias", branchNoTables);
 
     const table = (tenantId: string, name: string, branchId: string | null, status: string, active: boolean, description: string | null) =>
       id("INSERT INTO price_tables (tenant_id,name,branch_id,status,is_active,description) VALUES ($1::uuid,$2,$3::uuid,$4,$5,$6)", tenantId, name, branchId, status, active, description);
@@ -67,7 +68,7 @@ if (!connectionString) {
     const grant = (userId: string, type: string, branchId: string | null, yardId: string | null) =>
       q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,branch_id,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$2::uuid,$2::uuid)", seed.tenant, userId, type, branchId, yardId);
     await grant(await user("yardA"), "YARD", null, yardA);
-    await grant(await user("yardNoBranch"), "YARD", null, yardNoBranch);
+    await grant(await user("yardNoTables"), "YARD", null, yardNoTables);
     await grant(await user("branchX"), "BRANCH", seed.branchX, null);
     await grant(await user("branchEmpty"), "BRANCH", branchEmpty, null);
     await grant(await user("org"), "ORGANIZATION", null, null);
@@ -205,12 +206,19 @@ if (!connectionString) {
     assert.notEqual(combined.names[0], "Guincho Y");
   });
 
-  test("T-F02-DB/yard-without-branch: pátio sem filial lê só as gerais e não grava", async () => {
-    assert.deepEqual(await list("yardNoBranch"), { names: ["Guincho geral"], total: 1 });
-    await assertUniformNotFound("yardNoBranch", "GET", seed.tables.x1);
-    await assertUniformNotFound("yardNoBranch", "PATCH", seed.tables.x1, { name: "Pátio sem filial" });
-    await assertForbiddenWithoutWrite("yardNoBranch", "PATCH", `/price-tables/${seed.tables.global}`, { name: "Pátio sem filial" }, "geral");
-    await assertForbiddenWithoutWrite("yardNoBranch", "POST", "/price-tables", newTable(), "criar geral");
+  test("T-F02-DB/yard-without-branch: banco recusa pátio sem filial", async () => {
+    await assert.rejects(
+      admin.$executeRawUnsafe("INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Sem filial', 'Rua F02')", seed.tenant),
+      (error: any) => error?.code === "P2010" && error?.meta?.code === "23502",
+    );
+  });
+
+  test("T-F02-DB/yard-without-tables: pátio de filial sem tabelas lê só as gerais e não grava", async () => {
+    assert.deepEqual(await list("yardNoTables"), { names: ["Guincho geral"], total: 1 });
+    await assertUniformNotFound("yardNoTables", "GET", seed.tables.x1);
+    await assertUniformNotFound("yardNoTables", "PATCH", seed.tables.x1, { name: "Pátio sem filial" });
+    await assertForbiddenWithoutWrite("yardNoTables", "PATCH", `/price-tables/${seed.tables.global}`, { name: "Pátio sem filial" }, "geral");
+    await assertForbiddenWithoutWrite("yardNoTables", "POST", "/price-tables", newTable(), "criar geral");
   });
 
   test("T-F02-DB/branch-without-yard: filial sem pátio não ganha as gerais", async () => {
