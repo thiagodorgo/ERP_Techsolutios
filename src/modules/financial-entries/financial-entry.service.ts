@@ -580,15 +580,16 @@ export class FinancialEntryService {
   }
 
   async delete(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
-    const undoReason = parseOptionalUndoReason(body.reason);
     const current = await this.getWritable(actor, financialEntryId);
+    if (entryHasOwnerField("cash_out", current)) throw cashOutEntryImmutableError();
+    const undoReason = parseOptionalUndoReason(body.reason);
     this.assertMutable(current);
     // B-O6R-02 ciclo 3 · C2 (P5) — os guards de VÍNCULO DE AGREGADO deixaram de ser uma sequência de
     // ifs escrita à mão e passaram a ser a ORDEM `DELETE_UNDO_ORDER` percorrida contra a tabela de
     // políticas. Mesmas razões, mesma precedência, mesmos códigos — o que muda é que dono novo sem
     // política declarada não COMPILA, em vez de nascer permitido no silêncio entre dois ifs.
     // Precedência integral desta rota:
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
+    // 404 → cash_out → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
     // settlement_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
     //
     // B-O6R-02 ciclo 4 · C1 (P9, Ω6R-DIN-002) — FAST-FAIL fora da unidade: estes pré-checks produzem a
