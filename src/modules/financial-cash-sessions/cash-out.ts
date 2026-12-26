@@ -51,3 +51,7 @@ export function parseCashOut(raw: Record<string, unknown>): CashOutInput {
   if (raw.receipt !== undefined && raw.receipt !== null) result.receipt = id(raw.receipt);
   return result;
 }
+
+export function normalizeDestinationKey(destination: string): string {
+  return destination.trim().replace(/\s+/g, " ").toLowerCase();
+}
