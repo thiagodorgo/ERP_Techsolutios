@@ -11,13 +11,13 @@ import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
-// B-LIBERACAO-VERSAO (F1, T-13) — drill por prefixo da 20261225220000_release_content_version:
+// B-LIBERACAO-VERSAO (F1, T-13) — drill por prefixo da 20261225230001_release_content_version:
 // content_version INTEGER NOT NULL DEFAULT 1, field_versions JSONB NOT NULL DEFAULT '{}'::jsonb,
 // 2 CHECKs nomeados e linha preexistente começando na versão 1.
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261225220000_release_content_version";
+const MIGRATION = "20261225230001_release_content_version";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 
 const COLUMNS: Record<string, { type: string; notnull: boolean; def: string }> = {
