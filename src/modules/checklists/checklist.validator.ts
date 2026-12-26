@@ -1,3 +1,5 @@
+import { CHECKLIST_APPLICABILITY_ROLES } from "./applicability/checklist-applicability.types.js";
+import { YARD_VEHICLE_INSPECTION_TYPES } from "./yard-checklist.types.js";
 import { z } from "zod";
 
 import {
@@ -336,4 +338,40 @@ function normalizeComponents(
     componentKey: component.componentKey ?? `${component.type}_${index + 1}`,
     orderIndex: component.orderIndex ?? index,
   }));
+}
+
+const applicabilityShape = {
+  role: z.enum(CHECKLIST_APPLICABILITY_ROLES).optional(),
+  vehicleInspectionType: z.enum(YARD_VEHICLE_INSPECTION_TYPES).optional(),
+  yardId: z.string().uuid().optional(),
+  serviceType: z.string().trim().min(1).optional(),
+  serviceCatalogId: z.string().uuid().optional(),
+  customerId: z.string().uuid().optional(),
+};
+
+/** Regras declaradas junto da publicação. Ausente = nenhuma (vale o que o modelo já tem). */
+export function parsePublishApplicabilityDto(body: Record<string, unknown>) {
+  return z.object({ applicability: z.array(z.object(applicabilityShape)).max(100).default([]) }).parse(body).applicability;
+}
+
+export function parseCreateApplicabilityRuleDto(body: Record<string, unknown>) {
+  return z.object({ ...applicabilityShape, templateId: z.string().uuid().optional() }).parse(body);
+}
+
+export function parseUpdateApplicabilityRuleDto(body: Record<string, unknown>) {
+  return z
+    .object({
+      role: z.enum(CHECKLIST_APPLICABILITY_ROLES).optional(),
+      vehicleInspectionType: z.enum(YARD_VEHICLE_INSPECTION_TYPES).nullable().optional(),
+      yardId: z.string().uuid().nullable().optional(),
+      isActive: z.boolean().optional(),
+    })
+    .strict()
+    .parse(body);
+}
+
+export function parseApplicabilityFilter(query: Record<string, unknown>) {
+  return z
+    .object({ yardId: z.string().uuid().optional(), vehicleInspectionType: z.enum(YARD_VEHICLE_INSPECTION_TYPES).optional() })
+    .parse(query);
 }

@@ -13,6 +13,7 @@ import { resetPartyRuntimeForTests } from "../src/modules/parties/party.service.
 import { resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { contatosDoProprietario } from "./helpers/pessoa-completa.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-GRV-TELA-TROCA-DE-REGISTRO (F1c) — os pares cruzados que o servidor sabe reconhecer: o registro é do processo A e o
 // endereço do pedido é do B. A tela já não monta esse pedido; aqui se prova que, se ele chegar, é recusado e nada muda.
@@ -97,7 +98,7 @@ test("T-07 o servidor recusa papel, resposta e vaga de outro processo e nada mud
         const created = await call("POST", "/tenant/checklists", { name, type: "towing_collection", schema: {}, components: [{ componentKey: "obs", type: "observation", label: "Observação", required: false }] });
         assert.equal(created.status, 201, JSON.stringify(created.body));
         const { id, updatedAt } = created.body.data;
-        const published = await call("POST", `/tenant/checklists/${id}/publish`, { expectedUpdatedAt: updatedAt });
+        const published = await call("POST", `/tenant/checklists/${id}/publish`, { expectedUpdatedAt: updatedAt, applicability: regraSemEfeito() });
         assert.equal(published.status, 200, JSON.stringify(published.body));
         return { id: id as string, componentId: published.body.data.components[0].id as string };
       };

@@ -18,6 +18,7 @@ import {
   waitForOwnBlockedStatement,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-LEG-M02-10a (T-03 e T-04) — a prova DURÁVEL da reabertura idempotente da vistoria, no PostgreSQL 16
 // REAL, sob papel efêmero NOSUPERUSER NOBYPASSRLS e com o app inteiro (`createApp`) no modo prisma, tudo
@@ -233,7 +234,7 @@ if (!connectionString) {
     const publicado = await requestJson(baseUrl, `/api/v1/tenant/checklists/${templateId}/publish`, {
       method: "POST",
       headers: gestorA(),
-      body: { expectedUpdatedAt: (criado.body as Json).data.updatedAt },
+      body: { expectedUpdatedAt: (criado.body as Json).data.updatedAt, applicability: regraSemEfeito() },
     });
     assert.equal(publicado.status, 200, `publicação do modelo: ${JSON.stringify(publicado.body)}`);
     seed.modeloA = templateId;

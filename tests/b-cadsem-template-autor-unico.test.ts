@@ -34,3 +34,13 @@ test("criações concorrentes de mesmo nome admitem apenas uma", async () => {
   assert.equal(rejected.reason.statusCode, 409);
   assert.equal(rejected.reason.reason, "template_name_exists");
 });
+
+test("publicação sem aplicabilidade não altera o modelo", async () => {
+  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const draft = await service.createTemplate(actor, {
+    name: "Vistoria sem aplicabilidade", type: "custom", schema: {},
+    components: [{ componentKey: "obs", type: "observation", label: "Observação", required: true, config: {}, validationRules: {}, visibilityRules: {} }],
+  });
+  await assert.rejects(service.publishTemplate(actor, draft.id, draft.updatedAt));
+  assert.deepEqual(await service.getTemplate(actor, draft.id), draft);
+});

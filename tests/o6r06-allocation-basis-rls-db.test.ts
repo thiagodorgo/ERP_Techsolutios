@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-06 — O RATEIO LÊ A BASE DURÁVEL, POR TENANT, SOB O CONTEXTO DELE.
@@ -481,7 +482,7 @@ async function seedCenario(
         { componentKey: "obs", type: "observation", label: "Observação", required: false, config: {}, validationRules: {}, visibilityRules: {} },
       ],
     });
-    const publicado = await ctx.checklistRepo.publishTemplate(tenant.id, template.id, user.id);
+    const publicado = await ctx.checklistRepo.publishTemplate(tenant.id, template.id, user.id, undefined, regraSemEfeito());
     assert.ok(publicado);
 
     for (let contador = 0; contador < quantidade; contador += 1) {
@@ -680,6 +681,7 @@ async function teardown(ctx: BootstrapContext, cenario: Cenario): Promise<void> 
         await tx.checklistRun.deleteMany({ where: { tenant_id: tenantId } });
         await tx.cloudUsageEvent.deleteMany({ where: { tenant_id: tenantId } });
         await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
         await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
         await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
         await tx.user.deleteMany({ where: { tenant_id: tenantId } });

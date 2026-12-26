@@ -26,6 +26,7 @@ import {
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const connectionString = process.env.DATABASE_URL;
 const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
@@ -183,7 +184,7 @@ if (!connectionString) {
       const publicado = await requestJson(baseUrl, `/api/v1/tenant/checklists/${templateId}/publish`, {
         method: "POST",
         headers: gestorHeaders,
-        body: { expectedUpdatedAt: (criado.body as Json).data.updatedAt },
+        body: { expectedUpdatedAt: (criado.body as Json).data.updatedAt, applicability: regraSemEfeito() },
       });
       assert.equal(publicado.status, 200, `publicação do modelo ${tipo}: ${JSON.stringify(publicado.body)}`);
       await admin.$executeRaw`

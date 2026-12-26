@@ -6,6 +6,7 @@ import test, { after, before } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-SAN3-14 — A VISTORIA DE ENTREGA NASCE NO DESPACHO, NO POSTGRES REAL (composição de produção, Prisma).
 //
@@ -187,7 +188,7 @@ async function montarCenario(admin: any) {
       },
     ],
   });
-  await checklists.publishTemplate(atorChecklist, template.id);
+  await checklists.publishTemplate(atorChecklist, template.id, undefined, regraSemEfeito());
 
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
 

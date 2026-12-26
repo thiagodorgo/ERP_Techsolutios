@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 test("checklist routes cover tenant templates, runs, divergence and acknowledgement", async () => {
   await withChecklistApi(async ({ baseUrl, seed }) => {
@@ -107,7 +108,7 @@ test("checklist routes cover tenant templates, runs, divergence and acknowledgem
     const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${checklistId}/publish`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA),
-      body: { expectedUpdatedAt: createDraft.body.data.updatedAt },
+      body: { expectedUpdatedAt: createDraft.body.data.updatedAt, applicability: regraSemEfeito() },
     });
     assert.equal(publish.status, 200);
     assert.equal(publish.body.data.status, "published");
@@ -257,7 +258,7 @@ test("checklist routes enforce tenant context and permission boundaries", async 
     const supervisorPublish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${checklist.id}/publish`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.supervisorA, "manager"),
-      body: { expectedUpdatedAt: checklist.updatedAt },
+      body: { expectedUpdatedAt: checklist.updatedAt, applicability: regraSemEfeito() },
     });
     const operatorRender = await requestJson(baseUrl, `/api/v1/mobile/checklists/${checklist.id}/render`, {
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
@@ -960,7 +961,7 @@ async function createFieldChecklist(
   const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${created.body.data.id}/publish`, {
     method: "POST",
     headers: authHeaders(tenant, user),
-    body: { expectedUpdatedAt: created.body.data.updatedAt },
+    body: { expectedUpdatedAt: created.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(published.status, 200);
 
@@ -1016,7 +1017,7 @@ async function createAndPublishChecklist(
   const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, {
     method: "POST",
     headers: authHeaders(tenant, user),
-    body: { expectedUpdatedAt: create.body.data.updatedAt },
+    body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publish.status, 200, JSON.stringify(publish.body));
 

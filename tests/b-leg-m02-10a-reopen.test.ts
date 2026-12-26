@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-LEG-M02-10a (T-01 e T-02) — reabertura IDEMPOTENTE da vistoria pelo servidor. Nenhuma UI.
 //
@@ -502,7 +503,7 @@ async function createFieldChecklist(
   const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${created.body.data.id}/publish`, {
     method: "POST",
     headers: authHeaders(tenant, user),
-    body: { expectedUpdatedAt: created.body.data.updatedAt },
+    body: { expectedUpdatedAt: created.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(published.status, 200, JSON.stringify(published.body));
 
@@ -579,7 +580,7 @@ async function setupYard() {
       { componentKey: "assinatura_1", type: "signature", label: "Assinatura do vistoriador", required: false, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const template = await checklists.publishTemplate(tenantActor, draft.id);
+  const template = await checklists.publishTemplate(tenantActor, draft.id, undefined, regraSemEfeito());
   const repository = getMemoryImpoundChecklistLinkRepositoryForTests();
   const processId = randomUUID();
   repository.registerYardProcessForTests(tenantActor.tenantId, processId, "TRUCK");

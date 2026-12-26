@@ -5,6 +5,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // CHECKLIST P1 PR-03 — SUÍTE DE ROTA CONTRA O POSTGRES (autorização do dono, junta do PR-03).
 //
@@ -41,7 +42,7 @@ if (!connectionString) {
       await client.$executeRaw`DELETE FROM checklist_template_components WHERE tenant_id = ${tenantId}::uuid AND template_id = ${id}::uuid`;
       const before = await client.checklistTemplate.findFirstOrThrow({ where: { tenant_id: tenantId, id } });
       const result = await requestJson(baseUrl, `/api/v1/tenant/checklists/${id}/publish`, {
-        method: "POST", headers, body: { expectedUpdatedAt: before.updated_at.toISOString() },
+        method: "POST", headers, body: { expectedUpdatedAt: before.updated_at.toISOString(), applicability: regraSemEfeito() },
       });
       assert.equal(result.status, 422, JSON.stringify(result.body));
       assert.equal(result.body.error.reason, "components_required");
@@ -72,6 +73,7 @@ if (!connectionString) {
       assert.equal(results.find((result) => result.status === 409)?.body.error.reason, "template_name_exists");
     });
   });
+  await client.$executeRawUnsafe("delete from checklist_applicability_rules where tenant_id = $1::uuid", tenantId);
   test("F21: modelo manual grava autor e recusa outro nome ativo igual", async () => {
     await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
       const body = { name: `Vistoria F21 ${suffix()}`, type: "custom", schema: {}, components: [{ type: "observation", label: "Observação", required: false }] };
@@ -497,7 +499,7 @@ async function criarModeloDeCampo(
   const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${created.body.data.id}/publish`, {
     method: "POST",
     headers,
-    body: { expectedUpdatedAt: created.body.data.updatedAt },
+    body: { expectedUpdatedAt: created.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(published.status, 200);
 

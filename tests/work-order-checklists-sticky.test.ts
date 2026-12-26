@@ -12,6 +12,7 @@ import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-ord
 import { WorkOrderService, type WorkOrderReferenceResolvers } from "../src/modules/work-orders/work-order.service.js";
 import { WorkOrderError, type WorkOrderActorContext } from "../src/modules/work-orders/work-order.types.js";
 import type { ChecklistApplicabilityMatch } from "../src/modules/checklists/applicability/checklist-applicability.resolution.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // CHECKLIST P1 PR-04c-A — O STICKY, O ESPELHO E O AJUSTE DO OPERADOR (em memória).
 //
@@ -831,7 +832,7 @@ async function createTemplate(baseUrl: string, h: Record<string, string>, name: 
 
 async function publishTemplate(baseUrl: string, h: Record<string, string>, name: string): Promise<{ id: string; updatedAt: string }> {
   const created = await createTemplate(baseUrl, h, name);
-  const publish = await req(baseUrl, `/api/v1/tenant/checklists/${created.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: created.updatedAt } });
+  const publish = await req(baseUrl, `/api/v1/tenant/checklists/${created.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: created.updatedAt, applicability: regraSemEfeito() } });
   assert.equal(publish.status, 200);
   return { id: created.id, updatedAt: publish.body.data.updatedAt as string };
 }

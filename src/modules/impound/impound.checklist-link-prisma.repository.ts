@@ -21,6 +21,20 @@ import type { ChecklistLinkSource, ChecklistRunSummary, CreateChecklistLinkInput
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+/** Tipo → (pátio, ou null = todos) → modelo. A ordem de chegada das regras decide o empate. */
+function templatesByTypeAndYard(
+  rules: readonly { vehicle_inspection_type: string | null; template_id: string; yard_id: string | null }[],
+): Map<string, Map<string | null, string>> {
+  const templates = new Map<string, Map<string | null, string>>();
+  for (const rule of rules) {
+    if (!rule.vehicle_inspection_type) continue;
+    const byYard = templates.get(rule.vehicle_inspection_type) ?? new Map<string | null, string>();
+    if (!byYard.has(rule.yard_id)) byYard.set(rule.yard_id, rule.template_id);
+    templates.set(rule.vehicle_inspection_type, byYard);
+  }
+  return templates;
+}
+
 export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLinkRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
@@ -35,17 +49,20 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
   ): Promise<YardChecklistProcessContext | undefined> {
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: tenantId, id: processId },
-      select: { vehicle_type: { select: { name: true, category: true } } },
+      select: { yard_id: true, vehicle_type: { select: { name: true, category: true } } },
     });
     if (!process?.vehicle_type) return undefined;
     const vehicleInspectionType = resolveYardVehicleInspectionType(process.vehicle_type);
-    return vehicleInspectionType ? { vehicleInspectionType } : undefined;
+    return vehicleInspectionType
+      ? { vehicleInspectionType, ...(process.yard_id ? { yardId: process.yard_id } : {}) }
+      : undefined;
   }
 
   async findYardChecklistTemplate(
     tenantId: string,
     vehicleInspectionType: YardVehicleInspectionType,
     role: YardChecklistRole,
+    yardId?: string,
   ): Promise<string | undefined> {
     const rule = await this.client.checklistApplicabilityRule.findFirst({
       where: {
@@ -55,8 +72,10 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
         is_active: true,
         deleted_at: null,
         template: { status: "published" },
+        OR: yardId ? [{ yard_id: null }, { yard_id: yardId }] : [{ yard_id: null }],
       },
-      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+      // A regra do pátio vem antes da de todos os pátios (nulos por último).
+      orderBy: [{ yard_id: { sort: "asc", nulls: "last" } }, { created_at: "desc" }, { id: "asc" }],
       select: { template_id: true },
     });
     return rule?.template_id;
@@ -195,21 +214,16 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
           vehicle_inspection_type: { in: [...YARD_VEHICLE_INSPECTION_TYPES] },
           template: { status: "published" },
         },
-        orderBy: [{ created_at: "desc" }, { id: "asc" }],
-        select: { vehicle_inspection_type: true, template_id: true },
+        orderBy: [{ yard_id: { sort: "asc", nulls: "last" } }, { created_at: "desc" }, { id: "asc" }],
+        select: { vehicle_inspection_type: true, template_id: true, yard_id: true },
       }),
     ]);
 
-    const templateByType = new Map<string, string>();
-    for (const rule of rules) {
-      if (rule.vehicle_inspection_type && !templateByType.has(rule.vehicle_inspection_type)) {
-        templateByType.set(rule.vehicle_inspection_type, rule.template_id);
-      }
-    }
+    const templates = templatesByTypeAndYard(rules);
     const applicable = vehicleTypes.flatMap((vehicleType) => {
       const inspectionType = resolveYardVehicleInspectionType(vehicleType);
-      const templateId = inspectionType ? templateByType.get(inspectionType) : undefined;
-      return templateId ? [{ vehicleTypeId: vehicleType.id, templateId }] : [];
+      const byYard = inspectionType ? templates.get(inspectionType) : undefined;
+      return [...(byYard ?? [])].map(([yardId, templateId]) => ({ vehicleTypeId: vehicleType.id, yardId, templateId }));
     });
 
     const includeNone = entryInspectionStatuses.includes("none");
@@ -239,11 +253,11 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
       statusPredicates.push(Prisma.sql`current_run.status = ANY(${runStatuses}::text[])`);
     }
 
-    const applicableValues = applicable.map(({ vehicleTypeId, templateId }) =>
-      Prisma.sql`(${vehicleTypeId}::uuid, ${templateId}::uuid)`,
+    const applicableValues = applicable.map(({ vehicleTypeId, yardId, templateId }) =>
+      Prisma.sql`(${vehicleTypeId}::uuid, ${yardId}::uuid, ${templateId}::uuid)`,
     );
     const rows = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      WITH RECURSIVE applicable(vehicle_type_id, template_id) AS (
+      WITH RECURSIVE applicable(vehicle_type_id, yard_id, template_id) AS (
         VALUES ${Prisma.join(applicableValues)}
       ),
       roots AS (
@@ -254,13 +268,19 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
         JOIN impound_processes AS linked_process
           ON linked_process.tenant_id = link.tenant_id
          AND linked_process.id = link.process_id
-        JOIN applicable
-          ON applicable.vehicle_type_id = linked_process.vehicle_type_id
+        JOIN LATERAL (
+          SELECT candidate.template_id
+          FROM applicable AS candidate
+          WHERE candidate.vehicle_type_id = linked_process.vehicle_type_id
+            AND (candidate.yard_id IS NULL OR candidate.yard_id = linked_process.yard_id)
+          ORDER BY candidate.yard_id NULLS LAST
+          LIMIT 1
+        ) AS chosen ON TRUE
         JOIN checklist_runs AS run
           ON run.tenant_id = link.tenant_id
          AND run.id = link.checklist_run_id
          AND run.role = 'custody_yard'
-         AND run.template_id = applicable.template_id
+         AND run.template_id = chosen.template_id
         WHERE link.tenant_id = ${tenantId}::uuid
         ORDER BY link.process_id, link.created_at DESC
       ),
@@ -322,16 +342,11 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
         vehicle_inspection_type: { in: types },
         template: { status: "published" },
       },
-      orderBy: [{ created_at: "desc" }, { id: "asc" }],
-      select: { vehicle_inspection_type: true, template_id: true },
+      orderBy: [{ yard_id: { sort: "asc", nulls: "last" } }, { created_at: "desc" }, { id: "asc" }],
+      select: { vehicle_inspection_type: true, template_id: true, yard_id: true },
     });
-    const templateByType = new Map<string, string>();
-    for (const rule of rules) {
-      if (rule.vehicle_inspection_type && !templateByType.has(rule.vehicle_inspection_type)) {
-        templateByType.set(rule.vehicle_inspection_type, rule.template_id);
-      }
-    }
-    if (templateByType.size === 0) return situations;
+    const templates = templatesByTypeAndYard(rules);
+    if (templates.size === 0) return situations;
 
     const processById = new Map(processes.map((process) => [process.id, process]));
     const links = await this.client.impoundProcessChecklistLink.findMany({
@@ -343,7 +358,8 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
     for (const link of links) {
       if (rootByProcess.has(link.process_id)) continue;
       const process = processById.get(link.process_id);
-      const templateId = process?.vehicleInspectionType ? templateByType.get(process.vehicleInspectionType) : undefined;
+      const byYard = process?.vehicleInspectionType ? templates.get(process.vehicleInspectionType) : undefined;
+      const templateId = (process?.yardId ? byYard?.get(process.yardId) : undefined) ?? byYard?.get(null);
       if (templateId && link.run.role === "custody_yard" && link.run.template_id === templateId) {
         rootByProcess.set(link.process_id, link.run.id);
       }
@@ -571,12 +587,14 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
     tenantId: string,
     vehicleInspectionType: YardVehicleInspectionType,
     role: YardChecklistRole,
+    yardId?: string,
   ): Promise<string | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaImpoundChecklistLinkRepository(tx).findYardChecklistTemplate(
         tenantId,
         vehicleInspectionType,
         role,
+        yardId,
       ),
     );
   }

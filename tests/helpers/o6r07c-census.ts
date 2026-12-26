@@ -25,6 +25,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { regraSemEfeito } from "./regra-de-publicacao.js";
 
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 export const RAIZ_DO_REPO = path.resolve(path.dirname(ESTE_ARQUIVO), "..", "..");
@@ -87,7 +88,7 @@ export async function censoCamadas(injecao?: string): Promise<{ res: any; resumo
   // Semente: OS atribuída ao tecA (por user id, a forma do app), modelo publicado, despacho ao tecA (provisiona a vistoria).
   const ADM = mgr.id;
   const tpl = await chamar("POST", "/api/v1/tenant/checklists", H(ADM, "tenant_admin"), { name: "Coleta", type: "technical_evidence", schema: {}, components: [{ componentKey: "ok", type: "observation", label: "ok?", required: false, config: {}, validationRules: {}, visibilityRules: {} }] });
-  const publicado = await chamar("POST", "/api/v1/tenant/checklists/" + tpl.j.data.id + "/publish", H(ADM, "tenant_admin"), { expectedUpdatedAt: tpl.j.data.updatedAt });
+  const publicado = await chamar("POST", "/api/v1/tenant/checklists/" + tpl.j.data.id + "/publish", H(ADM, "tenant_admin"), { expectedUpdatedAt: tpl.j.data.updatedAt, applicability: regraSemEfeito() });
   if (publicado.s !== 200) throw new Error("semente: publish falhou (" + publicado.k + ")");
   const wo = await chamar("POST", "/api/v1/work-orders", H(ADM, "tenant_admin"), { title: "OS censo", checklistId: tpl.j.data.id });
   const osA = wo.j.data.id;

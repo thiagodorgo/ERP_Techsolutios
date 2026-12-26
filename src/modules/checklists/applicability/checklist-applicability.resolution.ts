@@ -19,6 +19,8 @@ export type ChecklistApplicabilityContext = {
   readonly serviceType?: string;
   readonly customerId?: string;
   readonly vehicleInspectionType?: string;
+  /** Pátio do processo. Sem ele, regra de um pátio específico não se aplica. */
+  readonly yardId?: string;
 };
 
 export type ChecklistApplicabilityMatch = {
@@ -50,6 +52,8 @@ export function isApplicabilityCandidate(
   context: ChecklistApplicabilityContext,
 ): boolean {
   if (!rule.isActive || rule.deletedAt) return false;
+
+  if (rule.yardId !== undefined && rule.yardId !== context.yardId) return false;
 
   if (rule.customerId !== undefined && rule.customerId !== context.customerId) return false;
 
@@ -104,6 +108,10 @@ export function compareApplicabilityRules(
   left: ChecklistApplicabilityRule,
   right: ChecklistApplicabilityRule,
 ): number {
+  const leftYard = left.yardId !== undefined ? 0 : 1;
+  const rightYard = right.yardId !== undefined ? 0 : 1;
+  if (leftYard !== rightYard) return leftYard - rightYard;
+
   const leftVehicle = left.vehicleInspectionType !== undefined ? 0 : 1;
   const rightVehicle = right.vehicleInspectionType !== undefined ? 0 : 1;
   if (leftVehicle !== rightVehicle) return leftVehicle - rightVehicle;

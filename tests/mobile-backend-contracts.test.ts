@@ -40,6 +40,7 @@ import {
   getMemoryWorkOrderRepositoryForTests,
   resetWorkOrderRuntimeForTests,
 } from "../src/modules/work-orders/work-order.service.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 type SeedData = {
   readonly tenantA: Tenant;
@@ -2231,7 +2232,7 @@ async function createChecklistRunForSync(
   const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, {
     method: "POST",
     headers,
-    body: { expectedUpdatedAt: create.body.data.updatedAt },
+    body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() },
   });
 
   assert.equal(publish.status, 200);
@@ -2289,7 +2290,7 @@ async function publishChecklistTemplateForSync(
   const publish = await requestJson(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, {
     method: "POST",
     headers,
-    body: { expectedUpdatedAt: create.body.data.updatedAt },
+    body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() },
   });
 
   assert.equal(publish.status, 200);

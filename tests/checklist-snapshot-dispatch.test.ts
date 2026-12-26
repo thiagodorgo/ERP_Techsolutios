@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // Ω3-c — congela o snapshot do checklist na OS NO DESPACHO (FieldDispatch.create); entrega aditiva no
 // payload da OS. NÃO toca /available nem createRun (Req A do crítico). Imutabilidade B1/Ω3-a.
@@ -41,7 +42,7 @@ test("[imutável pós-edição] editar/republicar o template após o despacho N�
     // edita o nome do template e republica (nova versão)
     const edited = await req(baseUrl, `/api/v1/tenant/checklists/${tpl.id}`, { method: "PATCH", headers: headers(seed, "tenant_admin"), body: { expectedUpdatedAt: tpl.updatedAt, name: "RENOMEADO" } });
     assert.equal(edited.status, 200, JSON.stringify(edited.body));
-    const republished = await req(baseUrl, `/api/v1/tenant/checklists/${tpl.id}/publish`, { method: "POST", headers: headers(seed, "tenant_admin"), body: { expectedUpdatedAt: edited.body.data.updatedAt } });
+    const republished = await req(baseUrl, `/api/v1/tenant/checklists/${tpl.id}/publish`, { method: "POST", headers: headers(seed, "tenant_admin"), body: { expectedUpdatedAt: edited.body.data.updatedAt, applicability: regraSemEfeito() } });
     assert.equal(republished.status, 200, JSON.stringify(republished.body));
 
     const after = (await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") })).body.data.checklistSnapshot;
@@ -387,7 +388,7 @@ async function createTemplate(baseUrl: string, h: Record<string, string>, name: 
 
 async function publishTemplate(baseUrl: string, h: Record<string, string>, name: string): Promise<{ id: string; updatedAt: string }> {
   const created = await createTemplate(baseUrl, h, name);
-  const publish = await req(baseUrl, `/api/v1/tenant/checklists/${created.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: created.updatedAt } });
+  const publish = await req(baseUrl, `/api/v1/tenant/checklists/${created.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: created.updatedAt, applicability: regraSemEfeito() } });
   assert.equal(publish.status, 200);
   return { id: created.id, updatedAt: publish.body.data.updatedAt as string };
 }

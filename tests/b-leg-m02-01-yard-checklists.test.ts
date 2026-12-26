@@ -22,6 +22,7 @@ import {
   resetImpoundChecklistLinkRuntimeForTests,
 } from "../src/modules/impound/impound.checklist-link.service.js";
 import { ImpoundChecklistLinkError } from "../src/modules/impound/impound.checklist-link.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const actor = () => ({
   tenantId: randomUUID(),
@@ -106,7 +107,7 @@ async function setupYard() {
       { componentKey: "assinatura_2", type: "signature", label: "Assinatura do responsável", required: false, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const template = await checklists.publishTemplate(tenantActor, draft.id);
+  const template = await checklists.publishTemplate(tenantActor, draft.id, undefined, regraSemEfeito());
   const repository = getMemoryImpoundChecklistLinkRepositoryForTests();
   const processId = randomUUID();
   repository.registerYardProcessForTests(tenantActor.tenantId, processId, "TRUCK");

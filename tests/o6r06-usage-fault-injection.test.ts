@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-06 · Ω6R-DIN-005 — INJEÇÃO DE FALHA: o teste literal do achado.
@@ -391,7 +392,7 @@ async function seedScenario(ctx: BootstrapContext): Promise<Scenario> {
       { componentKey: "obs", type: "observation", label: "Observação", required: false, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const published = await ctx.repo.publishTemplate(tenant.id, template.id, user.id);
+  const published = await ctx.repo.publishTemplate(tenant.id, template.id, user.id, undefined, regraSemEfeito());
   assert.ok(published);
 
   return { tenantId: tenant.id, userId: user.id, templateId: published!.id };
@@ -442,6 +443,7 @@ async function teardown(ctx: BootstrapContext, tenantId: string): Promise<void> 
       await tx.checklistRun.deleteMany({ where: { tenant_id: tenantId } });
       await tx.cloudUsageEvent.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
       await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });
@@ -508,7 +510,7 @@ async function bootstrapMemoria() {
           { type: "observation", label: "Observação", required: false, config: {}, validationRules: {}, visibilityRules: {} },
         ],
       });
-      const template = await service.publishTemplate(actor, criado.id);
+      const template = await service.publishTemplate(actor, criado.id, undefined, regraSemEfeito());
 
       return { service, repository, template, componentId: template.components[0]!.id };
     },
