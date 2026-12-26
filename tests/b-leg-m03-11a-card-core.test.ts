@@ -83,3 +83,10 @@ test("serialized verification value does not discard unrelated fields", () => {
   const result = sanitizeLegacyCardRow({ payload: '{"verification_value":"123","message":"safe"}' }, "contas");
   assert.equal(JSON.parse(result.payload as string).message, "safe");
 });
+
+test("verification JSON preserves PAN screening in sibling fields", () => {
+  const result = sanitizeLegacyCardRow({ payload: '{"verification_value":"123","note":"4111111111111111"}' }, "contas");
+  const payload = JSON.parse(result.payload as string);
+  assert.equal(payload.note, "************1111");
+  assert.equal(payload.verification_value, "[REDACTED]");
+});

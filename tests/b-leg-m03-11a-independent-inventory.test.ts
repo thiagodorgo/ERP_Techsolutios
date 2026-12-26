@@ -34,3 +34,9 @@ test("physical slices compose disjoint fields and reject conflicting values", as
   assert.deepEqual(composePhysicalPayload([{ a: 1 }, { b: 2 }, { a: 1 }]), { a: 1, b: 2 });
   assert.throws(() => composePhysicalPayload([{ a: 1 }, { a: 2 }]));
 });
+
+test("physical slice conflicts include nested values", async () => {
+  const { composePhysicalPayload } = await import("../src/modules/legacy-import/importers/m03.js");
+  assert.throws(() => composePhysicalPayload([{ data: { amount: 1 } }, { data: { amount: 2 } }]));
+  assert.deepEqual(composePhysicalPayload([{ data: { amount: 1 } }, { data: { amount: 1 } }]), { data: { amount: 1 } });
+});
