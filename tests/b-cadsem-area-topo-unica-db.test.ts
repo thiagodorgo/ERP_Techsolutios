@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
+import { createPgAdapter } from "../src/database/pg-connection.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
   test("unicidade de área de topo exige banco", { skip: "DATABASE_URL ausente" });
 } else {
   test("índice parcial impede duas áreas de topo homônimas concorrentes", async () => {
-    const db = new PrismaClient();
+    const db = new PrismaClient({ adapter: createPgAdapter(url) });
     const slug = `f16-${randomUUID()}`;
     try {
       const tenant = await db.tenant.create({ data: { name: slug, slug } });
