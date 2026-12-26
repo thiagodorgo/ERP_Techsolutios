@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const migration = readFileSync(new URL("../prisma/migrations/20261228112000_b_leg_m05_01_tenant_payout_permissions/migration.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../prisma/migrations/20261229113300_b_leg_m05_01_tenant_payout_permissions/migration.sql", import.meta.url), "utf8");
 const statements = migration.replace(/^\s*--.*$/gm, "").split(";").map((s) => s.trim()).filter(Boolean);
 const operations = statements.filter((s) => s !== "BEGIN" && s !== "COMMIT");
 

@@ -19,7 +19,7 @@ import pg from "pg";
 const { Client } = pg;
 
 const MIGRATION_NAME = "20261224020000_fuel_log_client_action";
-const ITEM_MIGRATION = "20261228232000_maintenance_item_client_action";
+const ITEM_MIGRATION = "20261229113400_maintenance_item_client_action";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATIONS = path.join(ROOT, "prisma/migrations");
 const MIGRATION_PATH = path.join(MIGRATIONS, MIGRATION_NAME, "migration.sql");

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 const { Client } = createRequire(import.meta.url)("pg");
-const migration = new URL("../prisma/migrations/20261228100000_user_personal_data/migration.sql", import.meta.url);
+const migration = new URL("../prisma/migrations/20261229113200_user_personal_data/migration.sql", import.meta.url);
 
 async function clientWithUsers() {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é necessário para o drill");

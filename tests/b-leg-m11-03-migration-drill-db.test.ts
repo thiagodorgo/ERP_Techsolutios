@@ -91,7 +91,7 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
       continue;
     }
 
-    // A 20261229093000 (saída de caixa) usa `grants` com uma permissão por linha e entra no perfil fixo. As demais com essa forma
+    // A 20261229113500 (saída de caixa) usa `grants` com uma permissão por linha e entra no perfil fixo. As demais com essa forma
     // concedem suplementos, que ficam fora desta comparação.
     if (
       statement.includes("WITH legacy_grants(role_key, permission_key)") ||

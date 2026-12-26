@@ -14,13 +14,13 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
 
 // B-CAIXA-SAIDAS — ensaio por prefixo das duas migrações do bloco, numa base descartável só deste arquivo:
-//   20261227180000_b_caixa_saidas              → tabela cash_out_requests e o vínculo em financial_entries;
-//   20261229093000_grant_cash_out_permissions  → as duas chaves e as concessões delas.
+//   20261229113100_b_caixa_saidas              → tabela cash_out_requests e o vínculo em financial_entries;
+//   20261229113500_grant_cash_out_permissions  → as duas chaves e as concessões delas.
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TABLE_MIGRATION = "20261227180000_b_caixa_saidas";
-const GRANT_MIGRATION = "20261229093000_grant_cash_out_permissions";
+const TABLE_MIGRATION = "20261229113100_b_caixa_saidas";
+const GRANT_MIGRATION = "20261229113500_grant_cash_out_permissions";
 const KEYS = ["charging:cash_out", "charging:cash_out_approve"] as const;
 
 const sqlOf = (name: string) => readFileSync(path.join(ROOT, "prisma", "migrations", name, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
