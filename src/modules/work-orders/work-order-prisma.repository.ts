@@ -787,7 +787,9 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
               updated_by: input.actorUserId,
             },
           });
-          return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
+          if (!updated[0]) return undefined;
+          await deriveTowKmOnCompletion(tx, input.tenantId, input.workOrderId);
+          return mapWorkOrderRecord(updated[0]);
         },
         createCompletionEvent: async (event: CreateWorkOrderEventInput): Promise<WorkOrderEvent> => {
           const created = await tx.workOrderEvent.create({
