@@ -40,3 +40,18 @@ test("política de pátio acessível persiste o pátio", async () => {
   const service = new CommissionService(repository);
   assert.equal((await service.createPolicy(actor, { ...input, scope: "yard", yardId })).yardId, yardId);
 });
+
+test("pátio existente fora do alcance e pátio de outra organização retornam 404", async () => {
+  const ownYard = "00000000-0000-4000-8000-000000000005";
+  const otherYard = "00000000-0000-4000-8000-000000000006";
+  const foreignYard = "00000000-0000-4000-8000-000000000007";
+  const repository = new InMemoryCommissionRepository();
+  repository.registerPolicyYardForTests(actor.tenantId, otherYard);
+  repository.registerPolicyYardForTests("00000000-0000-4000-8000-000000000008", foreignYard);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "YARD", resourceId: ownYard }] });
+  const service = new CommissionService(repository);
+  for (const yardId of [otherYard, foreignYard]) {
+    await assert.rejects(service.createPolicy(actor, { ...input, scope: "yard", yardId }), { statusCode: 404, reason: "policy_yard_not_found" });
+  }
+  assert.equal((await repository.listPolicies({ tenantId: actor.tenantId, limit: 100, offset: 0 })).total, 0);
+});
