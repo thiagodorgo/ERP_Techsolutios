@@ -17,6 +17,7 @@ export type Tariff = {
   readonly tenantId: string;
   readonly priceTableId: string;
   readonly serviceCatalogId?: string;
+  readonly appliesToAllServices?: boolean;
   readonly customerId?: string;
   readonly name?: string;
   readonly unitPrice: number;
@@ -36,6 +37,7 @@ export type Tariff = {
 
 export type ListTariffInput = {
   readonly tenantId: string;
+  readonly incomplete?: boolean;
   readonly priceTableId?: string;
   readonly isActive?: boolean;
   readonly search?: string;

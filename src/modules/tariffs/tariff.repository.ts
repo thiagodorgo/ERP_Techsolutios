@@ -55,6 +55,7 @@ export class InMemoryTariffRepository implements TariffRepository {
       .filter((tariff) => tariff.tenantId === input.tenantId)
       .filter((tariff) => input.priceTableId === undefined || tariff.priceTableId === input.priceTableId)
       .filter((tariff) => input.isActive === undefined || tariff.isActive === input.isActive)
+      .filter((tariff) => !input.incomplete || !tariff.billingMode || !tariff.validFrom || (!tariff.serviceCatalogId && !tariff.appliesToAllServices) || Boolean(tariff.serviceCatalogId && tariff.appliesToAllServices))
       .filter((tariff) => matchesSearch(tariff, input.search));
 
     return {
@@ -141,7 +142,7 @@ export function isApplicableCandidate(
   if (tariff.tenantId !== tenantId) return false;
   if (!tariff.isActive) return false;
   if (!publishedPriceTableIds.has(tariff.priceTableId)) return false;
-  if (tariff.serviceCatalogId !== serviceCatalogId) return false;
+  if (tariff.serviceCatalogId !== serviceCatalogId && !(tariff.serviceCatalogId === undefined && tariff.appliesToAllServices)) return false;
   if (tariff.customerId !== undefined && tariff.customerId !== customerId) return false;
   if (tariff.validFrom && tariff.validFrom.getTime() > now.getTime()) return false;
   if (tariff.validTo && tariff.validTo.getTime() < now.getTime()) return false;
@@ -165,6 +166,8 @@ export function pickApplicableTariff(candidates: readonly Tariff[], customerId: 
     const leftFrom = left.validFrom ? left.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     const rightFrom = right.validFrom ? right.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     if (leftFrom !== rightFrom) return rightFrom - leftFrom;
+
+    if (Boolean(left.serviceCatalogId) !== Boolean(right.serviceCatalogId)) return left.serviceCatalogId ? -1 : 1;
 
     const leftCreated = left.createdAt.getTime();
     const rightCreated = right.createdAt.getTime();

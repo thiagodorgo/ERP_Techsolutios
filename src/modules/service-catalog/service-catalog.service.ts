@@ -58,6 +58,7 @@ export class ServiceCatalogService {
     const input: ListServiceCatalogInput = {
       tenantId: actor.tenantId,
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+      incomplete: readOptionalBoolean(query.incomplete),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),

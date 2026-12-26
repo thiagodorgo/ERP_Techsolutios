@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   InMemoryTariffRepository,
   type TariffRepository,
@@ -70,6 +71,7 @@ export class TariffService {
       tenantId: actor.tenantId,
       priceTableId: parseOptionalUuid(query.price_table_id ?? query.priceTableId, "priceTableId"),
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+      incomplete: readOptionalBoolean(query.incomplete),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -88,6 +90,11 @@ export class TariffService {
       throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "validFrom is required.");
     }
     const serviceCatalogId = parseOptionalUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
+    const appliesToAllServices = readOptionalBoolean(body.applies_to_all_services ?? body.appliesToAllServices) ?? false;
+    if ((!serviceCatalogId && !appliesToAllServices) || (serviceCatalogId && appliesToAllServices)) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
+    }
+    assertCreationRequirements("tariff", { price_table_id: priceTableId, billing_mode: billingMode, valid_from: validFrom, service_scope: serviceCatalogId ?? appliesToAllServices });
     const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
     // RN-TAR-01 ponto (ii) — antes de persistir: inserir este (serviço,cliente) na tabela (se publicada) não pode
     // criar sobreposição com outra tabela publicada do mesmo bucket. Inerte se a tabela é rascunho/inexistente.
@@ -96,6 +103,7 @@ export class TariffService {
       tenantId: actor.tenantId,
       priceTableId,
       serviceCatalogId,
+      appliesToAllServices,
       customerId,
       name: parseOptionalName(body.name),
       unitPrice: parseUnitPrice(body.unit_price ?? body.unitPrice),

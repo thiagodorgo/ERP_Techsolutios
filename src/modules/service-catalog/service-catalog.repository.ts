@@ -60,6 +60,7 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
     const filtered = this.sortedServices()
       .filter((service) => service.tenantId === input.tenantId)
       .filter((service) => input.isActive === undefined || service.isActive === input.isActive)
+      .filter((service) => !input.incomplete || isIncomplete(service))
       .filter((service) => matchesSearch(service, input.search));
 
     return {
@@ -203,6 +204,13 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
       );
     }
   }
+}
+
+function isIncomplete(service: ServiceCatalog): boolean {
+  return !service.category?.trim() || !service.serviceType?.trim() || service.isVehicleService === undefined ||
+    (service.pricingMode !== "fixed" && service.pricingMode !== "on_estimate") ||
+    (service.pricingMode === "fixed" && !(service.basePrice !== undefined && service.basePrice > 0)) ||
+    (service.pricingMode === "on_estimate" && service.basePrice !== undefined);
 }
 
 function matchesSearch(service: ServiceCatalog, search: string | undefined): boolean {

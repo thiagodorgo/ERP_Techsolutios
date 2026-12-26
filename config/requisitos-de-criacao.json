@@ -45,6 +45,9 @@
     "party_id": "Pessoa",
     "phone": "Telefone",
     "plate": "Placa",
+    "billing_mode": "Modalidade de cobrança",
+    "valid_from": "Início da vigência",
+    "service_scope": "Escopo de serviços",
     "price": "Preço",
     "pricing_mode": "Modalidade de preço",
     "is_vehicle_service": "É serviço de veículo?",
@@ -640,8 +643,10 @@
     "tariff": {
       "classe": "CADASTRO",
       "exige": [
-        "service_catalog_id",
-        "validity"
+        "price_table_id",
+        "billing_mode",
+        "valid_from",
+        "service_scope"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/tariffs/tariff.service.ts",
@@ -652,14 +657,7 @@
       "rotas": [
         "POST /api/v1/tariffs"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "serviço ligado + vigência (linha 26); ainda não cobrados pelo servidor: service_catalog_id, validity"
-      },
-      "naoCobrados": [
-        "service_catalog_id",
-        "validity"
-      ]
+      "falta": null
     },
     "tag": {
       "classe": "CADASTRO",

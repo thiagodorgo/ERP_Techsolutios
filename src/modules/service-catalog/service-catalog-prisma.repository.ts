@@ -245,6 +245,12 @@ function buildWhere(input: ListServiceCatalogInput): Prisma.ServiceCatalogWhereI
   return {
     tenant_id: input.tenantId,
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
+    ...(input.incomplete ? { AND: [{ OR: [
+      { category: null }, { category: "" }, { service_type: null }, { service_type: "" },
+      { is_vehicle_service: null }, { pricing_mode: null }, { pricing_mode: { notIn: ["fixed", "on_estimate"] } },
+      { AND: [{ pricing_mode: "fixed" }, { OR: [{ base_price: null }, { base_price: { lte: 0 } }] }] },
+      { AND: [{ pricing_mode: "on_estimate" }, { base_price: { not: null } }] },
+    ] }] } : {}),
     ...(input.search
       ? {
           OR: [
@@ -254,7 +260,7 @@ function buildWhere(input: ListServiceCatalogInput): Prisma.ServiceCatalogWhereI
           ],
         }
       : {}),
-  };
+  } as Prisma.ServiceCatalogWhereInput;
 }
 
 type ServiceCatalogRecord = {

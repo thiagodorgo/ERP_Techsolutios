@@ -38,6 +38,7 @@ export type ServiceCatalog = {
 
 export type ListServiceCatalogInput = {
   readonly tenantId: string;
+  readonly incomplete?: boolean;
   readonly isActive?: boolean;
   readonly search?: string;
   readonly limit: number;

@@ -24,6 +24,7 @@ export class PrismaTariffRepository implements TariffRepository {
           tenant_id: input.tenantId,
           price_table_id: input.priceTableId,
           service_catalog_id: input.serviceCatalogId ?? null,
+          ...{ applies_to_all_services: input.appliesToAllServices ?? false },
           customer_id: input.customerId ?? null,
           name: input.name ?? null,
           unit_price: input.unitPrice,
@@ -74,10 +75,10 @@ export class PrismaTariffRepository implements TariffRepository {
       where: {
         tenant_id: tenantId,
         is_active: true,
-        service_catalog_id: serviceCatalogId,
         price_table_id: { in: [...publishedPriceTableIds] },
         OR: [{ customer_id: customerId ?? null }, { customer_id: null }],
         AND: [
+          { OR: [{ service_catalog_id: serviceCatalogId }, { service_catalog_id: null, ...{ applies_to_all_services: true } }] },
           { OR: [{ valid_from: null }, { valid_from: { lte: now } }] },
           { OR: [{ valid_to: null }, { valid_to: { gte: now } }] },
         ],
@@ -153,6 +154,11 @@ function buildWhere(input: ListTariffInput): Prisma.TariffWhereInput {
     tenant_id: input.tenantId,
     ...(input.priceTableId !== undefined ? { price_table_id: input.priceTableId } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
+    ...(input.incomplete ? { AND: [{ OR: [
+      { billing_mode: null }, { valid_from: null },
+      { service_catalog_id: null, applies_to_all_services: false },
+      { service_catalog_id: { not: null }, applies_to_all_services: true },
+    ] }] } : {}),
     ...(input.search
       ? {
           OR: [
@@ -161,7 +167,7 @@ function buildWhere(input: ListTariffInput): Prisma.TariffWhereInput {
           ],
         }
       : {}),
-  };
+  } as Prisma.TariffWhereInput;
 }
 
 function mapTariffRecord(record: {
@@ -169,6 +175,7 @@ function mapTariffRecord(record: {
   readonly tenant_id: string;
   readonly price_table_id: string;
   readonly service_catalog_id: string | null;
+  readonly applies_to_all_services?: boolean;
   readonly customer_id: string | null;
   readonly name: string | null;
   readonly unit_price: Prisma.Decimal;
@@ -190,6 +197,7 @@ function mapTariffRecord(record: {
     tenantId: record.tenant_id,
     priceTableId: record.price_table_id,
     serviceCatalogId: record.service_catalog_id ?? undefined,
+    appliesToAllServices: record.applies_to_all_services,
     customerId: record.customer_id ?? undefined,
     name: record.name ?? undefined,
     unitPrice: Number(record.unit_price),
