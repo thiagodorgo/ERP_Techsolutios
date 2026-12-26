@@ -131,3 +131,11 @@ test("etapa sem alteração também é recusada quando o chamado foi cancelado",
   } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
   assert.equal(escritas, 0);
 });
+
+test("decisão do técnico trata resultado noop como estado alterado", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const repository = { findById: async () => ({ id: "despacho", workOrderId: "os", operatorUserId: "ator", status: "assigned" }), transitionWithEvent: async () => ({ kind: "noop" }) };
+  const service = new FieldDispatchService(repository as never, { getForRead: async () => ({}) } as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const outcome = await service.decideAsTechnician({ tenantId: "org", userId: "ator" } as never, { dispatchId: "despacho", expectedStatus: "assigned", nextStatus: "accepted", message: "aceito", eventMetadata: {} });
+  assert.deepEqual(outcome, { kind: "changed" });
+});
