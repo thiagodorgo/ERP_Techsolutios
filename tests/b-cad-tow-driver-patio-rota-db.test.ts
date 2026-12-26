@@ -144,7 +144,7 @@ if (!connectionString) {
     assert.equal((await chamar(deA, "GET", `/tow-drivers/${id}`)).status, 404, "movido para o pátio B, sai do alcance do pátio A");
   });
 
-  test("reuso do vínculo de usuário nunca devolve guincheiro fora do alcance", async () => {
+  test("from-user (sem filial) exige a organização: o pátio A é recusado no portão de filial", async () => {
     const { TowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
     const { RlsPrismaTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver-prisma.repository.js");
     const admin = h!.admin;
@@ -156,7 +156,7 @@ if (!connectionString) {
         { tenantId: org, userId: deAUserId, roles: ["manager"], permissions: ["tow_drivers:create"] },
         { userId: vinculado.userId, fullName: "Vinculado em B", supplierId: prestador, yardId: patioA },
       ),
-      (error: any) => error.statusCode === 409 && error.reason === "user_already_linked",
+      (error: any) => error.statusCode === 403 && error.reason === "branch_scope_forbidden",
     );
   });
 }
