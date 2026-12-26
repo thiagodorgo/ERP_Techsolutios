@@ -92,3 +92,35 @@ test("cancelamento não grava quando a autorização transacional recusa o alvo"
   await assert.rejects(repo.cancel("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"), /target_not_manageable/);
   assert.ok(writes.every((sql) => !sql.includes("UPDATE user_email_changes")));
 });
+
+test("pedido persiste destino do aviso na mesma transação", async () => {
+  let insert = "";
+  let params: unknown[] = [];
+  let reads = 0;
+  const tx = {
+    $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => { const sql = parts.join("?"); if (sql.includes("INSERT INTO user_email_changes")) { insert = sql; params = values; } return 1; },
+    user: { findFirst: async () => ++reads === 1 ? null : { email: "old@example.test" } },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  await repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", actorUserId: "00000000-0000-4000-8000-000000000003", newEmail: "new@example.test", tokenHash: "a".repeat(64), expiresAt: new Date() });
+  assert.match(insert, /previous_email/);
+  assert.ok(params.includes("old@example.test"));
+});
+
+test("aviso persistido é repetido após falha de envio e só então marcado", async () => {
+  const { recoverEmailChangeNotices } = await import("../src/modules/auth/services/email-change-notice-recovery.js");
+  let marked = false;
+  let fail = true;
+  const tx = {
+    $executeRaw: async (parts: TemplateStringsArray) => { if (parts.join("?").includes("notice_sent_at = now()")) marked = true; return 1; },
+    $queryRaw: async () => marked ? [] : [{ id: "00000000-0000-4000-8000-000000000002", previous_email: "old@example.test" }],
+  };
+  const client = { tenant: { findMany: async () => [{ id: "00000000-0000-4000-8000-000000000001" }] }, $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const sender = { enabled: true, send: async () => { if (fail) throw new Error("offline"); } };
+  await recoverEmailChangeNotices(client as never, sender);
+  assert.equal(marked, false);
+  fail = false;
+  await recoverEmailChangeNotices(client as never, sender);
+  assert.equal(marked, true);
+});

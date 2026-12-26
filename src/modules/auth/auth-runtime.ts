@@ -269,11 +269,7 @@ async function createEmailChangeService(): Promise<import("./services/email-chan
     import("../../infra/email/create-email-sender.js"),
   ]);
   const sender = createTransactionalEmailSender(emailDeliveryConfigFromEnv(env));
-  const { getDefaultJobQueue } = await import("../../infra/jobs/job.queue.js");
   return new EmailChangeService(new PrismaEmailChangeRepository(prisma), {
-    async sendPreviousNotice(input) {
-      await getDefaultJobQueue().enqueue("auth.email-change-notice", { email: input.email }, { tenantId: input.tenantId, userId: input.userId, maxAttempts: 10, backoffMs: 60_000 });
-    },
     async sendConfirmation(input) {
       if (!sender.enabled) return false;
       const link = `${env.EMAIL_LINK_BASE_URL}/confirm-email-change#t=${encodeURIComponent(input.token)}`;

@@ -20,6 +20,8 @@ export class JobWorker {
   private readonly logger: Pick<Console, "info" | "warn" | "error">;
   private readonly captureJobExecution: (job: JobExecutionUsageSource) => Promise<void>;
   private timer: NodeJS.Timeout | undefined;
+  private emailNoticeTimer: NodeJS.Timeout | undefined;
+  private emailNoticeRunning = false;
   private lastSuccessfulTickAtValue: Date | undefined;
 
   constructor(options: JobWorkerOptions = {}) {
@@ -86,6 +88,14 @@ export class JobWorker {
       return;
     }
 
+    this.emailNoticeTimer = setInterval(() => {
+      if (this.emailNoticeRunning) return;
+      this.emailNoticeRunning = true;
+      void import("../../modules/auth/services/email-change-notice-recovery.js")
+        .then(({ recoverDefaultEmailChangeNotices }) => recoverDefaultEmailChangeNotices())
+        .catch(() => this.logger.warn("email_change_notice_recovery_failed"))
+        .finally(() => { this.emailNoticeRunning = false; });
+    }, 60_000);
     this.timer = setInterval(() => {
       this.processNextJob().catch((error: unknown) => {
         this.logger.error({ error }, "Job worker tick failed.");
@@ -99,6 +109,8 @@ export class JobWorker {
     }
 
     clearInterval(this.timer);
+    if (this.emailNoticeTimer) clearInterval(this.emailNoticeTimer);
+    this.emailNoticeTimer = undefined;
     this.timer = undefined;
   }
 }
