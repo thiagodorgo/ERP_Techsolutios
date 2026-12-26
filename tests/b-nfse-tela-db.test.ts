@@ -277,6 +277,7 @@ if (!connectionString) {
   test("F1 db: paginação e total correm no banco (LIMIT/OFFSET) preservando ordem, resumo e isolamento", async () => {
     const ctx = await seed("f1-page");
     const foreign = await seed("f1-page-foreign");
+    const third = await seed("f1-page-third");
     const base = new Date("2026-12-01T12:00:00.000Z");
 
     await client.$executeRawUnsafe(
@@ -320,6 +321,7 @@ if (!connectionString) {
     // 1 nota fora do escopo (pátio B) e 1 no tenant alheio — não podem vazar nem para o resumo.
     await insertDoc(ctx, { yardId: ctx.secondYardId, processId: ctx.secondProcessId, chargeId: ctx.chargeIds[2]!, status: "CONFIRMED", totalAmount: "999.00" });
     await insertDoc(foreign, { yardId: foreign.yardId, processId: foreign.processId, chargeId: foreign.chargeIds[0]!, status: "CONFIRMED", totalAmount: "1234.00" });
+    await insertDoc(third, { yardId: third.yardId, processId: third.processId, chargeId: third.chargeIds[0]!, status: "CONFIRMED", totalAmount: "777.00" });
 
     const authorizer = new PrismaFiscalYardAuthorizer(client);
     const service = new FiscalDocumentService(
@@ -376,6 +378,15 @@ if (!connectionString) {
     for (let i = 0; i < 95; i++) {
       const { processId, chargeId } = await makeProcessCharge("1.00");
       await insertDoc(ctx, { yardId: ctx.yardId, processId, chargeId, status: "CONFIRMED", totalAmount: "1.00", number: `L-${i}` });
+      if (i === 19) {
+        // T-01: 25 notas visíveis, três organizações semeadas, 12/12/1 e total integral.
+        const pages = await Promise.all([1, 2, 3].map((page) => service.listFiscalDocuments(actor, { page: String(page) })));
+        assert.deepEqual(pages.map((page) => page.items.length), [12, 12, 1]);
+        assert.ok(pages.every((page) => page.pagination.totalItems === 25 && page.totalAmountCents === 25500));
+        const ids = pages.flatMap((page) => page.items.map((item) => item.id));
+        assert.equal(new Set(ids).size, 25);
+        assert.ok(pages.flatMap((page) => page.items).every((item) => item.yardId === ctx.yardId));
+      }
     }
     const atLimit = await service.reportFiscalDocuments(actor, {});
     assert.equal(atLimit.pagination.totalItems, 100);
