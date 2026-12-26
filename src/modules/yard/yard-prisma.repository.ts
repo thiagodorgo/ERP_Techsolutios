@@ -829,7 +829,7 @@ function translateYardError(error: unknown): unknown {
     if (target.includes("code")) {
       return new YardError(409, "YARD_SPOT_CONFLICT", "duplicate_spot_code", "A spot with this code already exists in the area.");
     }
-    if (target.includes("name") || target.includes("parent")) {
+    if (target.includes("name") || target.includes("parent") || errorConstraintText(error).includes("yard_areas_parent_name_unique")) {
       return new YardError(409, "YARD_AREA_CONFLICT", "duplicate_area", "An area with this name already exists under the same parent.");
     }
     if (target.includes("current_process")) {
