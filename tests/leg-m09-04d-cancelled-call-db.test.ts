@@ -61,7 +61,7 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
     const funcao = `teste_cancelamento_${sufixo}`;
     const gatilho = `teste_cancelamento_${sufixo}`;
     try {
-      await m.h.admin.$executeRawUnsafe(`CREATE FUNCTION ${funcao}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.work_order_id = '${atomica.os}'::uuid THEN RAISE EXCEPTION 'falha sintetica no evento'; END IF; RETURN NEW; END $$`);
+      await m.h.admin.$executeRawUnsafe(`CREATE FUNCTION ${funcao}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.work_order_id = '${atomica.os}'::uuid THEN RAISE EXCEPTION 'falha sintetica no evento' USING ERRCODE = '58000'; END IF; RETURN NEW; END $$`);
       await m.h.admin.$executeRawUnsafe(`CREATE TRIGGER ${gatilho} BEFORE INSERT ON work_order_events FOR EACH ROW EXECUTE FUNCTION ${funcao}()`);
       const erro = await chamar(m, gestor, `/work-orders/${atomica.os}/cancel`, "POST", cancelamento);
       assert.ok(erro.status >= 500, JSON.stringify(erro.body));
