@@ -5,8 +5,7 @@ export type CashOutDisplay = {
   readonly cashOutKind?: string;
   readonly destination?: string;
   readonly requestedBy?: string;
-  readonly receiptFileId?: string;
-  readonly receiptAttachmentId?: string;
+  readonly cashOutReceiptId?: string;
 };
 
 /** B-PAGINA-DO-CAIXA F1 — um movimento do dia (quitação, estorno, outra entrada ou outra saída em dinheiro). */

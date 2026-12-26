@@ -54,8 +54,7 @@ export type CounterReceiptDto = {
   readonly cashOutKind?: string;
   readonly destination?: string;
   readonly registeredBy?: string;
-  readonly receiptFileId?: string;
-  readonly receiptAttachmentId?: string;
+  readonly cashOutReceiptId?: string;
 };
 
 export type CounterDetailDto = {
@@ -206,7 +205,7 @@ export class YardCashSessionService {
           ...(movement.cashOutRequestId === undefined ? {} : {
             cashOutRequestId: movement.cashOutRequestId, cashOutKind: movement.cashOutKind, destination: movement.destination,
             registeredBy: names.get(movement.requestedBy ?? movement.createdBy) ?? REMOVED_USER_LABEL,
-            receiptFileId: movement.receiptFileId, receiptAttachmentId: movement.receiptAttachmentId,
+            cashOutReceiptId: movement.cashOutReceiptId,
           }),
           origin: movement.origin,
           postClosure:

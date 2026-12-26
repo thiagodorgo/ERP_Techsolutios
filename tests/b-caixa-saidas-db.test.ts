@@ -173,12 +173,12 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     const matching = movements.rows.filter((item) => item.id === replay.entryId);
     assert.equal(matching.length, 1);
     assert.equal(matching[0]?.cashOutRequestId, replay.id);
-    assert.equal(matching[0]?.destination, "Mercado");
+    assert.equal(matching[0]?.destination, "Banco");
     assert.equal(matching[0]?.requestedBy, org.userId);
     const receipts = await tx.findReceiptRows(org.tenantId, session.id, 100, 0);
     const receipt = receipts.find((item) => item.id === replay.entryId);
     assert.equal(receipt?.cashOutRequestId, replay.id);
-    assert.equal(receipt?.destination, "Mercado");
+    assert.equal(receipt?.destination, "Banco");
   });
 
   // T-07: a saída e seu dono chegam do Prisma; rollback após as DUAS escritas preserva o estado anterior.

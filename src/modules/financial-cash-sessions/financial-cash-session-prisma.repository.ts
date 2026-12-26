@@ -398,8 +398,7 @@ class PrismaCashSessionRepository {
                  e.occurred_at AS occurred_at,
                  COALESCE(e.created_by::text, '') AS created_by,
                  cor.id::text AS cash_out_request_id, cor.kind AS cash_out_kind, cor.destination,
-                 cor.requested_by::text AS requested_by, cor.receipt_file_id::text AS receipt_file_id,
-                 cor.receipt_attachment_id::text AS receipt_attachment_id,
+                 cor.requested_by::text AS requested_by, cor.receipt_id::text AS cash_out_receipt_id,
                  CASE
                    WHEN e.direction = 'out' AND e.reversal_of IS NULL THEN 'other_out'
                    WHEN ${IS_SETTLEMENT} THEN 'settlement'
@@ -475,8 +474,7 @@ class PrismaCashSessionRepository {
                  round((CASE WHEN e.direction = 'out' THEN -e.amount ELSE e.amount END) * 100)::bigint AS amount_cents,
                  COALESCE(e.created_by::text, '') AS created_by,
                  cor.id::text AS cash_out_request_id, cor.kind AS cash_out_kind, cor.destination,
-                 cor.requested_by::text AS requested_by, cor.receipt_file_id::text AS receipt_file_id,
-                 cor.receipt_attachment_id::text AS receipt_attachment_id,
+                 cor.requested_by::text AS requested_by, cor.receipt_id::text AS cash_out_receipt_id,
                  CASE
                    WHEN ims.id IS NOT NULL THEN 'settlement'
                    WHEN sr.id IS NOT NULL THEN 'reversal'
@@ -667,7 +665,7 @@ type OtherOpenSessionSqlRow = {
 
 type CashOutDisplaySqlRow = {
   cash_out_request_id: string | null; cash_out_kind: string | null; destination: string | null;
-  requested_by: string | null; receipt_file_id: string | null; receipt_attachment_id: string | null;
+  requested_by: string | null; cash_out_receipt_id: string | null;
 };
 
 type CounterReceiptSqlRow = CashOutDisplaySqlRow & {
@@ -717,7 +715,7 @@ function cashOutDisplay(row: CashOutDisplaySqlRow) {
   return {
     cashOutRequestId: row.cash_out_request_id, cashOutKind: row.cash_out_kind ?? undefined,
     destination: row.destination ?? undefined, requestedBy: row.requested_by ?? undefined,
-    receiptFileId: row.receipt_file_id ?? undefined, receiptAttachmentId: row.receipt_attachment_id ?? undefined,
+    cashOutReceiptId: row.cash_out_receipt_id ?? undefined,
   };
 }
 

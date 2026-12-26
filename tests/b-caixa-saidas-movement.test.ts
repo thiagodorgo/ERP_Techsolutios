@@ -20,3 +20,13 @@ test("movimento descreve somente a saída do balcão; saída financeira continua
   assert.equal(finance?.receivedBy, null);
   assert.equal((finance as { destination?: string }).destination, undefined);
 });
+
+test("consulta do detalhe usa a coluna real receipt_id do pedido", async () => {
+  const { PrismaFinancialCashSessionUow } = await import("../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js");
+  let sql = "";
+  const tx = { $executeRaw: async () => 1, $queryRaw: async (parts: TemplateStringsArray) => { sql = parts.join("?"); return []; } };
+  const client = { $transaction: async (work: (inner: typeof tx) => Promise<unknown>) => work(tx) };
+  await new PrismaFinancialCashSessionUow(client as never).run("tenant", (ctx) => ctx.findReceiptRows("tenant", "session", 10, 0));
+  assert.match(sql, /cor\.receipt_id::text AS cash_out_receipt_id/);
+  assert.doesNotMatch(sql, /cor\.receipt_file_id|cor\.receipt_attachment_id/);
+});
