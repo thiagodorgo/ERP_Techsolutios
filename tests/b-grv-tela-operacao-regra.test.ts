@@ -337,6 +337,19 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",
     "GET /api/v1/impound-processes/exit-aggregates": "patios.judicialRemovals,patios.otherDestinations",
     "GET /api/v1/impound-processes/yard-transfers": "patios.processes",
+    "GET /api/v1/impound-processes/:processId/inspection": "patios.processDetail,patios.processes,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/charges/settle": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/approve": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/checks": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/consume": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/for-repair/return": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/for-repair/start": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/recipient": "patios.processDetail,patios.releases,patios.yardDetail",
+    "POST /api/v1/impound-processes/:processId/release/start": "patios.processDetail,patios.releases,patios.yardDetail",
+    "GET /api/v1/impound-processes/:processId/release": "patios.processDetail,patios.releases,patios.yardDetail",
+    "GET /api/v1/impound-processes/:processId/release/term": "patios.processDetail,patios.releases,patios.yardDetail",
+    "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
+    "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
     "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
   };
@@ -389,4 +402,10 @@ test("T-TOP-07 exceção das tarifas: fechadas para os gestores de unidade até 
   }
   // Perfis somam: o Gestor já mexe nas tarifas da organização sozinho; a soma não tira isso dele.
   for (const rota of tarifas) assert.equal(await respostaDaRota(rota, ator(["legacy_unit_manager", "manager"])), null, rota.operacao);
+});
+
+test("F2 vistoria mantém permissão de leitura na rota real", () => {
+  const rota = todas.find((item) => item.operacao === "GET /api/v1/impound-processes/:processId/inspection");
+  assert.ok(rota, "rota real da vistoria ausente");
+  assert.ok(rota.portoes.some((portao) => portao.permissoes.includes("impound:read")), "permissão impound:read ausente da rota de vistoria");
 });
