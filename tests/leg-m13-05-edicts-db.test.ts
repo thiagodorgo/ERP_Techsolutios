@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -307,6 +308,46 @@ if (!connectionString) {
     const repository = new PrismaNoticeEdictRepository(role!.client);
     const rows = await repository.list({ tenantId: tenant, month: "2026-11" });
     assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002"]);
+  });
+
+  test("T-06 T-08 T-09 edital mensal respeita pátio e unidade", async () => {
+    assert.ok(db && role);
+    const tenant = await seedTenant(db, "m0507-escopo");
+    const profile = await seedProfile(db, tenant, "Perfil mensal");
+    const yardA = await seedYard(db, tenant, "Pátio A", null);
+    const yardB = await seedYard(db, tenant, "Pátio B", null);
+    const unitA = await seedAuthorityUnit(db, tenant, "UOP", "Unidade A");
+    const unitB = await seedAuthorityUnit(db, tenant, "UOP", "Unidade B");
+    const osA = await seedWorkOrder(db, tenant, "M0507-A", "OS A", unitA);
+    const osB = await seedWorkOrder(db, tenant, "M0507-B", "OS B", unitB);
+    const dueAt = new Date("2026-11-15T12:00:00Z");
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0001", dueAt, yardId: yardA, serviceOrderId: osA });
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "BBB0002", dueAt, yardId: yardB, serviceOrderId: osB });
+    const repository = new PrismaNoticeEdictRepository(role!.client);
+    const yardRows = await repository.list({ tenantId: tenant, month: "2026-11", yardIds: [yardA], branchIds: [] });
+    assert.deepEqual(yardRows.map((row) => row.plate), ["AAA0001"]);
+    const unitRows = await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [unitA] });
+    assert.deepEqual(unitRows.map((row) => row.plate), ["AAA0001"]);
+    assert.deepEqual(await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [] }), []);
+  });
+
+  test("T-10 migração do edital concede apenas administrador e gestor e é idempotente", async () => {
+    const tenant = await seedTenant(db, "m0507-migration");
+    for (const key of ["tenant_admin", "manager", "auditor"]) {
+      await db.role.create({ data: { tenant_id: tenant, key, name: key, scope: "tenant" } });
+    }
+    const sql = readFileSync(path.join(ROOT, "prisma/migrations/20261230120000_add_impound_notice_edict_permission/migration.sql"), "utf8");
+    const statements = sql.split(/;\s*\n/).map((v) => v.trim()).filter((v) => v && !/^(BEGIN|COMMIT);?$/i.test(v));
+    for (let repeat = 0; repeat < 2; repeat += 1) {
+      await db.$transaction(async (tx: any) => { for (const statement of statements) await tx.$executeRawUnsafe(statement); });
+    }
+    const rows = await db.$queryRaw<Array<{ key: string }>>`
+      SELECT r.key FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+      JOIN permissions p ON p.id = rp.permission_id
+      WHERE r.tenant_id = ${tenant}::uuid AND p.key = 'impound:notice_edict' ORDER BY r.key`;
+    assert.deepEqual(rows.map((row) => row.key), ["manager", "tenant_admin"]);
+    const count = await db.permission.count({ where: { key: "impound:notice_edict" } });
+    assert.equal(count, 1);
   });
 
   test("T-ED-db-01 RLS isola três organizações (probe cru sem GUC enxerga 0; list(A) devolve só A)", async () => {
