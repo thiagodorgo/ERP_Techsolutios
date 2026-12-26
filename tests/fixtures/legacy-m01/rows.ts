@@ -9,7 +9,9 @@ function archiveRow(table: "patios" | "veiculos" | "veiculos_adicional", fields:
 }
 
 export const patios = ["P1", "P2"].map((pa_id) => ({
-  ...archiveRow("patios", { pa_empresa: "E1", pa_apagado: "N", pa_razao: `Pátio fictício ${pa_id}` }),
+  ...archiveRow("patios", {
+    pa_empresa: "E1", pa_apagado: "N", pa_razao: `Pátio fictício ${pa_id}`, pa_cpfcnpj: "11222333000181",
+  }),
   pa_id, pa_s2p_token: sentinels[0], pa_s2p_secretkey: sentinels[1],
 }));
 
