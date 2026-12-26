@@ -1,4 +1,6 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 export type TowDriverActorContext = {
   readonly tenantId: string;
@@ -32,6 +34,10 @@ export type ListTowDriverInput = {
   readonly search?: string;
   readonly limit: number;
   readonly offset: number;
+  // B-SEG-RECORTE-PATIO F10b — alcance efetivo e conjunto legível resolvidos no SERVIÇO (leitor injetado),
+  // que o repositório aplica junto com a visibilidade do prestador e do pátio.
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 export type ListTowDriverResult = {
@@ -46,6 +52,10 @@ export type CreateTowDriverInput = Omit<
   "id" | "isActive" | "createdAt" | "updatedAt"
 > & {
   readonly isActive?: boolean;
+  // B-SEG-RECORTE-PATIO F10b — alcance efetivo do autor (portão de filial da escrita) e o conjunto legível
+  // (a mutação M10b-create troca a escrita pelo conjunto legível; o portão usa o alcance de ESCRITA).
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 export type UpdateTowDriverInput = Partial<
@@ -62,6 +72,10 @@ export type UpdateTowDriverInput = Partial<
 > & {
   readonly tenantId: string;
   readonly driverId: string;
+  // B-SEG-RECORTE-PATIO F10b — alcance efetivo do autor (portão de filial da escrita) e o conjunto legível
+  // (a mutação M10b-update troca a escrita pelo conjunto legível; o portão usa o alcance de ESCRITA).
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 export type LinkUserToTowDriverInput = {
@@ -72,6 +86,10 @@ export type LinkUserToTowDriverInput = {
   readonly yardId: string;
   readonly usualVehicleId?: string;
   readonly createdBy: string;
+  // B-SEG-RECORTE-PATIO F10b — alcance efetivo do autor (from-user nasce sem filial: só ORGANIZATION) e o conjunto
+  // legível (a mutação M10b-from-user troca a escrita pelo conjunto legível; o portão usa o alcance de ESCRITA).
+  readonly actorReach: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
 };
 
 export type TowDriverMeInfo = {

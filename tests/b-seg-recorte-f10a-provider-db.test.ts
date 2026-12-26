@@ -132,11 +132,11 @@ if (!connectionString) {
     assert.deepEqual(await snapshot(), before, `${user} ${method}: nada gravado`);
   }
 
-  const newPlate = () => `V${randomUUID().replaceAll("-", "").slice(0, 7)}`.toUpperCase();
+  const newPlate = () => randomUUID().replaceAll("-", "").slice(0, 7).toUpperCase();
   const newVehicle = (yardId: string): Json => ({
     plate: newPlate(), kind: "MUNK", supplierId: seed.supplier, yardId, authorizedUntil: "2030-01-15",
   });
-  const VISIBLE_TO_X = ["F10AGL05", "F10AVX01", "F10ALX03"]; // filial X (com e sem pátio) + geral
+  const VISIBLE_TO_X = ["F10AGL05", "F10ALX03", "F10AVX01"]; // filial X (com e sem pátio) + geral (ordenado: a lista ordena)
 
   test("T-F10a-WIRE-DB setup: app real, fábrica default e papel sem bypass", async () => {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
@@ -223,6 +223,22 @@ if (!connectionString) {
     assert.equal(ownBranch.status, 200, JSON.stringify(ownBranch.body));
     const ownOrg = await call("org", "PATCH", `/provider-vehicles/${seed.vehicles.vyB}`, { is_active: false });
     assert.equal(ownOrg.status, 200, JSON.stringify(ownOrg.body));
+  });
+
+  test("T-F10a-NO-READER-DB: sem leitor de escopo as 4 portas respondem 503 e nada muda, nem para a organização", async () => {
+    const [{ ProviderVehicleService }, { RlsPrismaProviderVehicleRepository }] = await Promise.all([
+      import("../src/modules/provider-vehicles/provider-vehicle.service.js"),
+      import("../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js"),
+    ]);
+    const service = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role!.client));
+    const actor = { tenantId: seed.tenant, userId: seed.users.org, roles: ["tenant_admin" as const], permissions: [] };
+    const unavailable = (error: unknown) => (error as { statusCode?: number }).statusCode === 503 && (error as { reason?: string }).reason === "scope_reader_unavailable";
+    const before = await snapshot();
+    await assert.rejects(service.list(actor, {}), unavailable);
+    await assert.rejects(service.get(actor, seed.vehicles.vxA), unavailable);
+    await assert.rejects(service.create(actor, newVehicle(seed.yardA)), unavailable);
+    await assert.rejects(service.update(actor, seed.vehicles.vxA, { is_active: false }), unavailable);
+    assert.deepEqual(await snapshot(), before);
   });
 
   after(async () => {

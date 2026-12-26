@@ -13,9 +13,8 @@ import { TowDriverError } from "./tow-driver.types.js";
 import type { ChildActor, TowDriverRepository, TowDriverWriteCheck } from "./tow-driver.repository.js";
 import { resolveSupplierActorAccessInTx } from "../suppliers/supplier-access-scope.repository.js";
 import { buildSupplierChildParentWhere, type SupplierActorAccess } from "../suppliers/supplier-access-scope.js";
-import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { canReadBranchResource, canWriteBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
-import { canAccessRequiredYard, resolveUserAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canReadBranchResource, canWriteBranchResource, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -25,9 +24,8 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
   async create(input: CreateTowDriverInput): Promise<TowDriver> {
     try {
       // Recorte de filial (B-SEG-RECORTE-PATIO F10b): gravar em X exige a filial X (ou a organização); a geral, só a
-      // organização. Quem só tem um pátio não grava guincheiro (vê, mas não edita).
-      const reach = await this.reachOf({ tenantId: input.tenantId, userId: input.createdBy ?? "" });
-      if (!canWriteBranchResource(reach, input.branchId ?? null)) throw branchWriteForbidden(); // segrecorte:F10b:create predicate
+      // organização. Quem só tem um pátio não grava guincheiro (vê, mas não edita). O alcance chega resolvido do serviço.
+      if (!canWriteBranchResource(input.actorReach, input.branchId ?? null)) throw branchWriteForbidden(); // segrecorte:F10b:create predicate
       const driver = await this.client.towDriver.create({
         data: {
           tenant_id: input.tenantId,
@@ -53,16 +51,17 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
 
   async list(input: ListTowDriverInput): Promise<ListTowDriverResult> {
     // B-LEG-M09-03a-v (462 §3): visibilidade do prestador pai pela relação, em adição aos filtros próprios — e o
-    // recorte de filial novo (B-SEG-RECORTE-PATIO F10b) dentro da MESMA consulta, antes de busca/total/paginação.
+    // recorte de filial novo (B-SEG-RECORTE-PATIO F10b) dentro da MESMA consulta, antes de busca/total/paginação. O
+    // alcance e o conjunto legível chegam resolvidos do serviço (leitor de fiação); aqui só a visibilidade do prestador.
     const actor = { tenantId: input.tenantId, userId: input.actorUserId };
-    const scope = await this.resolveReadScope(actor);
-    const parent = buildSupplierChildParentWhere(actor, scope.access);
+    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
+    const parent = buildSupplierChildParentWhere(actor, access);
     const where: Prisma.TowDriverWhereInput = {
       AND: [
         buildWhere(input),
-        ...this.yardWhere(scope.reach),
+        ...this.yardWhere(input.actorReach),
         ...(parent ? [{ supplier: { is: parent } }] : []),
-        ...this.branchReadWhere(scope.access, scope.readable),
+        ...this.branchReadWhere(access, input.readable),
       ],
     };
     const [items, total] = await Promise.all([
@@ -77,15 +76,20 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     return driver ? mapDriverRecord(driver) : undefined;
   }
 
-  async findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
-    const scope = await this.resolveReadScope(actor);
-    const parent = buildSupplierChildParentWhere(actor, scope.access);
+  async findVisibleById(
+    actor: ChildActor,
+    driverId: string,
+    reach: EffectiveUserAccessScope,
+    readable: ReadableBranchResourceScope,
+  ): Promise<TowDriver | undefined> {
+    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
+    const parent = buildSupplierChildParentWhere(actor, access);
     const driver = await this.client.towDriver.findFirst({
-      where: { AND: [{ tenant_id: actor.tenantId, id: driverId }, ...this.yardWhere(scope.reach), ...(parent ? [{ supplier: { is: parent } }] : [])] },
+      where: { AND: [{ tenant_id: actor.tenantId, id: driverId }, ...this.yardWhere(reach), ...(parent ? [{ supplier: { is: parent } }] : [])] },
     });
     if (!driver) return undefined;
     // Recorte de filial no detalhe: fora da filial alcançada = o mesmo "não encontrado". Motorista vinculado segue só o prestador.
-    if (!scope.access.isLinkedDriver && !canReadBranchResource(scope.readable, driver.branch_id ?? null)) return undefined; // segrecorte:F10b:get predicate
+    if (!access.isLinkedDriver && !canReadBranchResource(readable, driver.branch_id ?? null)) return undefined; // segrecorte:F10b:get predicate
     return mapDriverRecord(driver);
   }
 
@@ -95,41 +99,13 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     return reach.organizationWide ? [] : [{ yard_id: { in: [...reach.yardIds] } }];
   }
 
-  private async reachOf(actor: ChildActor): Promise<EffectiveUserAccessScope> {
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actor.userId)) {
-      return resolveUserAccessScope([]);
-    }
-    return readEffectiveReachInTx(this.client as Prisma.TransactionClient, actor);
-  }
-
-  // Leitura: alcance efetivo, visibilidade do prestador pai (462 §3) e — para quem NÃO é motorista vinculado — o
-  // recorte de filial novo (B-SEG-RECORTE-PATIO F10b): vê a filial dos próprios pátios e as gerais, nunca a filial
-  // alheia. O motorista vinculado segue vendo só o próprio prestador, sem somar a filial (decisoes-dono.md:550).
-  private async resolveReadScope(
-    actor: ChildActor,
-  ): Promise<{ readonly access: SupplierActorAccess; readonly reach: EffectiveUserAccessScope; readonly readable: ReadableBranchResourceScope }> {
-    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
-    const reach = await this.reachOf(actor);
-    const yardIds = [...reach.yardIds];
-    const yards = yardIds.length === 0
-      ? []
-      : await this.client.yard.findMany({ where: { tenant_id: actor.tenantId, id: { in: yardIds } }, select: { id: true, branch_id: true } });
-    const readable = await resolveReadableBranchResourceScope(
-      reach,
-      { listYardBranches: async () => yards.map((yard) => ({ yardId: yard.id, branchId: yard.branch_id })) },
-      actor.tenantId,
-    );
-    return { access, reach, readable };
-  }
-
   private branchReadWhere(access: SupplierActorAccess, readable: ReadableBranchResourceScope): Prisma.TowDriverWhereInput[] {
     if (access.isLinkedDriver) return [];
     return [readableBranchWhere(readable)]; // segrecorte:F10b:list predicate
   }
 
   // O vínculo já existente só volta a quem alcança o pátio dele.
-  private async assertReusable(actor: ChildActor, existing: TowDriver): Promise<void> {
-    const reach = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, actor);
+  private async assertReusable(existing: TowDriver, reach: EffectiveUserAccessScope): Promise<void> {
     if (!canAccessRequiredYard(reach, existing.yardId)) {
       throw new TowDriverError(409, "TOW_DRIVER_CONFLICT", "user_already_linked", "This user is already linked to another active tow driver.");
     }
@@ -153,13 +129,12 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     try {
       // from-user nasce SEM filial (branch_id null): pela regra "a geral exige a organização", só ORGANIZATION cria por
       // esta rota (B-SEG-RECORTE-PATIO F10b; plano :1045). Confere antes do reuso/precedência.
-      const reach = await this.reachOf({ tenantId: input.tenantId, userId: input.createdBy });
-      if (!canWriteBranchResource(reach, null)) throw branchWriteForbidden(); // segrecorte:F10b:from-user predicate
+      if (!canWriteBranchResource(input.actorReach, null)) throw branchWriteForbidden(); // segrecorte:F10b:from-user predicate
       // Check for existing active driver with same user (unique partial)
       const existing = await this.findByUserId(input.tenantId, input.userId);
       if (existing) {
         if (existing.supplierId === input.supplierId) {
-          await this.assertReusable({ tenantId: input.tenantId, userId: input.createdBy }, existing);
+          await this.assertReusable(existing, input.actorReach);
           return existing;
         }
         throw new TowDriverError(409, "TOW_DRIVER_CONFLICT", "user_already_linked", "This user is already linked to another active tow driver.");
@@ -184,7 +159,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
         const existing = await this.findByUserId(input.tenantId, input.userId);
         if (existing) {
           if (existing.supplierId === input.supplierId) {
-            await this.assertReusable({ tenantId: input.tenantId, userId: input.createdBy }, existing);
+            await this.assertReusable(existing, input.actorReach);
             return existing;
           }
           throw new TowDriverError(409, "TOW_DRIVER_CONFLICT", "user_already_linked", "This user is already linked to another active tow driver.");
@@ -212,7 +187,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     }
     // Garantia de recorte de filial (B-SEG-RECORTE-PATIO F10b): a filial ATUAL e a de DESTINO têm de caber em quem grava;
     // a geral (branch null), só a organização. Confere na mesma transação da gravação, antes de qualquer escrita.
-    const reach = await this.reachOf({ tenantId: input.tenantId, userId: input.updatedBy ?? "" });
+    const reach = input.actorReach;
     const branchTargets: ReadonlyArray<string | null> = [current.branchId ?? null, (input.branchId ?? current.branchId) ?? null];
     if (!branchTargets.every((branchId) => canWriteBranchResource(reach, branchId))) throw branchWriteForbidden(); // segrecorte:F10b:update predicate
     try {
@@ -253,8 +228,8 @@ export class RlsPrismaTowDriverRepository implements TowDriverRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaTowDriverRepository(tx).findById(tenantId, driverId));
   }
 
-  findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
-    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaTowDriverRepository(tx).findVisibleById(actor, driverId));
+  findVisibleById(actor: ChildActor, driverId: string, reach: EffectiveUserAccessScope, readable: ReadableBranchResourceScope): Promise<TowDriver | undefined> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaTowDriverRepository(tx).findVisibleById(actor, driverId, reach, readable));
   }
 
   findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined> {

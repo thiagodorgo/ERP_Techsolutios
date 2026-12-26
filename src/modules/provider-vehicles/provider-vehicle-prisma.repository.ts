@@ -22,13 +22,10 @@ import {
 import type { ChildActor, ProviderVehicleRepository } from "./provider-vehicle.repository.js";
 import { resolveSupplierActorAccessInTx, resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
 import { buildSupplierChildParentWhere, type SupplierActorAccess } from "../suppliers/supplier-access-scope.js";
-import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { canReadBranchResource, canWriteBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
-import { canAccessRequiredYard, resolveUserAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canReadBranchResource, canWriteBranchResource, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class PrismaProviderVehicleRepository implements ProviderVehicleRepository {
   constructor(private readonly client: PrismaExecutor) {}
@@ -41,7 +38,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
         select: { id: true, branch_id: true },
       });
       const actor = { tenantId: input.tenantId, userId: input.actorUserId };
-      const reach = await this.reachOf(actor);
+      const reach = input.actorReach;
       // Pátio de outra organização ou fora do alcance de quem cria: o mesmo "não encontrado".
       if (!yard || !canAccessRequiredYard(reach, yard.id)) throw yardNotFoundError();
       // Recorte de filial (B-SEG-RECORTE-PATIO F10a): gravar em X exige a filial X (ou a organização); a geral (pátio sem
@@ -85,9 +82,9 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
     // B-LEG-M09-03a-v (462 §3): visibilidade do prestador pai pela relação, em adição aos filtros próprios — e o
     // recorte de filial novo (B-SEG-RECORTE-PATIO F10a) dentro da MESMA consulta, antes de busca/total/paginação.
     const actor = { tenantId: input.tenantId, userId: input.actorUserId };
-    const scope = await this.resolveReadScope(actor);
+    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
     const where: Prisma.ProviderVehicleWhereInput = {
-      AND: [buildWhere(input), ...this.supplierYardWhere(actor, scope.access, scope.reach), ...this.branchReadWhere(scope.access, scope.readable)],
+      AND: [buildWhere(input), ...this.supplierYardWhere(actor, access, input.actorReach), ...this.branchReadWhere(access, input.readable)],
     };
     const [items, total] = await Promise.all([
       this.client.providerVehicle.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
@@ -101,14 +98,14 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
     return vehicle ? mapVehicleRecord(vehicle) : undefined;
   }
 
-  async findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
-    const scope = await this.resolveReadScope(actor);
+  async findVisibleById(actor: ChildActor, vehicleId: string, reach: EffectiveUserAccessScope, readable: ReadableBranchResourceScope): Promise<ProviderVehicle | undefined> {
+    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
     const vehicle = await this.client.providerVehicle.findFirst({
-      where: { AND: [{ tenant_id: actor.tenantId, id: vehicleId }, ...this.supplierYardWhere(actor, scope.access, scope.reach)] },
+      where: { AND: [{ tenant_id: actor.tenantId, id: vehicleId }, ...this.supplierYardWhere(actor, access, reach)] },
     });
     if (!vehicle) return undefined;
     // Recorte de filial no detalhe: fora da filial alcançada = o mesmo "não encontrado". Motorista vinculado segue só o prestador.
-    if (!scope.access.isLinkedDriver && !canReadBranchResource(scope.readable, vehicle.branch_id ?? null)) return undefined; // segrecorte:F10a:get predicate
+    if (!access.isLinkedDriver && !canReadBranchResource(readable, vehicle.branch_id ?? null)) return undefined; // segrecorte:F10a:get predicate
     return mapVehicleRecord(vehicle);
   }
 
@@ -133,7 +130,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       // Alcance por pátio: o atual e o de destino (fora dele, como inexistente), para qualquer campo. O reboque antigo
       // sem pátio não é de pátio nenhum: segue só a visibilidade do prestador, como antes.
       const actor = { tenantId: input.tenantId, userId: input.actorUserId };
-      const reach = await this.reachOf(actor);
+      const reach = input.actorReach;
       if (current.yardId && !canAccessRequiredYard(reach, current.yardId)) throw providerVehicleNotFoundError();
       if (input.supplierId !== undefined && input.supplierId !== current.supplierId) await this.assertSupplierVisible(actor, input.supplierId);
 
@@ -212,12 +209,6 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
     }
   }
 
-  // Alcance EFETIVO de quem age; ator fora do formato de pessoa não alcança nada.
-  private async reachOf(actor: ChildActor): Promise<EffectiveUserAccessScope> {
-    if (!UUID_RE.test(actor.userId)) return resolveUserAccessScope([]);
-    return readEffectiveReachInTx(this.client as Prisma.TransactionClient, actor);
-  }
-
   private async assertSupplierVisible(actor: ChildActor, supplierId: string): Promise<void> {
     const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, actor);
     const supplier = await this.client.supplier.findFirst({
@@ -237,27 +228,9 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
     if (!party) throw transporterNotFoundError();
   }
 
-  // Leitura: alcance efetivo (filial legada + pátios derivados), visibilidade do prestador pai (462 §3) e — para quem
-  // NÃO é motorista vinculado — o recorte de filial novo (B-SEG-RECORTE-PATIO F10a): vê a filial dos próprios pátios e as
-  // gerais, nunca a filial alheia. O motorista vinculado segue vendo só o próprio prestador, sem somar a filial
-  // (decisoes-dono.md:550). O leitor de pátio e o de filial rodam no mesmo client/RLS da consulta.
-  private async resolveReadScope(
-    actor: ChildActor,
-  ): Promise<{ readonly access: SupplierActorAccess; readonly reach: EffectiveUserAccessScope; readonly readable: ReadableBranchResourceScope }> {
-    const access = await resolveSupplierActorAccessInTx(this.client as Prisma.TransactionClient, actor);
-    const reach = await this.reachOf(actor);
-    const yardIds = [...reach.yardIds];
-    const yards = yardIds.length === 0
-      ? []
-      : await this.client.yard.findMany({ where: { tenant_id: actor.tenantId, id: { in: yardIds } }, select: { id: true, branch_id: true } });
-    const readable = await resolveReadableBranchResourceScope(
-      reach,
-      { listYardBranches: async () => yards.map((yard) => ({ yardId: yard.id, branchId: yard.branch_id })) },
-      actor.tenantId,
-    );
-    return { access, reach, readable };
-  }
-
+  // Leitura: visibilidade do prestador pai (462 §3) com o alcance efetivo já resolvido no serviço e, para quem NÃO é
+  // motorista vinculado, o recorte de filial novo (B-SEG-RECORTE-PATIO F10a): vê a filial dos próprios pátios e as gerais,
+  // nunca a filial alheia. O motorista vinculado segue vendo só o próprio prestador (decisoes-dono.md:550).
   private supplierYardWhere(actor: ChildActor, access: SupplierActorAccess, reach: EffectiveUserAccessScope): Prisma.ProviderVehicleWhereInput[] {
     const parent = buildSupplierChildParentWhere(actor, access);
     const where: Prisma.ProviderVehicleWhereInput[] = parent ? [{ supplier: { is: parent } }] : [];
@@ -287,8 +260,8 @@ export class RlsPrismaProviderVehicleRepository implements ProviderVehicleReposi
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findById(tenantId, vehicleId));
   }
 
-  findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
-    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findVisibleById(actor, vehicleId));
+  findVisibleById(actor: ChildActor, vehicleId: string, reach: EffectiveUserAccessScope, readable: ReadableBranchResourceScope): Promise<ProviderVehicle | undefined> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findVisibleById(actor, vehicleId, reach, readable));
   }
 
   findByPlateInTenant(tenantId: string, plate: string): Promise<ProviderVehicle[]> {

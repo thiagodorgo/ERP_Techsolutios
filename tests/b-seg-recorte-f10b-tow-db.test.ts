@@ -195,7 +195,7 @@ if (!connectionString) {
   test("T-F10b-DB/filter-search: a busca corre dentro do recorte, em itens e total", async () => {
     assert.deepEqual(await list("yardA", "?search=Condutor"), { names: VISIBLE_TO_X, total: 2 });
     assert.deepEqual(await list("yardA", `?search=${encodeURIComponent("YA")}`), { names: [], total: 0 }, "YA existe mas está fora do recorte");
-    assert.deepEqual(await list("org", `?search=${encodeURIComponent("YA")}`), { names: ["Condutor YA", "Condutor YB"], total: 2 });
+    assert.deepEqual(await list("org", `?search=${encodeURIComponent("Condutor Y")}`), { names: ["Condutor YA", "Condutor YB"], total: 2 });
   });
 
   test("T-F10b-DB/create: pátio A não cria; filial X cria na própria filial; filial X não cria geral; organização cria", async () => {
@@ -232,6 +232,23 @@ if (!connectionString) {
     assert.equal(byOrg.status, 201, JSON.stringify(byOrg.body));
     assert.equal(byOrg.body.data.branchId, null, "from-user nasce sem filial");
     assert.equal(byOrg.body.data.userId, seed.linkedUser);
+  });
+
+  test("T-F10b-NO-READER-DB: sem leitor de escopo as 5 portas respondem 503 e nada muda, nem para a organização", async () => {
+    const [{ TowDriverService }, { RlsPrismaTowDriverRepository }] = await Promise.all([
+      import("../src/modules/tow-drivers/tow-driver.service.js"),
+      import("../src/modules/tow-drivers/tow-driver-prisma.repository.js"),
+    ]);
+    const service = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client));
+    const actor = { tenantId: seed.tenant, userId: seed.users.org, roles: ["tenant_admin" as const], permissions: [] };
+    const unavailable = (error: unknown) => (error as { statusCode?: number }).statusCode === 503 && (error as { reason?: string }).reason === "scope_reader_unavailable";
+    const before = await snapshot();
+    await assert.rejects(service.list(actor, {}), unavailable);
+    await assert.rejects(service.get(actor, seed.drivers.xA1), unavailable);
+    await assert.rejects(service.create(actor, newDriver(seed.yardA, seed.branchX)), unavailable);
+    await assert.rejects(service.update(actor, seed.drivers.xA1, { fullName: "Sem leitor" }), unavailable);
+    await assert.rejects(service.linkUserToDriver(actor, { userId: seed.linkedUser, fullName: "Vinculado", supplierId: seed.supplier, yardId: seed.yardA }), unavailable);
+    assert.deepEqual(await snapshot(), before);
   });
 
   after(async () => {

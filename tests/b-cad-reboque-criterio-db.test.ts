@@ -7,6 +7,8 @@ import test, { after } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
 import { PrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
 import { ProviderVehicleError, type ProviderVehicleActorContext } from "../src/modules/provider-vehicles/provider-vehicle.types.js";
@@ -37,6 +39,17 @@ if (!connectionString) {
   const admin = createPrismaClient(connectionString);
   const tenantIds: string[] = [];
 
+  // Fiação F10a: o repositório Prisma recebe o alcance já resolvido pelo serviço. Chamadas DIRETAS ao repositório
+  // (sem o serviço) declaram o alcance da organização inteira, que é o alcance da pessoa usada nestas provas.
+  const orgReach = {
+    organizationWide: true,
+    branchIds: new Set<string>(),
+    yardIds: new Set<string>(),
+    teamIds: new Set<string>(),
+    authorityIds: new Set<string>(),
+  };
+  const orgReadable = { organizationWide: true, branchIds: new Set<string>(), includesGlobal: true };
+
   after(async () => {
     await admin.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
@@ -59,7 +72,7 @@ if (!connectionString) {
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Gestor", email: `g-${suffix}@example.invalid`, status: "active" } });
     await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, created_by: user.id, updated_by: user.id, scope_type: "ORGANIZATION" } });
     const actor: ProviderVehicleActorContext = { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: ["provider_vehicles:create"] };
-    const service = new ProviderVehicleService(new PrismaProviderVehicleRepository(admin));
+    const service = new ProviderVehicleService(new PrismaProviderVehicleRepository(admin), undefined, new RlsUserAccessScopeRepository(admin), new RlsYardBranchReader(admin));
     return { tenantId: tenant.id, branch, yard, supplier, actor, service, suffix };
   }
 
@@ -200,7 +213,7 @@ if (!connectionString) {
     assert.equal(created.branchId, w.branch.id);
     // Edição (direto no repositório, sem a resolução de visibilidade do serviço): filial diferente → 422.
     await assert.rejects(
-      () => repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, vehicleId: created.id, branchId: otherBranch.id, yardId: w.yard.id }),
+      () => repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, actorReach: orgReach, readable: orgReadable, vehicleId: created.id, branchId: otherBranch.id, yardId: w.yard.id }),
       isErr(422, "branch_yard_mismatch"),
     );
   });
@@ -210,13 +223,13 @@ if (!connectionString) {
     const repo = new PrismaProviderVehicleRepository(admin);
     const plateL = await uniquePlate("L");
     const v1 = await w.service.create(w.actor, { plate: plateL, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" });
-    await repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, vehicleId: v1.id, isActive: false });
+    await repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, actorReach: orgReach, readable: orgReadable, vehicleId: v1.id, isActive: false });
     await assert.rejects(
       () => w.service.create(w.actor, { plate: plateL, kind: "LANCA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" }),
       isErr(409, "inactive_plate_duplicate"),
     );
     // A saída é REATIVAR o reboque existente (não cadastrar outro).
-    const reativado = await repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, vehicleId: v1.id, isActive: true });
+    const reativado = await repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, actorReach: orgReach, readable: orgReadable, vehicleId: v1.id, isActive: true });
     assert.ok(reativado);
     assert.equal(reativado.isActive, true);
   });
