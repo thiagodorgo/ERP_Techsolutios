@@ -224,3 +224,82 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("T-08 · validade com data lida velha não apaga a data gravada", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET ||= "dev-only-change-me";
+  const { randomUUID } = await import("node:crypto");
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, { signAccessToken }, suppliers, tow, yards, vehicles] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+    import("../src/modules/auth/services/jwt.service.js"),
+    import("../src/modules/suppliers/supplier.service.js"),
+    import("../src/modules/tow-drivers/tow-driver.service.js"),
+    import("../src/modules/yard/yard.service.js"),
+    import("../src/modules/provider-vehicles/provider-vehicle.service.js"),
+  ]);
+  tow.resetTowRuntimeForTests();
+  vehicles.resetDefaultProviderVehicleService();
+  const store = new InMemoryCoreSaasStore();
+  const registry = new CoreSaasRegistry(store);
+  const tenant = registry.createTenant({ name: "Organização de teste", modules: ["patios"] } as never);
+  const user = registry.createUser({ tenantId: tenant.id, name: "Supervisor de teste", email: `${randomUUID()}@example.test`, roles: ["legacy_yard_supervisor"] } as never);
+  suppliers.getMemorySupplierRepositoryForTests().accessDirectory.grant(tenant.id, user.id, { type: "ORGANIZATION", resourceId: null });
+  const supplier = await suppliers.getMemorySupplierRepositoryForTests().create({ tenantId: tenant.id, name: "Prestador de teste", status: "active" });
+  const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId: tenant.id, branchId: randomUUID(), name: "Pátio de teste", address: "Rua de teste" });
+  const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["legacy_yard_supervisor"] } as never);
+  const server = createApp(new MemoryCoreSaasAdapter(registry)).listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Servidor de teste sem porta");
+    const patch = async (id: string, body: Record<string, unknown>) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/provider-vehicles/${id}`, {
+        method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": "/cadastros/reboques" }, body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() as any };
+    };
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": "/cadastros/reboques" };
+    const create = async (plate: string) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/provider-vehicles`, {
+        method: "POST", headers, body: JSON.stringify({ plate, kind: "RAMPA", supplier_id: supplier.id, yard_id: yard.id, authorized_until: "2099-01-10" }),
+      });
+      const body = await response.json() as any;
+      assert.equal(response.status, 201, JSON.stringify(body));
+      return body.data.id as string;
+    };
+    const read = async (id: string) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/provider-vehicles/${id}`, { headers });
+      const body = await response.json() as any;
+      assert.equal(response.status, 200, JSON.stringify(body));
+      return body.data;
+    };
+    const withDate = await create("ABC1D23");
+    const noDate = await create("DEF1G23");
+    assert.equal((await patch(noDate, { authorized_until: null })).status, 200);
+    const original = (await read(withDate)).authorizedUntil;
+    for (const expected of ["2099-01-09", null]) {
+      const rejected = await patch(withDate, { expected_authorized_until: expected, authorized_until: "2099-02-12" });
+      assert.deepEqual([rejected.status, rejected.body.error.reason], [409, "authorization_changed"]);
+      assert.equal((await read(withDate)).authorizedUntil, original);
+    }
+    const sameDay = await patch(withDate, { expected_authorized_until: "2099-01-10T17:30:00-03:00", authorized_until: "2099-02-12" });
+    assert.equal(sameDay.status, 200, JSON.stringify(sameDay.body));
+    assert.equal(sameDay.body.data.authorizedUntil.slice(0, 10), "2099-02-12");
+    const oldClient = await patch(withDate, { authorized_until: "2099-03-01" });
+    assert.equal(oldClient.status, 200, JSON.stringify(oldClient.body));
+    assert.equal(oldClient.body.data.authorizedUntil.slice(0, 10), "2099-03-01");
+    const firstDate = await patch(noDate, { expected_authorized_until: null, authorized_until: "2099-04-01" });
+    assert.equal(firstDate.status, 200, JSON.stringify(firstDate.body));
+    const staleNone = await patch(noDate, { expected_authorized_until: null, authorized_until: "2099-05-01" });
+    assert.deepEqual([staleNone.status, staleNone.body.error.reason], [409, "authorization_changed"]);
+    assert.equal((await read(noDate)).authorizedUntil.slice(0, 10), "2099-04-01");
+    const renewal = await patch(withDate, { expected_authorized_until: "2099-03-01", renew_authorization: true });
+    assert.deepEqual([renewal.status, renewal.body.error.reason], [400, "renewal_conflicting_fields"]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
