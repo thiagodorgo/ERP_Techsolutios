@@ -273,9 +273,12 @@ if (!databaseUrl) {
     const m = await mundo();
     const { PrismaAuthorityRemovalRepository } = await import("../src/modules/authority/authority-removal.repository.js");
     const repositorio = new PrismaAuthorityRemovalRepository(m.h.client);
+    // D-DONO-2412-PEDIDO-DO-POLICIAL-NUNCA-REJEITADO: o pedido entra mesmo sem pátio; o serviço válido é da triagem.
+    const perfil = await m.h.admin.jurisdictionProfile.create({ data: { tenant_id: m.org, name: "Perfil sintético de remoção", scope: "PUBLIC_AGREEMENT" } });
+    const servico = await m.h.admin.serviceCatalog.create({ data: { tenant_id: m.org, name: "Remoção para triagem", service_type: "reboque", custody_profile_id: perfil.id } });
     const pedir = async (plate: string, dados: { yardId?: string; authorityUnitId?: string }) => {
       const r = await repositorio.createRemoval({
-        tenantId: m.org, credentialId: m.credencial, plate, removalServiceCatalogId: m.catalogo, requestedAt: new Date(), ...dados,
+        tenantId: m.org, credentialId: m.credencial, plate, removalServiceCatalogId: servico.id, requestedAt: new Date(), ...dados,
       });
       const [chamado] = await m.h.admin.$queryRaw<Array<{ id: string; status: string; os: string | null; patio: string | null }>>`
         SELECT id::text, status, work_order_id::text AS os, yard_id::text AS patio FROM authority_removal_requests WHERE tenant_id = ${m.org}::uuid AND plate = ${plate}`;
