@@ -563,3 +563,24 @@ test("estorno financeiro de processo arrematado preserva cobranças e processo",
     assert.equal(after.entries.items.find((item) => item.reversalOf === receipt.entryId)?.amount, 100);
   } finally { patched.mock.restore(); }
 });
+
+test("estorno após saída com veículo fora reabre débito sem alterar processo", async () => {
+  const w = await world();
+  await addCharge(w, "100.00");
+  const { receipt } = await pay(w, "100.00");
+  const impound = getMemoryImpoundRepositoryForTests();
+  const original = impound.findProcessById.bind(impound);
+  const patched = mock.method(impound, "findProcessById", async (tenantId: string, id: string) => {
+    const process = await original(tenantId, id);
+    return process ? { ...process, status: "RELEASED" as const } : process;
+  });
+  try {
+    const before = await picture(w);
+    const result = await undo(w, receipt.settlementId, { client_action_id: randomUUID(), reason: REASON, vehicle_location: "OUTSIDE" });
+    const after = await picture(w);
+    assert.equal(result.reversal.reopenedChargeCount, 1);
+    assert.equal(cash(after), 0);
+    assert.ok(after.charges.every((charge) => charge.settledAt === undefined));
+    assert.equal(after.events.filter((event) => event.type === "STATUS_CHANGE").length, before.events.filter((event) => event.type === "STATUS_CHANGE").length);
+  } finally { patched.mock.restore(); }
+});

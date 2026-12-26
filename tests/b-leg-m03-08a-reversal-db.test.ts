@@ -1101,6 +1101,20 @@ if (!connectionString) {
     assert.equal(charges.length, act.chargeIds.length);
     assert.ok(charges.every((charge) => charge.settled_at === null));
   });
+  test("estorno após saída real mantém saída e reabre o débito", async () => {
+    const w = await seedWorld("outside");
+    const r = await readyToLeave(w);
+    assert.equal((await release.consume(releaseActor(w), r.processId)).release.status, "COMPLETED");
+    const before = await rows(`SELECT status, frozen_at, billing_entered_at, billing_entry_locked_at FROM impound_processes WHERE id = $1::uuid`, r.processId);
+    const exits = await rows(`SELECT status, released_at FROM impound_releases WHERE process_id = $1::uuid`, r.processId);
+    const reply = await undo(w.org, r.processId, r.act.id, { ...reverseBody(), vehicle_location: "OUTSIDE" });
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    assert.deepEqual(await rows(`SELECT status, frozen_at, billing_entered_at, billing_entry_locked_at FROM impound_processes WHERE id = $1::uuid`, r.processId), before);
+    assert.deepEqual(await rows(`SELECT status, released_at FROM impound_releases WHERE process_id = $1::uuid`, r.processId), exits);
+    const charges = await rows(`SELECT settled_at FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND id = ANY($3::uuid[])`, w.tenantId, r.processId, r.act.chargeIds);
+    assert.equal(charges.length, r.act.chargeIds.length);
+    assert.ok(charges.every((charge) => charge.settled_at === null));
+  });
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
