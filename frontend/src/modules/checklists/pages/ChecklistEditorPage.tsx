@@ -92,6 +92,7 @@ import {
 } from "../checklist.service";
 import { CHECKLIST_STATUS_TONE, resolveChecklistComponentTile } from "../checklist-tiles";
 import {
+  APPLICABILITY_MISSING_HERE_MESSAGE,
   APPLICABILITY_MISSING_MESSAGE,
   ApplicabilitySection,
   applicabilityErrorMessage,
@@ -992,7 +993,7 @@ export function ChecklistEditorPage({
           mensagem que o Publicar carrega no title e dispara no clique. */}
       {canPublish && !publishState.message && checklist.status !== "inactive" && lacksApplicability(applicability) ? (
         <div className="ckb-ed-rule-note ckb-ed-rule-note--erro" role="status">
-          <span>{APPLICABILITY_MISSING_MESSAGE}</span>
+          <span>{tab === "aplicabilidade" ? APPLICABILITY_MISSING_HERE_MESSAGE : APPLICABILITY_MISSING_MESSAGE}</span>
           {tab === "aplicabilidade" ? null : (
             <button type="button" className="ckb-ed-btn ckb-ed-btn--rule" onClick={() => handleTabChange("aplicabilidade")}>
               Abrir aplicabilidade

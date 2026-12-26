@@ -37,6 +37,10 @@ export const APPLICABILITY_VEHICLE_LABELS: Readonly<Record<ApplicabilityVehicleT
 export const APPLICABILITY_MISSING_MESSAGE =
   "Este modelo ainda não vale para nenhuma vistoria. Abra a aba Aplicabilidade e adicione ao menos uma regra.";
 
+/** O mesmo aviso, para quem já está na aba das regras. */
+export const APPLICABILITY_MISSING_HERE_MESSAGE =
+  "Este modelo ainda não vale para nenhuma vistoria. Adicione ao menos uma regra abaixo.";
+
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   applicability_incomplete:
     "Falta dizer onde este modelo vale. Na aba Aplicabilidade, deixe ao menos uma regra ativa, com a etapa e, para o pátio, o tipo de veículo.",
