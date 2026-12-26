@@ -30,6 +30,26 @@ if (!connectionString) {
 } else {
   const connection = connectionString;
 
+  test("F21: publicação recusada preserva o modelo vazio no Postgres", async () => {
+    await withPostgresChecklistApi(connection, async ({ baseUrl, headers, client, tenantId }) => {
+      const created = await requestJson(baseUrl, "/api/v1/tenant/checklists", {
+        method: "POST", headers,
+        body: { name: `Vistoria vazia ${suffix()}`, type: "custom", schema: {}, components: [{ type: "observation", label: "Observação", required: false }] },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const id = created.body.data.id as string;
+      await client.$executeRaw`DELETE FROM checklist_template_components WHERE tenant_id = ${tenantId}::uuid AND template_id = ${id}::uuid`;
+      const before = await client.checklistTemplate.findFirstOrThrow({ where: { tenant_id: tenantId, id } });
+      const result = await requestJson(baseUrl, `/api/v1/tenant/checklists/${id}/publish`, {
+        method: "POST", headers, body: { expectedUpdatedAt: before.updated_at.toISOString() },
+      });
+      assert.equal(result.status, 422, JSON.stringify(result.body));
+      assert.equal(result.body.error.reason, "components_required");
+      const after = await client.checklistTemplate.findFirstOrThrow({ where: { tenant_id: tenantId, id } });
+      assert.deepEqual(after, before);
+    });
+  });
+
   test("F21: criação concorrente de modelos com mesmo nome produz um conflito", async () => {
     await withPostgresChecklistApi(connection, async ({ baseUrl, headers, client, tenantId }) => {
       const body = { name: `Vistoria concorrente ${suffix()}`, type: "custom", schema: {}, components: [{ type: "observation", label: "Observação", required: false }] };
