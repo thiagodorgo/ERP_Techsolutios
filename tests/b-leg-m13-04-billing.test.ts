@@ -89,7 +89,26 @@ test("F1: serviço restringe totais aos pátios autorizados", async () => {
   const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
   const repository = { async list() { return [{ amount: "1.00", currency: "BRL", processId: "a", yardId: "allowed" }, { amount: "9.00", currency: "BRL", processId: "b", yardId: "other" }]; } };
   const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "allowed" }]; } };
-  const report = await new BillingReportService(repository, scopes).list({ tenantId: "tenant", userId: "user" });
+  const report = await new BillingReportService(repository, scopes).list({ tenantId: "tenant", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
   assert.equal(report.totals.total, "1.00");
   assert.equal(report.total, 1);
+});
+
+test("F1: serviço passa organização e escopo à fonte", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  let received: { tenantId: string; yards: string[] } | undefined;
+  const source = { async list(tenantId: string, scope: { yardIds: ReadonlySet<string> }) { received = { tenantId, yards: [...scope.yardIds] }; return []; } };
+  const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "yard-a" }]; } };
+  await new BillingReportService(source, scopes).list({ tenantId: "org-a", userId: "u" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
+  assert.deepEqual(received, { tenantId: "org-a", yards: ["yard-a"] });
+});
+
+test("F1: serviço passa período e filtros à fonte", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const query = { view: "vehicles" as const, from: "2026-01-01", to: "2026-01-31", orderBy: "payment" as const };
+  let received: unknown;
+  const source = { async list(_tenant: string, _scope: unknown, filters: unknown) { received = filters; return []; } };
+  const scopes = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
+  await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "u" }, query);
+  assert.deepEqual(received, query);
 });
