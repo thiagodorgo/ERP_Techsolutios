@@ -1083,6 +1083,24 @@ if (!connectionString) {
     assert.deepEqual(await owed(w, p), { due: "700.00", days: 10 });
   });
 
+  test("estorno em lote real mantém lote e reabre cobranças", async () => {
+    const w = await seedWorld("real-lot");
+    const p = await newProcess(w);
+    await addCharge(w, p, "100.00");
+    const act = await pay(w, p, "100.00");
+    const eventId = await one(`INSERT INTO auction_events (tenant_id, name, auction_on, created_by, updated_by, client_action_id)
+      VALUES ($1::uuid, 'Leilão', CURRENT_DATE, $2::uuid, $2::uuid, $3::uuid) RETURNING id`, w.tenantId, w.org.userId, randomUUID());
+    const lotId = await one(`INSERT INTO auction_lots (tenant_id, event_id, process_id, created_by, updated_by)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $4::uuid) RETURNING id`, w.tenantId, eventId, p, w.org.userId);
+    await exec(`UPDATE impound_processes SET status = 'LOTTED' WHERE id = $1::uuid`, p);
+    const before = await rows(`SELECT status, withdrawn_at, withdraw_reason, withdrawn_by FROM auction_lots WHERE id = $1::uuid`, lotId);
+    const result = await undo(w.org, p, act.id);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.deepEqual(await rows(`SELECT status, withdrawn_at, withdraw_reason, withdrawn_by FROM auction_lots WHERE id = $1::uuid`, lotId), before);
+    const charges = await rows(`SELECT settled_at FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND id = ANY($3::uuid[])`, w.tenantId, p, act.chargeIds);
+    assert.equal(charges.length, act.chargeIds.length);
+    assert.ok(charges.every((charge) => charge.settled_at === null));
+  });
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -1090,7 +1108,7 @@ if (!connectionString) {
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
-        "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
+        "auction_lots", "auction_events", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
         "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
