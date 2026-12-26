@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { carryProfileEntries } from "./payout.service.js";
+import { PayoutError } from "./payout.types.js";
 import type {
   PayoutRecipient,
   PayoutRule,
@@ -14,7 +15,7 @@ export type CreatePayoutRecipientRecord = {
   readonly tenantId: string;
   readonly yardId: string;
   readonly displayName: string;
-  readonly effectiveFrom: Date;
+  readonly effectiveFrom?: Date;
   readonly paymentAccountRef?: string;
   readonly actorId: string;
   readonly occurredAt: Date;
@@ -24,6 +25,7 @@ export type CreatePayoutDraftRecord = PayoutScope & {
   readonly recipientId: string;
   readonly percentage: string;
   readonly reason: string;
+  readonly effectiveFrom?: Date;
   readonly actorId: string;
   readonly occurredAt: Date;
 };
@@ -42,8 +44,14 @@ export type PublishYardPayoutProfileRecord = {
 export type CreateDraftRuleFromProfileRecord = PayoutScope & {
   readonly profileId: string;
   readonly reason: string;
+  readonly effectiveFrom?: Date;
   readonly actorId: string;
   readonly occurredAt: Date;
+};
+
+export type PayoutRecipientWriteOptions = {
+  readonly requireUniqueActiveName?: boolean;
+  readonly effectiveFrom?: Date;
 };
 
 export type ActivatePayoutDraftRecord = {
@@ -64,7 +72,7 @@ export interface PayoutRepository {
   listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]>;
   recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean>;
   updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined>;
-  createRecipient(input: CreatePayoutRecipientRecord): Promise<PayoutRecipient>;
+  createRecipient(input: CreatePayoutRecipientRecord, options?: PayoutRecipientWriteOptions): Promise<PayoutRecipient>;
   confirmRecipientAccount(
     tenantId: string,
     recipientId: string,
@@ -72,11 +80,13 @@ export interface PayoutRepository {
     actorId: string,
     occurredAt: Date,
     expectedYardId?: string,
+    options?: PayoutRecipientWriteOptions,
   ): Promise<PayoutRecipient | undefined>;
   findRecipient(tenantId: string, recipientId: string): Promise<PayoutRecipient | undefined>;
   listRecipientsForYard(tenantId: string, yardId: string): Promise<PayoutRecipient[]>;
   createDraftRule(input: CreatePayoutDraftRecord): Promise<PayoutRule>;
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined>;
+  listDraftRulesMissingVigency(tenantId: string, yardId: string): Promise<PayoutRule[]>;
   getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined>;
   activateDraftRule(input: ActivatePayoutDraftRecord): Promise<PayoutRule | undefined>;
   // B-LEG-M05-05 F2 — perfil de repasse do pátio e regra pendurada nele.
@@ -101,11 +111,15 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     return [...this.recipients.values()].filter((recipient) => recipient.tenantId === tenantId && !recipient.effectiveFrom && (!allowedYardIds || allowedYardIds.includes(recipient.yardId)));
   }
   async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
+    return this.hasRecipientName(tenantId, yardId, name, exceptId);
+  }
+
+  private hasRecipientName(tenantId: string, yardId: string, name: string, exceptId?: string): boolean {
     return [...this.recipients.values()].some((recipient) => recipient.tenantId === tenantId && recipient.yardId === yardId && recipient.displayName === name && recipient.status !== "INACTIVE" && recipient.id !== exceptId);
   }
   async updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined> {
-    const current = await this.findRecipient(tenantId, recipientId);
-    if (!current || current.effectiveFrom) return undefined;
+    const current = this.recipients.get(recipientId);
+    if (!current || current.tenantId !== tenantId || current.effectiveFrom) return undefined;
     const updated = { ...current, effectiveFrom, updatedBy: actorId, updatedAt: occurredAt };
     this.recipients.set(recipientId, updated);
     return updated;
@@ -113,7 +127,10 @@ export class InMemoryPayoutRepository implements PayoutRepository {
   private readonly rules = new Map<string, PayoutRule>();
   private readonly profiles = new Map<string, YardPayoutProfile>();
 
-  async createRecipient(input: CreatePayoutRecipientRecord): Promise<PayoutRecipient> {
+  async createRecipient(input: CreatePayoutRecipientRecord, options?: PayoutRecipientWriteOptions): Promise<PayoutRecipient> {
+    if (options?.requireUniqueActiveName && this.hasRecipientName(input.tenantId, input.yardId, input.displayName)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
+    }
     const row: PayoutRecipient = {
       id: randomUUID(),
       tenantId: input.tenantId,
@@ -138,12 +155,17 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     actorId: string,
     occurredAt: Date,
     expectedYardId?: string,
+    options?: PayoutRecipientWriteOptions,
   ): Promise<PayoutRecipient | undefined> {
     const current = this.recipients.get(recipientId);
     if (!current || current.tenantId !== tenantId || (expectedYardId !== undefined && current.yardId !== expectedYardId)) return undefined;
+    if (options?.requireUniqueActiveName && this.hasRecipientName(tenantId, current.yardId, current.displayName, recipientId)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
+    }
     const confirmed: PayoutRecipient = {
       ...current,
       status: "ACTIVE",
+      effectiveFrom: current.effectiveFrom ?? options?.effectiveFrom,
       paymentAccountRef: paymentAccountRef ?? current.paymentAccountRef,
       accountConfirmedAt: occurredAt,
       updatedBy: actorId,
@@ -170,6 +192,7 @@ export class InMemoryPayoutRepository implements PayoutRepository {
       percentage: input.percentage,
       status: "DRAFT",
       version: 0,
+      effectiveFrom: input.effectiveFrom,
       reason: input.reason,
       createdBy: input.actorId,
       updatedBy: input.actorId,
@@ -183,6 +206,12 @@ export class InMemoryPayoutRepository implements PayoutRepository {
   async findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined> {
     const rule = this.rules.get(ruleId);
     return rule?.tenantId === tenantId ? rule : undefined;
+  }
+
+  async listDraftRulesMissingVigency(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    return this.listRules(tenantId)
+      .filter((rule) => rule.yardId === yardId && rule.status === "DRAFT" && !rule.effectiveFrom)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   }
 
   async getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined> {
@@ -267,6 +296,7 @@ export class InMemoryPayoutRepository implements PayoutRepository {
       profileId: input.profileId,
       status: "DRAFT",
       version: 0,
+      effectiveFrom: input.effectiveFrom,
       reason: input.reason,
       createdBy: input.actorId,
       updatedBy: input.actorId,

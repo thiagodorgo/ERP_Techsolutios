@@ -51,7 +51,7 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
     receiptMode: "PLATFORM_ACCOUNT",
     shares: [{ recipientId: recipient.id, percentage: "100" }],
   });
-  const draft = await service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: profile.id, reason: "importação" });
+  const draft = await service.createDraftRuleFromProfile(actorA, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId: yardA, profileId: profile.id, reason: "importação" });
   assert.equal(draft.status, "DRAFT");
   assert.equal(draft.profileId, profile.id);
   assert.equal(draft.recipientId, undefined);

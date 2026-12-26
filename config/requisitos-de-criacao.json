@@ -140,7 +140,8 @@
         "recipient_id",
         "scope",
         "percentage",
-        "reason"
+        "reason",
+        "effective_from"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/payouts/payout.service.ts",
@@ -1955,12 +1956,12 @@
         "funcao": "confirmRecipientAccount"
       },
       "tela": null,
-      "teste": "tests/leg-m05-01-rules.test.ts",
+      "teste": "tests/b-cadsem-recebedor-completar.test.ts",
       "rotas": [
         "POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account"
       ],
       "falta": null,
-      "motivo": "confirma a conta de um recebedor que já existe; sem conta informada o servidor recusa, e nenhum cadastro novo nasce aqui"
+      "motivo": "confirma a conta de um recebedor existente e exige a data se a vigência ainda está vazia. Nenhum cadastro novo nasce aqui."
     },
     "payoutRuleActivation": {
       "classe": "INTERNO",
@@ -1975,7 +1976,7 @@
         "POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate"
       ],
       "falta": null,
-      "motivo": "ativa uma regra de repasse já gravada como rascunho; exige o motivo e recebedor com conta confirmada, e não cria cadastro"
+      "motivo": "ativa um rascunho de repasse com vigência já iniciada, motivo e conta confirmada. Rascunho legado sem vigência requer data na confirmação."
     },
     "reenvioConviteAdministrador": {
       "classe": "INTERNO",

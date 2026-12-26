@@ -11,7 +11,7 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 const url = process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório para o teste de banco");
 
-test("perfil não publica partes de outro pátio ou sem conta confirmada", async () => {
+test("T-60/T-82: repasse com vigência e perfil com recebedor confirmado do próprio pátio", async () => {
   const db = createPrismaClient(url);
   const role = await createEphemeralRole(db, url);
   const tenantId = randomUUID(), userId = randomUUID(), yardA = randomUUID(), yardB = randomUUID(), suffix = randomUUID();
@@ -27,11 +27,27 @@ test("perfil não publica partes de outro pátio ou sem conta confirmada", async
     const other = await service.createRecipient(actor, { yardId: yardB, displayName: "Outro", effectiveFrom: "2026-01-01", paymentAccountRef: "conta" });
     await assert.rejects(service.createRecipient(actor, { yardId: yardB, displayName: "Outro", effectiveFrom: "2026-01-01" }), { statusCode: 409, reason: "payout_recipient_name_exists" });
     await service.confirmRecipientAccount(actor, other.id);
+    const ruleInput = { yardId: yardB, recipientId: other.id, scope: "YARD" as const, percentage: "10", reason: "Vigência expressa" };
+    const noRules = { tenant_id: tenantId, yard_id: yardB };
+    await assert.rejects(service.createDraftRule(actor, ruleInput), { statusCode: 422, reason: "payout_rule_vigency_required" });
+    assert.equal(await db.payoutRule.count({ where: noRules }), 0);
+    const date = new Date("2026-01-01T00:00:00Z");
+    const draft = await service.createDraftRule(actor, { ...ruleInput, effectiveFrom: date });
+    const stored = await db.payoutRule.findUniqueOrThrow({ where: { id: draft.id } });
+    assert.equal(stored.status, "DRAFT");
+    assert.deepEqual(stored.effective_from, date);
     const pending = await service.createRecipient(actor, { yardId: yardA, displayName: "Pendente", effectiveFrom: "2026-01-01" });
     const publish = (recipientId: string) => service.publishYardPayoutProfile(actor, { yardId: yardA, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId, percentage: "100" }] });
     await assert.rejects(publish(other.id), { reason: "payout_share_recipient_out_of_yard", statusCode: 422 });
     await assert.rejects(publish(pending.id), { reason: "payout_share_recipient_not_confirmed", statusCode: 422 });
-    assert.equal(await db.yardPayoutProfile.count({ where: { tenant_id: tenantId, yard_id: yardA } }), 0);
+    const where = { tenant_id: tenantId, yard_id: yardA };
+    assert.equal(await db.yardPayoutProfile.count({ where }), 0);
+
+    await service.confirmRecipientAccount(actor, pending.id, "conta-opaca");
+    const activeProfile = await publish(pending.id);
+    await assert.rejects(publish(other.id), { reason: "payout_share_recipient_out_of_yard", statusCode: 422 });
+    assert.equal(await db.yardPayoutProfile.count({ where }), 1);
+    assert.equal((await db.yardPayoutProfile.findFirstOrThrow({ where: { ...where, status: "ACTIVE" } })).id, activeProfile.id);
   } finally {
     await role.drop();
     await db.$disconnect();

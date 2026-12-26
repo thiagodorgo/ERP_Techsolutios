@@ -78,12 +78,12 @@ test("T-12/T-19P: sessão real, pátio persistido e rollback de auditoria pela r
     for (const mode of ["before", "after"] as const) {
       failure = mode;
       const before = await snapshot();
-      const rejected = await call(finance, "POST", first, "/recipients", { displayName: "Falha sintética", paymentAccountRef: "conta-sintetica" });
+      const rejected = await call(finance, "POST", first, "/recipients", { displayName: "Falha sintética", paymentAccountRef: "conta-sintetica", effectiveFrom: "2026-01-01T00:00:00.000Z" });
       assert.ok(rejected.status >= 400, mode);
       assert.deepEqual(await snapshot(), before, mode);
     }
     failure = "none";
-    const success = await call(finance, "POST", first, "/recipients", { displayName: "Recebedor", paymentAccountRef: "conta-sintetica" });
+    const success = await call(finance, "POST", first, "/recipients", { displayName: "Recebedor", paymentAccountRef: "conta-sintetica", effectiveFrom: "2026-01-01T00:00:00.000Z" });
     assert.equal(success.status, 201);
     assert.equal(JSON.stringify(success.body).includes("conta-sintetica"), false);
     const after = await snapshot();

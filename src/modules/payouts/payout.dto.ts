@@ -7,6 +7,7 @@ export function toPayoutRecipientDto(recipient: PayoutRecipient) {
     displayName: recipient.displayName,
     status: recipient.status,
     accountConfirmed: recipient.accountConfirmedAt != null,
+    effectiveFrom: recipient.effectiveFrom?.toISOString() ?? null,
   };
 }
 
@@ -22,5 +23,6 @@ export function toPayoutRuleDto(rule: PayoutRule) {
     percentage: rule.percentage,
     status: rule.status,
     version: rule.version,
+    effectiveFrom: rule.effectiveFrom?.toISOString() ?? null,
   };
 }

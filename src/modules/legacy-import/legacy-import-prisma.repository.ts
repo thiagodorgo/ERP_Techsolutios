@@ -1229,7 +1229,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           select: { id: true },
         });
         if (existing) continue;
-        // Porta do B-LEG-M05-01 no MESMO tx: nasce DRAFT (nunca ACTIVE); a confirmação continua com o serviço de regras.
+        // A carga preserva o rascunho sem vigência. A confirmação no serviço exige a data informada pelo financeiro.
         await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
           tenantId,
           yardId: decision.yardId,

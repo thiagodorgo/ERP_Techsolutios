@@ -136,7 +136,7 @@ test("T-03 -db: pátio ativo com perfil PLATFORM gera UMA DRAFT por perfil; apag
   assert.equal(after.e07, 0);
   assert.equal(await admin.historicalRecord.count({ where: { tenant_id: org.tenant, source_system: org.sourceSystem } }), 2, "o apagado continua no acervo");
   assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant, status: "ACTIVE" } }), 0, "nunca ACTIVE");
-  await assert.rejects(payouts().activateDraftRule(org.actor, draft!.id, { reason: "confirmação" }),
+  await assert.rejects(payouts().activateDraftRule(org.actor, draft!.id, { reason: "confirmação", effectiveFrom: NOW }),
     (error: unknown) => error instanceof PayoutError && error.reason === "recipient_not_eligible");
   assert.deepEqual((await counts(org.tenant)).rules, after.rules, "falha sem escrita");
   // A guarda do banco também recusa, sem passar pelo serviço: ACTIVE por perfil com parte sem conta confirmada.
@@ -152,10 +152,19 @@ test("T-20 -db: ativação depois da conta confirmada referencia o mesmo perfil,
   const before = await counts(org.tenant);
   await importer().projectM05Archive(org.tenant, input(org, [{ pa_id: "1", pa_perc: "75,25" }]));
   const draft = (await counts(org.tenant)).rules[0]!;
-  const active = await payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação" });
+  assert.equal(draft.effective_from, null, "M05 não inventa vigência");
+  assert.deepEqual((await payouts().listDraftRulesMissingVigency(org.actor, org.yard)).map((rule) => rule.id), [draft.id]);
+  await assert.rejects(payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação" }),
+    { statusCode: 422, reason: "payout_rule_vigency_required" });
+  assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant, status: "ACTIVE" } }), 0);
+  const active = await payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação", effectiveFrom: NOW });
   assert.deepEqual([active.status, active.profileId, active.recipientId, active.percentage], ["ACTIVE", org.profile!.id, undefined, undefined]);
   const row = await admin.payoutRule.findUniqueOrThrow({ where: { id: active.id } });
-  assert.deepEqual([row.status, row.profile_id, row.recipient_id, row.percentage], ["ACTIVE", org.profile!.id, null, null]);
+  assert.deepEqual([row.status, row.profile_id, row.recipient_id, row.percentage, row.effective_from], ["ACTIVE", org.profile!.id, null, null, NOW]);
+  const archived = await admin.payoutRule.findUniqueOrThrow({ where: { id: draft.id } });
+  assert.equal(archived.status, "ARCHIVED");
+  assert.equal(archived.effective_from, null, "arquivar a versão legada preserva seu conteúdo");
+  assert.deepEqual(await payouts().listDraftRulesMissingVigency(org.actor, org.yard), []);
   assert.equal((await counts(org.tenant)).recipients, before.recipients);
   // Recarga depois da ativação não cria outra DRAFT para a mesma versão do perfil.
   await importer().projectM05Archive(org.tenant, input(org, [{ pa_id: "1", pa_perc: "75,25" }]));

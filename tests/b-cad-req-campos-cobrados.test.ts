@@ -154,17 +154,24 @@ const CASOS: Record<string, Caso> = {
     },
     campos: Object.fromEntries(Object.keys(recipientForStart).map((field) => [field, [field]])),
   },
+  commissionPolicy: {
+    monta: async () => ({
+      rota: "/commissions/policies",
+      corpo: { name: `Política ${n()}`, scope: "tenant", vertical: "field_services", effectiveFrom: "2026-01-01T00:00:00.000Z" },
+    }),
+    campos: { name: ["name"], scope: ["scope"], vertical: ["vertical"], effective_from: ["effectiveFrom"] },
+  },
   payoutRecipient: {
-    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}` } }),
-    campos: { yard_id: "no-endereco", display_name: ["displayName"] },
+    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z" } }),
+    campos: { yard_id: "no-endereco", display_name: ["displayName"], effective_from: ["effectiveFrom"] },
   },
   payoutRule: {
     monta: async () => {
       const raiz = `/payouts/yards/${await patio()}`;
-      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}` });
-      return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração" } };
+      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+      return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração", effectiveFrom: "2026-01-01T00:00:00.000Z" } };
     },
-    campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"] },
+    campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"], effective_from: ["effectiveFrom"] },
   },
   tenant: {
     monta: async () => ({ rota: "/platform/tenants", token: tokenPlataforma, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin: { name: "Administração", email: `adm-${n()}@example.com` } } }),
