@@ -241,7 +241,8 @@ export function formatWorkOrderDate(value: string | null | undefined): string {
 }
 
 /** Pátio na lista e no detalhe. `null` = o servidor não informou (nunca lido como "Sem pátio"). */
-export function workOrderYardLabel(order: Pick<WorkOrderListItem, "yardId" | "yardName">): string | null {
+export function workOrderYardLabel(order: Pick<WorkOrderListItem, "yardId" | "yardName" | "yardPending" | "suggestedYardName">): string | null {
+  if (order.yardPending) return order.suggestedYardName ? `Sem pátio · sugerido: ${order.suggestedYardName}` : "Sem pátio";
   if (order.yardName) return order.yardName;
   return order.yardId === null && order.yardName === null ? "Sem pátio" : null;
 }
@@ -354,6 +355,10 @@ function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
     vehicleId: readNullableString(item, ["vehicleId", "vehicle_id"]),
     yardId: readInformedString(item, ["yardId", "yard_id"]),
     yardName: readInformedString(item, ["yardName", "yard_name"]),
+    mayChangeYard: item.mayChangeYard === true,
+    ...(item.yardPending === true
+      ? { yardPending: true, suggestedYardName: readString(readRecord(item.suggestedYard) ?? {}, ["name"]) ?? undefined }
+      : {}),
     checklistId: readNullableString(item, ["checklistId", "checklist_id"]),
     scheduledFor: readNullableString(item, ["scheduledFor", "scheduled_for"]),
     // M-7 (J-MAPAS-8) — prazo de SLA real do DTO (PR-A). Leitura defensiva camel/snake; ausência → null

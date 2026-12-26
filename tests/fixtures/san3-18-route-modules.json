@@ -491,6 +491,7 @@
  "PATCH /api/v1/work-orders/:workOrderId/financial-items/:itemId": "{finance}",
  "PATCH /api/v1/work-orders/:workOrderId/mileage": "{work_orders}",
  "PATCH /api/v1/work-orders/:workOrderId/status": "{work_orders}",
+ "PATCH /api/v1/work-orders/:workOrderId/yard": "{work_orders}",
  "PATCH /api/v1/yard-areas/:areaId": "{patios}",
  "PATCH /api/v1/yard-spots/:spotId": "{patios}",
  "PATCH /api/v1/yards/:yardId": "{patios}",

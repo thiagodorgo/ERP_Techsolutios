@@ -17,19 +17,24 @@ abstract class TelemetryLocalStore {
   /// Upsert (usado para `markFailed`/retry).
   Future<void> save(TelemetryEvent event);
 
-  /// Eventos pendentes/failed do tenant, `capturedAt` ASC, com teto de lote e de
-  /// retry (não devolve o que já estourou o cap).
+  /// Atualiza apenas o diagnóstico de um evento ainda presente. Não recria
+  /// posição apagada durante um envio em voo.
+  Future<void> markFailedIfPresent(TelemetryEvent event);
+
+  /// Eventos pendentes/failed do tenant, com teto de lote: menos tentativas
+  /// primeiro e, no empate, `capturedAt` ASC, para itens retidos não ocuparem
+  /// o lote inteiro na frente de uma posição nova.
+  /// Nenhum número de falhas tira um evento daqui.
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
     int limit = 50,
-    int maxRetry = 5,
   });
 
   /// Todos os eventos do tenant (diagnóstico/teste).
   Future<List<TelemetryEvent>> eventsForTenant(String tenantId);
 
-  /// Remove uma linha (purga de estado terminal: accepted/already_applied/rejected
-  /// ou retry esgotado).
+  /// Remove uma linha (purga de estado terminal:
+  /// accepted/already_applied/rejected).
   Future<void> remove(String localId);
 
   /// Housekeeping — remove linhas já marcadas `synced` do tenant.
@@ -59,10 +64,21 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
   }
 
   @override
+  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+    final current = _events[event.localId];
+    if (current == null || current.tenantId != event.tenantId) return;
+    _events[event.localId] = current.copyWith(
+      syncStatus: event.syncStatus,
+      retryCount: event.retryCount,
+      lastErrorCode: event.lastErrorCode,
+      lastSafeError: event.lastSafeError,
+    );
+  }
+
+  @override
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
     int limit = 50,
-    int maxRetry = 5,
   }) async {
     final pending =
         _events.values
@@ -72,9 +88,13 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
                   event.syncStatus == SyncStatus.pending ||
                   event.syncStatus == SyncStatus.failed,
             )
-            .where((event) => event.retryCount < maxRetry)
             .toList()
-          ..sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
+          ..sort((a, b) {
+            final byRetry = a.retryCount.compareTo(b.retryCount);
+            return byRetry != 0
+                ? byRetry
+                : a.capturedAt.compareTo(b.capturedAt);
+          });
     return pending.take(limit).toList(growable: false);
   }
 
@@ -151,22 +171,34 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
   }
 
   @override
+  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+    await _db.customStatement(
+      'UPDATE telemetry_events SET sync_status = ?, retry_count = ?, '
+      'last_error_code = ?, last_safe_error = ? '
+      'WHERE local_id = ? AND tenant_id = ?',
+      [
+        event.syncStatus.name,
+        event.retryCount,
+        event.lastErrorCode,
+        event.lastSafeError,
+        event.localId,
+        event.tenantId,
+      ],
+    );
+  }
+
+  @override
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
     int limit = 50,
-    int maxRetry = 5,
   }) async {
     final rows = await _db
         .customSelect(
           'SELECT * FROM telemetry_events '
           'WHERE tenant_id = ? '
           "AND sync_status IN ('pending', 'failed') "
-          'AND retry_count < ? ORDER BY captured_at ASC LIMIT ?',
-          variables: [
-            Variable<String>(tenantId),
-            Variable<int>(maxRetry),
-            Variable<int>(limit),
-          ],
+          'ORDER BY retry_count ASC, captured_at ASC LIMIT ?',
+          variables: [Variable<String>(tenantId), Variable<int>(limit)],
         )
         .get();
     return rows.map(_eventFromRow).toList();

@@ -93,7 +93,7 @@ void main() {
     });
 
     testWidgets('B3. concedido e registrado: cartão verde, 2 blocos, faixa, '
-        'check nas 4 linhas e "Retirar o aceite" vermelho no fim', (t) async {
+        'check nas 4 linhas e nenhuma ação (só leitura)', (t) async {
       await _pump(t, state: 'concedido');
       final card = t.widget<MobileStatusCard>(
         find.byKey(const Key('consent-status-card')),
@@ -108,14 +108,7 @@ void main() {
       for (final id in ['uso', 'quando', 'fechado', 'mudar']) {
         expect(find.byKey(Key('consent-row-check-$id')), findsOneWidget);
       }
-      expect(
-        t.widget(find.byKey(const Key('consent-revoke'))),
-        isA<MobileDangerOutlineButton>(),
-      );
-      expect(
-        t.getRect(find.byKey(const Key('consent-revoke'))).top,
-        greaterThan(t.getRect(find.byKey(const Key('consent-row-gps'))).top),
-      );
+      expect(find.byKey(const Key('consent-revoke')), findsNothing);
     });
 
     for (final (state, short) in [
@@ -187,14 +180,10 @@ void main() {
       expect(find.byKey(_root), findsOneWidget);
     });
 
-    testWidgets('B-bloqueado-com. com aceite, o "Retirar o aceite" continua, '
-        'vermelho', (t) async {
+    testWidgets('B-bloqueado-com. com aceite, também não há ação', (t) async {
       await _pump(t, state: 'concedido', send: false);
       expect(find.text('Acesso não permitido'), findsOneWidget);
-      expect(
-        t.widget(find.byKey(const Key('consent-revoke'))),
-        isA<MobileDangerOutlineButton>(),
-      );
+      expect(find.byKey(const Key('consent-revoke')), findsNothing);
     });
 
     testWidgets('B-carregando. a decisão carregando mostra o indicador', (
@@ -209,14 +198,14 @@ void main() {
       expect(find.text('Privacidade · Localização'), findsOneWidget);
     });
 
-    testWidgets('B-ação. "Retirar o aceite" pede confirmação; Cancelar não '
-        'muda nada; confirmar vai à organização e a tela vira a nota do '
-        'portão', (t) async {
+    testWidgets('B-ação. com o aviso confirmado, a tela é só de leitura e '
+        'nada novo vai à organização', (t) async {
       final w = await _liveAccepted();
       await t.pumpWidget(aparApp(w));
       await t.pumpAndSettle();
       expect(w.api.calls, ['grant']);
-      await _confirmRevoke(t, w);
+      expect(find.byKey(const Key('consent-revoke')), findsNothing);
+      expect(find.text('Retirar o aceite'), findsNothing);
     });
   });
 
@@ -313,15 +302,11 @@ void main() {
       }
     });
 
-    testWidgets('CV-2. B: "Retirar o aceite" no vermelho de contorno do kit', (
-      t,
-    ) async {
+    testWidgets('CV-2. B: a Privacidade não tem "Retirar o aceite"', (t) async {
       await _pump(t, state: 'concedido');
-      final button = t.widget<MobileDangerOutlineButton>(
-        find.byKey(const Key('consent-revoke')),
-      );
-      expect(button.label, 'Retirar o aceite');
+      expect(find.byKey(const Key('consent-revoke')), findsNothing);
       expect(find.byKey(const Key('consent-decline')), findsNothing);
+      expect(find.text('Retirar o aceite'), findsNothing);
     });
 
     // "CV-2c. C: Retirar o aceite no vermelho de contorno do kit": a vista C
@@ -386,32 +371,4 @@ Future<AparWorld> _liveAccepted() async {
   final w = AparWorld.live();
   await w.sync.accept(aparTenant);
   return w;
-}
-
-/// "Retirar o aceite": Cancelar não muda nada; "Retirar e bloquear" vai à
-/// organização e a tela passa à nota do portão.
-Future<void> _confirmRevoke(WidgetTester t, AparWorld w) async {
-  final revoke = find.byKey(const Key('consent-revoke'));
-  await t.ensureVisible(revoke);
-  await t.pumpAndSettle();
-  await t.tap(revoke);
-  await t.pumpAndSettle();
-  expect(find.text('Retirar o aceite da localização?'), findsOneWidget);
-  await t.tap(find.text('Cancelar'));
-  await t.pumpAndSettle();
-  expect(w.api.calls, ['grant']);
-  expect(revoke, findsOneWidget);
-
-  await t.ensureVisible(revoke);
-  await t.pumpAndSettle();
-  await t.tap(revoke);
-  await t.pumpAndSettle();
-  await t.tap(find.text('Retirar e bloquear'));
-  await t.pumpAndSettle();
-  expect(w.api.calls, ['grant', 'revoke']);
-  expect(
-    (await w.consentStore.status()).kind,
-    LocationConsentDecisionKind.revoked,
-  );
-  _expectGateNoteOnly(t);
 }

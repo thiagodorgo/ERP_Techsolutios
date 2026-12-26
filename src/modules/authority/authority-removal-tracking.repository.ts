@@ -62,12 +62,16 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
           JOIN vehicles v
             ON v.tenant_id = d.tenant_id
            AND v.id = d.tow_vehicle_id
+          JOIN work_orders w
+            ON w.tenant_id = r.tenant_id
+           AND w.id = r.work_order_id
           LEFT JOIN authority_units au
             ON au.tenant_id = r.tenant_id
            AND au.id = r.authority_unit_id
+          -- F3: o pátio é o da OS; só a OS de antes, sem pátio gravado, usa o padrão da unidade.
           LEFT JOIN yards y
-            ON y.tenant_id = au.tenant_id
-           AND y.id = au.default_yard_id
+            ON y.tenant_id = w.tenant_id
+           AND y.id = COALESCE(w.yard_id, au.default_yard_id)
           LEFT JOIN LATERAL (
             SELECT l.latitude, l.longitude, l.recorded_at
               FROM traccar_ingress_receipts receipt

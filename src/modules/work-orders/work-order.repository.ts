@@ -34,6 +34,7 @@ import type {
 import type { MemoryWorkOrderScope, WorkOrderWriteRepository } from "./work-order-scope.js";
 import { WorkOrderCreateAlreadyClaimedError, type WorkOrderCreateReceipt, type WorkOrderCreateUnit } from "./work-order-create-unit.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
+import type { ChangeWorkOrderYardUnit, ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
 import { hasInvoicedItemsError, matchesAssignedToActor, towIntakePayloadMismatch, WorkOrderError } from "./work-order.types.js";
 import { WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import {
@@ -52,6 +53,8 @@ import {
 } from "./work-order-checklists.types.js";
 
 export interface WorkOrderRepository {
+  /** F3 — a unidade de completar ou trocar o pátio: trava o pátio novo e a pessoa, depois a OS. */
+  runYardChangeUnit<T>(input: ChangeWorkOrderYardUnitInput, work: (unit: ChangeWorkOrderYardUnit) => Promise<T>): Promise<T>;
   nextCode(tenantId: string): Promise<string>;
   create(input: CreateWorkOrderInput): Promise<WorkOrder>;
   // B-REQUISITOS-DE-CRIACAO — a criação inteira numa transação: tudo o que `work` grava fica, ou nada fica.
@@ -368,7 +371,8 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       // B-SAN3-13 — o escopo do ator (predicado do guard) e a E1 ("Só as abertas"): mais dois filtros em cadeia, que
       // só restringem — a mesma semântica que o `AND` por cláusula do Prisma (`buildWhere`).
       .filter((workOrder) => !input.assignedToActor || matchesAssignedToActor(workOrder, input.assignedToActor))
-      .filter((workOrder) => !input.openOnly || !WORK_ORDER_TERMINAL_STATUSES.includes(workOrder.status));
+      .filter((workOrder) => !input.openOnly || !WORK_ORDER_TERMINAL_STATUSES.includes(workOrder.status))
+      .filter((workOrder) => !input.yardPendingOnly || !workOrder.yardId);
 
     // B-SAN3-13 (R2-1 + E2) — modo cursor (`paginate: "cursor"`, inclusive na 1ª página): ordem `id desc` (string do
     // uuid canônico minúsculo — a mesma ordem do `uuid` do Postgres, provada no B15-db), página `id < cursor` quando
@@ -872,6 +876,36 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       for (const key of claimed) this.createReceipts.delete(key);
       throw error;
     }
+  }
+
+  // F3 — em memória não há trava nem alcance gravado (só teste e desenvolvimento): o serviço confere o alcance.
+  async runYardChangeUnit<T>(input: ChangeWorkOrderYardUnitInput, work: (unit: ChangeWorkOrderYardUnit) => Promise<T>): Promise<T> {
+    const current = this.liveWorkOrder(input.tenantId, input.workOrderId);
+    return work({
+      ...(current
+        ? {
+            workOrder: {
+              code: current.code,
+              status: current.status,
+              yard: current.yardId ? { id: current.yardId, name: current.yardName ?? "" } : null,
+            },
+          }
+        : {}),
+      read: async () => current!,
+      write: async ({ fromYardId, toYardId, reason }) => {
+        const updated = { ...current!, yardId: toYardId, updatedAt: new Date() };
+        this.workOrders.set(updated.id, updated);
+        await this.createEvent({
+          tenantId: input.tenantId,
+          workOrderId: input.workOrderId,
+          eventType: "work_order_yard_changed",
+          actorUserId: input.actorUserId,
+          message: fromYardId ? "Pátio responsável trocado." : "Pátio responsável informado.",
+          metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}) },
+        });
+        return updated;
+      },
+    });
   }
 
   async findCreateReceipt(tenantId: string, receiptKey: string): Promise<WorkOrderCreateReceipt | undefined> {

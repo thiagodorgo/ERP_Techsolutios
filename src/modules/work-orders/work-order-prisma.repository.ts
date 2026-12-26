@@ -3,7 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
 import type {
   AssignWorkOrderFromDispatchInput,
@@ -32,9 +32,17 @@ import type {
 } from "./work-order.types.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import type { TowIntakePayload } from "./work-order.tow-intake.js";
-import { assignedToActorOperatorIds, hasInvoicedItemsError, towIntakePayloadMismatch } from "./work-order.types.js";
+import {
+  assignedToActorOperatorIds,
+  hasInvoicedItemsError,
+  towIntakePayloadMismatch,
+  WorkOrderError,
+  workOrderNotFoundError,
+} from "./work-order.types.js";
 import { isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import { workOrderYardReadWhere } from "./work-order-yard-scope.js";
+import { yardChangeBusyError, type ChangeWorkOrderYardUnit, type ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
+import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
 import {
   CREATE_CODE_ATTEMPTS,
   isCreateReceiptCollision,
@@ -154,6 +162,10 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
   // alcance ou o perfil prende a linha da pessoa, e quem desativa o pátio prende a do pátio: ou a retirada confirma antes e a
   // OS não nasce, ou ela espera a OS nascer. Ordem da casa: pátio, depois pessoa. As travas são de leitura: duas criações não
   // se esperam.
+  async runYardChangeUnit<T>(): Promise<T> {
+    throw new Error("The yard change unit runs only through RlsPrismaWorkOrderRepository.");
+  }
+
   async confirmCreationYard({ tenantId, actorUserId, yardId }: ConfirmCreationYardInput): Promise<void> {
     if (!yardId) throw yardRequiredError();
     if (!isWorkOrderUuid(actorUserId)) throw yardNotAvailableError();
@@ -1218,6 +1230,85 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
   // superusuário: a trava, a releitura, a linha do tempo e o evento commitam juntos, ou nada.
   // B-APROVACOES-DURAVEIS (Emenda 3) — e a aprovação do pedido do técnico também: o repositório de aprovações nasce
   // com o MESMO `tx` (a forma A do `changeStatus`).
+  // B-REQUISITOS-DE-CRIACAO (F3) — ordem das travas: pátio novo, pessoa (`confirmCreationYard`), depois a OS. Tudo no `tx` do
+  // `withTenantRls`: a troca, o evento e a auditoria voltam juntos se qualquer um falhar.
+  async runYardChangeUnit<T>(input: ChangeWorkOrderYardUnitInput, work: (unit: ChangeWorkOrderYardUnit) => Promise<T>): Promise<T> {
+    const { tenantId, workOrderId, actorUserId, yardId } = input;
+    try {
+      return await withTenantRls(this.prismaClient, tenantId, async (tx) => {
+        const repository = new PrismaWorkOrderRepository(tx);
+        let newYardRefusal: WorkOrderError | undefined;
+        try {
+          await repository.confirmCreationYard({ tenantId, actorUserId, yardId }); // OS-PATIO-F3:confirma-novo
+        } catch (error) {
+          if (!(error instanceof WorkOrderError) || error.reason !== "yard_not_available") throw error;
+          newYardRefusal = error;
+        }
+        const locked = await tx.$queryRaw<Array<{ code: string; status: string; yard_id: string | null; yard_name: string | null }>>`
+          SELECT w.code, w.status::text AS status, w.yard_id::text AS yard_id, y.name AS yard_name
+            FROM work_orders w
+            LEFT JOIN yards y ON y.tenant_id = w.tenant_id AND y.id = w.yard_id
+           WHERE w.tenant_id = ${tenantId}::uuid AND w.id = ${workOrderId}::uuid
+             FOR UPDATE OF w`; // OS-PATIO-F3:trava-os
+        const row = locked[0];
+        const reach = isWorkOrderUuid(actorUserId)
+          ? await readEffectiveReachInTx(tx, { tenantId, userId: actorUserId }) // OS-PATIO-F3:alcance
+          : resolveUserAccessScope([]);
+        const read = async (): Promise<WorkOrder> => {
+          const found = await repository.findById(tenantId, workOrderId);
+          if (!found) throw workOrderNotFoundError();
+          return found;
+        };
+
+        return work({
+          ...(row
+            ? {
+                workOrder: {
+                  code: row.code,
+                  status: row.status as WorkOrderStatus,
+                  yard: row.yard_id ? { id: row.yard_id, name: row.yard_name ?? "" } : null,
+                },
+              }
+            : {}),
+          reach,
+          ...(newYardRefusal ? { newYardRefusal } : {}),
+          read,
+          write: async ({ fromYardId, toYardId, reason, audit }) => {
+            await tx.workOrder.updateMany({
+              where: { tenant_id: tenantId, id: workOrderId },
+              data: { yard_id: toYardId, updated_by: actorUserId }, // OS-PATIO-F3:grava
+            });
+            await repository.createEvent({
+              tenantId,
+              workOrderId,
+              eventType: "work_order_yard_changed",
+              actorUserId,
+              message: fromYardId ? "Pátio responsável trocado." : "Pátio responsável informado.",
+              metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}) },
+            });
+            // Importado aqui: o repositório de auditoria abre o cliente do banco ao carregar, e este arquivo também carrega em memória.
+            const { AuditLogRepository } = await import("../core-saas/repositories/audit-log.repository.js");
+            await new EnterpriseAuditLogService(new AuditLogRepository(tx), { publishEvent: false }).record({
+              ...audit,
+              tenantId,
+              actorId: actorUserId,
+              action: "work_order.yard_changed",
+              resourceType: "work_order",
+              resourceId: workOrderId,
+              outcome: "success",
+              severity: "info",
+              metadata: { fromYardId, toYardId }, // OS-PATIO-F3:auditoria (o texto do motivo fica só no evento)
+            });
+            return read();
+          },
+        });
+      });
+    } catch (error) {
+      const busy = isCreateWaitExpired(error) || (error instanceof WorkOrderError && error.reason === "work_order_create_busy");
+      throw busy ? yardChangeBusyError() : error;
+    }
+  }
+
   runFieldRequestUnit<T>(
     tenantId: string,
     workOrderId: string,
@@ -1276,6 +1367,7 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
     and.push({ status: { notIn: [...WORK_ORDER_TERMINAL_STATUSES] } });
   }
   if (input.yardRead) and.push(workOrderYardReadWhere(input.yardRead)); // OS-PATIO:lista
+  if (input.yardPendingOnly) and.push({ yard_id: null }); // OS-PATIO-F3:sem-patio
   // Dentro do `and` porque o cursor usa a chave `id` no topo.
   if (input.workOrderIds) and.push({ id: { in: [...input.workOrderIds] } });
 
@@ -1307,7 +1399,12 @@ function mapYard(record: {
 }): Pick<WorkOrder, "yardId" | "yardName"> {
   if (record.yard === undefined) return record.yard_id ? { yardId: record.yard_id } : {};
   const yard = record.yard ?? record.authority_unit?.default_yard ?? null;
-  return { yardId: yard?.id ?? null, yardName: yard?.name ?? null };
+  const suggested = record.authority_unit?.default_yard;
+  return {
+    yardId: yard?.id ?? null,
+    yardName: yard?.name ?? null,
+    ...(record.yard ? {} : { yardPending: true as const, ...(suggested ? { suggestedYard: { id: suggested.id, name: suggested.name } } : {}) }),
+  };
 }
 
 function mapWorkOrderRecord(record: {

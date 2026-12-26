@@ -45,11 +45,12 @@ class TelemetryCaptureResult {
   bool get isQueued => outcome == TelemetryCaptureOutcome.queued;
 }
 
-/// Serviço de captura de telemetria — SÓ em primeiro plano
-/// (D-Ω4C-TELE-FLUTTER-FOREGROUND). Coleta heartbeat (GPS consent-gated) numa
+/// Serviço de captura de telemetria. Coleta heartbeat (GPS consent-gated) numa
 /// cadência + `distanceFilter`, e emite os eventos de ciclo (connect/disconnect)
-/// e recusa. NÃO usa WorkManager, isolate nem `getPositionStream` persistente:
-/// o timer só roda enquanto `start()` estiver ativo (o root para em `paused`).
+/// e recusa. Um só timer, que roda enquanto `start()` estiver ativo — também
+/// com o app minimizado (D-DONO-2512-APP-TRES-RESPOSTAS), mantido pelo
+/// [ContinuousLocationTracker] do aparelho. NÃO usa WorkManager nem isolate:
+/// app encerrado, nada é capturado.
 class TelemetryCaptureService {
   TelemetryCaptureService({
     required TelemetryLocalStore store,
@@ -62,6 +63,8 @@ class TelemetryCaptureService {
     this.appVersion = kAppVersion,
     this.heartbeatInterval = const Duration(seconds: 60),
     this.distanceFilterMeters = 25,
+    this.onHeartbeatQueued,
+    this.claimBuffer,
   }) : _store = store,
        _deviceLocationProvider = deviceLocationProvider,
        _consentStore = consentStore,
@@ -80,6 +83,12 @@ class TelemetryCaptureService {
   final String appVersion;
   final Duration heartbeatInterval;
   final double distanceFilterMeters;
+
+  /// Chamado depois de guardar uma posição, para ela sair logo.
+  final void Function()? onHeartbeatQueued;
+
+  /// Identifica a fila e descarta pontos legados antes de capturar novos.
+  final Future<bool> Function(String tenantId)? claimBuffer;
 
   Timer? _timer;
   bool _active = false;
@@ -102,15 +111,28 @@ class TelemetryCaptureService {
       heartbeatInterval,
       (_) => _onTick(tenantIdResolver),
     );
+    final provider = _deviceLocationProvider;
+    if (provider is ContinuousLocationTracker) {
+      final tracker = provider as ContinuousLocationTracker;
+      // Sem a permissão de enviar, o aparelho não é mantido ligado.
+      _hasLocationSendPermission()
+          ? tracker.startTracking()
+          : tracker.stopTracking();
+    }
   }
 
-  /// Para o timer (transição para background / `paused`). Nenhum ponto é
-  /// capturado após o stop — prova de foreground-only (RN-TELE-MOBILE-05).
+  /// Para o timer e o fluxo contínuo ("Sair", sessão encerrada, troca de
+  /// organização, portão fechado, app encerrado). Nenhum ponto é capturado
+  /// após o stop (RN-TELE-MOBILE-05).
   void stop() {
     _active = false;
     _foregroundCycle++;
     _timer?.cancel();
     _timer = null;
+    final provider = _deviceLocationProvider;
+    if (provider is ContinuousLocationTracker) {
+      (provider as ContinuousLocationTracker).stopTracking();
+    }
     _lastLat = null;
     _lastLng = null;
   }
@@ -150,6 +172,13 @@ class TelemetryCaptureService {
     if (!await _consentStore.hasAcceptedManualCapture()) {
       return TelemetryCaptureResult.skipped(
         TelemetryCaptureOutcome.skippedNoConsent,
+      );
+    }
+
+    final claim = claimBuffer;
+    if (claim != null && !await claim(tenantId)) {
+      return TelemetryCaptureResult.skipped(
+        TelemetryCaptureOutcome.skippedUnavailable,
       );
     }
 
@@ -206,6 +235,7 @@ class TelemetryCaptureService {
     await _store.enqueue(event);
     _lastLat = fix.latitude;
     _lastLng = fix.longitude;
+    onHeartbeatQueued?.call();
     return TelemetryCaptureResult.queued(event);
   }
 

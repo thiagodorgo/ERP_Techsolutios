@@ -744,8 +744,13 @@ tarefa, com permissão `ses:SendEmail` só na identidade do domínio).
 | `EMAIL_SES_CONFIGURATION_SET` | vazio | opcional; letras, números, `_` e `-`, até 64 |
 | `EMAIL_LINK_BASE_URL` | vazio | com `ses`: exatamente `https://<host>` (ex.: `https://erp.exemplo.com.br`), sem porta, caminho, consulta, fragmento nem barra final |
 | `EMAIL_SEND_TIMEOUT_MS` | `5000` | inteiro de 1000 a 15000 |
+| `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS` | `0` | com `ses` em produção: `1` (o boot recusa `0`) |
 
 - Com `ses`, configuração incompleta recusa o boot em qualquer ambiente; a mensagem nomeia a variável e não ecoa o valor.
+- **Por que `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS=1` com `ses` em produção (B-SENHA-CONVITE, F2):** o login, o pedido de
+  recuperação e a conclusão leem o IP de verdade pela mesma função do webhook de cobrança. Atrás do balanceador, só a
+  ÚLTIMA entrada do `X-Forwarded-For` é escrita por ele (1 salto); com `0` o app leria o socket (o próprio balanceador) e
+  o limite por IP misturaria todas as pessoas — por isso o boot recusa `0` quando o e-mail está ligado.
 - O token vai no fragmento do link (`/accept-invitation#t=…`, `/reset-password#t=…`), que o navegador não envia ao servidor.
 - Limite por usuário e por organização em memória, por processo (melhor esforço; com mais de uma instância o limite
   real multiplica até o store ir para o Redis).

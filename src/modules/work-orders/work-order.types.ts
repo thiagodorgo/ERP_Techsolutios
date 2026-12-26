@@ -38,6 +38,8 @@ export const WORK_ORDER_EVENTS = [
   "work_order_status_changed",
   "work_order_cancelled",
   "work_order_completed",
+  // B-REQUISITOS-DE-CRIACAO F3 — o pátio responsável foi completado ou trocado (também quando a unidade troca o padrão).
+  "work_order_yard_changed",
   // Ω3F-7a — quilometragem (km) da OS atualizada (app preenche / base corrige). Audit trail de sistema.
   "work_order_mileage_updated",
   // CHECKLIST P1 PR-04c-A — o CONJUNTO de vistorias da ordem tem história própria, e ela chega ao guincheiro
@@ -278,6 +280,9 @@ export type WorkOrder = {
   // esta leitura não o resolveu. `yardName` só vem na lista e no detalhe.
   readonly yardId?: string | null;
   readonly yardName?: string | null;
+  // F3 — só nas OS de antes, sem pátio gravado (lidas com as relações). `suggestedYard` é o padrão da unidade: só informa.
+  readonly yardPending?: true;
+  readonly suggestedYard?: { readonly id: string; readonly name: string };
   readonly priority: WorkOrderPriority;
   readonly status: WorkOrderStatus;
   readonly assignedOperatorId?: string;
@@ -408,6 +413,8 @@ export type ListWorkOrdersInput = {
   readonly yardRead?: WorkOrderYardReadScope;
   // B-SEG-OS-PATIO — só estas OS: a porta do detalhe confere a OS pela própria lista, com o mesmo filtro.
   readonly workOrderIds?: readonly string[];
+  // F3 — só as OS sem pátio gravado (`yard=none`); o serviço exige a empresa inteira.
+  readonly yardPendingOnly?: boolean;
 };
 
 export type ListWorkOrdersResult = {
