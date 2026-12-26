@@ -1121,7 +1121,11 @@ if (!connectionString) {
     assert.equal((await release.consume(releaseActor(w), r.processId)).release.status, "COMPLETED");
     const area = await one(`INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Quadra') RETURNING id`, w.tenantId, w.yardX);
     const spot = await one(`INSERT INTO yard_spots (tenant_id, area_id, code) VALUES ($1::uuid, $2::uuid, 'A1') RETURNING id`, w.tenantId, area);
+    const blocked = await one(`INSERT INTO yard_spots (tenant_id, area_id, code, status) VALUES ($1::uuid, $2::uuid, 'A2', 'BLOCKED') RETURNING id`, w.tenantId, area);
     await exec(`UPDATE impound_processes SET billing_entry_locked_at = now(), billing_entered_at = entered_at - interval '1 day' WHERE id = $1::uuid`, r.processId);
+    const before = await picture(w.tenantId);
+    assert.equal(said(await undo(w.org, r.processId, r.act.id, { ...reverseBody(), vehicle_location: "IN_YARD", spot_id: blocked })), "409 spot_not_available");
+    assert.deepEqual(await picture(w.tenantId), before, "vaga indisponível não altera dinheiro nem custódia");
     const reply = await undo(w.org, r.processId, r.act.id, { ...reverseBody(), vehicle_location: "IN_YARD", spot_id: spot });
     assert.equal(reply.status, 201, JSON.stringify(reply.body));
     const [process] = await rows(`SELECT status, frozen_at, billing_entry_locked_at, billing_entered_at FROM impound_processes WHERE id = $1::uuid`, r.processId);
