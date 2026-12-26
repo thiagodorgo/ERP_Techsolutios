@@ -605,6 +605,40 @@ if (!connectionString) {
     return { groupId: group.id, identityId, managerId };
   }
 
+  if (process.env.F4_TWO_GROUPS_HTTP === "1") test("segregacao gestor: dois grupos recusam pela rota", async () => {
+    const ctx = await seed("f4-15-http", "AUCTION_ELIGIBLE");
+    const mark = await markGroupManager(ctx);
+    const group = await client.economicGroup.create({ data: { name: `Grupo teste ${randomUUID()}` } });
+    f4Groups.push(group.id);
+    await client.economicGroupMember.create({ data: { tenant_id: ctx.tenantId, group_id: group.id, valid_from: new Date("2020-01-01T00:00:00Z") } });
+    const platform = await client.tenant.findUniqueOrThrow({ where: { slug: "platform" }, select: { id: true } });
+    const managerId = randomUUID();
+    f4Managers.push(managerId);
+    await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id) VALUES (${managerId}::uuid, ${platform.id}::uuid, ${group.id}::uuid, ${mark.identityId}::uuid)`;
+    await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
+    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, sale());
+    const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }] = await Promise.all([import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/auth/services/jwt.service.js")]);
+    const user = await client.user.findUniqueOrThrow({ where: { id: ctx.userId }, select: { email: true } });
+    const token = await signAccessToken({ user_id: ctx.userId, tenant_id: ctx.tenantId, email: user.email, roles: ["manager"] });
+    const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const before = await snapshot(ctx);
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${ctx.processId}/auction/close`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ ...confirm(), same_person_reason: "Motivo válido" }) });
+      assert.equal(response.status, 403);
+      assert.match(await response.text(), /self_confirmation_forbidden/);
+      assert.deepEqual(await snapshot(ctx), before);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   test("segregacao gestor: confirma, autoriza e entrega sozinho com motivo", async () => {
     const ctx = await seed("f4-12", "AUCTION_ELIGIBLE");
     await markGroupManager(ctx);
