@@ -741,7 +741,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         }
         if (yardId) yardIds.set(record.sourceKey, yardId);
         const table = record.sourceTable as M03SourceTable;
-        const tableTotals = updatedTables[table] ??= { ...(current?.byTable[table] ?? zero) };
+        const tableTotals = updatedTables[table] ??= { ...(current?.byTable?.[table] ?? zero) };
         for (const count of [totals, tableTotals]) {
           count.read++;
           if (orphan || row.destination === "hold") count.held++;

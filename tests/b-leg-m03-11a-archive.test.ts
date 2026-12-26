@@ -32,6 +32,16 @@ test("M03 inventory maps all fourteen tables and 113 columns exactly once", asyn
   assert.deepEqual(compiled.map((column) => column.itemId).sort(), rows.map((column) => column.itemId).sort());
   assert.equal(compiled.find((column) => column.itemId === "conta_corrente.cc_json")?.destination, "credential_removed");
   assert.equal(compiled.find((column) => column.itemId === "conta_corrente.cc_cart_num")?.destination, "credential_removed");
+  for (const itemId of ["plataforma.pl_token", "plataforma.pl_secretkey", "plataforma.pl_tokensandbox", "plataforma.pl_secretkeysandbox",
+    "plataforma_pessoa.pp_token", "plataforma_pessoa.pp_secretkey", "plataforma_pessoa.pp_tokensandbox",
+    "plataforma_pessoa.pp_secretkeysandbox", "conta_corrente.cc_cart_token"]) {
+    assert.equal(compiled.find((column) => column.itemId === itemId)?.destination, "credential_removed", itemId);
+  }
+  const { FINANCIAL_LEGACY_SOURCES, SCREEN_SOURCES } = await import("../src/modules/legacy-archive/legacy-archive.validators.js");
+  for (const source of new Set(compiled.map((column) => column.table))) {
+    assert.ok(FINANCIAL_LEGACY_SOURCES.some((table) => table === source), source);
+    assert.ok(SCREEN_SOURCES.yard.some((table) => table === source), source);
+  }
   assert.throws(() => compileM03ColumnPlan(rows.slice(1)), /legacy_m03_inventory_mismatch/);
 });
 
@@ -72,12 +82,13 @@ test("Legacy card screening covers every text and JSON carrier by property", asy
 
 test("gateway JSON derives a mask and holds unknown content without copying it", () => {
   const pan = ["4111", "1111", "1111", "1111"].join("");
-  const source = { cc_json: JSON.stringify({ card: { number: pan, cvc: 839, unknown: "held-value" } }) };
+  const source = { cc_json: JSON.stringify({ card: { number: pan, cvc: 839, unknown: "held-value" }, recipients: "held-recipient" }) };
   const occurrences: { table: string; column: string }[] = [];
   const safe = sanitizeLegacyCardRow(source, "conta_corrente", occurrences);
   assert.deepEqual(safe.cc_json, { hold: true, card_last4: "************1111" });
   assert.deepEqual(occurrences, [{ table: "conta_corrente", column: "cc_json" }]);
   assert.equal(JSON.stringify(safe).includes("held-value"), false);
+  assert.equal(JSON.stringify(safe).includes("held-recipient"), false);
 });
 
 test("CNPJ ambiguous with a card is held and an ordinary CNPJ is kept", () => {
