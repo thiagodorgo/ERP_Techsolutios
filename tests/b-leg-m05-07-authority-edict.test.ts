@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { createPortalApp } from '../src/portal-app.js';
+import { InMemoryAuthorityCredentialRepository } from '../src/modules/authority/authority-credential.repository.js';
+import { AUTHORITY_LOCATION_NOTICE_VERSION } from '../src/modules/authority/authority-location-notice.js';
+import { createAuthorityPortalRouter } from '../src/modules/authority/authority-portal.routes.js';
+import { AuthorityPortalService } from '../src/modules/authority/authority-portal.service.js';
+import { InMemoryAuthorityUnitRepository } from '../src/modules/authority/authority-unit.repository.js';
+import type { NoticeEdictRepository } from '../src/modules/impound/impound.notification-edict.service.js';
 import { AuthorityReportService } from '../src/modules/authority/authority-report.service.js';
 import { createMemoryNotificationEdictService } from '../src/modules/reports/notification-edict.service.js';
-import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, InMemoryPortalAccessLogRepository, signAuthoritySession } from '../src/modules/portal-shared/index.js';
+import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, InMemoryChallengeStore, InMemoryPortalAccessLogRepository, signAuthoritySession } from '../src/modules/portal-shared/index.js';
 
 test('portal mensal usa somente unidade e descendentes da credencial ativa', async () => {
   let status = 'ACTIVE';
@@ -25,4 +34,115 @@ test('portal mensal usa somente unidade e descendentes da credencial ativa', asy
   status = 'SUSPENDED';
   assert.equal((await service.monthlyEdicts(ctx)).kind, 'session_invalid');
   assert.equal(queries.length, 1);
+});
+
+
+test('T-08 HTTP inclui unidade e descendentes, retorna vazio sem unidade e recusa sessao suspensa', async (t) => {
+  const tenantId = '11111111-1111-4111-8111-111111111111';
+  const credentials = new InMemoryAuthorityCredentialRepository();
+  const units = new InMemoryAuthorityUnitRepository();
+  const accessLog = new InMemoryPortalAccessLogRepository();
+  const shared = {
+    tenantId,
+    credentials,
+    accessLog,
+    logSecret: 'segredo-para-log-do-teste',
+    sessionSecret: 'segredo-para-sessao-do-teste-123456789',
+    minLatencyMs: 0,
+  };
+  const createUnit = (name: string, parentUnitId: string | null = null) => units.create({
+    tenantId, name, parentUnitId, kind: parentUnitId ? 'UOP' : 'ORGAO', defaultYardId: null, createdBy: null,
+  });
+  const root = await createUnit('Raiz');
+  const child = await createUnit('Filha', root.id);
+  const sibling = await createUnit('Outra unidade');
+  const rows = [
+    { unitId: root.id, occurrenceNumber: 'DRV-1' },
+    { unitId: child.id, occurrenceNumber: 'DRV-2' },
+    { unitId: sibling.id, occurrenceNumber: 'DRV-3' },
+  ].map((row) => ({
+    ...row, plate: 'ABC1234', chassis: '123', owner: 'Proprietario Sintetico',
+    hasLien: false, creditor: null, brand: 'Marca', model: 'Modelo', color: 'Azul',
+  }));
+  const repository: NoticeEdictRepository = {
+    async list({ tenantId: boundTenant, month, unitIds }) {
+      assert.equal(boundTenant, tenantId);
+      assert.equal(month, '2026-11');
+      assert.ok(unitIds);
+      return rows.filter((row) => unitIds.includes(row.unitId));
+    },
+  };
+
+  const portalService = new AuthorityPortalService({
+    ...shared,
+    antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
+    challengeStore: new InMemoryChallengeStore(),
+    challengeTtlMs: 120_000,
+    lockThreshold: 3,
+    lockDurationMs: 3_600_000,
+  });
+  const reports = new AuthorityReportService({
+    ...shared, units,
+    antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
+    edicts: createMemoryNotificationEdictService(),
+    noticeEdicts: repository,
+  });
+  const router = createAuthorityPortalRouter(
+    async () => portalService, undefined, undefined, undefined, undefined, undefined, async () => reports,
+  );
+  const server = createPortalApp({ authorityRouter: router }).listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/portal/v1/authority`;
+  const url = `${base}/notification-edicts?month=2026-11`;
+
+  async function createSession(username: string, authorityUnitId: string | null) {
+    const credential = await credentials.create({
+      tenantId, authorityUnitId, username, authorityName: 'Autoridade de teste',
+      passwordHash: 'fixture-nao-usada', createdBy: null,
+    });
+    const token = await signAuthoritySession({ credentialId: credential.id }, { secret: shared.sessionSecret });
+    const headers = { authorization: `Bearer ${token}` };
+    const accept = await fetch(`${base}/location-notice/accept`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ version: AUTHORITY_LOCATION_NOTICE_VERSION }),
+    });
+    assert.equal(accept.status, 204);
+    return { id: credential.id, headers };
+  }
+
+  const active = await createSession('credencial.raiz', root.id);
+  const permitted = await fetch(url, { headers: active.headers });
+  assert.equal(permitted.status, 200);
+  const { data } = await permitted.json() as { data: { items: Array<{ occurrenceNumber: string }>; totalRecords: number } };
+  assert.deepEqual(data.items.map((row) => row.occurrenceNumber), ['DRV-1', 'DRV-2']);
+  assert.equal(data.totalRecords, 2);
+  assert.equal('previousMonthTotal' in data, false);
+  assert.ok(data.items.every((row) => !('unitId' in row)));
+
+  const padded = await fetch(`${base}/notification-edicts?month=%202026-11`, { headers: active.headers });
+  assert.equal(padded.status, 400);
+
+  const unassigned = await createSession('credencial.sem.unidade', null);
+  const empty = await fetch(url, { headers: unassigned.headers });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(await empty.json(), {
+    data: { month: '2026-11', items: [], totalRecords: 0, incompleteRows: 0, hasIncompleteRequiredFields: false },
+  });
+
+  await credentials.updateStatus(tenantId, active.id, 'SUSPENDED');
+  const suspended = await fetch(url, { headers: active.headers });
+  const anonymous = await fetch(url);
+  assert.equal(suspended.status, 401);
+  assert.equal(anonymous.status, 401);
+  assert.deepEqual(await suspended.json(), await anonymous.json());
+
+  const entries = accessLog.readForTests();
+  const authorized = entries.filter((entry) => entry.action === 'QUEUE_LISTED' && entry.outcome === 'AUTHORIZED');
+  assert.equal(authorized.length, 2);
+  const logged = JSON.stringify(entries);
+  for (const value of ['ABC1234', 'Proprietario Sintetico', root.id, child.id]) {
+    assert.equal(logged.includes(value), false);
+  }
 });
