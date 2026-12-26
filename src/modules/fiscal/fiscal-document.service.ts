@@ -123,6 +123,7 @@ function parseOptionalListArchived(value: unknown): boolean | undefined {
 
 function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentListQuery {
   const raw = (rawQuery ?? {}) as Record<string, unknown>;
+  if (raw.q !== undefined || raw.sort !== undefined) throw invalidListQuery();
   const status = parseOptionalListStatus(raw.status);
   const yardId = parseOptionalListUuid(raw.yardId);
   const processId = parseOptionalListUuid(raw.processId);

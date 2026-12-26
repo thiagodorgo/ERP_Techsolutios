@@ -298,3 +298,8 @@ test("T-03 M07-07: relatório recusa conjunto acima do limite", async () => {
   await assert.rejects(serviceScoped([yardId]).reportFiscalDocuments(actor(tenantId), {}), (error: { reason?: string }) => error.reason === "report_limit_exceeded");
 });
 
+test("T-03 M07-07: relatório rejeita busca inválida", async () => {
+  const service = createMemoryFiscalDocumentService();
+  await assert.rejects(service.reportFiscalDocuments(actor(randomUUID()), { q: ["invalida", "duplicada"] }));
+});
+
