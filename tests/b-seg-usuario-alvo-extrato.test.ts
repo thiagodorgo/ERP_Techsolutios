@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 
 import express from "express";
@@ -158,4 +161,59 @@ test("T-USR-62 · editar e retirar B ou AB preserva as parcelas", async (t) => {
     assert.equal(accepted.body.data.description, "Alterado");
   }
   assert.equal((await call("GET", "/" + a!.groupId)).status, 404);
+});
+
+test("O dono do perfil permanece fora das respostas HTTP de criação, reenvio, leitura, edição e retirada", async (t) => {
+  const { call, profiles, owners } = await fixture(t);
+  const body = adjustment(profiles.A);
+  const created = await call("POST", "", body);
+  assert.equal(created.status, 201);
+  const path = "/" + created.body.data.groupId;
+  const replay = await call("POST", "", body);
+  assert.equal(replay.body.replayed, true);
+  const ledger = await call("GET", "?operator_profile_id=" + profiles.A);
+  assert.equal(ledger.body.professionalName, "A");
+  const replies = [created, replay, ledger, await call("GET", path),
+    await call("PATCH", path, { description: "Novo" }), await call("DELETE", path)];
+  for (const reply of replies) {
+    assert.ok(reply.status === 200 || reply.status === 201);
+    const json = JSON.stringify(reply.body);
+    assert.ok(!json.includes(owners.A));
+    assert.doesNotMatch(json, /"(?:userId|user_id)"/);
+  }
+});
+
+test("Falha na leitura do alcance se propaga antes de consultar ou gravar lançamentos", async () => {
+  const repository = new InMemoryProfessionalStatementRepository();
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
+  const error = new Error("alcance indisponível");
+  const service = new ProfessionalStatementService(repository, async () => ({ userId: randomUUID() }), async () => {
+    throw error;
+  });
+  const operatorProfileId = randomUUID();
+  await assert.rejects(service.createAdjustment(actor, adjustment(operatorProfileId)), error);
+  await assert.rejects(service.getStatement(actor, { operatorProfileId }), error);
+  assert.deepEqual(await repository.findLedger({ tenantId: actor.tenantId, operatorProfileId }), []);
+});
+
+test("T-USR-66 · só os chamadores catalogados usam o caminho interno do extrato", () => {
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
+  const callers = readdirSync(root, { recursive: true, encoding: "utf8" })
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => path.endsWith(".ts") && !path.startsWith("modules/professional-statements/"))
+    .filter((path) => {
+      const source = readFileSync(join(root, path), "utf8");
+      return /["'][^"']*professional-statements\//.test(source)
+        && /(?:\.\s*(?:createForSource|removeForSource)|\bcreateProfessionalStatementForSourceInRepository)\s*\(/.test(source);
+    })
+    .sort();
+  assert.deepEqual(callers, [
+    "modules/commissions/commission-prisma.repository.ts",
+    "modules/commissions/commission.repository.ts",
+    "modules/commissions/commission.service.ts",
+    "modules/damages/damage-prisma.repository.ts",
+    "modules/damages/damage.repository.ts",
+    "modules/damages/damage.service.ts",
+    "modules/fines/fine.service.ts",
+  ]);
 });
