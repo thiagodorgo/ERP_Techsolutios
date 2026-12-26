@@ -132,6 +132,8 @@ test("recusa em memória: guincho somente quando explicitamente solicitado", asy
 test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", async () => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
+  resetPriceTableRuntimeForTests();
+  resetTariffRuntimeForTests();
   resetYardRuntimeForTests();
   const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
     import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
@@ -162,8 +164,18 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     const now = new Date();
     const enteredAt = new Date(now.getTime() - 60_000);
     const processId = randomUUID();
+    const profileId = randomUUID();
+    const dailyServiceCatalogId = randomUUID();
+    getMemoryChargeRepositoryForTests().setProfileForTests(tenant.id, profileId, {
+      scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId,
+    });
+    const table = await getMemoryPriceTableRepositoryForTests().create({
+      tenantId: tenant.id, name: "Tabela de diárias", currency: "BRL", version: 1, status: "published",
+    });
+    await getMemoryTariffRepositoryForTests().create({ tenantId: tenant.id, priceTableId: table.id,
+      serviceCatalogId: dailyServiceCatalogId, name: "Diária", unitPrice: 100, currency: "BRL", origin: "test", status: "active" });
     repo.seedProcessForTests({ id: processId, tenantId: tenant.id, yardId: from.yard.id, vehicleUnidentified: false,
-      profileId: randomUUID(), status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt,
+      profileId, status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt,
       custodySeqHead: 0, createdAt: now, updatedAt: now });
     await repo.assignSpotAtomic({ tenantId: tenant.id, processId, spotId: from.spot.id, actorId: user.id, occurredAt: now });
     const authorization = await authorizedExit({ tenantId: tenant.id }, processId);
@@ -234,6 +246,14 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
       assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
       assert.equal((await yards.findSpotById(tenant.id, other.spot.id))?.status, "FREE");
     }
+    const startRelease = await fetch(`${base}/api/v1/impound-processes/${processId}/release/start`, {
+      method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
+        "x-role": "tenant_admin", "x-permissions": "impound:read,impound:transition,release:process" }, body: "{}",
+    });
+    const startBody = await startRelease.json() as { error?: { reason?: string } };
+    assert.deepEqual([startRelease.status, startBody.error?.reason], [409, "yard_transfer_in_transit"]);
+    assert.equal((await repo.findProcessById(tenant.id, processId))?.status, "ACTIVE_CUSTODY");
+    assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
     // T-TP-14 M complementar: o documento usado continua retido pela troca.
     const erase = await fetch(`${base}/api/v1/attachments/${authorization.document_id}`, {
       method: "DELETE", headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin",
@@ -247,6 +267,8 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     resetImpoundRuntimeForTests();
     resetChargeRuntimeForTests();
+    resetPriceTableRuntimeForTests();
+    resetTariffRuntimeForTests();
     resetYardRuntimeForTests();
   }
 });
