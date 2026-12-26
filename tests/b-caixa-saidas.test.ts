@@ -49,3 +49,16 @@ test("normaliza destino com espacos e quebras de linha", () => {
 test("limite de gaveta rejeita excesso com saldo negativo", () => {
   assert.throws(() => assertCashOutDrawerLimit(1, -1), (error: unknown) => error instanceof Error && (error as { reason?: string }).reason === "cash_out_insufficient_drawer");
 });
+
+test("limite acumula pedidos mesmo quando valor individual e inferior", () => {
+  assert.equal(needsCashOutApproval(2000, 4000, 5000), true);
+});
+
+ test("o insert financeiro recebe o pedido de saida", async () => {
+  const { PrismaFinancialEntryRepository } = await import("../src/modules/financial-entries/financial-entry-prisma.repository.js");
+  let captured: Record<string, unknown> | undefined;
+  const client = { financialEntry: { create: async ({ data }: { data: Record<string, unknown> }) => { captured = data; throw new Error("capturado"); } } };
+  const repository = new PrismaFinancialEntryRepository(client as never);
+  await assert.rejects(repository.create({ tenantId: action, accountId: action, direction: "out", amount: 1, currency: "BRL", paymentMethod: "cash", occurredAt: new Date(), competencia: "2026-12", reserved: { cashSessionId: action }, cashOutRequestId: receipt } as never));
+  assert.equal(captured?.cash_out_request_id, receipt);
+});
