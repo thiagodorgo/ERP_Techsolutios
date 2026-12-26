@@ -104,19 +104,29 @@ test("cancelamento não grava quando a autorização transacional recusa o alvo"
   assert.ok(writes.every((sql) => !sql.includes("UPDATE user_email_changes")));
 });
 
-test("pedido persiste destino do aviso na mesma transação", async () => {
+test("pedido persiste destino do aviso na mesma transação, audita sem e-mail e devolve o id da linha", async () => {
   let insert = "";
   let params: unknown[] = [];
   let reads = 0;
+  const audits: Array<Record<string, unknown>> = [];
   const tx = {
-    $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => { const sql = parts.join("?"); if (sql.includes("INSERT INTO user_email_changes")) { insert = sql; params = values; } return 1; },
+    $executeRaw: async () => 1,
+    $queryRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => { const sql = parts.join("?"); if (sql.includes("INSERT INTO user_email_changes")) { insert = sql; params = values; } return [{ id: "change-1" }]; },
     user: { findFirst: async () => ++reads === 1 ? null : { email: "old@example.test" } },
+    auditLog: { create: async (args: { data: Record<string, unknown> }) => { audits.push(args.data); } },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
   const repo = new PrismaEmailChangeRepository(client as never, async () => {});
-  await repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", actorUserId: "00000000-0000-4000-8000-000000000003", newEmail: "new@example.test", tokenHash: "a".repeat(64), expiresAt: new Date() });
+  const out = await repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", actorUserId: "00000000-0000-4000-8000-000000000003", newEmail: "new@example.test", tokenHash: "a".repeat(64), expiresAt: new Date() });
   assert.match(insert, /previous_email/);
+  assert.match(insert, /RETURNING id/);
   assert.ok(params.includes("old@example.test"));
+  assert.deepEqual(out, { previousEmail: "old@example.test", changeId: "change-1" });
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0]!.action, "auth.email_change.requested");
+  assert.equal(audits[0]!.actor_user_id, "00000000-0000-4000-8000-000000000003");
+  const serializado = JSON.stringify(audits[0]);
+  assert.ok(!serializado.includes("new@example.test") && !serializado.includes("old@example.test") && !serializado.includes("a".repeat(64)), serializado);
 });
 
 test("aviso persistido é repetido após falha de envio e só então marcado", async () => {

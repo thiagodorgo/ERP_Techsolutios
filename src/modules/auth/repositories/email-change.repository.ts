@@ -69,7 +69,7 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
     private readonly links: EmailChangeLinkGuard = defaultEmailChangeLinkGuard,
   ) {}
 
-  async replace(input: Parameters<EmailChangeRepository["replace"]>[0]): Promise<string> {
+  async replace(input: Parameters<EmailChangeRepository["replace"]>[0]): Promise<{ previousEmail: string; changeId: string }> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId.toLowerCase() + ":" + input.userId.toLowerCase() + ":email-change"}, 0))`;
       await this.authorize(tx, input.tenantId, input.userId, input.actorUserId);
@@ -78,8 +78,10 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
       const target = await tx.user.findFirst({ where: { tenant_id: input.tenantId, id: input.userId }, select: { email: true } });
       if (!target) throw new Error("email_change_user_not_found");
       await tx.$executeRaw`UPDATE user_email_changes SET revoked_at = now() WHERE tenant_id = ${input.tenantId}::uuid AND user_id = ${input.userId}::uuid AND used_at IS NULL AND revoked_at IS NULL`;
-      await tx.$executeRaw`INSERT INTO user_email_changes (tenant_id, user_id, requested_by, new_email, token_hash, expires_at, previous_email) VALUES (${input.tenantId}::uuid, ${input.userId}::uuid, ${input.actorUserId}::uuid, ${input.newEmail}, ${input.tokenHash}, ${input.expiresAt}, ${target.email})`;
-      return target.email;
+      const created = await tx.$queryRaw<Array<{ id: string }>>`INSERT INTO user_email_changes (tenant_id, user_id, requested_by, new_email, token_hash, expires_at, previous_email) VALUES (${input.tenantId}::uuid, ${input.userId}::uuid, ${input.actorUserId}::uuid, ${input.newEmail}, ${input.tokenHash}, ${input.expiresAt}, ${target.email}) RETURNING id`;
+      // Auditoria do pedido: quem pediu e para quem (id), SEM o e-mail (novo ou anterior) e sem token/hash.
+      await tx.auditLog.create({ data: { tenant_id: input.tenantId, actor_user_id: input.actorUserId, action: "auth.email_change.requested", entity: "user", entity_id: input.userId, metadata: { expiresAt: input.expiresAt.toISOString() } } });
+      return { previousEmail: target.email, changeId: created[0]?.id ?? "" };
     });
   }
 
@@ -88,6 +90,8 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId.toLowerCase() + ":" + userId.toLowerCase() + ":email-change"}, 0))`;
       await this.authorize(tx, tenantId, userId, actorUserId);
       await tx.$executeRaw`UPDATE user_email_changes SET revoked_at = now(), cancelled_by = ${actorUserId}::uuid WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid AND used_at IS NULL AND revoked_at IS NULL`;
+      // Auditoria do cancelamento: quem cancelou e o pedido (pela pessoa), sem e-mail nem token.
+      await tx.auditLog.create({ data: { tenant_id: tenantId, actor_user_id: actorUserId, action: "auth.email_change.cancelled", entity: "user", entity_id: userId } });
     });
   }
 
@@ -124,7 +128,8 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
       // FAMÍLIA inteira caem; depois as sessões (a ordem de `applyPersonPassword`: 2º fator antes de sessão).
       await this.links.revokeFamilyLinks(tx, own, family, input.now);
       await tx.authSession.updateMany({ where: { tenant_id: input.tenantId, user_id: row.user_id, revoked_at: null }, data: { revoked_at: input.now } });
-      await tx.auditLog.create({ data: { tenant_id: input.tenantId, action: "auth.email_change.confirmed", entity: "user", entity_id: row.user_id } });
+      // Auditoria diz QUEM PEDIU a troca; sem e-mail (inteiro ou parcial) e sem token.
+      await tx.auditLog.create({ data: { tenant_id: input.tenantId, actor_user_id: row.requested_by, action: "auth.email_change.confirmed", entity: "user", entity_id: row.user_id } });
       return true;
     });
   }

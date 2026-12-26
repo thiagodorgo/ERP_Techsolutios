@@ -72,6 +72,12 @@ function createDefaultJobRegistry(): JobRegistry {
     } catch {
       throw new Error("email_notice_delivery_failed");
     }
+    // B-USUARIO-TROCA-EMAIL (conserto n5): enviado pela fila, marca a linha pendente para a recuperação periódica
+    // não reenviar. Falha na marcação não repete o envio do e-mail (a recuperação, se marcar antes, é idempotente).
+    if (typeof payload.tenantId === "string" && typeof payload.changeId === "string") {
+      const [{ markEmailChangeNoticeSent }, { prisma }] = await Promise.all([import("../../modules/auth/services/email-change-notice-recovery.js"), import("../../database/prisma.js")]);
+      await markEmailChangeNoticeSent(prisma, { tenantId: payload.tenantId, changeId: payload.changeId }).catch(() => {});
+    }
   });
   registry.register("notification-dispatch", createNotificationDispatchJobHandler());
   registry.register("notifications.scan-due", createNotificationsScanDueJobHandler());

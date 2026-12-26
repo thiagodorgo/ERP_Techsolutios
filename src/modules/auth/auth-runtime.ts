@@ -276,5 +276,13 @@ async function createEmailChangeService(): Promise<import("./services/email-chan
       await sender.send({ to: input.email, subject: "Confirmação de alteração de e-mail", text: `Abra o link para confirmar a alteração de e-mail: ${link}`, html: `<p>Abra o link para confirmar a alteração de e-mail:</p><p>${link}</p>` });
       return true;
     },
+    // B-USUARIO-TROCA-EMAIL (conserto n5): o aviso ao e-mail antigo é ENFILEIRADO pela fila existente
+    // (job `auth.email-change-notice`, que envia e marca a linha). O registro durável (previous_email) já foi
+    // gravado na MESMA transação do pedido; se a fila estiver fora do ar, o serviço ignora a falha aqui e a
+    // recuperação periódica do worker envia pela linha pendente — o aviso nunca se perde.
+    async sendPreviousNotice(input) {
+      const { getDefaultJobQueue } = await import("../../infra/jobs/job.queue.js");
+      await getDefaultJobQueue().enqueue("auth.email-change-notice", { email: input.email, tenantId: input.tenantId, changeId: input.changeId });
+    },
   }, getAccountSecurityRootSecret());
 }

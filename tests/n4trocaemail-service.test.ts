@@ -49,16 +49,16 @@ test("falha de entrega não desfaz o pedido e retorna envio pendente", async () 
 });
 
 test("pedido encaminha aviso ao endereço anterior mesmo quando envio do link falha", async () => {
-  const notices: string[] = [];
+  const notices: Array<{ email: string; changeId: string }> = [];
   const service = new EmailChangeService({
-    replace: async () => "old@example.test",
+    replace: async () => ({ previousEmail: "old@example.test", changeId: "change-1" }),
     cancel: async () => {},
     confirm: async () => false,
   }, {
     sendConfirmation: async () => { throw new Error("unavailable"); },
-    sendPreviousNotice: async (input: { email: string }) => { notices.push(input.email); },
+    sendPreviousNotice: async (input: { email: string; changeId: string }) => { notices.push({ email: input.email, changeId: input.changeId }); },
   } as never, "test-secret-with-at-least-32-characters");
   const result = await service.request({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "other", actorUserId: "admin", newEmail: "new@example.test" });
   assert.equal(result.delivery, "not_sent");
-  assert.deepEqual(notices, ["old@example.test"]);
+  assert.deepEqual(notices, [{ email: "old@example.test", changeId: "change-1" }]);
 });

@@ -30,6 +30,19 @@ export async function recoverEmailChangeNotices(client: PrismaClient, sender: Tr
   }
 }
 
+/**
+ * Marca o aviso do pedido como enviado e limpa o destino — chamada pelo handler do job `auth.email-change-notice`
+ * (fila existente) depois do envio confirmado. Idempotente: só marca a linha ainda pendente (`notice_sent_at IS
+ * NULL`); se o worker de recuperação já a marcou, aqui não muda nada. O destino sai da linha para a recuperação
+ * periódica não reenviar.
+ */
+export async function markEmailChangeNoticeSent(client: PrismaClient, input: { tenantId: string; changeId: string }): Promise<void> {
+  await client.$transaction(async (tx) => {
+    await setTenantRlsContext(tx, input.tenantId);
+    await tx.$executeRaw`UPDATE user_email_changes SET notice_sent_at = now(), previous_email = NULL WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.changeId}::uuid AND notice_sent_at IS NULL`;
+  });
+}
+
 export async function recoverDefaultEmailChangeNotices(): Promise<void> {
   const [{ prisma }, { env }, { createTransactionalEmailSender, emailDeliveryConfigFromEnv }] = await Promise.all([
     import("../../../database/prisma.js"), import("../../../config/env.js"), import("../../../infra/email/create-email-sender.js"),
