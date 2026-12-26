@@ -36,3 +36,12 @@ test("F1: relatório informa explicitamente a exclusão do período anterior", a
   assert.match(report.notice, /período do sistema antigo não está incluído/i);
   assert.equal(report.totals.total, "0.00");
 });
+
+test("F1: relatório soma todo o conjunto e expõe itens sem alterar os fatos", async () => {
+  const { buildBillingReport } = await import("../src/modules/reports/billing/billing.report.js");
+  const rows = [{ amount: "5.00", currency: "BRL", processId: "p1" }, { amount: "-1.00", currency: "BRL", processId: "p1" }];
+  const report = buildBillingReport(rows);
+  assert.deepEqual(report.items, rows);
+  assert.equal(report.totals.total, "4.00");
+  assert.equal(report.totals.processCount, 1);
+});
