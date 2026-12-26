@@ -29,7 +29,7 @@ if (!url) {
     await admin.financialEntry.create({ data: { tenant_id: tenant, account_id: account, yard_id: yardA, direction: "in", amount: "5.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
     const common = { tenant_id: tenant, party_type: "other", party_name: "Parte", currency: "BRL", competencia: "2026-12", issue_date: new Date("2026-12-01T12:00:00Z") };
     await admin.financialTitle.createMany({ data: [
-      { ...common, yard_id: yardA, direction: "receivable", amount: "7.00", due_date: new Date("2026-12-26T12:00:00Z") },
+      { ...common, yard_id: yardA, direction: "receivable", amount: "7.00", due_date: new Date("2026-12-26T00:00:00Z") },
       { ...common, yard_id: yardA, direction: "receivable", amount: "0.10", due_date: new Date("2026-12-27T12:00:00Z") },
       { ...common, yard_id: yardA, direction: "receivable", amount: "0.20", due_date: new Date("2026-12-28T12:00:00Z") },
       { ...common, yard_id: yardA, direction: "payable", amount: "8.00", paid_amount: "3.00", status: "partially_paid", due_date: new Date("2026-12-25T12:00:00Z") },
@@ -49,11 +49,22 @@ if (!url) {
     await admin.$disconnect();
   });
   test("T-11/T-14-db saldo futuro inclui movimento entre hoje e from e vencido fica separado", async () => {
-    const result = await org.listCashFlowProjection(actor, { from: "2026-12-28", to: "2026-12-28", currency: "BRL", yardId: yardA }, now);
+    const result = await org.listCashFlowProjection(actor, { from: "2026-12-28", to: "2026-12-28", currency: "BRL" }, now);
     assert.equal(result.openingConfirmedBalance, "105.00");
     assert.deepEqual(result.totals, { confirmedIn: "0.00", confirmedOut: "0.00", forecastIn: "0.20", forecastOut: "0.00" });
     assert.deepEqual(result.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
-    assert.equal(result.days[0]?.projectedBalance, "112.30");
+    assert.equal(result.days[0]?.projectedBalance, "1111.30");
+  });
+  test("-db filtro por pátio omite o saldo da conta que serve a dois, e conta desativada sai do realizado", async () => {
+    const day = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+    const filtered = await org.listCashFlowProjection(actor, { ...day, yardId: yardA }, now);
+    assert.equal(filtered.consolidated, false); assert.equal(filtered.openingConfirmedBalance, null);
+    assert.equal(filtered.totals.confirmedIn, "5.00"); assert.equal(filtered.totals.forecastIn, "7.00");
+    const off = randomUUID();
+    await admin.financialAccount.create({ data: { id: off, tenant_id: tenant, name: "Desativada", currency: "BRL", opening_balance: "0.00", is_active: false } });
+    await admin.financialEntry.create({ data: { tenant_id: tenant, account_id: off, yard_id: yardA, direction: "in", amount: "50.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
+    const whole = await org.listCashFlowProjection(actor, day, now);
+    assert.equal(whole.totals.confirmedIn, "5.00"); assert.equal(whole.openingConfirmedBalance, "105.00");
   });
   test("-db from passado recusa 422", async () => {
     await assert.rejects(org.listCashFlowProjection(actor, { from: "2026-12-25", to: "2026-12-26", currency: "BRL" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 422 && error.reason === "projection_from_in_past");

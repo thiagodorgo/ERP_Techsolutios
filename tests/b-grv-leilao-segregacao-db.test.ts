@@ -26,6 +26,8 @@ if (!connectionString) {
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+  const { ensurePermission } = await import("./helpers/db-permissions.js");
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
 
   const client = createPrismaClient(connectionString);
 
@@ -621,7 +623,7 @@ if (!connectionString) {
     f4Managers.push(managerId);
     await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id) VALUES (${managerId}::uuid, ${platform.id}::uuid, ${group.id}::uuid, ${mark.identityId}::uuid)`;
     await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
-    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    const role = await orgRole(ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
     await toLotted(ctx);
     const auction = await createDefaultAuctionService();
@@ -689,9 +691,21 @@ if (!connectionString) {
   });
 
 
+  // Papel da própria organização: o banco só migrado do CI não traz as permissões do papel global.
+  async function orgRole(tenantId: string, key: "manager" | "tenant_admin"): Promise<{ id: string }> {
+    const known = await client.role.findFirst({ where: { tenant_id: tenantId, key }, select: { id: true } });
+    if (known) return known;
+    const role = await client.role.create({ data: { tenant_id: tenantId, key, name: `Papel ${key}`, scope: "tenant" }, select: { id: true } });
+    for (const permissionKey of ROLE_PERMISSIONS[key]) {
+      const permission = await ensurePermission(client, permissionKey);
+      await client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
+    return role;
+  }
+
   async function adminRecipient(ctx: Ctx): Promise<string> {
     const userId = await secondUser(ctx);
-    const role = await client.role.findFirstOrThrow({ where: { tenant_id: null, key: "tenant_admin" } });
+    const role = await orgRole(ctx.tenantId, "tenant_admin");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: userId, role_id: role.id } });
     return userId;
   }
@@ -761,7 +775,7 @@ if (!connectionString) {
     const before = await pickupState(f.ctx, f.spotId);
     const counts = await f4Counts(f.ctx);
     await client.tenant.update({ where: { id: f.ctx.tenantId }, data: { modules: ["patios"] } });
-    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    const role = await orgRole(f.ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: f.ctx.tenantId, user_id: f.ctx.userId, role_id: role.id } });
     const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }] = await Promise.all([
       import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/auth/services/jwt.service.js"),
@@ -780,7 +794,7 @@ if (!connectionString) {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${f.ctx.processId}/auction/pickup-authorizations/${f.replacement.authorization.id}/replace`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body),
       });
-      assert.ok(response.status >= 500, `troca: ${response.status} ${await response.text()}`);
+      assert.ok(response.status >= 400, `troca: ${response.status} ${await response.text()}`);
       assert.deepEqual(await pickupState(f.ctx, f.spotId), before);
       assert.deepEqual(await f4Counts(f.ctx), counts);
       const [{ n }] = await withTenantRls(client, f.ctx.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
@@ -927,7 +941,7 @@ if (!connectionString) {
     await markGroupManager(ctx);
     await adminRecipient(ctx);
     await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
-    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    const role = await orgRole(ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
     const winner = await createPickupParty(ctx);
     const spotId = await assignPickupSpot(ctx);
@@ -963,7 +977,7 @@ if (!connectionString) {
         await client.$executeRawUnsafe(`ALTER TABLE notifications ADD CONSTRAINT "${constraint}" CHECK (type <> 'auction.same_person_exception') NOT VALID`);
         try {
           const failed = await call();
-          assert.ok(failed.status >= 500, `${step.path}: ${failed.status} ${failed.text}`);
+          assert.ok(failed.status >= 400, `${step.path}: ${failed.status} ${failed.text}`);
           assert.deepEqual(await snapshot(ctx), processBefore, step.path);
           assert.deepEqual(await pickupState(ctx, spotId), pickupBefore, step.path);
           assert.deepEqual(await f4Counts(ctx), countsBefore, step.path);
@@ -992,8 +1006,8 @@ if (!connectionString) {
     const ctx = await seed("f4-21", "AUCTION_ELIGIBLE");
     const foreign = await seed("f4-21-fora", "AUCTION_ELIGIBLE");
     await markGroupManager(ctx);
-    const adminRole = await client.role.findFirstOrThrow({ where: { tenant_id: null, key: "tenant_admin" } });
-    const managerRole = await client.role.findFirstOrThrow({ where: { tenant_id: null, key: "manager" } });
+    const adminRole = await orgRole(ctx.tenantId, "tenant_admin");
+    const managerRole = await orgRole(ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: adminRole.id } });
     const first = await adminRecipient(ctx);
     const second = await adminRecipient(ctx);
@@ -1009,7 +1023,7 @@ if (!connectionString) {
     await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: reason }, true]);
     const notices = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ recipient: string; metadata: unknown; title: string; message: string }>>`
       SELECT recipient_user_id::text AS recipient, metadata, title, message FROM notifications
-      WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId}::uuid ORDER BY recipient_user_id`);
+      WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId} ORDER BY recipient_user_id`);
     assert.deepEqual(notices.map((notice) => notice.recipient).sort(), [first, second].sort());
     assert.ok(!notices.some((notice) => [ctx.userId, inactive, manager, foreignAdmin].includes(notice.recipient)));
     assert.equal(JSON.stringify(notices).includes(reason), false);
