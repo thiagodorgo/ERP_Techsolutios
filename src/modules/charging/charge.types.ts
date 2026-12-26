@@ -221,6 +221,7 @@ export type AccrualContext = {
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
   readonly branchId?: string;
+  readonly entryBranchId?: string | null;
   readonly vehicleCategory?: string;
   readonly suspensions: readonly AccrualSuspension[];
   // B-LEG-M03-03a (R-6) — as quatro colunas do retrato do processo (congeladas na abertura pelo gatilho;

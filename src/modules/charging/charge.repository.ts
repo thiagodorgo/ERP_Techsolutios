@@ -1015,6 +1015,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       dailyFreeAllowance: regime.dailyFreeAllowance ?? null,
       dailyItemCap: regime.dailyItemCap ?? null,
       branchId: branchId || undefined,
+      entryBranchId: branchId || null,
       vehicleCategory: process.vehicleCategory,
       suspensions: await this.impound.listDailySuspensions(tenantId, processId),
     };

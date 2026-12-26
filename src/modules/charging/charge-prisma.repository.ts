@@ -5,6 +5,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
+import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -886,6 +887,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_cap: string;
         daily_service_catalog_id: string | null;
         branch_id: string | null;
+        entry_branch_id: string | null;
         vehicle_category: string | null;
         regime_daily_date_midnight_rule: boolean;
         regime_daily_date_overnight_rule: boolean;
@@ -894,15 +896,16 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_paid_stop_at: Date | null;
       }>
     >`
-      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
-             y.branch_id, ip.vehicle_category,
+             y.branch_id, entry_y.branch_id AS entry_branch_id, ip.vehicle_category,
              ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
              ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap, ip.status, ip.daily_paid_stop_at
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+      LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
       WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
     `;
     const row = rows[0];
@@ -932,6 +935,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       dailyFreeAllowance: toTermNumber(row.regime_daily_free_allowance),
       dailyItemCap: toTermNumber(row.regime_daily_quantity_cap),
       branchId: row.branch_id ?? undefined,
+      entryBranchId: row.entry_branch_id,
       vehicleCategory: row.vehicle_category ?? undefined,
       suspensions: suspensionRows.map(toAccrualSuspension),
     };
