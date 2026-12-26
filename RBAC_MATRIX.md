@@ -76,7 +76,7 @@ Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, 
 ### Arquivo do sistema antigo (B-LEG-M14-03)
 
 - `legacy_archive:read`: tenant_admin, manager, operator, finance e auditor.
-- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor.
+- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor. As fontes M03 respeitam o escopo efetivo de filial e pátio. Registros M03 sem vínculo de pátio são visíveis a quem tem escopo de organização.
 - `legacy_archive:export`: tenant_admin e finance; toda exportação com ao menos uma linha exige aprovação, em até 24 horas, por outro tenant_admin da mesma organização e vale para um uso.
 - `legacy_archive:promote` (B-LEG-M14-03P): somente tenant_admin; a promoção de registro encerrado a processo novo exige motivo, aprovação de OUTRO tenant_admin da mesma organização em até 24 horas, uso único por aprovação, e cria processo novo ligado ao histórico sem editar o registro nem recalcular efeitos retroativos.
 - `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
@@ -88,7 +88,7 @@ Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, 
 
 - `legacy_import:read` e `legacy_import:read_holds`: tenant_admin e finance.
 - `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
-- `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e devolve somente agregados do lote.
+- `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e escopo de organização para devolver os agregados do lote.
 - `legacy_import:write`: somente `tenant_admin` e `platform_admin`; `super_admin` e todos os demais papéis ficam excluídos da chave. O `platform_admin` grava somente depois de selecionar a organização ativa e dentro do `actor.tenantId` dela — exceção única à regra de que `platform_admin` não usa rotas da organização. Não cria acesso cross-tenant e não libera as chaves de leitura (`legacy_import:read`, `legacy_import:read_holds`, `legacy_import:read_reconciliation`) automaticamente.
 - `legacy_import:media_upload` (B-GRV-MIGRACAO-MIDIA): somente `tenant_admin`, na própria organização. Nasce bloqueada para `super_admin` e `platform_admin` no efetivo final (papel, papel misto e concessão individual `allow` não a devolvem); a rota exige também o papel `tenant_admin`, então concessão individual a outro papel não abre o envio. Dá acesso às 5 rotas de envio da virada por link temporário (`/legacy-import/media-uploads`).
 - `legacy_import:run` (B-LEG-M14-14, D-DONO-1812-PERMISSOES-LEGADO): somente `tenant_admin`, na própria organização, para executar a carga do legado; o backend exige o papel `tenant_admin` E a chave. Nasce bloqueada para `super_admin` e `platform_admin`, que executam só por `platform:legacy-import:run`.

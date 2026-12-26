@@ -2,6 +2,7 @@ import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } fro
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
+import { M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
 import { withTenantRls } from "../../database/rls.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
 import type { LegacyArchiveSourceTable } from "./legacy-archive.types.js";
@@ -17,6 +18,8 @@ export type LegacyArchivePage = { readonly records: readonly HistoricalRecord[];
 export type LegacyArchiveReadScope = {
   readonly organizationWide: boolean;
   readonly branchIds: readonly string[];
+  readonly financialBranchIds?: readonly string[];
+  readonly yardIds?: readonly string[];
 };
 
 export interface LegacyArchiveReadRepository {
@@ -64,14 +67,17 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
   countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[], scope?: LegacyArchiveReadScope): Promise<readonly LegacyArchiveSourceCount[]> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const visibleSources = scope?.organizationWide === false
-        ? sources.filter((source) => !FINANCIAL_LEGACY_SOURCES.includes(source))
+        ? sources.filter((source) => isM03Source(source) || !FINANCIAL_LEGACY_SOURCES.includes(source))
         : sources;
       const grouped = await tx.historicalRecord.groupBy({
         by: ["source_table"],
         where: {
           tenant_id: tenantId,
           source_table: { in: [...visibleSources] },
-          ...branchScopeWhere(scope),
+          OR: [
+            { source_table: { in: visibleSources.filter((source) => !isM03Source(source)) }, ...branchScopeWhere(scope) },
+            { source_table: { in: visibleSources.filter(isM03Source) }, ...legacyArchiveScopeWhere(scope) },
+          ],
         },
         _count: { _all: true },
       });
@@ -93,9 +99,13 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         tenant_id: tenantId,
         id: recordId,
         ...(sourceTable ? { source_table: sourceTable } : {}),
-        ...(sourceTable && sourceIsOrganizationOnly(sourceTable) && scope?.organizationWide === false
-          ? { id: { in: [] } }
-          : branchScopeWhere(scope)),
+        AND: sourceTable ? [scopeWhereForSource(sourceTable, scope)] : [{
+          OR: [
+            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES] }, ...branchScopeWhere(scope) },
+            { source_table: { in: [...M03_ARCHIVE_FINANCIAL_SOURCES] }, ...legacyArchiveScopeWhere(scope) },
+            ...(scope?.organizationWide === false ? [] : [{ source_table: { in: [...FINANCIAL_LEGACY_SOURCES] } }]),
+          ],
+        }],
       },
     }));
   }
@@ -204,9 +214,7 @@ function buildWhere(
   const where: Prisma.HistoricalRecordWhereInput = {
     tenant_id: tenantId,
     source_table: filters.sourceTable,
-    ...(sourceIsOrganizationOnly(filters.sourceTable) && scope?.organizationWide === false
-      ? { id: { in: [] } }
-      : branchScopeWhere(scope)),
+    AND: [scopeWhereForSource(filters.sourceTable, scope)],
     ...(filters.recordClass ? { record_class: filters.recordClass } : {}),
     ...(filters.periodState ? { period_state: filters.periodState } : {}),
     ...("recordIds" in filters && filters.recordIds ? { id: { in: [...filters.recordIds] } } : {}),
@@ -224,13 +232,34 @@ function buildWhere(
           { business_date: new Date(cursor.businessDate), id: { lt: cursor.id } },
           { business_date: null },
         ] };
-    where.AND = [cursorFilter];
+    where.AND = [scopeWhereForSource(filters.sourceTable, scope), cursorFilter];
   }
   return where;
 }
 
-function sourceIsOrganizationOnly(source: LegacyArchiveSourceTable): boolean {
-  return FINANCIAL_LEGACY_SOURCES.includes(source);
+function isM03Source(source: LegacyArchiveSourceTable): source is M03SourceTable {
+  return Object.hasOwn(M03_YARD_CARRIERS, source);
+}
+
+function scopeWhereForSource(source: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  if (isM03Source(source)) return legacyArchiveScopeWhere(scope);
+  if (FINANCIAL_LEGACY_SOURCES.includes(source) && scope?.organizationWide === false) return { id: { in: [] } };
+  return branchScopeWhere(scope);
+}
+
+export function legacyArchiveScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  if (scope?.organizationWide) return {};
+  const link = { target_entity_type: "Yard", relation: "record_yard" };
+  return {
+    AND: [
+      { source_table: { in: M03_ARCHIVE_FINANCIAL_SOURCES.filter((table) => M03_YARD_CARRIERS[table].kind !== "organization") } },
+      { links: { some: link } },
+      { OR: [
+        { branch_id: { in: [...(scope?.financialBranchIds ?? scope?.branchIds ?? [])] } },
+        { links: { some: { ...link, target_entity_id: { in: [...(scope?.yardIds ?? [])] } } } },
+      ] },
+    ],
+  };
 }
 
 function branchScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
