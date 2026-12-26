@@ -129,7 +129,7 @@ export async function syncMobileWorkOrderActions(
     const receiptKey = buildReceiptKey(actor, action.client_action_id);
     const existingReceipt = syncReceipts.get(receiptKey);
 
-    if (existingReceipt) {
+    if (existingReceipt && action.type !== "field_dispatch.status_change") {
       if (existingReceipt.fingerprint !== fingerprint) {
         conflicts.push(buildIdempotencyConflict(action, existingReceipt.result));
         continue;
@@ -148,7 +148,7 @@ export async function syncMobileWorkOrderActions(
     const result = await processAction(service, actor, action, resolvedDeps);
 
     if (result.status === "accepted") {
-      syncReceipts.set(receiptKey, {
+      if (action.type !== "field_dispatch.status_change") syncReceipts.set(receiptKey, {
         fingerprint,
         result,
       });
