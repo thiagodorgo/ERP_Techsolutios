@@ -140,3 +140,37 @@ test("comparações identificam histórico divergente", async () => {
   const rows = compareLegacyGeographicProjection(projection as never, { codes: [], historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: { cid_nome: "Alterado" } }], maps: [], issues: [], structureOnlyTables: [] });
   assert.ok(rows.some((row) => row.sourceTable === "cidades" && row.field === "cid_nome" && row.sourceValue !== row.targetValue));
 });
+
+test("reconciliação compara geografia entregue pelo repositório", async () => {
+  const { LegacyReconciliationService } = await import("../src/modules/legacy-import/reconciliation.service.js");
+  const snapshot = { batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [] };
+  const comparisons = [{ sourceTable: "cidades", sourceKey: "1", field: "cid_nome", sourceValue: "Origem", targetValue: "Alterado" }];
+  let saved: unknown;
+  const service = new LegacyReconciliationService({ save: async (_tenant: string, _actor: string | null, report: unknown) => { saved = report; }, list: async () => [], geographicComparisons: async () => comparisons } as never);
+  const report = await service.generate("tenant", null, snapshot);
+  assert.equal(report.status, "blocked");
+  assert.equal(report.version, "legacy_reconciliation@2");
+  assert.equal(saved, report);
+});
+
+test("comparações detectam mapa, espera e descritor ausentes", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const projection = {
+    codes: [], historicalRecords: [],
+    mapIntents: [{ sourceTable: "cidades", sourceColumn: "cid_id", sourceKey: "1", targetModel: "GeographicCode", targetCode: "3550308", targetKind: "MUNICIPIO", isAttended: true }],
+    issues: [{ sourceTable: "cidades", sourceKeyRef: "ref", issueCode: "GEOGRAPHIC_NAME_MISMATCH" }],
+    structureOnlyTables: [{ sourceTable: "tabela_servicos", sourceColumn: "ts_cidade", destination: "structure_only", observedRows: 0 }],
+    counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [],
+  };
+  const rows = compareLegacyGeographicProjection(projection as never, { codes: [], historicalRecords: [], maps: [], issues: [], structureOnlyTables: [] });
+  for (const field of ["map", "issue", "structure_only"]) {
+    assert.ok(rows.some((row) => row.field === field && row.sourceValue !== row.targetValue), field);
+  }
+});
+
+test("comparações detectam histórico ausente mesmo com payload vazio", async () => {
+  const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
+  const projection = { codes: [], historicalRecords: [{ sourceTable: "cidades", sourceKey: "1", payload: {} }], mapIntents: [], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] };
+  const rows = compareLegacyGeographicProjection(projection as never, { codes: [], historicalRecords: [], maps: [], issues: [], structureOnlyTables: [] });
+  assert.ok(rows.some((row) => row.sourceTable === "cidades" && row.sourceKey === "1" && row.sourceValue !== row.targetValue));
+});

@@ -19,9 +19,20 @@ export function compareLegacyGeographicProjection(
   }
   for (const record of projection.historicalRecords) {
     const target = persisted.historicalRecords.find((row) => row.sourceTable === record.sourceTable && row.sourceKey === record.sourceKey);
+    if (!target) comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field: "historical_record", sourceValue: true, targetValue: false });
     const source = record.payload as Record<string, unknown>;
     for (const field of new Set([...Object.keys(source), ...Object.keys(target?.payload ?? {})])) {
       comparisons.push({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, field, sourceValue: source[field], targetValue: target?.payload[field] });
+    }
+  }
+  for (const [field, expected, actual] of [
+    ["map", projection.mapIntents, persisted.maps],
+    ["issue", projection.issues, persisted.issues],
+    ["structure_only", projection.structureOnlyTables, persisted.structureOnlyTables],
+  ] as const) {
+    for (const item of expected) {
+      const entry = item as unknown as { sourceTable: string; sourceKey?: string; sourceKeyRef?: string; sourceColumn?: string };
+      comparisons.push({ sourceTable: entry.sourceTable, sourceKey: entry.sourceKey ?? entry.sourceKeyRef ?? entry.sourceColumn ?? "", field, sourceValue: true, targetValue: actual.some((row) => isDeepStrictEqual(row, item)) });
     }
   }
   return comparisons;
