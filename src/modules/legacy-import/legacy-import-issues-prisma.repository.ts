@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type {
@@ -19,14 +19,34 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
 
   list(tenantId: string, filters: LegacyImportIssueListFilters) {
     return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.findMany({
-      where: {
-        tenant_id: tenantId,
-        ...(filters.batchId ? { import_batch_id: filters.batchId } : {}),
-        ...(filters.issueCode ? { issue_code: filters.issueCode } : {}),
-        ...(filters.state ? { state: filters.state } : {}),
-      },
+      where: issueWhere(tenantId, filters),
       orderBy: [{ created_at: "asc" }, { id: "asc" }],
     }));
+  }
+
+  summary(tenantId: string, filters: LegacyImportIssueListFilters) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const grouped = await tx.legacyImportIssue.groupBy({
+        by: ["issue_code"],
+        where: issueWhere(tenantId, filters),
+        _count: { _all: true },
+        orderBy: { issue_code: "asc" },
+      });
+      const maps = await tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          target_model: "ImpoundProcess",
+          ...(filters.batchId ? { import_batch_id: filters.batchId } : {}),
+        },
+        distinct: ["target_id"],
+        select: { target_id: true },
+      });
+      const unidentifiedVehicles = await tx.impoundProcess.count({
+        where: { tenant_id: tenantId, vehicle_unidentified: true, id: { in: maps.map((map) => map.target_id) } },
+      });
+      const byCode = grouped.map((group) => ({ issueCode: group.issue_code, count: group._count._all }));
+      return { total: byCode.reduce((sum, group) => sum + group.count, 0), byCode, unidentifiedVehicles };
+    });
   }
 
   countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
@@ -73,4 +93,13 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       return tx.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenantId, id: issueId } });
     });
   }
+}
+
+function issueWhere(tenantId: string, filters: LegacyImportIssueListFilters): Prisma.LegacyImportIssueWhereInput {
+  return {
+    tenant_id: tenantId,
+    ...(filters.batchId ? { import_batch_id: filters.batchId } : {}),
+    ...(filters.issueCode ? { issue_code: filters.issueCode } : {}),
+    ...(filters.state ? { state: filters.state } : {}),
+  };
 }

@@ -8,6 +8,12 @@ export type LegacyImportIssueListFilters = {
   readonly state?: LegacyImportIssueState;
 };
 
+export type LegacyImportIssueSummary = {
+  readonly total: number;
+  readonly byCode: readonly { readonly issueCode: string; readonly count: number }[];
+  readonly unidentifiedVehicles: number;
+};
+
 export type ResolveLegacyImportIssueInput = {
   readonly state: Extract<LegacyImportIssueState, "resolved" | "accepted">;
   readonly resolutionNote: string;
@@ -18,6 +24,7 @@ export type ResolveLegacyImportIssueInput = {
 
 export interface LegacyImportIssueRepository {
   list(tenantId: string, filters: LegacyImportIssueListFilters): Promise<readonly LegacyImportIssue[]>;
+  summary(tenantId: string, filters: LegacyImportIssueListFilters): Promise<LegacyImportIssueSummary>;
   countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
   resolveIssue(
     tenantId: string,

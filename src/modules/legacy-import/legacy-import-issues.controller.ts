@@ -13,7 +13,10 @@ export class LegacyImportIssuesController {
 
   async list(request: Request) {
     const [service, actor] = await this.resolve(request);
-    return { data: await service.list(actor, parseLegacyImportIssueFilters(request.query as Record<string, unknown>)) };
+    const filters = parseLegacyImportIssueFilters(request.query as Record<string, unknown>);
+    const data = await service.list(actor, filters);
+    const summary = await service.summary(actor, filters);
+    return { data, summary };
   }
 
   async resolveIssue(request: Request) {

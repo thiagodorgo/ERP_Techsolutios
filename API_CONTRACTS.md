@@ -2708,3 +2708,9 @@ Nenhuma rota e nenhuma permissão nova.
     Campo ausente é falta de acesso, não lista vazia. Não dá acesso ao conteúdo do arquivo.
   - `exitAct`: o ato gravado, só para quem registra aquele tipo de saída (a judicial também para
     `impound:read_judicial_removals`), com `document`; `debtOpenAmount` só com `charging:read` (senão o campo não vem).
+
+# Pendências de importação — resumo da carga
+
+- `GET /api/v1/legacy-import/issues` exige `legacy_import:read` e `legacy_import:read_holds`. Filtros opcionais `batch_id`, `issue_code` e `state` valem igualmente para a lista e as contagens por código. Organização vem do ator.
+- Resposta: `{ data: [...], summary: { total, byCode: [{ issueCode, count }], unidentifiedVehicles } }`. `data` preserva seu formato; `total` soma as pendências filtradas e `byCode` vem ordenado por código.
+- `unidentifiedVehicles` conta processos distintos da organização, com veículo não identificado, vinculados por mapa de importação à carga selecionada; sem `batch_id`, considera todas as cargas. Os filtros de código e estado são das pendências e não dos processos.

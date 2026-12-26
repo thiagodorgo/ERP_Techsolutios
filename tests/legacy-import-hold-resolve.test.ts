@@ -142,6 +142,7 @@ class MemoryIssueRepository implements LegacyImportIssueRepository {
   ) {}
 
   async list() { return []; }
+  async summary() { return { total: 0, byCode: [], unidentifiedVehicles: 0 }; }
   async countOpenBlockingIssues() { return this.openBlocking; }
   async resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput) {
     assert.equal(tenantId, this.tenantId);
