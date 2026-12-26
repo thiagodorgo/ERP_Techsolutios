@@ -212,8 +212,8 @@ if (!connectionString) {
   const settle = (processId: string) => run(`UPDATE process_charges SET settled_at = now() WHERE process_id = $1::uuid`, processId);
 
   const recipient = { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" };
-  const repairStart = (who: Person, processId: string, deadlineDays: number) => call(who, "POST", `/impound-processes/${processId}/release/for-repair/start`, {
-    ...recipient, repair_deadline: new Date(Date.now() + deadlineDays * MS_PER_DAY).toISOString(),
+  const repairStart = (who: Person, processId: string, deadlineDays: number, version?: string) => call(who, "POST", `/impound-processes/${processId}/release/for-repair/start`, {
+    ...recipient, repair_deadline: new Date(Date.now() + deadlineDays * MS_PER_DAY).toISOString(), ...(version ? { expected_version: version } : {}),
   });
   const repairReturn = (who: Person, processId: string) => call(who, "POST", `/impound-processes/${processId}/release/for-repair/return`, {});
   const approve = (who: Person, processId: string, documentId: string) =>
@@ -227,12 +227,16 @@ if (!connectionString) {
     `INSERT INTO legacy_billed_period_checks (tenant_id, impound_process_id, status, note, checked_by) VALUES ($1::uuid, $2::uuid, 'divergent', 'Semente', $3::uuid)`,
     who.tenantId, processId, who.userId);
 
+  const versionOf = async (who: Person, processId: string): Promise<string> =>
+    (await ok("lê a liberação", call(who, "GET", `/impound-processes/${processId}/release`), 200)).data.version;
+
   // Sai para reparo pela rota (monta → aprova com documento → transiciona). Devolve o release_id e o prazo.
   async function releaseForRepair(who: Person, processId: string, deadlineDays: number): Promise<{ releaseId: string; deadline: Date }> {
     await ok("monta o dossiê", repairStart(who, processId, deadlineDays), 201);
     const documentId = await document(who, processId);
     await ok("autoriza", approve(who, processId, documentId), 200);
-    await ok("transiciona", repairStart(who, processId, deadlineDays), 200);
+    const version = await versionOf(who, processId);
+    await ok("transiciona", repairStart(who, processId, deadlineDays, version), 200);
     const release = (await query(`SELECT id, repair_deadline FROM impound_releases WHERE process_id = $1::uuid AND kind = 'FOR_REPAIR' ORDER BY created_at DESC LIMIT 1`, processId))[0];
     return { releaseId: release.id, deadline: release.repair_deadline };
   }
@@ -261,7 +265,7 @@ if (!connectionString) {
     // Sem autorização, a saída é recusada e não cria obrigação.
     const refused = await vehicle();
     await ok("monta sem autorizar", repairStart(who, refused, 10), 201);
-    const reasonReply = await repairStart(who, refused, 10);
+    const reasonReply = await repairStart(who, refused, 10, await versionOf(who, refused));
     assert.equal(reason(reasonReply)[1], "release_authority_missing");
     const all = await query(`SELECT count(*)::int AS n FROM impound_presentations p JOIN impound_releases r ON r.id = p.release_id WHERE r.process_id = $1::uuid`, refused);
     assert.equal(all[0].n, 0, "saída recusada não cria obrigação");

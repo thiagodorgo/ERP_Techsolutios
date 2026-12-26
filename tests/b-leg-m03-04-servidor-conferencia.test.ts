@@ -86,7 +86,7 @@ test("consume recusa processo work nao conferido e porta ausente da 503", async 
 test("falha da porta de conferencia retorna indisponibilidade 503", async () => {
   const { repo, processId, tenantId, impound } = repository();
   const calls: Array<[string, string]> = [];
-  const service = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, organizationReaders, undefined, undefined, async (receivedTenantId, receivedProcessId) => {
+  const service = new ReleaseService(repo, impound, async () => undefined, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, organizationReaders, undefined, async (receivedTenantId, receivedProcessId) => {
     calls.push([receivedTenantId, receivedProcessId]);
     throw new Error("falha na conferencia");
   });

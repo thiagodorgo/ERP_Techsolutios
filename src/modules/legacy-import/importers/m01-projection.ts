@@ -101,9 +101,6 @@ function planWorkProcess(
   const shared = resolveShared(decision, record, context);
   if ("kind" in shared) return shared;
   const identity = identifyM01Vehicle(record);
-  const transitThreshold = new Date(`${context.cutoverDate}T00:00:00Z`);
-  transitThreshold.setUTCFullYear(transitThreshold.getUTCFullYear() - 1);
-  const oldTransit = decision.impoundStatus === "IN_REMOVAL" && decision.entry.civilDate < transitThreshold.toISOString().slice(0, 10);
   return {
     kind: "process",
     sourceKey: decision.sourceKey,
@@ -112,10 +109,10 @@ function planWorkProcess(
     profileId: shared.profileId,
     originAuthority: shared.authority,
     status: decision.impoundStatus!,
-    enteredAt: decision.impoundStatus === "IN_REMOVAL" ? null : decision.entry.instantUtc,
+    enteredAt: decision.entry.instantUtc,
     declaredEnteredAt: decision.entry.instantUtc,
     identity,
-    notices: [...(identity.plateOutOfFormat ? ["placa_fora_do_formato"] : []), ...(["7", "9", "12", "15", "16"].includes(decision.statusCode) ? [`situacao_antiga_${decision.statusCode}`] : []), ...(oldTransit ? ["em_transito_antigo"] : [])],
+    notices: identity.plateOutOfFormat ? ["placa_fora_do_formato"] : [],
   };
 }
 
@@ -181,23 +178,7 @@ export function planM01Projection(
         return planHold(decision, decision.reason);
     }
   });
-  const exitsByPlate = new Map<string, { index: number; date: string }[]>();
-  records.forEach((record, index) => {
-    if (record.ve_apagado === "S") return;
-    const identity = identifyM01Vehicle(record);
-    const exit = parseM01LegacyDate(record.ve_data_saida, context.cutoverDate);
-    if (!identity.plate || identity.plateOutOfFormat || exit.kind !== "valid") return;
-    const exits = exitsByPlate.get(identity.plate) ?? [];
-    exits.push({ index, date: exit.civilDate });
-    exitsByPlate.set(identity.plate, exits);
-  });
-  return withRepeatedPlateNotices(steps).map((step, index) => {
-    if (step.kind !== "process" || step.status === "CLOSED" || !step.identity.plate || step.identity.plateOutOfFormat) return step;
-    const entry = parseM01LegacyDate(records[index]!.ve_data_entrada, context.cutoverDate);
-    if (entry.kind !== "valid") return step;
-    const possible = (exitsByPlate.get(step.identity.plate) ?? []).some((exit) => exit.index !== index && exit.date >= entry.civilDate);
-    return possible ? { ...step, notices: [...step.notices, "possivel_saida_registrada"] } : step;
-  });
+  return withRepeatedPlateNotices(steps);
 }
 
 /** Placa válida repetida entre vivos: cada veículo tem o seu processo; nada é unido, todos ganham o aviso. */

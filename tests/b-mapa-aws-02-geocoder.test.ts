@@ -49,3 +49,9 @@ test("cliente que ignora cancelamento respeita prazo", async () => {
   const geocoder = new AmazonLocationGeocoder({ client: { geocode: async () => new Promise(() => {}) }, timeoutMs: 20 });
   await assert.rejects(() => geocoder.geocode({ address: "Rua A" }), { name: "GeocoderUnavailableError" });
 });
+
+test("resposta de outro país não vira coordenada da OS", async () => {
+  const at = (Code3?: string) => new AmazonLocationGeocoder({ client: { geocode: async () => ({ ResultItems: [{ ...(Code3 ? { Address: { Country: { Code3 } } } : {}), Position: [-46.656, -23.561], MatchScores: { Overall: 1 } }] }) } });
+  assert.equal(await at("PRY").geocode({ address: "Rua A", city: "São Paulo" }), null);
+  assert.ok(await at("BRA").geocode({ address: "Rua A", city: "São Paulo" }));
+});

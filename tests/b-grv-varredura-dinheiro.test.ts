@@ -479,7 +479,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       const rota = `${method} ${padrao}`;
       try {
         const res = await fetch(`${baseUrl}${path}`, {
-          method, headers, body: method === "GET" || method === "DELETE" ? undefined : "{}",
+          method, headers, body: method === "GET" || method === "DELETE" ? undefined
+            : /\/release\/(?:recipient|transport|consume)$/.test(path) ? JSON.stringify({ expected_version: `${randomUUID()}:1` }) : "{}",
           signal: AbortSignal.timeout(8000),
         });
         const text = await res.text();

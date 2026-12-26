@@ -115,6 +115,7 @@ export class AuthorityRemovalService {
         plate: ctx.body.plate,
         address: ctx.body.address ?? ctx.body.locationNote,
         yardIds: written.yardIds,
+        contentYardId: written.contentYardId,
         occurredAt: requestedAt,
       });
     }

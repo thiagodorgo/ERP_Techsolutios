@@ -7,6 +7,7 @@ datasource db {
 }
 
 model Tenant {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   legal_party_id                            String?                               @db.Uuid
   name                                      String
@@ -485,6 +486,7 @@ model GeographicCode {
 }
 
 model User {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                        String                     @db.Uuid
   branch_id                        String?                    @db.Uuid
@@ -5478,6 +5480,7 @@ model ExternalLookupCall {
 }
 
 model ImpoundProcess {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
   vehicle_plate          String?
@@ -5813,6 +5816,7 @@ model YardTransfer {
 // processo, uma sucessora por versão; a vigente é a ponta sem sucessora), revogação com motivo e outro aprovador, e
 // a saída física (uma por processo, ligada ao ProcessExit). Append-only (trigger), tenant-first, FORCE RLS.
 model AuctionPickupAuthorization {
+  auction_same_person_exceptions AuctionSamePersonException[]
   id                               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                        String   @db.Uuid
   process_id                       String   @db.Uuid
@@ -5852,6 +5856,28 @@ model AuctionPickupAuthorization {
   @@unique([tenant_id, id, supersedes_id], map: "auction_pickup_authorizations_tenant_id_supersedes_key")
   @@index([tenant_id, process_id])
   @@map("auction_pickup_authorizations")
+}
+
+// B-GRV-LEILAO-SEGREGACAO F4: índices parciais de ato e autorização vivem somente na migração.
+model AuctionSamePersonException {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  process_id       String    @db.Uuid
+  sold_round       Int
+  act              String
+  reason           String
+  actor_id         String    @db.Uuid
+  authorization_id String?   @db.Uuid
+  occurred_at      DateTime  @db.Timestamptz(6)
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant        Tenant                      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process       ImpoundProcess              @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_same_person_exceptions_process_fkey")
+  actor         User                        @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_same_person_exceptions_actor_fkey")
+  authorization AuctionPickupAuthorization? @relation(fields: [tenant_id, authorization_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_same_person_exceptions_authorization_fkey")
+
+  @@unique([tenant_id, id])
+  @@map("auction_same_person_exceptions")
 }
 
 model AuctionPickupAuthorizationRevocation {
@@ -6175,8 +6201,8 @@ model AuthorityCredentialAccessLink {
   revoked_at    DateTime?           @db.Timestamptz(6)
   created_by    String?             @db.Uuid
   created_at    DateTime            @default(now()) @db.Timestamptz(6)
-  tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
+  tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "authority_credential_access_links_credential_fk")
 
   @@unique([token_hash])
   @@index([tenant_id, credential_id], map: "authority_credential_access_links_tenant_credential_idx")

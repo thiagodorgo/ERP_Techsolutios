@@ -182,6 +182,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // do módulo Financeiro. Padrões específicos evitam classificar futuros relatórios operacionais como financeiros.
   { pattern: "/reports/scopes", nucleo: true },
   { pattern: "/reports/financial-titles", modules: ["finance"] },
+  { pattern: "/reports/cash-flow-projection", modules: ["finance"] },
   { pattern: "/reports/process-movements", modules: ["patios"] },
   { pattern: "/reports/removals", modules: ["patios"] },
   { pattern: "/reports/exports", modules: ["finance"] },

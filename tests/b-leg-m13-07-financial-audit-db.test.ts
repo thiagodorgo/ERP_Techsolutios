@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createCensusPrismaClient } from "./helpers/census-db.js";
+import type { PrismaClient } from "@prisma/client";
 import type { PrismaCoreSaasService } from "../src/modules/core-saas/services/prisma-core-saas.service.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
 async function fixture(run: (ctx: { client: PrismaClient; service: PrismaCoreSaasService; tenantA: string; tenantB: string; userA: string; ids: string[] }) => Promise<void>) {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL do banco descartável é obrigatório");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+  const client = createCensusPrismaClient(process.env.DATABASE_URL);
   const suffix = randomUUID();
   const a = await client.tenant.create({ data: { name: "Audit A", slug: `audit-a-${suffix}`, modules: ["audit"] } });
   const b = await client.tenant.create({ data: { name: "Audit B", slug: `audit-b-${suffix}` } });

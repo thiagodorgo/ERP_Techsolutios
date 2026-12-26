@@ -30,12 +30,13 @@ export async function withTenantRls<T>(
   client: PrismaClient,
   tenantId: string,
   work: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: { isolationLevel: Prisma.TransactionIsolationLevel },
 ): Promise<T> {
   return client.$transaction(async (tx) => {
     await setTenantRlsContext(tx, tenantId);
 
     return work(tx);
-  });
+  }, options);
 }
 
 // B-SAN3-05 (item 10) — leitura/escrita de PLATAFORMA sobre tabela FORCE ROW LEVEL SECURITY: N organizações

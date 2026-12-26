@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { InMemoryReportRepository } from "../src/modules/reports/report.repository.js";
+import { ReportService } from "../src/modules/reports/report.service.js";
+import { ReportError, type ReportActor } from "../src/modules/reports/report.types.js";
+
+const tenant = "11111111-1111-4111-8111-111111111111";
+const actor: ReportActor = { tenantId: tenant, userId: "33333333-3333-4333-8333-333333333333", roles: ["finance"], permissions: ["reports:read", "reports:money:read"], explicitPermissions: true };
+const now = new Date("2026-12-26T12:00:00Z");
+const yardA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const yardB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const branch = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const mk = () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }, { id: yardB, branchId: branch }],
+    accounts: [{ id: "account", currency: "BRL", openingBalance: "100.00", yardIds: [yardA] }],
+    entries: [],
+    titles: [
+      { id: "before", yardId: yardA, dueDate: "2026-12-27", direction: "receivable", amount: "0.10", paidAmount: "0.00", currency: "BRL", status: "open" },
+      { id: "displayed", yardId: yardA, dueDate: "2026-12-28", direction: "receivable", amount: "0.20", paidAmount: "0.00", currency: "BRL", status: "open" },
+      { id: "overdue", yardId: yardA, dueDate: "2026-12-25", direction: "payable", amount: "8.00", paidAmount: "3.00", currency: "BRL", status: "partially_paid" },
+      { id: "paid", yardId: yardA, dueDate: "2026-12-28", direction: "receivable", amount: "900.00", paidAmount: "900.00", currency: "BRL", status: "paid" },
+      { id: "cancelled", yardId: yardA, dueDate: "2026-12-28", direction: "payable", amount: "800.00", paidAmount: "0.00", currency: "BRL", status: "cancelled" },
+    ],
+  });
+  return repo;
+};
+
+test("T-07 acumula desde hoje mesmo quando from é futuro e soma centavos exatos", async () => {
+  const result = await new ReportService(mk()).listCashFlowProjection(actor, { from: "2026-12-28", to: "2026-12-28", currency: "BRL" }, now);
+  assert.equal(result.openingConfirmedBalance, "100.00");
+  assert.equal(result.days[0]?.forecastIn, "0.20");
+  assert.equal(result.days[0]?.projectedBalance, "100.30");
+  assert.deepEqual(result.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
+});
+
+test("emenda recusa from no passado antes de consultar o repositório", async () => {
+  const repo = mk();
+  await assert.rejects(new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-25", to: "2026-12-26", currency: "BRL" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 422 && error.reason === "projection_from_in_past");
+  assert.equal(repo.lastProjectionQuery, undefined);
+});
+
+test("conta compartilhada não expõe saldo, mas mantém previsões do pátio permitido", async () => {
+  const repo = mk();
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }, { id: yardB, branchId: branch }],
+    accounts: [{ id: "account", currency: "BRL", openingBalance: "100.00", yardIds: [yardA, yardB] }],
+    entries: [{ id: "entry", accountId: "account", yardId: yardA, occurredAt: new Date("2026-12-26T15:00:00Z"), direction: "in", amount: "5.00", currency: "BRL" }],
+    titles: [
+      { id: "visible", yardId: yardA, dueDate: "2026-12-26", direction: "receivable", amount: "7.00", paidAmount: "0.00", currency: "BRL", status: "open" },
+      { id: "hidden", yardId: yardB, dueDate: "2026-12-26", direction: "receivable", amount: "999.00", paidAmount: "0.00", currency: "BRL", status: "open" },
+      { id: "overdue", yardId: yardA, dueDate: "2026-12-25", direction: "payable", amount: "6.00", paidAmount: "1.00", currency: "BRL", status: "open" },
+    ],
+  });
+  const service = new ReportService(repo, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardA }]; } });
+  const result = await service.listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL" }, now);
+  assert.equal(result.consolidated, false);
+  assert.equal(result.openingConfirmedBalance, null);
+  assert.equal(result.days[0]?.confirmedBalance, null);
+  assert.equal(result.days[0]?.projectedBalance, null);
+  assert.deepEqual(result.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "7.00", forecastOut: "0.00" });
+  assert.deepEqual(result.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
+});
+
+test("T-06 futuro não contém realizado e títulos pagos não são previstos", async () => {
+  const result = await new ReportService(mk()).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-28", currency: "BRL" }, now);
+  assert.equal(result.days[2]?.confirmedIn, "0.00");
+  assert.equal(result.days[2]?.forecastIn, "0.20");
+  assert.equal(result.days[2]?.projectedBalance, "100.30");
+  assert.equal(result.days[1]?.confirmedBalance, null);
+});
+
+test("T-10 série vazia tem todos os dias e zeros", async () => {
+  const result = await new ReportService(new InMemoryReportRepository()).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-28", currency: "BRL" }, now);
+  assert.deepEqual(result.days.map((day) => day.date), ["2026-12-26", "2026-12-27", "2026-12-28"]);
+  assert.equal(result.openingConfirmedBalance, "0.00");
+  assert.deepEqual(result.totals, { confirmedIn: "0.00", confirmedOut: "0.00", forecastIn: "0.00", forecastOut: "0.00" });
+  assert.deepEqual(result.overdueOpen, { receivable: "0.00", payable: "0.00", count: 0 });
+});
+
+test("T-08 data civil em São Paulo agrupa instante antes da virada local", async () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }],
+    accounts: [{ id: "acc", currency: "BRL", openingBalance: "1.00", yardIds: [yardA] }],
+    entries: [{ id: "e", accountId: "acc", yardId: yardA, occurredAt: new Date("2026-12-27T02:59:00Z"), direction: "in", amount: "0.20", currency: "BRL" }], titles: [],
+  });
+  const result = await new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-27", currency: "BRL" }, now);
+  assert.equal(result.days[0]?.confirmedIn, "0.20");
+  assert.equal(result.days[0]?.confirmedBalance, "1.20");
+  assert.equal(result.days[1]?.confirmedIn, "0.00");
+});
+
+test("filtro por um pátio não soma o saldo da conta que também serve a outro", async () => {
+  const repo = new InMemoryReportRepository();
+  const entry = (id: string, accountId: string, yardId: string, amount: string) => ({ id, accountId, yardId, occurredAt: new Date("2026-12-26T15:00:00Z"), direction: "in", amount, currency: "BRL" });
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }, { id: yardB, branchId: null }],
+    accounts: [{ id: "shared", currency: "BRL", openingBalance: "100.00", yardIds: [yardA, yardB] }],
+    entries: [entry("a", "shared", yardA, "5.00"), entry("b", "shared", yardB, "900.00")], titles: [],
+  });
+  const query = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+  const twoYards = new ReportService(repo, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardA }, { scope_type: "YARD", yard_id: yardB }]; } });
+  for (const [service, filter] of [[new ReportService(repo), { yardId: yardA }], [new ReportService(repo), { branchId: branch }], [twoYards, { yardId: yardA }]] as const) {
+    const result = await service.listCashFlowProjection(actor, { ...query, ...filter }, now);
+    assert.equal(result.consolidated, false); assert.equal(result.openingConfirmedBalance, null);
+    assert.equal(result.days[0]?.projectedBalance, null); assert.equal(result.totals.confirmedIn, "5.00");
+  }
+  const whole = await twoYards.listCashFlowProjection(actor, query, now);
+  assert.equal(whole.openingConfirmedBalance, "1005.00"); assert.equal(whole.totals.confirmedIn, "905.00");
+});
+
+test("lançamento de conta desativada não entra no realizado, como o saldo dela não entra", async () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, { yards: [{ id: yardA, branchId: branch }], accounts: [], entries: [{ id: "off", accountId: "inactive", yardId: yardA, occurredAt: now, direction: "in", amount: "50.00", currency: "BRL" }], titles: [] });
+  const result = await new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL" }, now);
+  assert.equal(result.totals.confirmedIn, "0.00"); assert.equal(result.openingConfirmedBalance, "0.00");
+});
+
+test("conta legada sem pátio pertence ao saldo de quem tem organização inteira", async () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, { yards: [], accounts: [{ id: "legacy", currency: "BRL", openingBalance: "11.00", yardIds: [] }], entries: [{ id: "e", accountId: "legacy", yardId: null, occurredAt: now, direction: "in", amount: "0.40", currency: "BRL" }], titles: [] });
+  const result = await new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL" }, now);
+  assert.equal(result.openingConfirmedBalance, "11.40");
+  assert.equal(result.totals.confirmedIn, "0.40");
+});
+
+test("escopo e moeda falham fechados, sem consultar dados de outra organização", async () => {
+  const repo = mk();
+  const restricted = new ReportService(repo, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardA }]; } });
+  await assert.rejects(restricted.listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL", yardId: yardB }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 403 && error.reason === "scope_forbidden");
+  await assert.rejects(new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-28", currency: "USD" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 409 && error.code === "REPORT_CURRENCY_MISMATCH");
+  const foreign = await new ReportService(repo).listCashFlowProjection({ ...actor, tenantId: "22222222-2222-4222-8222-222222222222" }, { from: "2026-12-26", to: "2026-12-28", currency: "BRL" }, now);
+  assert.equal(foreign.openingConfirmedBalance, "0.00");
+  assert.equal(foreign.totals.forecastIn, "0.00");
+});
+
+test("filtros exigem datas válidas, período de até 366 dias e UUID", async () => {
+  const { parseCashFlowProjectionFilters } = await import("../src/modules/reports/report.validators.js");
+  for (const query of [
+    { from: "2026-02-29", to: "2026-03-01" },
+    { from: "2026-12-28", to: "2026-12-27" },
+    { from: "2026-01-01", to: "2027-01-02" },
+    { from: "2026-12-26", to: "2026-12-26", yard_id: "bad" },
+  ]) assert.throws(() => parseCashFlowProjectionFilters(query), (error: unknown) => error instanceof ReportError && error.statusCode === 400);
+  assert.deepEqual(parseCashFlowProjectionFilters({ from: "2026-12-26", to: "2026-12-26", tenant_id: "foreign" }), { from: "2026-12-26", to: "2026-12-26", currency: "BRL" });
+});
+
+test("T-01 série exige os dois guards na rota e ignora tenant da query", async (t) => {
+  const { createApp } = await import("../src/app.js");
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
+  const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
+  const { resetReportRuntimeForTests } = await import("../src/modules/reports/report.service.js");
+  const { deriveBusinessDate } = await import("../src/config/business-time.js");
+  resetReportRuntimeForTests();
+  const server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  const address = server.address(); if (!address || typeof address === "string") throw new Error("address");
+  const today = deriveBusinessDate(new Date());
+  const url = `http://127.0.0.1:${address.port}/api/v1/reports/cash-flow-projection?from=${today}&to=${today}&tenant_id=22222222-2222-4222-8222-222222222222`;
+  const base = { "x-tenant-id": tenant, "x-user-id": actor.userId, "x-role": "manager" };
+  for (const permissions of ["reports:read", "reports:money:read"]) {
+    const response = await fetch(url, { headers: { ...base, "x-permissions": permissions } });
+    assert.equal(response.status, 403);
+  }
+  const response = await fetch(url, { headers: { ...base, "x-permissions": "reports:read,reports:money:read" } });
+  assert.equal(response.status, 200);
+  const yesterdayDate = new Date(`${today}T00:00:00Z`); yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+  const yesterday = yesterdayDate.toISOString().slice(0, 10);
+  const past = await fetch(`http://127.0.0.1:${address.port}/api/v1/reports/cash-flow-projection?from=${yesterday}&to=${today}`, { headers: { ...base, "x-permissions": "reports:read,reports:money:read" } });
+  assert.equal(past.status, 422);
+  assert.equal(((await past.json()) as { error: { reason: string } }).error.reason, "projection_from_in_past");
+  const body = await response.json() as { data: Record<string, unknown> };
+  assert.equal(body.data.openingConfirmedBalance, "0.00");
+  assert.equal(JSON.stringify(body).includes("tenant_id"), false);
+  assert.deepEqual(Object.keys(body.data).sort(), ["consolidated", "currency", "days", "openingConfirmedBalance", "overdueOpen", "period", "totals"].sort());
+});
+
+test("consulta RLS aceita snapshot repetível sem mudar o padrão dos outros chamadores", async () => {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  let observed: unknown = "unset";
+  const fake = { async $transaction(work: (tx: unknown) => Promise<unknown>, options?: unknown) { observed = options; return work({ $executeRaw: async () => 1 }); } };
+  const { Prisma } = await import("@prisma/client");
+  const isolation = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead };
+  await withTenantRls(fake as never, tenant, async () => true, isolation);
+  assert.deepEqual(observed, isolation);
+  await withTenantRls(fake as never, tenant, async () => true);
+  assert.equal(observed, undefined);
+});
+
+test("repositório de projeção requisita snapshot repetível", async () => {
+  const { queryCashFlowProjection } = await import("../src/modules/reports/report.cash-flow.repository.js");
+  let observed: unknown;
+  const tx = { $executeRaw: async () => 1, $queryRaw: async () => [], yard: { findMany: async () => [] }, financialAccount: { findMany: async () => [] }, financialEntry: { groupBy: async () => [] } };
+  const fake = { async $transaction(work: (value: unknown) => Promise<unknown>, options?: unknown) { observed = options; return work(tx); } };
+  await queryCashFlowProjection(fake as never, { tenantId: tenant, today: "2026-12-26", from: "2026-12-26", to: "2026-12-26", currency: "BRL", organizationWide: true, allowedBranchIds: [], allowedYardIds: [] });
+  assert.deepEqual(observed, { isolationLevel: "RepeatableRead" });
+});
+
+test("nova rota pertence ao módulo financeiro", async () => {
+  const { classifyApiRoute, formatRouteModuleClass } = await import("../src/modules/navigation/route-modules.js");
+  assert.equal(formatRouteModuleClass(classifyApiRoute("GET", "/api/v1/reports/cash-flow-projection")), "{finance}");
+});
