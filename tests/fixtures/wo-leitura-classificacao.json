@@ -462,6 +462,12 @@
   "GET /api/v1/impound-processes/:processId/parties/insights": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/presentations/:presentationId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/presentations/:presentationId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/qr-label": {
     "classe": "SEM-DADO-DE-OS"
   },
