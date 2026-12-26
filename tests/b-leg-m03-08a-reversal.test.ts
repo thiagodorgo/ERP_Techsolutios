@@ -329,6 +329,7 @@ test("estorno: mês fechado (o de hoje ou o do recebimento), conciliação e not
 
 test("estorno: só com o veículo no pátio — cada situação do processo, uma a uma", async () => {
   const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]);
+  const financialOnly = new Set(["AUCTIONED", "AUCTION_CLOSED", "CLOSED"]);
   const { IMPOUND_TRANSITIONS } = await import("../src/modules/impound/impound.transitions.js");
   const statuses = Object.keys(IMPOUND_TRANSITIONS);
   assert.equal(statuses.length, 17, "situação nova exige decidir se o estorno vale nela");
@@ -346,8 +347,9 @@ test("estorno: só com o veículo no pátio — cada situação do processo, uma
     const outcome = await reasonOf(() => undo(w, receipt.settlementId));
     const after = await picture(w);
     patched.mock.restore();
-    assert.equal(outcome, allowed.has(status) ? "<aceito>" : "409 reversal_not_allowed", status);
-    if (!allowed.has(status)) assert.deepEqual(after, before, `${status} não grava`);
+    assert.equal(outcome, allowed.has(status) || financialOnly.has(status) ? "<aceito>" : "409 reversal_not_allowed", status);
+    if (!allowed.has(status) && !financialOnly.has(status)) assert.deepEqual(after, before, `${status} não grava`);
+    if (financialOnly.has(status)) assert.deepEqual(after.charges, before.charges, `${status} não reabre cobranças`);
   }
 });
 
@@ -538,4 +540,26 @@ test("estorno: quem pode e quem nao pode", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   assert.equal(M03_FLOW_CONTRACTS["023"].implementation, "active");
+});
+
+test("estorno financeiro de processo arrematado preserva cobranças e processo", async () => {
+  const w = await world();
+  await addCharge(w, "100.00");
+  const { receipt } = await pay(w, "100.00");
+  const impound = getMemoryImpoundRepositoryForTests();
+  const original = impound.findProcessById.bind(impound);
+  const patched = mock.method(impound, "findProcessById", async (tenantId: string, id: string) => {
+    const process = await original(tenantId, id);
+    return process ? { ...process, status: "AUCTIONED" as const } : process;
+  });
+  try {
+    const before = await picture(w);
+    const result = await undo(w, receipt.settlementId);
+    const after = await picture(w);
+    assert.equal(result.reversal.reopenedChargeCount, 0);
+    assert.equal(cash(after), 0);
+    assert.deepEqual(after.charges, before.charges);
+    assert.deepEqual(after.events, before.events);
+    assert.equal(after.entries.items.find((item) => item.reversalOf === receipt.entryId)?.amount, 100);
+  } finally { patched.mock.restore(); }
 });

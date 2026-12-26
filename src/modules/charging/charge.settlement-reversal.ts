@@ -124,13 +124,14 @@ export async function runSettlementReversalInUnit(
   if (byAction) return replaySettlementReversal(byAction, input.fingerprint, settlement);
   const previous = await unit.reversals.findBySettlement(tenantId, settlement.id);
   if (previous) throw settlementAlreadyReversedError(); // REVERSAL_ONCE
-  // (5) Só com o veículo no pátio.
-  if (!REVERSIBLE_PROCESS_STATUSES.has(process.status)) throw reversalNotAllowedError(); // REVERSAL_IN_YARD_ONLY
+  const financialOnly = new Set(["AUCTIONED", "AUCTION_CLOSED", "CLOSED"]).has(process.status);
+  // (5) Arrematado ou encerrado: somente o acerto financeiro.
+  if (!financialOnly && !REVERSIBLE_PROCESS_STATUSES.has(process.status)) throw reversalNotAllowedError(); // REVERSAL_IN_YARD_ONLY
   // (6) Nota fiscal viva recusa. Depois, os dias devidos que o livro não tem entram pelo motor da varredura: reabrir as
   // cobranças do ato não traria de volta o dia que o sistema zerou.
   await unit.assertFiscalRitoBeforeReversal(tenantId, input.processId); // D7_SETTLEMENT_UNDO
   const chargeIds = settlement.receipt.chargeIds; // REVERSAL_ALL_STAMPED
-  await postDueDailiesOrRefuse(unit, input, settlement.createdAt);
+  if (!financialOnly) await postDueDailiesOrRefuse(unit, input, settlement.createdAt);
   // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro. O TÍTULO é travado
   // antes do lançamento, como nas portas do Financeiro (B-GRV-FIN-DEADLOCK): na ordem inversa, um travaria o outro.
   await unit.fin.titles.findByIdForUpdate(tenantId, settlement.titleId); // REVERSAL_TITLE_FIRST
@@ -140,6 +141,7 @@ export async function runSettlementReversalInUnit(
     entryId: settlement.entryId,
     occurredAt: input.now,
     competencia,
+    undo: { reason: input.parsed.reason },
   });
   // (8) O título tem de estar como a quitação o deixou: aberto, nada pago, mesmo valor e sem cheque a compensar.
   const isFullyRestored = (title: FinancialTitle | undefined): boolean =>
@@ -151,7 +153,7 @@ export async function runSettlementReversalInUnit(
   if ((await unit.fin.cheques.findPendingByTitle(tenantId, settlement.titleId)).length > 0) throw settlementTitleChangedError();
   await cancelRestoredTitle(unit.fin, input, restoredTitle); // REVERSAL_CANCELS_TITLE
   // (9) e (11) As cobranças do ato — todas as que ele marcou, e só elas — voltam a ficar em aberto; 1 evento na trilha.
-  const reopenedChargeCount = await unit.charges.reopenSettledCharges({
+  const reopenedChargeCount = financialOnly ? 0 : await unit.charges.reopenSettledCharges({
     tenantId,
     processId: input.processId,
     settlementId: settlement.id,
@@ -161,7 +163,7 @@ export async function runSettlementReversalInUnit(
     occurredAt: input.now,
   });
   // (10) A liberação em andamento deixa de ter a quitação como atendida.
-  await unit.resetDebtsSettledRequirement(tenantId, input.processId);
+  if (!financialOnly) await unit.resetDebtsSettledRequirement(tenantId, input.processId);
   // (12) O registro do estorno, por ÚLTIMO: a unicidade do banco é a última barreira e desfaz tudo acima.
   const record: StoredSettlementReversal = {
     id: randomUUID(),

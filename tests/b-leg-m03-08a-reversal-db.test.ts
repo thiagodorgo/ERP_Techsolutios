@@ -757,7 +757,7 @@ if (!connectionString) {
       await addCharge(w, p, "150.00");
       const act = await pay(w, p, "150.00");
       await exec(`UPDATE impound_processes SET status = $2 WHERE id = $1::uuid`, p, status);
-      if (allowed.has(status)) assert.equal((await undo(w.org, p, act.id)).status, 201, status);
+      if (allowed.has(status) || ["AUCTIONED", "AUCTION_CLOSED", "CLOSED"].includes(status)) assert.equal((await undo(w.org, p, act.id)).status, 201, status);
       else await refuses(status, p, act.id, "409 reversal_not_allowed");
     }
   });
