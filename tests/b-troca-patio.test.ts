@@ -129,7 +129,7 @@ test("recusa em memória: guincho somente quando explicitamente solicitado", asy
 });
 
 // T-TP-01/03/04 M: exercita a rota, a autorização e a ocupação.
-test("T-TP-01/03/04 M: início exige documento e preserva a passagem", async () => {
+test("T-TP-01/03/04/14 M: início exige documento e preserva a passagem", async () => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetYardRuntimeForTests();
@@ -212,6 +212,15 @@ test("T-TP-01/03/04 M: início exige documento e preserva a passagem", async () 
     const events = await repo.listEvents(tenant.id, processId);
     assert.equal(events.filter((event) => event.type === "YARD_TRANSFER" &&
       (event.payload as { phase?: string }).phase === "started").length, 1);
+    // T-TP-14 M complementar: o documento usado continua retido pela troca.
+    const erase = await fetch(`${base}/api/v1/attachments/${authorization.document_id}`, {
+      method: "DELETE", headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin",
+        "x-permissions": "impound:read,impound:update,impound:transition,release:approve" },
+    });
+    const eraseBody = await erase.json() as { error?: { reason?: string } };
+    assert.deepEqual([erase.status, eraseBody.error?.reason], [409, "attachment_supports_release"]);
+    const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
+    assert.ok(await getMemoryAttachmentRepositoryForTests().findById(tenant.id, authorization.document_id));
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     resetImpoundRuntimeForTests();
