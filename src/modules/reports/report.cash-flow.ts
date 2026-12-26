@@ -23,7 +23,8 @@ export function projectionAccess(input: CashFlowProjectionQuery, yards: readonly
   const selected = new Set(yards.filter((yard) => allowed.has(yard.id) && (!input.yardId || yard.id === input.yardId) && (!input.branchId || yard.branchId === input.branchId)).map((yard) => yard.id));
   const includeUnscoped = input.organizationWide && !input.branchId && !input.yardId;
   const candidates = accounts.filter((account) => account.yardIds.some((yard) => yard !== null && selected.has(yard)) || includeUnscoped);
-  const consolidated = candidates.every((account) => input.organizationWide || account.yardIds.every((yard) => yard !== null && allowed.has(yard)));
+  // O saldo só vale quando a conta inteira cabe no recorte pedido; conta que serve a outro pátio não se reparte.
+  const consolidated = candidates.every((account) => includeUnscoped || account.yardIds.every((yard) => yard !== null && selected.has(yard)));
   return { selected, includeUnscoped, candidates, consolidated };
 }
 
@@ -33,7 +34,8 @@ export function projectionFromMemory(input: CashFlowProjectionQuery, data: Proje
   const access = projectionAccess(input, data.yards, accounts);
   const visible = (yard: string | null) => yard === null ? access.includeUnscoped : access.selected.has(yard);
   const titles = data.titles.filter((title) => visible(title.yardId) && title.status !== "paid" && title.status !== "cancelled" && title.dueDate <= input.to && projectionCents(title.amount) > projectionCents(title.paidAmount));
-  const entries = data.entries.filter((entry) => visible(entry.yardId) && deriveBusinessDate(entry.occurredAt) === input.today && input.from === input.today);
+  const activeAccounts = new Set(accounts.map((account) => account.id));
+  const entries = data.entries.filter((entry) => activeAccounts.has(entry.accountId) && visible(entry.yardId) && deriveBusinessDate(entry.occurredAt) === input.today && input.from === input.today);
   if ([...titles, ...entries, ...access.candidates].some((row) => row.currency !== input.currency)) mismatch();
   let balance = 0n;
   if (access.consolidated) {
