@@ -25,7 +25,7 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("frota-interligada-f0");
-const GRANTED = ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"] as const;
+const GRANTED = ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel", "maintenance_orders:create", "maintenance_orders:update", "screen:fleet.maintenance"] as const;
 const FALHA = "frota_f0_falha_forcada";
 
 type Json = Record<string, any>;
@@ -104,7 +104,7 @@ if (!databaseUrl) {
    * Falha forçada no COMMIT (gatilho de restrição adiado): o ato inteiro já rodou, e só então o banco recusa. Vale só
    * para a organização dada, e some no fim do caso.
    */
-  async function falhandoNoCommit<T>(w: { readonly tenantId: string }, tabela: "fuel_logs" | "stock_movements", work: () => Promise<T>): Promise<T> {
+  async function falhandoNoCommit<T>(w: { readonly tenantId: string }, tabela: "fuel_logs" | "stock_movements" | "maintenance_order_items", work: () => Promise<T>): Promise<T> {
     const nome = `${FALHA}_${randomUUID().slice(0, 8)}`;
     let erroDoCorpo: unknown;
     try {
@@ -209,6 +209,40 @@ if (!databaseUrl) {
     server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(memStore))).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  test("[F0-17] item de estoque da oficina repetido: um item, um movimento, saldo uma vez", async () => {
+    for (const concurrent of [false, true]) {
+      const w = await seedFrota();
+      const orderId = await one(`INSERT INTO maintenance_orders (tenant_id, vehicle_id, type, description) VALUES ($1::uuid, $2::uuid, 'corretiva', 'Revisão') RETURNING id`, w.tenantId, w.vehicleId);
+      const route = `/maintenance-orders/${orderId}/items`;
+      const body = { client_action_id: randomUUID(), item_type: "stock", description: "Peça", stock_item_id: w.itemId, quantity: 100, unit_value: 5.5 };
+      const replies = concurrent
+        ? await Promise.all([call(w.autorA, "POST", route, body), call(w.autorA, "POST", route, body)])
+        : [await call(w.autorA, "POST", route, body), await call(w.autorA, "POST", route, body)];
+      assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 201], JSON.stringify(replies));
+      assert.equal(replies[0]!.body.data?.id, replies[1]!.body.data?.id);
+      const [actual] = await rows<{ items: number; movements: number; balance: number }>(`SELECT
+        (SELECT count(*)::int FROM maintenance_order_items WHERE tenant_id = $1::uuid) AS items,
+        (SELECT count(*)::int FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'maintenance_item') AS movements,
+        (SELECT COALESCE(sum(quantidade_sinalizada), 0)::float8 FROM stock_movements WHERE tenant_id = $1::uuid AND item_id = $2::uuid AND custody_type = 'base' AND custody_vehicle_id IS NULL) AS balance`, w.tenantId, w.itemId);
+      assert.deepEqual(actual, { items: 1, movements: 1, balance: 900 });
+    }
+  });
+
+  test("[F0-17] falha na criação da peça desfaz item e baixa", async () => {
+    const w = await seedFrota();
+    const orderId = await one(`INSERT INTO maintenance_orders (tenant_id, vehicle_id, type, description) VALUES ($1::uuid, $2::uuid, 'corretiva', 'Revisão') RETURNING id`, w.tenantId, w.vehicleId);
+    const route = `/maintenance-orders/${orderId}/items`;
+    const body = { client_action_id: randomUUID(), item_type: "stock", description: "Peça", stock_item_id: w.itemId, quantity: 100, unit_value: 5.5 };
+    const reply = await falhandoNoCommit(w, "maintenance_order_items", () => call(w.autorA, "POST", route, body));
+    assert.ok(reply.status >= 400);
+    const [actual] = await rows<{ items: number; movements: number; balance: number }>(`SELECT
+      (SELECT count(*)::int FROM maintenance_order_items WHERE tenant_id = $1::uuid) AS items,
+      (SELECT count(*)::int FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'maintenance_item') AS movements,
+      (SELECT COALESCE(sum(quantidade_sinalizada), 0)::float8 FROM stock_movements WHERE tenant_id = $1::uuid AND item_id = $2::uuid AND custody_type = 'base' AND custody_vehicle_id IS NULL) AS balance`, w.tenantId, w.itemId);
+    assert.deepEqual(actual, { items: 0, movements: 0, balance: 1000 });
+    assert.equal((await call(w.autorA, "POST", route, body)).status, 201);
   });
 
   test("[FI-02] mesma chave, em sequência e em corrida: um abastecimento, um movimento, saldo abatido uma vez", async () => {
