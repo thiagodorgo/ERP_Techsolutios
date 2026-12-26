@@ -39,6 +39,24 @@ export class FaqService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
+    if (readOptionalBoolean(query.duplicate_topics ?? query.duplicateTopics)) {
+      const all: FaqItem[] = [];
+      let offset = 0;
+      for (;;) {
+        const page = await this.repository.list({ tenantId: actor.tenantId, isActive: true, limit: 100, offset });
+        all.push(...page.items);
+        offset += page.items.length;
+        if (!page.items.length || offset >= page.total) break;
+      }
+      const counts = new Map<string, number>();
+      const key = (item: FaqItem) => JSON.stringify([item.tenantId, item.topic]);
+      for (const item of all) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+      const search = input.search?.toLocaleLowerCase();
+      const duplicates = all.filter(item => (counts.get(key(item)) ?? 0) > 1)
+        .filter(item => input.topic === undefined || item.topic === input.topic)
+        .filter(item => !search || [item.topic, item.subject, item.answer].some(value => value.toLocaleLowerCase().includes(search)));
+      return { items: duplicates.slice(input.offset, input.offset + input.limit), total: duplicates.length, limit: input.limit, offset: input.offset };
+    }
     return this.repository.list(input);
   }
 
