@@ -10,14 +10,41 @@ export interface BillingVehiclesQuery {
   withAdjustment?: boolean;
 }
 
+export type BillingReportQuery = BillingVehiclesQuery | {
+  view: "monthly_dailies" | "services";
+  from: string;
+  to: string;
+  yardId?: string;
+  branchId?: string;
+  competence?: string;
+  serviceCatalogId?: string;
+};
+
 function isCivilDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function parseBillingReportQuery(input: Record<string, unknown>): BillingVehiclesQuery {
+export function parseBillingReportQuery(input: Record<string, unknown>): BillingReportQuery {
   if (input.tenant_id !== undefined || input.tenantId !== undefined) throw new Error("INVALID_BILLING_QUERY");
+  if (input.view === "monthly_dailies" || input.view === "services") {
+    let from = input.from;
+    let to = input.to;
+    if (input.view === "monthly_dailies") {
+      if (typeof input.competence !== "string" || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(input.competence)) throw new Error("INVALID_BILLING_QUERY");
+      from = `${input.competence}-01`;
+      const end = new Date(`${from}T00:00:00.000Z`);
+      end.setUTCMonth(end.getUTCMonth() + 1);
+      end.setUTCDate(0);
+      to = end.toISOString().slice(0, 10);
+      if ((input.from !== undefined && input.from !== from) || (input.to !== undefined && input.to !== to)) throw new Error("INVALID_BILLING_QUERY");
+    }
+    const common = parseBillingReportQuery({ view: "vehicles", from, to, yard_id: input.yard_id, yardId: input.yardId, branch_id: input.branch_id, branchId: input.branchId });
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (input.view === "services" && (typeof input.service_catalog_id !== "string" || !uuid.test(input.service_catalog_id))) throw new Error("INVALID_BILLING_QUERY");
+    return { view: input.view, from: common.from, to: common.to, ...(common.yardId ? { yardId: common.yardId } : {}), ...(common.branchId ? { branchId: common.branchId } : {}), ...(input.view === "monthly_dailies" ? { competence: input.competence as string } : { serviceCatalogId: input.service_catalog_id as string }) };
+  }
   if (input.view !== "vehicles" || !isCivilDate(input.from) || !isCivilDate(input.to) || input.from > input.to) {
     throw new Error("INVALID_BILLING_QUERY");
   }
