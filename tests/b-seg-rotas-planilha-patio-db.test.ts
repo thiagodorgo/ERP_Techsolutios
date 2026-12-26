@@ -135,7 +135,8 @@ if (!connectionString) {
       admin.yard.create({ data: { tenant_id: tenantId, name, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true, ...(branchId ? { branch_id: branchId } : {}) } });
     seed.yardA = (await yard(tenantA.id, "Pátio A", branchF!)).id;
     seed.yardB = (await yard(tenantA.id, "Pátio B", branchF!)).id;
-    seed.yardZ = (await yard(tenantB.id, "Pátio Z", null)).id;
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
+    seed.yardZ = (await yard(tenantB.id, "Pátio Z", branchB)).id;
 
     const user = (tenantId: string, name: string) =>
       admin.user.create({ data: { tenant_id: tenantId, name, email: `${name.toLowerCase().replace(/\s+/g, "-")}-${tag}@planilha.test`, status: "active" } });

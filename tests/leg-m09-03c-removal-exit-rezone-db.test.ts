@@ -370,8 +370,9 @@ async function seedProcess(h: Harness, removalAmount: string, exitAmount: string
   h.tenantIds.push(tenant.id);
   return h.withTenantRls(h.client, tenant.id, async (tx) => {
     const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: `Perfil ${marker}`, scope: "PUBLIC_AGREEMENT" } });
-    const yard = await tx.yard.create({ data: { tenant_id: tenant.id, name: `Patio ${marker}`, address: "Endereco A" } });
-    const otherYard = await tx.yard.create({ data: { tenant_id: tenant.id, name: `Outro patio ${marker}`, address: "Endereco B" } });
+    const branch = await tx.branch.create({ data: { tenant_id: tenant.id, name: `Filial ${marker}`, code: `F-${marker}`, kind: "FILIAL", status: "active" } });
+    const yard = await tx.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: `Patio ${marker}`, address: "Endereco A" } });
+    const otherYard = await tx.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: `Outro patio ${marker}`, address: "Endereco B" } });
     const service = await tx.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Remocao ${marker}`, service_type: "reboque", custody_profile_id: profile.id } });
     const table = await tx.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${marker}`, currency: "BRL", status: "published", is_active: true } });
     const tariff = await tx.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Remocao", unit_price: exitAmount, currency: "BRL", origin: "test", status: "active", is_active: true } });
@@ -409,7 +410,7 @@ async function cleanup(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards"]) {
+        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards", "branches"]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
         }
       });

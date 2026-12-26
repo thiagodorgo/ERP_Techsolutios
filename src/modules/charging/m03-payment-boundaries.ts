@@ -9,9 +9,8 @@
 //     de meios que o checkout hospedado pode oferecer): o casamento de agrupado é por NOME INTEIRO, e por isso
 //     `methods` ≠ `paymentMethods`.
 //   - Camada B — MÁSCARA por FORMA em TEXTO LIVRE (`note`/`settlement_note`/`settlementNote` no manual;
-//     `payerName` no on-line): `maskRawPanInFreeText` substitui por `*` todos os dígitos de uma janela de
-//     13–19 dígitos Luhn-válida, exceto os 4 últimos. NÃO recusa — um falso positivo apenas mascara parte da
-//     observação; o pagamento é aceito. O PAN completo nunca é persistido, ecoado em resposta/log/auditoria,
+//     `payerName` no on-line): `maskRawPanInFreeText` (card-number-mask.ts) substitui por `*` os dígitos
+//     do número de cartão, exceto os 4 últimos, e não toca em outro dado. NÃO recusa; o pagamento é aceito. O PAN completo nunca é persistido, ecoado em resposta/log/auditoria,
 //     nem entra no fingerprint (o parser devolve o texto já mascarado).
 //
 // O detector NÃO copia, serializa, registra nem devolve o valor ou o nome do campo: só o motivo fechado; a
@@ -123,71 +122,5 @@ export function detectM03PaymentBoundaryViolation(body: Record<string, unknown>)
   return undefined;
 }
 
-// ── Camada B — máscara de PAN por FORMA em texto livre ────────────────────────────────────────────────────────
-
-function luhnOk(digits: string): boolean {
-  let sum = 0;
-  let alternate = false;
-  for (let i = digits.length - 1; i >= 0; i -= 1) {
-    let value = digits.charCodeAt(i) - 48;
-    if (value < 0 || value > 9) return false;
-    if (alternate) {
-      value *= 2;
-      if (value > 9) value -= 9;
-    }
-    sum += value;
-    alternate = !alternate;
-  }
-  return sum % 10 === 0;
-}
-
-function isLetter(ch: string): boolean {
-  return /\p{L}/u.test(ch);
-}
-
-// Dentro de um grupo (dígitos + separadores não-letra), desliza uma janela de 13–19 dígitos (mais longa
-// primeiro). A janela que passa Luhn tem seus dígitos trocados por `*`, exceto os 4 últimos; segue para depois
-// da janela. Opera sobre as POSIÇÕES originais dos dígitos — os separadores ficam intactos.
-function maskGroup(chars: string[], positions: number[]): void {
-  const g = positions.map((p) => chars[p]!).join("");
-  let start = 0;
-  while (start <= g.length - 13) {
-    let hit = false;
-    for (let len = Math.min(19, g.length - start); len >= 13; len -= 1) { // M03-09 pan-window
-      const digits = g.slice(start, start + len);
-      if (luhnOk(digits)) { // M03-09 pan-form
-        for (let k = start; k < start + len - 4; k += 1) {
-          chars[positions[k]!] = "*";
-        }
-        start += len;
-        hit = true;
-        break;
-      }
-    }
-    if (!hit) start += 1;
-  }
-}
-
-// Mascara qualquer PAN (13–19 dígitos Luhn-válidos) escrito em texto livre, com os separadores comuns (espaço,
-// ponto, hífen, barra, dois-pontos, quebra de linha, etc.). LETRA quebra o grupo — isola nome/placa/UUID. NÃO
-// recusa: falso positivo só mascara parte da observação. `undefined`/vazio passam intactos.
-export function maskRawPanInFreeText(input: string | undefined): string | undefined {
-  if (typeof input !== "string" || input.length === 0) return input;
-  const chars = [...input];
-  let i = 0;
-  while (i < chars.length) {
-    if (isLetter(chars[i]!)) {
-      i += 1;
-      continue;
-    }
-    const groupStart = i;
-    while (i < chars.length && !isLetter(chars[i]!)) i += 1;
-    const positions: number[] = [];
-    for (let j = groupStart; j < i; j += 1) {
-      const ch = chars[j]!;
-      if (ch >= "0" && ch <= "9") positions.push(j);
-    }
-    maskGroup(chars, positions);
-  }
-  return chars.join("");
-}
+// ── Camada B — máscara de PAN por FORMA em texto livre: a única do sistema vive em card-number-mask.ts ─────────
+export { maskRawPanInFreeText } from "./card-number-mask.js";

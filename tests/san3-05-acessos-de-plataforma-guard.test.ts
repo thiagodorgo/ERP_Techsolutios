@@ -126,6 +126,9 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  // B-PATIO-FILIAL-OBRIGATORIA: as 2 consultas autorizadas pelo dono; o mesmo conjunto do change-file b-patio-filial-obrigatoria-branch-binding-t13.json.
+  [k("L1", "src/modules/legacy-import/legacy-import-branch-binding.ts", "-.claimLegacyImportBranchForWrite", "tx", "RAW-SQL($executeRaw)", "legacy_import_tenant_branch_bindings", "PARAMETRO(tx)", "×1"), "D-DONO-2512-RESPOSTAS-1842 (autorização do dono, 2026-12-25, só para estas 2 chaves deste bloco): grava o vínculo (tenant_id, branch_id) com `ON CONFLICT DO NOTHING` na transação da primeira escrita da carga, recebida de um chamador que já abriu o contexto da organização; não devolve dado. Provado em tests/b-patio-filial-f2-legacy-db.test.ts."],
+  [k("L1", "src/modules/legacy-import/legacy-import-branch-binding.ts", "-.readLegacyImportBranchBindingInTx", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_branch_bindings", "PARAMETRO(tx)", "×1"), "D-DONO-2512-RESPOSTAS-1842 (autorização do dono, 2026-12-25, só para estas 2 chaves deste bloco): lê só a filial vinculada da própria organização (`WHERE tenant_id = tenantId`), no `tx` com o contexto da organização. Provado em tests/b-patio-filial-f2-legacy-db.test.ts."],
   // B-USUARIOS-POR-PATIO: as 5 consultas autorizadas pelo dono; o mesmo conjunto do change-file b-usuarios-por-patio-t13.json.
   [k("L1", "src/modules/core-saas/services/prisma-core-saas.service.ts", "PrismaCoreSaasService.assertManagesGrantTargetInTx", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): trava a linha da pessoa alvo (`FOR NO KEY UPDATE`) com `WHERE tenant_id = actor.tenantId AND id = alvo`, antes de ler o alcance. Roda no `tx` de withTenantRls aberto por upsertUserPermissionGrant e revokeUserPermissionGrant, que já recusaram ator de outra organização; não devolve dado. Provado em tests/b-usuarios-por-patio-db.test.ts (T-13)."],
   [k("L1", "src/modules/core-saas/services/tenant-admin-guard.ts", "-.countOtherActiveOrgWideAdmins", "tx", "RAW-SQL($queryRaw)", "roles", "PARAMETRO(tx)", "×1"), "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): filtro do perfil de administrador na contagem: `roles` entra só pela junção com `user_role_assignments` presa a `u.tenant_id` (a organização da escrita); nenhuma linha de perfil é devolvida. Roda no `tx` de withTenantRls da organização da escrita, recebido de PrismaCoreSaasStore.updateUser ou de PrismaUserAccessScopeStore.replace, depois da trava da linha da organização; devolve só um número. Provado em tests/b-usuarios-por-patio-db.test.ts (T-15)."],
@@ -939,10 +942,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M11-05: setPasswordAndRevoke é helper privado chamado SÓ de consumeInvitationAndSetPassword e de consumePasswordRecoveryAndSetPassword, os dois dentro do callback de withTenantRls; o tx recebido tem o GUC da organização como 1ª instrução da transação (src/database/rls.ts) e o updateMany que revoga as sessões repete tenant_id e user_id.",
   ],
   [
-    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.setPasswordAndRevoke", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M11-05: o mesmo helper e o mesmo tx dos dois consume*; o upsert da credencial usa a chave composta tenant_id_user_id e repete tenant_id nos dados — nenhuma escrita sai da organização do token de uso único consumido na transação.",
-  ],
-  [
     k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-LEG-M11-05: a trilha do convite emitido nasce dentro do callback de withTenantRls de replaceInvitation; o tx já tem o GUC da organização e o create repete tenant_id, actor_user_id e entity_id do convite criado na mesma transação.",
   ],
@@ -1583,9 +1582,26 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` (o laço de `writePasswordToFamily`) revoga as sessões dos outros pares da família da senha no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita e o do token reposto no finally; o repositório repete tenant_id e user_id. T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts provam sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
+  // B-SENHA-CONVITE-ANTES-DO-EMAIL F1: as 5 chaves novas do repositório dos fluxos de conta, coladas da saída do gerador no head do bloco.
   [
-    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×1"),
-    "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` grava o hash recuperado nos outros pares da família da senha (vínculos não-religação da mesma identidade, `readActorPasswordFamily`) no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita; o repositório filtra tenant_id + user_id. T-04/T-05 provam sob papel NOSUPERUSER NOBYPASSRLS.",
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.lockFamilyCredentials", "tx", "RAW-SQL($queryRaw)", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: lockFamilyCredentials é o 2º passo da escrita da família (depois de lockPersonPasswordFlow) e trava as credenciais em ordem fixa (tenant_id, user_id) com SELECT ... FOR UPDATE /* pessoa-credenciais */, dentro do tx de withTenantRls de consumeInvitationAndSetPassword/consumePasswordRecoveryAndSetPassword (GUC da organização como 1ª instrução — src/database/rls.ts); o SELECT repete tenant_id e a tabela é FORCE RLS. T-06 de tests/b-senha-convite-pessoa-db.test.ts prova a ordem fixa da família sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.revokeOpenLinks", "tx.passwordRecoveryChallenge", "passwordRecoveryChallenge.updateMany", "password_recovery_challenges", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: revokeOpenLinks revoga os desafios de recuperação dos pares-irmãos da mesma pessoa quando um link é usado; o updateMany restringe por tenant_id + user_id (chave composta) dentro do tx de withTenantRls de consumeInvitationAndSetPassword. T-03 de tests/b-senha-convite-pessoa-db.test.ts prova a revogação cruzada dos irmãos sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.revokeOpenLinks", "tx.userInvitation", "userInvitation.updateMany", "user_invitations", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: o mesmo revokeOpenLinks revoga os convites abertos dos pares-irmãos da mesma pessoa (updateMany por tenant_id + user_id) no mesmo tx de withTenantRls; complementa a revogação do convite do próprio par já registrada no bloco B-LEG-M11-05. Coberto por T-03 de tests/b-senha-convite-pessoa-db.test.ts (o link usado revoga os outros da mesma pessoa).",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.upsertPairPassword", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: o upsert da credencial saiu de setPasswordAndRevoke para a função própria upsertPairPassword, usada por applyPersonPassword (aceite do convite) e por writeRecoveredPasswordToFamily (recuperação da família); chave composta tenant_id_user_id e tenant_id repetido nos dados, no tx de withTenantRls do consume*. A chave antiga (setPasswordAndRevoke.localAuthCredential.upsert) saiu do guarda via t13/changes/b-senha-convite-f1-t13.json. T-04/T-23 de tests/b-senha-convite-pessoa-db.test.ts provam a gravação da senha em todos os pátios da pessoa.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.writeRecoveredPasswordToFamily", "tx.user", "user.findFirstOrThrow", "users", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: writeRecoveredPasswordToFamily resolve cada par da família (readActorPasswordFamily) por tx.user.findFirstOrThrow (tenant_id + user_id) para setIdentityRlsContext do par antes de upsertPairPassword, no tx de withTenantRls de consumePasswordRecoveryAndSetPassword. Coberto por T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts e por T-04/T-23 de tests/b-senha-convite-pessoa-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.appendReplacementAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),

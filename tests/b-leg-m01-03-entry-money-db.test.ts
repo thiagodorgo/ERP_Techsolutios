@@ -82,8 +82,9 @@ if (!connectionString) {
         },
       });
       // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor: pátio sintético da organização.
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
       const yard = await client.yard.create({
-        data: { tenant_id: tenant.id, name: `Pátio M01-03 ${suffix}`, address: "Rua Sintética, 1" },
+        data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio M01-03 ${suffix}`, address: "Rua Sintética, 1" },
       });
       const minimumEntry = {
         vehicle_brand: "Fiat",
@@ -229,6 +230,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM daily_accrual_runs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
@@ -282,7 +284,8 @@ if (!connectionString) {
       const profile = await client.jurisdictionProfile.create({
         data: { tenant_id: tenant.id, name: `Perfil AT ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: serviceCatalog.id },
       });
-      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
       // Tarifa publicada genérica (sem filial, escopo ou categoria): a que a reconciliação retroativa resolve DENTRO da tx.
       const priceTable = await client.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela AT ${suffix}`, status: "published" } });
       await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", unit_price: "10.00", origin: "test" } });
@@ -398,7 +401,7 @@ if (!connectionString) {
       if (tenantId) {
         await client.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "users"]) {
+          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "tariffs", "price_tables", "yards", "branches", "audit_logs", "jurisdiction_profiles", "service_catalog", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = '${tenantId}'::uuid`);
           }
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);

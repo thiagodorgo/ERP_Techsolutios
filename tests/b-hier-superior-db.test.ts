@@ -441,7 +441,7 @@ if (!connectionString) {
         const filial = await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial A", code: `A-${next()}` } });
         const patio = async (nome: string, branchId?: string) =>
           admin.yard.create({
-            data: { tenant_id: tenantId, name: `Pátio ${nome} ${next()}`, address: `Rua ${nome}`, address_city: "Cidade", address_state: "SP", branch_id: branchId ?? null },
+            data: { tenant_id: tenantId, name: `Pátio ${nome} ${next()}`, address: `Rua ${nome}`, address_city: "Cidade", address_state: "SP", branch_id: branchId ?? await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId) },
           });
         const dele = await patio("A", filial.id);
         const deOutra = await patio("B");

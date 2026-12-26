@@ -212,6 +212,7 @@ if (!connectionString) {
   // Coluna de pátio que já tem o recorte provado, com a prova. A OS ganhou o pátio responsável (B-REQUISITOS-OS-PATIO): quem é
   // de outro pátio recebe o 404 da OS inexistente e não a vê na lista. Coluna nova entra aqui só com a prova dela.
   const PATIO_PROVADO: Readonly<Record<string, readonly string[]>> = {
+    "vehicles.base_yard_id": ["tests/b-cad-vehicle-base-yard-db.test.ts"],
     "work_orders.yard_id": ["tests/b-seg-os-patio-db.test.ts", "tests/b-requisitos-os-patio-db.test.ts"],
   };
 

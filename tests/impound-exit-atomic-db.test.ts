@@ -98,11 +98,12 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
     const profile = await admin.jurisdictionProfile.create({
       data: { tenant_id: tenant.id, name: "Perfil T-08", scope: "PUBLIC_AGREEMENT" },
     });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
     const sourceYard = await admin.yard.create({
-      data: { tenant_id: tenant.id, name: "Patio origem T-08", address: "Endereco origem" },
+      data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio origem T-08", address: "Endereco origem" },
     });
     const destinationYard = await admin.yard.create({
-      data: { tenant_id: tenant.id, name: "Patio destino T-08", address: "Endereco destino" },
+      data: { tenant_id: tenant.id, branch_id: branchId, name: "Patio destino T-08", address: "Endereco destino" },
     });
     const sourceArea = await admin.yardArea.create({
       data: { tenant_id: tenant.id, yard_id: sourceYard.id, kind: "BLOCK", name: "Origem" },

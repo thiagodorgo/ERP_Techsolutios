@@ -196,9 +196,10 @@ if (!connectionString) {
     const setorA = await admin.branch.create({ data: { tenant_id: tenantA.id, name: NOME_SETOR_A, code: `SET-${tag}`, kind: "SETOR" } });
     const uopA = await admin.branch.create({ data: { tenant_id: tenantA.id, name: NOME_UOP_A, code: `UOP-${tag}`, kind: "FILIAL" } });
     const foraA = await admin.branch.create({ data: { tenant_id: tenantA.id, name: "Setor Fora do Recorte", code: `FOR-${tag}`, kind: "SETOR" } });
-    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, name: NOME_PATIO_A, address: "Endereco do patio A" } });
+    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: uopA.id, name: NOME_PATIO_A, address: "Endereco do patio A" } });
     const branchB = await admin.branch.create({ data: { tenant_id: tenantB.id, name: SENTINELA_BRANCH_B, code: `SEN-${tag}`, kind: "SETOR" } });
-    const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, name: SENTINELA_YARD_B, address: "Endereco do patio B" } });
+    const filialB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
+    const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, branch_id: filialB, name: SENTINELA_YARD_B, address: "Endereco do patio B" } });
     seed.setorA = setorA.id; seed.uopA = uopA.id; seed.yardA = yardA.id; seed.foraA = foraA.id; seed.branchB = branchB.id; seed.yardB = yardB.id;
 
     // Recorte ESTREITO: só o setor de A (BRANCH). pSemNome (sem dimensão) e pFora (outro setor) ficam de fora.

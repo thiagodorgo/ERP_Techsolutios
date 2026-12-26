@@ -12,6 +12,7 @@ import { ProviderReconciliationService } from "../src/modules/subscription-billi
 import { PrismaProviderTariffRepository } from "../src/modules/subscription-billing/providers/provider-tariff.prisma.js";
 import { ProviderTariffService } from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -34,7 +35,8 @@ if (!connectionString) {
     const tenant = (await db.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO tenants (name,slug) VALUES ($1,$2) RETURNING id", "M0511 reconciliation", `m0511-rec-${randomUUID().slice(0, 8)}`,
     ))[0]!.id;
-    const yard = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio reconciliação','Rua Sintética, 2') RETURNING id", tenant))[0]!.id;
+    const branchId = await insertFilialSql(db, tenant);
+    const yard = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio reconciliação','Rua Sintética, 2') RETURNING id", tenant, branchId))[0]!.id;
     const profile = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil reconciliação','PUBLIC_AGREEMENT') RETURNING id", tenant))[0]!.id;
     const process = (await db.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_processes (tenant_id,profile_id,origin_authority,vehicle_unidentified,unidentified_reason,status,entered_at,frozen_at,custody_seq_head,custody_hash_head)

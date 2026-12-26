@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import {
@@ -1331,8 +1332,9 @@ if (!connectionString) {
       // = PR-02). Prova: invisível sem contexto + cross-tenant updateMany count=0 + visível/intocado in-tenant.
       // RLS ENABLE/FORCE + policy da migration 20260833000000; tenant_id 1º de todo índice.
       const insertYardTriple = async (tx: typeof client, tenantId: string) => {
+        const branch = await tx.branch.create({ data: { tenant_id: tenantId, name: "Filial RLS", code: `RLS-${randomUUID()}`, kind: "FILIAL", status: "active" } });
         const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, 'RLS Pátio', 'Rua RLS, 1') RETURNING id
+          INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenantId}::uuid, ${branch.id}::uuid, 'RLS Pátio', 'Rua RLS, 1') RETURNING id
         `;
         const [area] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO yard_areas (tenant_id, yard_id, kind, name)

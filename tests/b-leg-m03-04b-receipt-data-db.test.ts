@@ -8,7 +8,7 @@
 //     uniforme; header/body com a organização B não mudam o escopo;
 //   T-08 — falha injetada em cada leitura complementar e antes/depois do snapshot, pela rota: zero ato, título,
 //     lançamento ou carimbo; a marca do logo volta junto (rollback); nada sensível na resposta nem na auditoria;
-//   SEM-FILIAL — pátio sem filial e processo sem pátio quitam; o recibo sai sem timbre (EM-F2B-SEM-FILIAL).
+//   SEM-FILIAL — o banco recusa pátio sem filial; com filial sem logo, a quitação sai sem logo.
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -132,7 +132,7 @@ if (!connectionString) {
       tenantId,
       branch,
     );
-    const yardNoBranch = await one(`INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Avulso', 'Rua 3') RETURNING id`, tenantId);
+    const yardNoLogo = await one(`INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio Avulso', 'Rua 3') RETURNING id`, tenantId, branch);
     const user = (name: string) =>
       one(`INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, $2, $3, 'active') RETURNING id`, tenantId, name, `${slug}-${name}@example.invalid`);
     const ao = await user("ao");
@@ -192,7 +192,7 @@ if (!connectionString) {
       tenantB,
       branch,
       yard,
-      yardNoBranch,
+      yardNoLogo,
       account,
       process,
       ao: { tenantId, userId: ao } as Actor,
@@ -514,9 +514,17 @@ if (!connectionString) {
 
   // "Processo sem pátio" saiu deste caso ao integrar a main: com B-GRV-PATIO-INTEGRACOES (#948) a baixa manual sem pátio
   // responde 400 invalid_account_reference (não há conta cadastrada). Pergunta ao dono registrada (P-M0304-SEM-PATIO).
-  test("EM-F2B-SEM-FILIAL pátio sem filial quita; o recibo sai sem timbre", async () => {
+  test("EM-F2B-SEM-FILIAL · banco recusa pátio sem filial", async () => {
     const w = await seedWorld("semfilial");
-    for (const [label, yardId] of [["pátio sem filial", w.yardNoBranch]] as const) {
+    await assert.rejects(
+      admin.$executeRawUnsafe(`INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Sem filial', 'Rua 3')`, w.tenantId),
+      (error: any) => error?.code === "P2010" && (error?.meta?.code === "23502" || error?.meta?.driverAdapterError?.cause?.originalCode === "23502" || /\b23502\b/.test(String(error))),
+    );
+  });
+
+  test("EM-F2B-SEM-LOGO filial sem logo quita e recibo não traz logo", async () => {
+    const w = await seedWorld("semlogo");
+    for (const [label, yardId] of [["filial sem logo", w.yardNoLogo]] as const) {
       const processId = await w.process(yardId);
       const settlementId = await settleOnce(w, processId);
       const reply = await call(baseUrl, w.ao, "GET", receiptPath(processId, settlementId));
@@ -526,18 +534,18 @@ if (!connectionString) {
         letterhead,
         {
           logoAvailable: false,
-          legalName: null,
-          street: null,
-          number: null,
-          district: null,
-          city: null,
-          state: null,
-          phone: null,
-          email: null,
-          cnpj: null,
-          signatoryName: null,
+          legalName: "Pátio Modelo Ltda",
+          street: "Rua das Flores",
+          number: "100",
+          district: "Centro",
+          city: "Manaus",
+          state: "AM",
+          phone: "(92) 3000-0000",
+          email: "contato@example.invalid",
+          cnpj: "11222333000181",
+          signatoryName: "Pátio Modelo Ltda",
         },
-        `${label}: timbre nulo`,
+        `${label}: dados da filial sem logo`,
       );
       assert.equal(await count(`SELECT count(*) AS n FROM financial_titles WHERE tenant_id = $1::uuid AND source_id = $2::uuid`, w.tenantId, settlementId), 1, `${label}: o título nasceu`);
       const logo = await fetchBytes(w.ao, `${receiptPath(processId, settlementId)}/logo`);

@@ -141,13 +141,15 @@ if (!connectionString) {
       const a = tenantA!.id;
       const b = tenantB!.id;
       try {
+        const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, a);
+        const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, b);
         const [yardA] = (await db.$queryRawUnsafe(
-          `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio A', 'Endereço A') RETURNING id`,
-          a,
+          `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio A', 'Endereço A') RETURNING id`,
+          a, branchA,
         )) as Array<{ id: string }>;
         const [yardB] = (await db.$queryRawUnsafe(
-          `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio B', 'Endereço B') RETURNING id`,
-          b,
+          `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio B', 'Endereço B') RETURNING id`,
+          b, branchB,
         )) as Array<{ id: string }>;
 
         // Guincheiro SEM pátio (cadastro antigo/carga que ficou incompleta) continua valendo: NULL.
@@ -178,6 +180,7 @@ if (!connectionString) {
       } finally {
         await db.$executeRawUnsafe(`DELETE FROM tow_drivers WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
         await db.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
+        await db.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
         await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id IN ($1::uuid, $2::uuid)`, a, b);
       }
     } finally {

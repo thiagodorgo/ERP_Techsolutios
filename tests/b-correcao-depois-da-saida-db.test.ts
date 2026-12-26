@@ -71,8 +71,9 @@ if (!connectionString) {
     const { id: tenant_id } = await admin.tenant.create({ data: { name: `Correção ${tag}`, slug: `correcao-${tag}`, modules: ["dashboard", "patios", "impound", "finance", "users", "audit"] } });
     tenants.push(tenant_id);
     const account = await admin.financialAccount.create({ data: { tenant_id, name: "Conta do pátio", kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant_id);
     const yards: string[] = [];
-    for (const n of [1, 2]) yards.push((await admin.yard.create({ data: { tenant_id, name: `Pátio ${n}`, address: "Rua Exemplo, 1", city_ibge_code: "3550308", financial_account_id: account.id } })).id);
+    for (const n of [1, 2]) yards.push((await admin.yard.create({ data: { tenant_id, branch_id: branchId, name: `Pátio ${n}`, address: "Rua Exemplo, 1", city_ibge_code: "3550308", financial_account_id: account.id } })).id);
     const service = await admin.serviceCatalog.create({ data: { tenant_id, name: "Diária" } });
     const table = await admin.priceTable.create({ data: { tenant_id, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
     await admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });

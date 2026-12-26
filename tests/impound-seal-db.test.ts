@@ -183,14 +183,15 @@ if (!connectionString) {
 
   async function seedTenant(suffix: string): Promise<Ctx> {
     const tenant = await db.tenant.create({ data: { name: `Lacre ${suffix}`, slug: `lacre-${suffix}` } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant.id);
     const seeded = await withTenantRls(db, tenant.id, async (tx) => {
       const profiles = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
         VALUES (${tenant.id}::uuid, ${`Perfil ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
       `;
       const yards = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address)
-        VALUES (${tenant.id}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
+        INSERT INTO yards (tenant_id, branch_id, name, address)
+        VALUES (${tenant.id}::uuid, ${branchId}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
       `;
       const users = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO users (tenant_id, name, email)

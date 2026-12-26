@@ -35,6 +35,8 @@ let x1: Row;
 let x2: Row;
 let b1: Row;
 let unbalanced: Row;
+let legacy: Row;
+let legacyBodies: () => Promise<string[]>;
 let chargeRepo: { loadAccrualContext: (tenantId: string, processId: string) => Promise<unknown> };
 let partyAccesses: () => number;
 let setScopes: (reader: { listByUserForTenant: (userId: string) => Promise<readonly Record<string, string>[]> }) => void;
@@ -110,9 +112,9 @@ before(async () => {
   const commentService = await comments.createDefaultChargeCommentsService();
   partyAccesses = () => parties.getMemoryPartyRepositoryForTests().accesses.length;
 
-  const makeRow = async (tenantId: string, tag: string): Promise<Row> => {
+  const makeRow = async (tenantId: string, tag: string, vehicleChassis?: string): Promise<Row> => {
     const yard = await yardRepo.createYard({ tenantId, name: `Pátio ${tag}`, address: `Rua ${tag}, 10`, timezone: "America/Sao_Paulo", street: `Rua ${tag}`, addressNumber: "10", addressNeighborhood: `Bairro ${tag}`, addressCity: "Cidade", addressState: "SP", phone: "11999990001" });
-    const process = await impoundRepo.createProcess({ tenantId, profileId: randomUUID(), yardId: yard.id, vehicleUnidentified: false, vehiclePlate: `PL${tag}0001`, originAuthority: `Autoridade ${tag}`, openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: at(1, 0) } });
+    const process = await impoundRepo.createProcess({ tenantId, profileId: randomUUID(), yardId: yard.id, vehicleUnidentified: false, vehiclePlate: `PL${tag}0001`, vehicleChassis, originAuthority: `Autoridade ${tag}`, openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: at(1, 0) } });
     await impoundRepo.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: at(1, 30) } });
     await impoundRepo.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: at(1, 45) } });
     await releaseRepo.startReleaseAtomic({ tenantId, processId: process.id, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements: [], occurredAt: at(5, 0), chargeBasis: { expectedDailyCount: 0, enteredAt: process.enteredAt ?? null, frozenAt: null }, recipientName: `Recebedor ${tag}`, recipientDocument: "98765432100" });
@@ -168,6 +170,16 @@ before(async () => {
   push(unbalanced, { kind: "ADDITIONAL", serviceCatalogId: uItem.id, billingMode: "UNIT", unitAmount: "333.33", totalAmount: "333.33", createdAt: at(2, 7) });
   push(unbalanced, { kind: "ADJUSTMENT", adjustmentOfChargeId: "50000000-0000-4000-8000-0000000009ff", unitAmount: "9.00", totalAmount: "-9.00", createdAt: at(2, 8) });
 
+  // legacy: comentários gravados antes da máscara, direto no repositório (a gravação de hoje já mascara).
+  legacy = await makeRow(ORG_A, "L", "5555555555554444");
+  const legacyItem = await catalog.create({ tenantId: ORG_A, name: "Taxa antiga", requiresDestination: false, status: "active" });
+  const legacyLine = push(legacy, { kind: "ADDITIONAL", serviceCatalogId: legacyItem.id, billingMode: "UNIT", unitAmount: "10.00", totalAmount: "10.00", createdAt: at(2, 9) });
+  const rawComments = (commentService as unknown as { repository: { create: (input: Record<string, unknown>) => Promise<unknown> } }).repository;
+  for (const body of ["antigo 4111 1111 1111 1111", "outro 4111\n1111\n1111\n1111", "chassi 5555555555554444", "proc. 0001234-56.2026.8.26.0100"]) {
+    await rawComments.create({ tenantId: ORG_A, processId: legacy.processId, chargeId: legacyLine.id, authorUserId: randomUUID(), body, alert: false });
+  }
+  legacyBodies = async () => (await comments.getMemoryChargeCommentListForTerm()(ORG_A, legacy.processId)).map((comment) => comment.body);
+
   server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -205,6 +217,14 @@ test("T-F2c-08: o termo traz os itens", async () => {
   assert.equal(cents(charges.total), cents(got.body.data.amount.receivedTotal));
   assert.equal(charges.total, "250.00");
   assert.equal(charges.observation, "Remoção com guincho leve / Desconto combinado");
+});
+
+test("G3: comentário antigo com número de cartão sai mascarado no termo, e o gravado não muda", async () => {
+  const got = await getTerm(legacy.processId);
+  assert.equal(got.status, 200);
+  const parts = String(got.body.data.charges.observation).split(" / ");
+  assert.deepEqual([...parts].sort(), ["antigo **** **** **** 1111", "chassi 5555555555554444", "outro ****\n****\n****\n1111", "proc. 0001234-56.2026.8.26.0100"]);
+  assert.equal((await legacyBodies()).includes("antigo 4111 1111 1111 1111"), true);
 });
 
 test("T-F2c-09: os 9 papéis que leem o termo recebem os itens (P-F2c-2 = A); o operador de pátio também", async () => {

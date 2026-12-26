@@ -11,6 +11,7 @@ import { buildLedgerSnapshot, ImpoundPaymentLedgerError } from "../src/modules/i
 import { PrismaProviderTariffRepository } from "../src/modules/subscription-billing/providers/provider-tariff.prisma.js";
 import { ProviderTariffService } from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -40,8 +41,9 @@ if (!connectionString) {
     const tenant = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO tenants (name,slug) VALUES ($1,$2) RETURNING id", `M0511 ${tag}`, `m0511-${tag}-${randomUUID().slice(0, 8)}`,
     ))[0]!.id;
+    const branchId = await insertFilialSql(admin, tenant);
     const yard = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
-      "INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,$2,$3) RETURNING id", tenant, `Pátio ${tag}`, "Rua Sintética, 1",
+      "INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4) RETURNING id", tenant, branchId, `Pátio ${tag}`, "Rua Sintética, 1",
     ))[0]!.id;
     const profile = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id", tenant, `Perfil ${tag}`,

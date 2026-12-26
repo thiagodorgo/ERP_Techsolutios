@@ -386,7 +386,7 @@ async function createVehicle(baseUrl: string, seed: SeedData, plate: string): Pr
   const created = await requestJson(baseUrl, "/api/v1/vehicles", {
     method: "POST",
     headers: adminHeaders(seed),
-    body: { plate, model: "Caminhao Guincho" },
+    body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate, model: "Caminhao Guincho" },
   });
   assert.equal(created.status, 201, `vehicle creation failed: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

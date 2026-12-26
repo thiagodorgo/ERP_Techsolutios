@@ -74,7 +74,8 @@ if (!connectionString) {
       const svc = await client.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `CHG Diária ${suffix}` } });
       await client.jurisdictionProfile.update({ where: { id: profile.id }, data: { daily_service_catalog_id: svc.id } });
       // B-LEG-M12-12 — o pátio é obrigatório na entrada manual; o teste semeia um pátio sintético da organização.
-      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `CHG Pátio ${suffix}`, address: "Rua Sintética, 1" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `CHG Pátio ${suffix}`, address: "Rua Sintética, 1" } });
 
       const actor = {
         tenantId: tenant.id,
@@ -188,6 +189,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
         });

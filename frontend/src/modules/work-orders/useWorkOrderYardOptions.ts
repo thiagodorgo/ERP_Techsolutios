@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
-import { listWorkOrderYardOptions } from "./work-orders.service";
+import { countYardPendingWorkOrders, listWorkOrderYardOptions } from "./work-orders.service";
 import type { WorkOrdersApiContext, WorkOrderYardOption } from "./work-orders.types";
 
 // Pátios que a pessoa pode pôr numa OS nova, e a escolha dela. O contexto vem por parâmetro (os diálogos são montados
@@ -63,4 +63,39 @@ export function useWorkOrderYardOptions(context: WorkOrdersApiContext, preferred
   const reload = useCallback(() => setAttempt((count) => count + 1), []);
 
   return { status, yards, yardId, canSubmit: status === "ready" && yards.length > 0, select, reload };
+}
+
+export type YardPendingCount =
+  | { readonly status: "loading" | "hidden" | "error" }
+  | { readonly status: "ready"; readonly total: number };
+
+/**
+ * As OS sem pátio, para quem vê a empresa inteira. `hidden` = o servidor recusou (ou não há o que perguntar): é o mesmo
+ * predicado dele. A leitura pertence a uma organização; trocar de organização descarta a anterior.
+ */
+export function useYardPendingCount(context: WorkOrdersApiContext, enabled: boolean, revision: unknown = null): YardPendingCount {
+  const organization = `${context.tenantId ?? ""}|${context.branchId ?? ""}`;
+  const ready = enabled && Boolean(context.tenantId);
+  const [loaded, setLoaded] = useState<{ readonly organization: string; readonly count: YardPendingCount } | null>(null);
+  const contextRef = useRef(context);
+  contextRef.current = context;
+
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    countYardPendingWorkOrders(contextRef.current).then(
+      (total) => {
+        if (active) setLoaded({ organization, count: total === null ? { status: "hidden" } : { status: "ready", total } });
+      },
+      () => {
+        if (active) setLoaded({ organization, count: { status: "error" } });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [ready, organization, revision]);
+
+  if (!ready) return { status: "hidden" };
+  return loaded?.organization === organization ? loaded.count : { status: "loading" };
 }

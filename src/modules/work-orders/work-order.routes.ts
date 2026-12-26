@@ -145,6 +145,15 @@ export function createWorkOrderRouter(
     }),
   );
 
+  // B-REQUISITOS-DE-CRIACAO (F3) — completar ou trocar o pátio responsável; o alcance é conferido no serviço, sob trava.
+  router.patch(
+    "/work-orders/:workOrderId/yard",
+    requirePermission(WORK_ORDER_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.changeYard(request));
+    }),
+  );
+
   router.patch(
     "/work-orders/:workOrderId/status",
     requirePermission(WORK_ORDER_PERMISSIONS.status),

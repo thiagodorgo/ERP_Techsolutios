@@ -300,12 +300,13 @@ async function seedProcess(client: BootstrapClient, repo: ImpoundRepo, suffix: s
 // Cria pátio→área→vaga (PR-01) para a ocupação atômica. Opcionalmente reusa yard/area (2ª vaga no mesmo pátio).
 async function seedSpot(client: BootstrapClient, tenantId: string, suffix: string, reuseYardId?: string, reuseAreaId?: string) {
   const { withTenantRls } = await import("../src/database/rls.js");
+  const branchId = reuseYardId ? undefined : await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenantId);
   return withTenantRls(client, tenantId, async (tx) => {
     let yardId = reuseYardId;
     let areaId = reuseAreaId;
     if (!yardId) {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${`Pátio ${suffix}`}, 'Rua X, 1') RETURNING id
+        INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenantId}::uuid, ${branchId}::uuid, ${`Pátio ${suffix}`}, 'Rua X, 1') RETURNING id
       `;
       yardId = yard.id;
     }
@@ -362,6 +363,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
       await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM yard_areas WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
       // Cross-anchor do append (I2) vive em audit_logs → limpar antes do tenant (FK RESTRICT).
       await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);

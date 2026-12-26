@@ -70,8 +70,9 @@ async function organization() {
   const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
   const actor = { tenantId: tenant, userId: user };
   const profiles: string[] = [];
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant);
   for (const [index, yard] of yards.entries()) {
-    await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio atômico ${index + 1}`);
+    await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$4::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio atômico ${index + 1}`, branchId);
     await admin.legacyRecordMap.create({ data: {
       tenant_id: tenant, source_system: sourceSystem, source_table: "patios", source_key: String(index + 1), source_key_normalized: String(index + 1),
       target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: batch,
@@ -81,16 +82,16 @@ async function organization() {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],
     })).id);
   }
-  return { tenant, user, yards, batch, sourceSystem, profiles };
+  return { tenant, user, yards, batch, sourceSystem, profiles, branchId };
 }
 
 type Org = Awaited<ReturnType<typeof organization>>;
 
 function input(org: Org, actorUserId: string | undefined): M05ArchiveInput {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
-  const empty = Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null]));
+  const empty = { ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), pa_empresa: "empresa" };
   return {
-    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId,
+    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId, sourceOrganizationMap: { empresa: org.branchId },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...s.payloadFields, ...s.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));

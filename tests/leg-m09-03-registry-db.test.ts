@@ -368,7 +368,8 @@ if (!process.env.DATABASE_URL) {
 
     const s1 = await admin.supplier.create({ data: { tenant_id: tenantA.id, name: "S1 " + tag, created_by: adminA.id, updated_by: adminA.id } });
     const s2 = await admin.supplier.create({ data: { tenant_id: tenantA.id, name: "S2 " + tag, created_by: adminA.id, updated_by: adminA.id } });
-    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Pátio Rota " + tag, address: "Endereço sintético" } });
+    const branchA = await admin.branch.create({ data: { tenant_id: tenantA.id, name: "Filial Rota " + tag, code: "ROTA-" + tag, kind: "FILIAL", status: "active" } });
+    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA.id, name: "Pátio Rota " + tag, address: "Endereço sintético" } });
 
     const v1 = await admin.providerVehicle.create({ data: { tenant_id: tenantA.id, plate: "RT" + tag.toUpperCase().slice(0,4) + "1", kind: "RAMPA", supplier_id: s1.id, created_by: adminA.id, updated_by: adminA.id } });
     const v2 = await admin.providerVehicle.create({ data: { tenant_id: tenantA.id, plate: "RT" + tag.toUpperCase().slice(0,4) + "2", kind: "RAMPA", supplier_id: s2.id, created_by: adminA.id, updated_by: adminA.id } });

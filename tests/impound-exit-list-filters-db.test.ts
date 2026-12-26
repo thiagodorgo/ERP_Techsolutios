@@ -19,8 +19,10 @@ test("T-B2-01/T-B2-02 DB: filtros, total/página, origem e termo emitido sob rol
     const tenantB = await admin.tenant.create({ data: { name: `B2 filtros B ${randomUUID()}`, slug: `b2fb-${randomUUID()}` } });
     const profileA = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantA.id, name: "Perfil A", scope: "PUBLIC_AGREEMENT" } });
     const profileB = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: "Perfil B", scope: "PUBLIC_AGREEMENT" } });
-    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Pátio A", address: "A" } });
-    const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, name: "Pátio B", address: "B" } });
+    const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA.id);
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
+    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio A", address: "A" } });
+    const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, branch_id: branchB, name: "Pátio B", address: "B" } });
     const createProcess = async (tenantId: string, profile: typeof profileA, yardId: string, days: number, kind: "OTHER_DESTINATION" | "JUDICIAL", destinationType: string) => {
       const exitAt = new Date("2026-12-01T12:00:00Z");
       const process = await admin.impoundProcess.create({ data: {

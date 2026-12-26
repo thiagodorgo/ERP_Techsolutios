@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TABLE "yards" ALTER COLUMN "branch_id" SET NOT NULL;
+COMMIT;

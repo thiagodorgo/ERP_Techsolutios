@@ -286,10 +286,11 @@ class MemoryRepository implements LegacyImportRepository {
     if (!set?.has(_branchId.toLowerCase())) throw new Error("legacy_import_branch_outside_tenant:" + _branchId);
   }
 
-  async listTenantBranchIds(tenant: string, branchIds: readonly string[]): Promise<readonly string[]> {
+  async listTenantBranches(tenant: string, branchIds: readonly string[]) {
     const own = this.branches.get(tenant) ?? new Set<string>();
-    return branchIds.filter((id) => own.has(id.toLowerCase()));
+    return branchIds.filter((id) => own.has(id.toLowerCase())).map((id) => ({ id, kind: "FILIAL", status: "active" }));
   }
+  async readLegacyImportBranchBinding(): Promise<string | null> { return null; }
 
   async countOpenBlockingIssues(): Promise<number> {
     return this.openBlockingIssues;

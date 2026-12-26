@@ -47,20 +47,21 @@ void main() {
       expect(find.byKey(const Key('consent-revoke')), findsNothing);
     });
 
-    testWidgets('2. exibe texto LGPD de captura manual (sem background)', (
-      t,
-    ) async {
-      await t.pumpWidget(_wrap(InMemoryLocationConsentStore()));
-      await t.pumpAndSettle();
+    testWidgets(
+      '2. exibe texto LGPD: segue minimizado, para se o app for encerrado',
+      (t) async {
+        await t.pumpWidget(_wrap(InMemoryLocationConsentStore()));
+        await t.pumpAndSettle();
 
-      await t.ensureVisible(find.byKey(const Key('consent-row-fechado')));
-      await t.tap(find.byKey(const Key('consent-row-fechado')));
-      await t.pumpAndSettle();
-      expect(
-        find.textContaining('nada é capturado com o app fechado ou minimizado'),
-        findsOneWidget,
-      );
-    });
+        await t.ensureVisible(find.byKey(const Key('consent-row-fechado')));
+        await t.tap(find.byKey(const Key('consent-row-fechado')));
+        await t.pumpAndSettle();
+        expect(
+          find.textContaining('Se você encerrar o app, o envio para.'),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets('3. tela de privacidade não cria aceite', (t) async {
       final store = InMemoryLocationConsentStore();
@@ -72,24 +73,15 @@ void main() {
       expect(await store.hasAcceptedManualCapture(), isFalse);
     });
 
-    testWidgets('4. estado concedido permite revogar', (t) async {
+    // Privacidade é só de leitura (D-DONO-2412): sem "Retirar o aceite".
+    testWidgets('4. estado concedido é só de leitura', (t) async {
       final store = InMemoryLocationConsentStore(accepted: true);
       await t.pumpWidget(_wrap(store));
       await t.pumpAndSettle();
 
-      expect(find.byKey(const Key('consent-revoke')), findsOneWidget);
-
-      // B-APP-TEMAS: no layout único, "Retirar o aceite" fica no fim da tela.
-      await t.ensureVisible(find.byKey(const Key('consent-revoke')));
-      await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('consent-revoke')));
-      await t.pumpAndSettle();
-      expect(find.text('Retirar o aceite da localização?'), findsOneWidget);
-      await t.tap(find.text('Retirar e bloquear'));
-      await t.pumpAndSettle();
-
-      expect(find.text('Aceite pendente'), findsOneWidget);
-      expect(await store.hasAcceptedManualCapture(), isFalse);
+      expect(find.byKey(const Key('consent-revoke')), findsNothing);
+      expect(find.text('Retirar o aceite'), findsNothing);
+      expect(await store.hasAcceptedManualCapture(), isTrue);
     });
 
     testWidgets('5. GPS disponivel exibe chip Disponivel', (t) async {

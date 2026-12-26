@@ -28,6 +28,7 @@ if (!connectionString) {
     const tenant = await admin.tenant.create({ data: { name: "Fiscal cancel DB", slug: `fiscal-cancel-${suffix}` } });
     let role: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
     try {
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
       const ids = await withTenantRls(admin, tenant.id, async (tx) => {
         const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
@@ -39,8 +40,8 @@ if (!connectionString) {
           INSERT INTO users (tenant_id, name, email, status)
           VALUES (${tenant.id}::uuid, 'Outro emissor', ${`cancel-other-${suffix}@example.invalid`}, 'active') RETURNING id`;
         const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-          VALUES (${tenant.id}::uuid, 'Patio', 'Rua X, 1', '3550308') RETURNING id`;
+          INSERT INTO yards (tenant_id, branch_id, name, address, city_ibge_code)
+          VALUES (${tenant.id}::uuid, ${branchId}::uuid, 'Patio', 'Rua X, 1', '3550308') RETURNING id`;
         const [process] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
             unidentified_reason, status, entered_at, yard_id, removal_document_number, custody_seq_head)
@@ -446,7 +447,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const table of ["fiscal_document_events", "fiscal_document_actions", "fiscal_documents",
           "process_charges", "impound_processes", "fiscal_service_classifications", "fiscal_tax_rules",
-          "tenant_fiscal_settings", "yards", "jurisdiction_profiles", "users"]) {
+          "tenant_fiscal_settings", "yards", "branches", "jurisdiction_profiles", "users"]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenant.id);
         }
         await tx.tenant.delete({ where: { id: tenant.id } });

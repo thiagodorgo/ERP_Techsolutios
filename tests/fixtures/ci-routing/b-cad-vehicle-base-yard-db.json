@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-vehicle-base-yard-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte com PostgreSQL real e papel sem bypass: roda no job backend-postgres, com guarda de zero skip."
+}

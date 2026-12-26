@@ -79,9 +79,11 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
   );
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$2::uuid,'2026-01-01')", tenantA, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
+  const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA);
+  const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB);
   await admin.$executeRawUnsafe(
-    "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio sintético A','Endereço sintético A'),($3::uuid,$4::uuid,'Pátio sintético B','Endereço sintético B')",
-    yardA, tenantA, yardB, tenantB,
+    "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$5::uuid,'Pátio sintético A','Endereço sintético A'),($3::uuid,$4::uuid,$6::uuid,'Pátio sintético B','Endereço sintético B')",
+    yardA, tenantA, yardB, tenantB, branchA, branchB,
   );
   const approver = randomUUID();
   const insertRule = async (values: { tenant: string; scope: "YARD" | "GROUP"; yard?: string; level: "MUNICIPAL" | "STATE"; code: string; rate: string; status?: string }) => {
@@ -123,7 +125,7 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
   const fiscalActor: FiscalActor = {
     tenantId: tenantA, userId: userA, email: `m0505-a-${suffix}@example.test`, authType: "jwt", roles: ["manager"], permissions: ["fiscal_config:read"],
   };
-  return { group, source, tenantA, tenantB, userA, yardA, yardB, yardIss, groupIss, groupIcms, batch, sourceSystem, profile, fiscalActor };
+  return { group, source, tenantA, tenantB, userA, yardA, yardB, yardIss, groupIss, groupIcms, batch, sourceSystem, profile, fiscalActor, branchA };
 }
 
 function patio(key: string, iss: string | null, icms: string | null): Record<string, unknown> {
@@ -136,12 +138,12 @@ function patio(key: string, iss: string | null, icms: string | null): Record<str
 
 function input(s: Scenario, iss: string | null, icms: string | null): M05ArchiveInput {
   return {
-    sourceSystem: s.sourceSystem, importBatchId: s.batch, actorUserId: s.userA,
+    sourceSystem: s.sourceSystem, importBatchId: s.batch, actorUserId: s.userA, sourceOrganizationMap: { empresa: s.branchA },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...schema.payloadFields, ...schema.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));
     }),
-    rows: { patios: [patio("1", iss, icms)] },
+    rows: { patios: [{ ...patio("1", iss, icms), pa_empresa: "empresa" }] },
   };
 }
 

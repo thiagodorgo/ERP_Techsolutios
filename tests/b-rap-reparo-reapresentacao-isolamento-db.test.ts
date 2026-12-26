@@ -53,7 +53,8 @@ if (!connectionString) {
       await admin.$executeRawUnsafe("INSERT INTO tenants (id, name, slug) VALUES ($1::uuid, $2, $3)", tenantId, `Organização ${suffix}`, `b-rap-iso-${suffix}-${tenantId.slice(0, 8)}`);
       await admin.$executeRawUnsafe("INSERT INTO users (id, tenant_id, name, email) VALUES ($1::uuid, $2::uuid, $3, $4)", userId, tenantId, `Usuário ${suffix}`, `b-rap-iso-${suffix}-${userId.slice(0, 8)}@example.invalid`);
       await admin.$executeRawUnsafe("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, $3, 'PUBLIC_AGREEMENT')", profileId, tenantId, `Perfil ${suffix}`);
-      await admin.$executeRawUnsafe("INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, $3, $4)", yardId, tenantId, `Pátio ${suffix}`, `Endereço ${suffix}`);
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
+      await admin.$executeRawUnsafe("INSERT INTO yards (id, tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $5::uuid, $3, $4)", yardId, tenantId, `Pátio ${suffix}`, `Endereço ${suffix}`, branchId);
       await admin.$executeRawUnsafe(
         "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)",
         tenantId, userId, yardId,
@@ -204,7 +205,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const tenantId of [tenantA, tenantB]) {
-          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
+          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "branches", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);

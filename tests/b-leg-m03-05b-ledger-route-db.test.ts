@@ -373,7 +373,7 @@ if (!connectionString) {
       // ------------------------------------------------------------------ CA-05B-2
       await t.test("T-SERP-08 falha na 2ª parte do livro: 500 e nenhuma linha em 5 tabelas", async () => {
         const t8 = await newTenant("t8");
-        const yard8 = await newYard(t8.id, null, "T8");
+        const yard8 = await newYard(t8.id, await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, t8.id), "T8");
         const processId = await newProcess(t8, yard8);
         const actor = await newActor(t8, "gestor-t8", "manager", { scope: "YARD", yardId: yard8 });
         const zero = Object.fromEntries(LEDGER_TABLES.map((table) => [table, 0]));
@@ -444,7 +444,7 @@ if (!connectionString) {
         const yardOnlyA = await newActor(t1, "so-patio-a", "manager", { scope: "YARD", yardId: yardA });
         const yardOnlyB = await newActor(t1, "so-patio-b", "manager", { scope: "YARD", yardId: yardB });
         const tC = await newTenant("tc");
-        const pC = await newProcess(tC, await newYard(tC.id, null, "C"));
+        const pC = await newProcess(tC, await newYard(tC.id, await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tC.id), "C"));
         portCalls.length = 0;
         const before = { t1: await counts(t1.id), tC: await counts(tC.id) };
         const denied = {

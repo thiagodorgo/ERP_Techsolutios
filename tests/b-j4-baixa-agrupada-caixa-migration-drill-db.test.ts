@@ -135,8 +135,9 @@ if (!connectionString) {
       const [tenant] = await q<{ id: string }>("INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id::text", slug);
       const account = async () =>
         (await q<{ id: string }>("INSERT INTO financial_accounts (tenant_id, name, kind, currency) VALUES ($1::uuid, $2, 'cash', 'BRL') RETURNING id::text", tenant!.id, randomUUID()))[0]!.id;
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant!.id);
       const yard = async (accountId: string | null) =>
-        (await q<{ id: string }>("INSERT INTO yards (tenant_id, name, address, financial_account_id) VALUES ($1::uuid, $2, 'x', $3::uuid) RETURNING id::text", tenant!.id, randomUUID(), accountId))[0]!.id;
+        (await q<{ id: string }>("INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id) VALUES ($1::uuid, $4::uuid, $2, 'x', $3::uuid) RETURNING id::text", tenant!.id, randomUUID(), accountId, branchId))[0]!.id;
       const [shared, own] = [await account(), await account()];
       for (const accountId of [shared, shared, own]) seeded.push([tenant!.id, accountId, await yard(accountId)].join("|"));
       await yard(null);

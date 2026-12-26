@@ -76,13 +76,14 @@ if (!connectionString) {
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, 'Perfil Sintético', 'PUBLIC_AGREEMENT') RETURNING id::text`,
       tenant.id,
     );
+    const branchId = await (await import("../helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
     const [yard1] = await q<{ id: string }>(
-      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Um', 'Endereço Um') RETURNING id::text`,
-      tenant.id,
+      `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio Um', 'Endereço Um') RETURNING id::text`,
+      tenant.id, branchId,
     );
     const [yard2] = await q<{ id: string }>(
-      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Dois', 'Endereço Dois') RETURNING id::text`,
-      tenant.id,
+      `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio Dois', 'Endereço Dois') RETURNING id::text`,
+      tenant.id, branchId,
     );
     const [userFull] = await q<{ id: string }>(
       `INSERT INTO users (tenant_id, name, email, status, ui_preferences)

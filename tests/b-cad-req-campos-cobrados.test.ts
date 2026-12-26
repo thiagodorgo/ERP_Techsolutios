@@ -124,7 +124,7 @@ const PESOS_CPF = [[10, 9, 8, 7, 6, 5, 4, 3, 2], [11, 10, 9, 8, 7, 6, 5, 4, 3, 2
 const PESOS_CNPJ = [[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2], [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]] as const;
 const cpf = () => comDigitos(`52998${n()}`, PESOS_CPF);
 const cnpj = () => comDigitos(`1122${n()}0001`, PESOS_CNPJ);
-const veiculo = () => cria("/vehicles", { plate: placa(), model: "Modelo" });
+const veiculo = async () => cria("/vehicles", { plate: placa(), model: "Modelo", base_yard_id: await patio() });
 const placa = () => `ABC${String.fromCharCode(65 + (sequencia % 26))}${n().slice(-3)}`.replace(/^(.{3})(.)(.)(.{2})$/, "$1$3$2$4");
 const unidade = async () => cria("/authority-units", { kind: "ORGAO", name: `Unidade ${n()}`, default_yard_id: await patio() });
 /** A rota de prestador só aceita acesso a uma filial que o diretório em memória conhece. */
@@ -187,8 +187,8 @@ const CASOS: Record<string, Caso> = {
     campos: { supplier_id: ["supplier_id"], yard_id: ["yard_id"], authorized_until: ["authorized_until"] },
   },
   vehicle: {
-    monta: async () => ({ rota: "/vehicles", corpo: { plate: placa(), model: "Modelo" } }),
-    campos: { plate: ["plate"], model: ["model"], base_yard_id: [] },
+    monta: async () => ({ rota: "/vehicles", corpo: { plate: placa(), model: "Modelo", base_yard_id: await patio() } }),
+    campos: { plate: ["plate"], model: ["model"], base_yard_id: ["base_yard_id"] },
   },
   customer: {
     monta: async () => ({ rota: "/customers", corpo: { name: `Cliente ${n()}`, document: cpf(), phone: "11999990000", email: `c-${n()}@example.com` } }),

@@ -65,7 +65,7 @@ if (!baseUrl) {
       for (const table of [
         "release_requirement_checks", "impound_releases", "process_charges", "process_exits", "impound_void_actions", "impound_holds",
         "impound_outbox_events", "custody_events", "auction_attempts", "auction_edicts", "process_legal_restrictions", "yard_spots", "yard_areas",
-        "impound_processes", "user_permission_grants", "user_role_assignments", "user_access_scopes", "yards", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
+        "impound_processes", "user_permission_grants", "user_role_assignments", "user_access_scopes", "yards", "branches", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
       ]) await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     }, { timeout: 60_000 });
@@ -85,7 +85,8 @@ if (!baseUrl) {
   }
 
   async function yard(org: Organization): Promise<YardSeed> {
-    const created = await admin.yard.create({ data: { tenant_id: org.tenantId, name: `Pátio ${randomUUID().slice(0, 8)}`, address: "Rua X, 1" } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org.tenantId);
+    const created = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: branchId, name: `Pátio ${randomUUID().slice(0, 8)}`, address: "Rua X, 1" } });
     const area = await admin.yardArea.create({ data: { tenant_id: org.tenantId, yard_id: created.id, kind: "BLOCK", name: "Q1" } });
     const spots: string[] = [];
     for (const code of ["S1", "S2", "S3"]) {

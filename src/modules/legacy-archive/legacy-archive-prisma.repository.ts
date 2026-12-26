@@ -104,10 +104,10 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
     if (yardIds.length === 0) return Promise.resolve([]);
     return withTenantRls(this.client, tenantId, async (tx) => {
       const yards = await tx.yard.findMany({
-        where: { tenant_id: tenantId, id: { in: [...yardIds] }, branch_id: { not: null } },
+        where: { tenant_id: tenantId, id: { in: [...yardIds] } },
         select: { branch_id: true },
       });
-      return [...new Set(yards.flatMap((yard) => yard.branch_id ? [yard.branch_id] : []))];
+      return [...new Set(yards.map((yard) => yard.branch_id))];
     });
   }
 

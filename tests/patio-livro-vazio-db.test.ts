@@ -315,8 +315,9 @@ if (!connectionString) {
         SELECT yard_id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
       let yardId = row?.yard_id ?? null;
       if (!yardId) {
+        const branch = await tx.branch.create({ data: { tenant_id: tenantId, name: "Filial da baixa", code: `FB-${randomUUID()}`, kind: "FILIAL", status: "active" } });
         const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, 'Pátio da baixa', 'Rua X, 1') RETURNING id`;
+          INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenantId}::uuid, ${branch.id}::uuid, 'Pátio da baixa', 'Rua X, 1') RETURNING id`;
         yardId = yard!.id;
         await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yardId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
       }
@@ -350,6 +351,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
       // B-GRV-PATIO-INTEGRACOES (fixture): o pátio que a quitação agora cadastra.
       await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM tariffs WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM price_tables WHERE tenant_id = '${tenantId}'::uuid`);

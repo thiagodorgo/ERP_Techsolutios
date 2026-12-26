@@ -1,6 +1,7 @@
 // B-LEG-IMPRESSOS-F2c-srv — os itens cobrados do termo no Postgres, sob o papel sem bypass (plano F2, Emenda 3, E3.6;
 // E5.1/E5.2: família de ids 00000613-0003-…). Só dado fictício.
 import "dotenv/config";
+
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
@@ -47,6 +48,7 @@ if (!url) {
     await admin.impoundProcess.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.serviceCatalog.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.yard.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.user.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [...IDS] } } });
@@ -63,7 +65,8 @@ if (!url) {
         notice_edict_day: 10, auction_eligible_day: 60, auction_edict_business_days: 15,
         daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
       } });
-      const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${letter}`, address: `Rua ${letter}`, address_city: "Cidade", address_state: "SP" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
+      const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `Pátio ${letter}`, address: `Rua ${letter}`, address_city: "Cidade", address_state: "SP" } });
       const process = await admin.impoundProcess.create({ data: {
         tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id,
         origin_authority: `Autoridade ${letter}`, vehicle_plate: `${letter.toUpperCase()}-F2C`,
@@ -165,5 +168,13 @@ if (!url) {
     assert.equal(own?.items[0]?.name, "ITEM_B_DB_ONLY");
     assert.equal(own?.observation, "OBS_B_DB_ONLY");
     assert.equal((await service.getTerm(actor(B), processB)).charges.total, "888.88");
+  });
+
+  test("G3-db: comentário antigo com número de cartão sai mascarado no termo e segue como foi gravado", async () => {
+    const a = rows.get(A)!;
+    const old = await admin.processChargeComment.create({ data: { tenant_id: A, process_id: a.processId, charge_id: seededA[0]!.id, author_user_id: a.userId, body: "antigo 4111 1111 1111 1111", created_at: at(6, 0) } });
+    const observation = "Remoção com guincho leve / antigo **** **** **** 1111 / Desconto combinado";
+    assert.equal((await service.getTerm(actor(A), a.processId)).charges.observation, observation);
+    assert.equal((await admin.processChargeComment.findFirstOrThrow({ where: { id: old.id } })).body, "antigo 4111 1111 1111 1111");
   });
 }

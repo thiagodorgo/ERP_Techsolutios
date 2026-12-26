@@ -193,7 +193,7 @@ void main() {
   });
 
   group('PR-13 buffer Drift dedicado', () {
-    test('9. enqueue/pending filtra tenant, retry e teto de lote', () async {
+    test('9. enqueue/pending filtra tenant e teto de lote', () async {
       final store = InMemoryTelemetryLocalStore();
       for (var i = 0; i < 60; i++) {
         await store.enqueue(_connectEvent(localId: 'e$i'));
@@ -210,7 +210,14 @@ void main() {
       final pending = await store.pendingForTenant(_tenantId, limit: 50);
       expect(pending, hasLength(50));
       expect(pending.every((e) => e.tenantId == _tenantId), isTrue);
-      expect(pending.any((e) => e.localId == 'exhausted'), isFalse);
+      expect(
+        (await store.pendingForTenant(
+          _tenantId,
+          limit: 100,
+        )).any((e) => e.localId == 'exhausted'),
+        isTrue,
+        reason: 'falhar muitas vezes não tira o evento da fila',
+      );
     });
 
     test('10. remove e purgeSynced limpam o buffer', () async {
@@ -575,7 +582,7 @@ void main() {
       },
     );
 
-    test('24. cap de retry descarta evento cronicamente falho', () async {
+    test('24. evento que falhou muitas vezes continua guardado', () async {
       final store = InMemoryTelemetryLocalStore();
       await store.enqueue(
         _connectEvent(
@@ -588,8 +595,8 @@ void main() {
       final failing = _FakeTelemetryApi(error: const ApiNetworkError());
       final service = TelemetrySyncService(store: store, api: failing);
 
-      await service.flushTenant(_tenantId); // retryCount 4→5 = cap → descarta
-      expect(await store.eventsForTenant(_tenantId), isEmpty);
+      await service.flushTenant(_tenantId);
+      expect((await store.eventsForTenant(_tenantId)).single.retryCount, 5);
     });
   });
 

@@ -390,12 +390,14 @@ async function seedBatch(tenantId: string, tag: string): Promise<string> {
 }
 
 async function seedYard(tenantId: string, tag: string): Promise<string> {
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(k.owner, tenantId);
   return (
     await k.one(
-      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, $2, $3) RETURNING id`,
+      `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $4::uuid, $2, $3) RETURNING id`,
       tenantId,
       `Pátio ${tag}`,
       `Endereço ${tag}`,
+      branchId,
     )
   ).id as string;
 }

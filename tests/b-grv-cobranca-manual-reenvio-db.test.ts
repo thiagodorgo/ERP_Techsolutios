@@ -93,8 +93,9 @@ if (!databaseUrl) {
     const slug = `reenvio-${tag}-${randomUUID().slice(0, 8)}`;
     const tenantId = await one(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
     tenants.push(tenantId);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
     const yard = (name: string) =>
-      one(`INSERT INTO yards (tenant_id, name, address, city_ibge_code) VALUES ($1::uuid, $2, 'Rua 1', '3550308') RETURNING id`, tenantId, name);
+      one(`INSERT INTO yards (tenant_id, branch_id, name, address, city_ibge_code) VALUES ($1::uuid, $3::uuid, $2, 'Rua 1', '3550308') RETURNING id`, tenantId, name, branchId);
     const yardX = await yard("Pátio X");
     const yardY = await yard("Pátio Y");
     const user = (name: string) =>

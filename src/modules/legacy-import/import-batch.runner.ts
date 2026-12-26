@@ -23,6 +23,7 @@ import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
+import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -108,7 +109,8 @@ export class LegacyImportBatchRunner {
     if (input.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
     }
-    await this.assertBranchesBelongToTenant(input);
+    await assertAndClaimLegacyImportBranch(
+      this.repository, input.tenantId, input.sourceOrganizationMap, input.m01Projection?.branchMap);
     const cutoverDate = await this.assertM01Preconditions(input);
 
     let batch: LegacyImportBatch;
@@ -429,28 +431,6 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
     }, lease);
     return { counters: nextCounters, checkpoint: full };
-  }
-
-  /**
-   * D-M02-7 + isolamento: todo destino do de-para empresa antiga → filial tem de ser uma filial da PRÓPRIA
-   * organização do lote. Conferido antes de criar o lote, para nada ser escrito com filial alheia; a FK
-   * composta `(tenant_id, branch_id) → branches(tenant_id, id)` é a segunda trava, no banco.
-   */
-  private async assertBranchesBelongToTenant(input: RunLegacyImportInput): Promise<void> {
-    const map = input.sourceOrganizationMap ?? {};
-    const entries = Object.entries(map);
-    for (const [code, branchId] of entries) {
-      if (typeof branchId !== "string" || !BRANCH_ID.test(branchId)) {
-        throw new Error(`legacy_import_invalid_branch_id:${code}`);
-      }
-    }
-    const wanted = [...new Set(entries.map(([, branchId]) => branchId.toLowerCase()))].sort();
-    if (wanted.length === 0) return;
-    const found = new Set((await this.repository.listTenantBranchIds(input.tenantId, wanted)).map((id) => id.toLowerCase()));
-    const outside = entries.filter(([, branchId]) => !found.has(branchId.toLowerCase())).map(([code]) => code).sort();
-    if (outside.length > 0) {
-      throw new Error(`legacy_import_branch_outside_tenant:${outside.join(",")}`);
-    }
   }
 
   private async requireBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch> {

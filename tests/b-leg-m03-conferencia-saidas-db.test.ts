@@ -133,8 +133,9 @@ if (!url) {
       tenant_id: tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", unit_price: "45.00",
       currency: "BRL", origin: "test", status: "active", is_active: true,
     } })).id;
-    yardId = (await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio origem", address: "Endereço origem" } })).id;
-    destinationYardId = (await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio destino", address: "Endereço destino" } })).id;
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
+    yardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio origem", address: "Endereço origem" } })).id;
+    destinationYardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio destino", address: "Endereço destino" } })).id;
     areaId = (await admin.yardArea.create({ data: { tenant_id: tenantId, yard_id: yardId, kind: "BLOCK", name: "Origem" } })).id;
     destinationAreaId = (await admin.yardArea.create({ data: { tenant_id: tenantId, yard_id: destinationYardId, kind: "BLOCK", name: "Destino" } })).id;
     batchId = (await admin.legacyImportBatch.create({ data: {

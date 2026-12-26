@@ -49,6 +49,7 @@ if (!url) {
     await admin.processLegalRestriction.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.impoundProcess.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.yard.deleteMany({ where: { tenant_id: { in: IDS } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.tenant.deleteMany({ where: { id: { in: IDS } } });
   }
@@ -60,8 +61,9 @@ if (!url) {
       owner_notif_days: 5, notice_edict_day: 10, auction_eligible_day: 60, auction_edict_business_days: 15,
       daily_model: "CALENDAR", daily_cap: "SIX_MONTHS", release_requirements: [],
     } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
     await admin.yard.create({ data: {
-      id: YARD(tenantId), tenant_id: tenantId, name: `Pátio fictício ${slugSuffix}`, address: `Rua ${slugSuffix}`,
+      id: YARD(tenantId), tenant_id: tenantId, branch_id: branchId, name: `Pátio fictício ${slugSuffix}`, address: `Rua ${slugSuffix}`,
       address_city: "Cidade", address_state: "SP",
     } });
   }

@@ -45,9 +45,10 @@ if (!connectionString) {
       yardManagerId, tenantId, "Gestor de pátio sintético", yardEmail,
       orgManagerId, "Gestor de organização sintético", orgEmail,
     );
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenantId);
     await prisma.$executeRawUnsafe(
-      "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4)",
-      yardId, tenantId, "Pátio sintético 713PC", "Endereço sintético",
+      "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)",
+      yardId, tenantId, branchId, "Pátio sintético 713PC", "Endereço sintético",
     );
     await prisma.$executeRawUnsafe(
       "INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)",

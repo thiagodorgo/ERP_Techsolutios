@@ -21,7 +21,8 @@ if (!connection) {
     const slug = `m0805c-${tag}-${randomUUID().slice(0, 8)}`;
     const [tenant] = await q<{ id: string }>(`INSERT INTO tenants (name, slug) VALUES ($1,$1) RETURNING id::text`, slug);
     const [profile] = await q<{ id: string }>(`INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil','PUBLIC_AGREEMENT') RETURNING id::text`, tenant!.id);
-    const [yard] = await q<{ id: string }>(`INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio','Endereço') RETURNING id::text`, tenant!.id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant!.id);
+    const [yard] = await q<{ id: string }>(`INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio','Endereço') RETURNING id::text`, tenant!.id, branchId);
     const [process] = await q<{ id: string }>(`INSERT INTO impound_processes (tenant_id,profile_id,yard_id,vehicle_plate,origin_authority,vehicle_unidentified,unidentified_reason,status,entered_at,custody_seq_head,custody_hash_head) VALUES ($1::uuid,$2::uuid,$3::uuid,'ABC1D23','Órgão',true,'Sintético','ACTIVE_CUSTODY',now(),1,$4) RETURNING id::text`, tenant!.id, profile!.id, yard!.id, "b".repeat(64));
     const [notification] = await q<{ id: string }>(`INSERT INTO process_notifications (tenant_id,process_id,kind,status,due_at,issued_at,channel) VALUES ($1::uuid,$2::uuid,'OWNER_INITIAL','ISSUED',now(),now(),'POSTAL') RETURNING id::text`, tenant!.id, process!.id);
     return { tenant: tenant!.id, process: process!.id, notification: notification!.id };

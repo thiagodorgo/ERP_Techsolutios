@@ -324,8 +324,9 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, u
   const taxRule = randomUUID();
   const issuer = randomUUID();
   await db.$executeRawUnsafe("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid,$2::uuid,'Perfil sintético','PUBLIC_AGREEMENT')", profile, tenant);
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant);
   for (const x of [a, b]) {
-    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio sintético','Rua sintética, 1')", x.yard, tenant);
+    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3::uuid,'Pátio sintético','Rua sintética, 1')", x.yard, tenant, branchId);
   }
   await db.$executeRawUnsafe(
     "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)",
@@ -355,7 +356,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, u
 async function cleanup(db: ReturnType<typeof createPrismaClient>, tenant: string, identity?: string, removeGroup = true): Promise<void> {
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-    for (const table of ["audit_logs", "economic_group_managers", "auth_identity_links", "user_permission_grants", "fiscal_documents", "process_charges", "impound_processes", "user_access_scopes", "user_role_assignments", "economic_group_members", "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings", "yards", "jurisdiction_profiles", "users"]) {
+    for (const table of ["audit_logs", "economic_group_managers", "auth_identity_links", "user_permission_grants", "fiscal_documents", "process_charges", "impound_processes", "user_access_scopes", "user_role_assignments", "economic_group_members", "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings", "yards", "branches", "jurisdiction_profiles", "users"]) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenant);
     }
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenant);

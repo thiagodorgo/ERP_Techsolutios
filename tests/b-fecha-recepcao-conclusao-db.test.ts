@@ -144,8 +144,9 @@ if (!connectionString) {
     const orgB = await admin.tenant.create({ data: { name: `Recepcao B ${tag}`, slug: `recepcao-b-${tag}`, modules: MODULOS } });
     seed.orgA = orgA.id;
     seed.orgB = orgB.id;
-    const patio1 = await admin.yard.create({ data: { tenant_id: orgA.id, name: "Patio Um", address: "Rua Sintetica, 1" } });
-    const patio2 = await admin.yard.create({ data: { tenant_id: orgA.id, name: "Patio Dois", address: "Rua Sintetica, 2" } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, orgA.id);
+    const patio1 = await admin.yard.create({ data: { tenant_id: orgA.id, branch_id: branchId, name: "Patio Um", address: "Rua Sintetica, 1" } });
+    const patio2 = await admin.yard.create({ data: { tenant_id: orgA.id, branch_id: branchId, name: "Patio Dois", address: "Rua Sintetica, 2" } });
     seed.patio1 = patio1.id;
     const [perfil] = (await admin.$queryRaw`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets)

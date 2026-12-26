@@ -175,8 +175,7 @@ if (!connectionString) {
     );
     const f = await novaFamilia(h, tag, { pairs: 2 });
     const [a, b] = pairsOf(f) as [Pair, Pair];
-    // A troca é feita pelo par A; a etapa é do par B. O convite vale só para o próprio par.
-    const target = change === "convite" ? b : a;
+    // A troca é feita pelo par A; a etapa é do par B.
     let access = "";
     if (change === "trocada") {
       const entered = await login(h, a.tenantId, f.email, f.password);
@@ -189,7 +188,14 @@ if (!connectionString) {
     const issued = await service.issueLoginChallenge({ ...b, purpose: mode, origin: "login" });
     await pause(20);
     if (change === "recuperada") await service.requestPasswordRecovery(a.tenantId, f.email);
-    if (change === "convite") await service.issueInvitation(target.tenantId, target.userId, target.userId);
+    if (change === "convite") {
+      // O convite só conclui enquanto a senha da pessoa é provisória.
+      await h.admin.localAuthCredential.updateMany({
+        where: { OR: [a, b].map((pair) => ({ tenant_id: pair.tenantId, user_id: pair.userId })) },
+        data: { must_change_password: true },
+      });
+      await service.issueInvitation(a.tenantId, a.userId, a.userId);
+    }
 
     const { AuthSessionService } = await import("../src/modules/auth/services/auth-session.service.js");
     const proto = (gateAt === "sessão" ? AuthSessionService.prototype : m.PrismaAccountSecurityRepository.prototype) as any;

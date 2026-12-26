@@ -1,4 +1,5 @@
 import "dotenv/config";
+
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
@@ -30,6 +31,7 @@ if (!url) {
     await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.impoundProcess.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.yard.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.user.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [...IDS] } } });
@@ -46,8 +48,9 @@ if (!url) {
         notice_edict_day: 10, auction_eligible_day: 60, auction_edict_business_days: 15,
         daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
       } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
       for (const suffix of index === 0 ? ["P1", "P2"] : ["P1"]) {
-        const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${letter}-${suffix}`, address: `Rua ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
+        const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `Pátio ${letter}-${suffix}`, address: `Rua ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
         const process = await admin.impoundProcess.create({ data: {
           tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id,
           origin_authority: `Autoridade ${letter}`, vehicle_plate: `${letter.toUpperCase()}-${suffix}`,
@@ -141,9 +144,13 @@ if (!url) {
     }
   });
 
-  test("T-db-04: pátio sem filial produz cabeçalho YARD sob RLS", async () => {
+  test("T-db-04: pátio com filial produz cabeçalho BRANCH sob RLS e banco recusa filial nula", async () => {
+    await assert.rejects(
+      admin.$executeRawUnsafe("INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Sem filial', 'Rua')", A),
+      (error: any) => error?.code === "P2010" && (error?.meta?.code === "23502" || error?.meta?.driverAdapterError?.cause?.originalCode === "23502" || /\b23502\b/.test(String(error))),
+    );
     const got = await term(rows[0]!);
-    assert.equal(got.letterhead.source, "YARD");
+    assert.equal(got.letterhead.source, "BRANCH");
     assert.equal(got.letterhead.hasLogo, false);
     assert.equal(got.vehicle.plate, "A-P1");
     assert.equal(got.yard.city, "Cidade");

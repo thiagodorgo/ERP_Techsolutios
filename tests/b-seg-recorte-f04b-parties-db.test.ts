@@ -29,7 +29,8 @@ if (!connectionString) {
     const [yardB] = await q<{ id: string }>("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio B','Rua B') RETURNING id::text", tenant.id, branch.id);
     const [profile] = await q<{ id: string }>("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F04b','PUBLIC_AGREEMENT') RETURNING id::text", tenant.id);
     const [profileOther] = await q<{ id: string }>("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F04b','PUBLIC_AGREEMENT') RETURNING id::text", otherTenant.id);
-    const [yardOther] = await q<{ id: string }>("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant.id);
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, otherTenant.id);
+    const [yardOther] = await q<{ id: string }>("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant.id, otherBranch);
     async function process(tenantId: string, profileId: string, yardId: string, suffix: string) {
       const [row] = await q<{ id: string }>("INSERT INTO impound_processes (tenant_id,profile_id,yard_id,vehicle_plate,origin_authority,vehicle_unidentified,unidentified_reason,status,entered_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'Autoridade F04b',true,'Teste','ACTIVE_CUSTODY',now()) RETURNING id::text", tenantId, profileId, yardId, `F04${suffix}${tag}`);
       return row.id;
@@ -73,9 +74,9 @@ if (!connectionString) {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
       import("../src/app.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/services/core-saas.service.js"), import("../src/modules/core-saas/store/core-saas.store.js"),

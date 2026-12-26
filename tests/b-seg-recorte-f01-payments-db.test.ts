@@ -131,7 +131,7 @@ if (!connectionString) {
       const pC = await newProcess(t1, yardC);
       const qA = await newProcess(t1, yardA);
       const qB = await newProcess(t1, yardB);
-      const p2 = await newProcess(t2, await newYard(t2.id, null, "T2"));
+      const p2 = await newProcess(t2, await newYard(t2.id, await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, t2.id), "T2"));
       const intentA = await newPendingIntent(t1.id, pA);
       const intentB = await newPendingIntent(t1.id, pB);
       const intentC = await newPendingIntent(t1.id, pC);

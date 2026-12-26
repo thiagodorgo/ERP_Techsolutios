@@ -41,7 +41,8 @@ if (!connectionString) {
     const branch = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F06',$2) RETURNING id::text", tenant, `B${tag}`);
     const yardA = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A') RETURNING id::text", tenant, branch);
     const yardB = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio B','Rua B') RETURNING id::text", tenant, branch);
-    const yardOther = await one("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant);
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, otherTenant);
+    const yardOther = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant, otherBranch);
     const profile = await one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F06','PUBLIC_AGREEMENT') RETURNING id::text", tenant);
     const profileOther = await one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F06','PUBLIC_AGREEMENT') RETURNING id::text", otherTenant);
     async function process(tenantId: string, profileId: string, yardId: string, suffix: string) {
@@ -147,9 +148,9 @@ if (!connectionString) {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     process.env.JWT_SECRET ||= "dev-only-change-me";
     process.env.JWT_EXPIRES_IN ||= "15m";

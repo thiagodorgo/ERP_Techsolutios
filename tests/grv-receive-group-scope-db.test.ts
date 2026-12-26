@@ -161,12 +161,14 @@ async function seedScenario(
     tenantB,
     `Gestor B ${suffix}`,
   );
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantA);
   await db.$executeRawUnsafe(
-    "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4)",
+    "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$5::uuid,$3,$4)",
     yard1,
     tenantA,
     `Pátio Y1 ${suffix}`,
     "Endereço sintético",
+    branchId,
   );
   await db.$executeRawUnsafe(
     "INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)",

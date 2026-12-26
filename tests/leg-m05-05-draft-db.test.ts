@@ -60,7 +60,8 @@ async function organization(label: string, options: { readonly profile: "platfor
   await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,$3,$4)", user, tenant, `Usuária ${label}`, `m0505-${label}-${suffix}@example.test`);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')", source, tenant, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
-  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`);
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant);
+  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$4::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`, branchId);
   const approver = randomUUID();
   await admin.$executeRawUnsafe(
     `INSERT INTO fiscal_tax_rules (tenant_id,economic_group_id,yard_id,scope_type,tax_level,tax_code,rate_percent,regime,status,effective_from,approved_by,approved_at,created_by)
@@ -87,18 +88,18 @@ async function organization(label: string, options: { readonly profile: "platfor
     : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
       ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
       : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
-  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile };
+  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile, branchId };
 }
 
 function input(org: Awaited<ReturnType<typeof organization>>, rows: Array<Record<string, unknown>>): M05ArchiveInput {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
   return {
-    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId: org.user,
+    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId: org.user, sourceOrganizationMap: { empresa: org.branchId },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...s.payloadFields, ...s.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));
     }),
-    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), ...row })) },
+    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), pa_empresa: "empresa", ...row })) },
   };
 }
 

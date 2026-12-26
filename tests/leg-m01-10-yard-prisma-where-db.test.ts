@@ -28,6 +28,7 @@ if (!rawConnection) {
     try {
       for (const tenantId of tenantIdsToCleanup) {
         await prisma.yard.deleteMany({ where: { tenant_id: tenantId } });
+        await prisma.branch.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.tenant.deleteMany({ where: { id: tenantId } });
       }
     } finally {
@@ -45,7 +46,8 @@ if (!rawConnection) {
     });
     tenantIdsToCleanup.push(tenant.id);
 
-    const base = { tenant_id: tenant.id, timezone: "America/Sao_Paulo", active: true };
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenant.id);
+    const base = { tenant_id: tenant.id, branch_id: branchId, timezone: "America/Sao_Paulo", active: true };
     await prisma.yard.create({
       data: { ...base, name: "ALVO Completo", address: "Rua Um", document: "11222333000181", city_ibge_code: "3550308", bank_code: "237", bank_agency: "1234", bank_account: "123456" },
     });

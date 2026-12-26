@@ -63,7 +63,8 @@ if (!connectionString) {
       const svc = await client.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `NOTIF Diária ${suffix}` } });
       await client.jurisdictionProfile.update({ where: { id: profile.id }, data: { daily_service_catalog_id: svc.id } });
       // B-LEG-M12-12 — o pátio é obrigatório na entrada manual; o teste semeia um pátio sintético da organização.
-      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `NOTIF Pátio ${suffix}`, address: "Rua Sintética, 1" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `NOTIF Pátio ${suffix}`, address: "Rua Sintética, 1" } });
 
       const actor = {
         tenantId: tenant.id,
@@ -171,6 +172,8 @@ if (!connectionString) {
           // purgar ANTES de impound_processes (FK RESTRICT).
           await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
@@ -204,7 +207,8 @@ if (!connectionString) {
         data: { tenant_id: tenant.id, name: `NOTIF Conc Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT", owner_notif_days: 10, notice_edict_day: 30, daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
       });
       // B-LEG-M12-12 — pátio sintético para a entrada manual (pátio é obrigatório no servidor).
-      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `NOTIF Conc Pátio ${suffix}`, address: "Rua Sintética, 1" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `NOTIF Conc Pátio ${suffix}`, address: "Rua Sintética, 1" } });
       const actor = {
         tenantId: tenant.id,
         userId: user.id,
@@ -254,6 +258,8 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM process_notifications WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);

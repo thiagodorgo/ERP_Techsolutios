@@ -60,7 +60,8 @@ if (!connectionString) {
     // Sem identidade resolvida: a lista só tem o próprio processo.
     const alone = await process(tenant, profileOne, yardA, null, "2026-04-01T10:00:00Z");
     const aloneB = await process(tenant, profileOne, yardB, null, "2026-04-01T10:00:00Z");
-    const other = await process(otherTenant, await profile(otherTenant, "Autoridade Um"), await yard(otherTenant, null, "Pátio X"), await identity(otherTenant), "2026-05-01T10:00:00Z");
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, otherTenant);
+    const other = await process(otherTenant, await profile(otherTenant, "Autoridade Um"), await yard(otherTenant, otherBranch, "Pátio X"), await identity(otherTenant), "2026-05-01T10:00:00Z");
 
     const user = (name: string, branchId: string | null = null) =>
       one("INSERT INTO users (tenant_id,branch_id,name,email,status) VALUES ($1::uuid,$2::uuid,$3,$4,'ACTIVE') RETURNING id::text", tenant, branchId, name, `f07c-${name}-${tag}`);
@@ -98,9 +99,9 @@ if (!connectionString) {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const posture = await role.client.$queryRawUnsafe("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
       import("../src/app.js"),

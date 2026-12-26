@@ -31,6 +31,7 @@ if (!rawConnection) {
         await prisma.yardPriceSheetItem.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.yardPriceSheet.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.yard.deleteMany({ where: { tenant_id: tenantId } });
+        await prisma.branch.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.tenant.deleteMany({ where: { id: tenantId } });
       }
     } finally {
@@ -43,8 +44,9 @@ if (!rawConnection) {
     const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
     const tenant = await prisma.tenant.create({ data: { name: `${label} ${suffix}`, slug: `${label.toLowerCase()}-${suffix}`, status: "active", modules: [] } });
     tenantIdsToCleanup.push(tenant.id);
-    const yard = await prisma.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${label}`, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true } });
-    return { tenantId: tenant.id, yardId: yard.id };
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenant.id);
+    const yard = await prisma.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${label}`, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true } });
+    return { tenantId: tenant.id, yardId: yard.id, branchId };
   }
 
   const actor = (tenantId: string) => ({ tenantId, userId: randomUUID(), roles: ["manager"] as never[], permissions: ["price_tables:read", "price_tables:create", "price_tables:update"] as never[] });
@@ -121,7 +123,7 @@ if (!rawConnection) {
 
     const owner = await tenantWithYard("FkPatio");
     const repo = new PrismaYardRepository(prisma);
-    const base = { tenantId: owner.tenantId, name: "Pátio FK", address: "Rua FK, 1", timezone: "America/Sao_Paulo", active: true } as Parameters<typeof repo.createYard>[0];
+    const base = { tenantId: owner.tenantId, branchId: owner.branchId, name: "Pátio FK", address: "Rua FK, 1", timezone: "America/Sao_Paulo", active: true } as Parameters<typeof repo.createYard>[0];
     await assert.rejects(
       () => repo.createYard({ ...base, policeStationId: randomUUID() }),
       (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_police_station_reference",

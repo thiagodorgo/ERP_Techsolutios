@@ -405,7 +405,8 @@ if (!url) {
   test("M13-02 T-D9: agregacao paginada sobre base sintetica grande", async () => {
     await seedUser(TENANT_P, USER_P, "Usuario perf");
     await seedAccessScope(TENANT_P, USER_P, "ORGANIZATION", null);
-    await admin.yard.create({ data: { id: YARD_P, tenant_id: TENANT_P, name: "Patio perf", address: "Rua perf" } });
+    const branchP = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, TENANT_P);
+    await admin.yard.create({ data: { id: YARD_P, tenant_id: TENANT_P, branch_id: branchP, name: "Patio perf", address: "Rua perf" } });
     await admin.$executeRaw`
       INSERT INTO impound_processes (id, tenant_id, profile_id, yard_id, origin_authority, vehicle_plate,
         status, entered_at, regime_scope, regime_owner_notif_days, regime_notice_edict_day,

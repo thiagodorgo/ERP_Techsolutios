@@ -15,6 +15,7 @@ test("POST /vehicles cria viatura e retorna 201 com objeto completo", async () =
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
+        base_yard_id: "00000000-0000-4000-8000-0000000000b1",
         plate: "ABC1D23",
         model: "Mercedes Atego 1719",
         type: "guincho",
@@ -42,7 +43,7 @@ test("POST /vehicles sem status usa 'active' por padrao", async () => {
     const created = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "XYZ9K88", model: "Iveco Daily" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "XYZ9K88", model: "Iveco Daily" },
     });
 
     assert.equal(created.status, 201);
@@ -57,12 +58,12 @@ test("GET /vehicles pagina e filtra por modelo via ?search", async () => {
     await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "AAA1A11", model: "Volkswagen Constellation" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "AAA1A11", model: "Volkswagen Constellation" },
     });
     await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "BBB2B22", model: "Ford Cargo" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "BBB2B22", model: "Ford Cargo" },
     });
 
     const paged = await requestJson(baseUrl, "/api/v1/vehicles?limit=1", {
@@ -86,7 +87,7 @@ test("GET /vehicles/:id retorna a viatura", async () => {
     const created = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "DET4L99", model: "Scania P310" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "DET4L99", model: "Scania P310" },
     });
     const detailed = await requestJson(baseUrl, `/api/v1/vehicles/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -103,7 +104,7 @@ test("PATCH /vehicles/:id atualiza campos", async () => {
     const created = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "EDT1T22", model: "Volvo VM 270", status: "available" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "EDT1T22", model: "Volvo VM 270", status: "available" },
     });
     const updated = await requestJson(baseUrl, `/api/v1/vehicles/${created.body.data.id}`, {
       method: "PATCH",
@@ -123,7 +124,7 @@ test("PATCH /vehicles/:id { is_active:false } desativa e o filtro ?is_active=fal
     const created = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "ATV1V01", model: "Viatura Ativa" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ATV1V01", model: "Viatura Ativa" },
     });
     const deactivated = await requestJson(baseUrl, `/api/v1/vehicles/${created.body.data.id}`, {
       method: "PATCH",
@@ -150,7 +151,7 @@ test("[isolamento] GET /vehicles/:id de outra organizacao retorna 404", async ()
     const created = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "TNA1A00", model: "Viatura Tenant A" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "TNA1A00", model: "Viatura Tenant A" },
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/vehicles/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -166,17 +167,17 @@ test("[isolamento] a lista da organizacao B nunca contem itens da organizacao A"
     await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "AAA1A01", model: "Viatura A-1" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "AAA1A01", model: "Viatura A-1" },
     });
     await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "AAA2A02", model: "Viatura A-2" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "AAA2A02", model: "Viatura A-2" },
     });
     await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { plate: "BBB1B01", model: "Viatura B-1" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "BBB1B01", model: "Viatura B-1" },
     });
 
     const listA = await requestJson(baseUrl, "/api/v1/vehicles", {
@@ -202,6 +203,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; o registro perte
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
+        base_yard_id: "00000000-0000-4000-8000-0000000000b1",
         plate: "FRJ1D00",
         model: "Viatura Forjada",
         tenant_id: seed.tenantB.id,
@@ -226,17 +228,17 @@ test("[isolamento] POST placa duplicada no mesmo tenant retorna 409; mesma placa
     const first = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "DUP1L00", model: "Viatura Placa A" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "DUP1L00", model: "Viatura Placa A" },
     });
     const duplicateSameTenant = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { plate: "DUP1L00", model: "Viatura Placa A2" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "DUP1L00", model: "Viatura Placa A2" },
     });
     const samePlateOtherTenant = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { plate: "DUP1L00", model: "Viatura Placa B" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "DUP1L00", model: "Viatura Placa B" },
     });
 
     assert.equal(first.status, 201);
@@ -251,11 +253,11 @@ test("[isolamento] POST sem permissao de escrita (operator) retorna 403; sem hea
     const asOperator = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { plate: "NPR1M00", model: "Viatura Sem Permissao" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "NPR1M00", model: "Viatura Sem Permissao" },
     });
     const unauthenticated = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
-      body: { plate: "ANO1N00", model: "Viatura Anonima" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ANO1N00", model: "Viatura Anonima" },
     });
 
     assert.equal(asOperator.status, 403);

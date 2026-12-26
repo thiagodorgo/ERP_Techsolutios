@@ -92,8 +92,9 @@ async function seedOrigin(
   const profile = await admin.jurisdictionProfile.create({ data: {
     tenant_id: tenant.id, name: `Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT",
   } });
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
   const yard = await admin.yard.create({ data: {
-    tenant_id: tenant.id, name: `Pátio ${suffix}`, address: "Endereço de teste",
+    tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${suffix}`, address: "Endereço de teste",
     timezone: "America/Sao_Paulo",
   } });
   const vehicleChassis = `CHASSI-${suffix}`;
@@ -720,8 +721,9 @@ test("T-07E3 ator distinto e T-07E4 tenant distinto aceitam o mesmo client_actio
 
 test("T-08 três organizações: autoridade coincidente não amplia o pátio, outra organização recebe 404 uniforme e nada se escreve", async () => {
   const releaseA2 = await seedRevert();
+  const branchA2 = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, releaseA2.tenantId);
   const yardA2 = await admin.yard.create({ data: {
-    tenant_id: releaseA2.tenantId, name: `Pátio A2 ${randomUUID()}`, address: "Endereço A2", timezone: "America/Sao_Paulo",
+    tenant_id: releaseA2.tenantId, branch_id: branchA2, name: `Pátio A2 ${randomUUID()}`, address: "Endereço A2", timezone: "America/Sao_Paulo",
   } });
   await admin.impoundProcess.update({ where: { id: releaseA2.processId }, data: { yard_id: yardA2.id } });
   const originA1 = await seedExitedInTenant(releaseA2, releaseA2.yardId);

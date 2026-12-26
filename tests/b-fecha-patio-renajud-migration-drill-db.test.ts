@@ -76,10 +76,11 @@ if (!connectionString) {
       // Um veículo com Renajud, no pátio A; a prova é SQL cru.
       const tenant = await client.tenant.create({ data: { name: "Organização do drill", slug: `renajud-drill-${randomUUID()}` } });
       const profile = await client.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
       const spots: string[] = [];
       const yards: string[] = [];
       for (const name of ["A", "B"]) {
-        const yard = await client.yard.create({ data: { tenant_id: tenant.id, name, address: "Rua X, 1" } });
+        const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name, address: "Rua X, 1" } });
         const area = await client.yardArea.create({ data: { tenant_id: tenant.id, yard_id: yard.id, kind: "BLOCK", name: "Q1" } });
         yards.push(yard.id);
         spots.push((await client.yardSpot.create({ data: { tenant_id: tenant.id, area_id: area.id, code: "S1" } })).id);

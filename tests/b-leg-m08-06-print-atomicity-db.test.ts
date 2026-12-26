@@ -62,11 +62,13 @@ if (!adminUrl) {
         profile.id,
       )) as Array<{ id: string }>;
       // O impresso lê o pátio do processo (ERRATA-R2 2); sem pátio a rota responde 404.
+      const branchId = (await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial sintética", code: `TD11-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" }, select: { id: true } })).id;
       const yardRows = (await admin.$queryRawUnsafe(
-        `INSERT INTO yards (tenant_id, name, address, street, address_number, address_neighborhood, address_city, address_state)
-         VALUES ($1::uuid, 'Pátio Sintético T-D11', 'Endereço Sintético', 'Rua Sintética', '1', 'Bairro Sintético', 'Cidade Sintética', 'SP')
+        `INSERT INTO yards (tenant_id, branch_id, name, address, street, address_number, address_neighborhood, address_city, address_state)
+         VALUES ($1::uuid, $2::uuid, 'Pátio Sintético T-D11', 'Endereço Sintético', 'Rua Sintética', '1', 'Bairro Sintético', 'Cidade Sintética', 'SP')
          RETURNING id`,
         tenantId,
+        branchId,
       )) as Array<{ id: string }>;
       await admin.$executeRawUnsafe(
         `UPDATE impound_processes SET yard_id = $2::uuid WHERE tenant_id = $1::uuid AND id = $3::uuid`,
@@ -248,6 +250,7 @@ if (!adminUrl) {
         await admin.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
         await admin.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
         await admin.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id = $1::uuid", tenantId);
+        await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
         await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await admin.party.deleteMany({ where: { tenant_id: tenantId } });
         await admin.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });

@@ -7,6 +7,8 @@ export type Vehicle = {
   readonly status: string;
   readonly notes: string | null;
   readonly isActive: boolean;
+  /** Pátio de base; vazio só na viatura cadastrada antes da regra. */
+  readonly baseYardId?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -51,6 +53,7 @@ export type VehicleCreatePayload = {
   readonly status?: string;
   readonly notes?: string;
   readonly isActive?: boolean;
+  readonly baseYardId?: string;
 };
 
 export type VehicleUpdatePayload = Partial<VehicleCreatePayload>;

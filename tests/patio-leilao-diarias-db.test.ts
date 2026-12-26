@@ -109,9 +109,10 @@ if (!connectionString) {
   }
 
   async function assignYard(ctx: Ctx, timezone = "America/Sao_Paulo"): Promise<string> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     return withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Pátio Central', 'Rua X, 1', ${timezone}) RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, ${branchId}::uuid, 'Pátio Central', 'Rua X, 1', ${timezone}) RETURNING id`;
       await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yard.id}::uuid WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
       ctx.yardId = yard.id;
       return yard.id;
@@ -514,8 +515,9 @@ if (!connectionString) {
         SELECT yard_id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
       let yardId = row?.yard_id ?? null;
       if (!yardId) {
+        const branch = await tx.branch.create({ data: { tenant_id: tenantId, name: "Filial da baixa", code: `FB-${randomUUID()}`, kind: "FILIAL", status: "active" } });
         const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, 'Pátio da baixa', 'Rua X, 1') RETURNING id`;
+          INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenantId}::uuid, ${branch.id}::uuid, 'Pátio da baixa', 'Rua X, 1') RETURNING id`;
         yardId = yard.id;
         await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yardId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
       }

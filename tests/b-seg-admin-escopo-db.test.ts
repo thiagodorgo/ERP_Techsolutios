@@ -309,7 +309,7 @@ if (!connectionString) {
     const patio = async (tenantId: string) =>
       (await h.admin.yard.create({
         data: {
-          tenant_id: tenantId, name: `Pátio ${sufixo()}`, address: "Rua Teste",
+          tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, tenantId), name: `Pátio ${sufixo()}`, address: "Rua Teste",
           address_city: "Cidade", address_state: "SP",
         },
       })).id;
