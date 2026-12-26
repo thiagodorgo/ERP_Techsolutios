@@ -608,8 +608,8 @@ if (!connectionString) {
     const closed = await call(actor, "POST", `/financial-cash-sessions/${session}/close`, { counted_amount: 284 });
     assert.deepEqual([closed.status, closed.body.data.expected_amount, closed.body.data.difference_amount], [200, 284, 0], "100+5-7+30-11+60-13-30+150");
 
-    // O estorno de um lançamento de caixa fechado entra no caixa aberto agora.
-    const now = await o.open(actor, yardId, a);
+    // O estorno de um lançamento de caixa fechado entra no caixa aberto agora, que tem saldo suficiente.
+    const now = await o.open(actor, yardId, a, 5);
     const [older] = await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId, amount: 5, direction: "in" } });
     const counter = await ok(await call(actor, "POST", `/financial-entries/${older!.id}/reverse`, {}));
     assert.deepEqual([counter.cashSessionId, counter.yardId], [now, yardId]);
