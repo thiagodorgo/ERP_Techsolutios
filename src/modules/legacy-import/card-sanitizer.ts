@@ -7,7 +7,7 @@ const IDENTIFIERS = new Set([
 ]);
 
 function isCardNumber(digits: string): boolean {
-  if (digits.length < 13 || digits.length > 19 || !/^(4|5[1-5]|2(?:2[2-9]|[3-6]\d|7[01]|720)|3[47]|6(?:011|5))/.test(digits)) return false;
+  if (digits.length < 13 || digits.length > 19 || !(/^(4|5[1-5]|2(?:2[2-9]|[3-6]\d|7[01]|720)|3[47]|6(?:011|5))/.test(digits) || (digits.length === 14 && /^3[68]/.test(digits)))) return false;
   let sum = 0;
   for (let i = digits.length - 1; i >= 0; i--) {
     let digit = Number(digits[i]);
