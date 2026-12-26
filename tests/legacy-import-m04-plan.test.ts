@@ -101,3 +101,15 @@ test("M04 rejeita descrição trocada entre entradas", async () => {
   const changed = entries.map((entry, index) => index === 0 ? { ...entry, description: "destino indevido" } : entry);
   assert.throws(() => compileLegacyM04EntryPlan(changed), /legacy_m04_entry_destination/);
 });
+
+test("M04 destinos apontam a modelos existentes no esquema Prisma", () => {
+  const schema = readFileSync(new URL("../prisma/schema.prisma", import.meta.url), "utf8");
+  const models = new Set([...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((match) => match[1]));
+  const plan = compileLegacyM04ColumnPlan(rows);
+  for (const item of plan) {
+    assert.ok(models.has(item.targetModel), `${item.itemId}: ${item.targetModel}`);
+    if (item.usage !== "sempre_vazia" && item.description.startsWith("trabalho → ") && item.description !== "trabalho → FinancialReconciliationLink") {
+      assert.equal(item.targetModel, item.description.split(" → ")[1], item.itemId);
+    }
+  }
+});

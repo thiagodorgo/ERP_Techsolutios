@@ -19,9 +19,10 @@ const DESCRIPTIONS = new Set([
   ...["FinancialAccount", "CostCenter", "FinancialTitle", "FinancialEntry", "FinancialReconciliationLink", "Customer", "FinancialInstitution", "FinancialCategory", "Supplier"].map((name) => `trabalho → ${name}`),
 ]);
 export type LegacyM04InventoryRow = LegacyColumnInventoryRow & { readonly origin: string };
+export type LegacyM04ColumnPlan = LegacyColumnPlan & { readonly targetModel: string };
 
 /** Compila o inventário, sem executar qualquer gravação ou integração externa. */
-export function compileLegacyM04ColumnPlan(rows: readonly LegacyM04InventoryRow[]): readonly LegacyColumnPlan[] {
+export function compileLegacyM04ColumnPlan(rows: readonly LegacyM04InventoryRow[]): readonly LegacyM04ColumnPlan[] {
   if (rows.length !== 191) throw new Error(`legacy_m04_column_count:${rows.length}`);
   const seen = new Set<string>();
   const counts = new Map<string, number>();
@@ -37,7 +38,11 @@ export function compileLegacyM04ColumnPlan(rows: readonly LegacyM04InventoryRow[
     counts.set(match[1]!, (counts.get(match[1]!) ?? 0) + 1);
     origins.set(row.origin, (origins.get(row.origin) ?? 0) + 1);
     const destination = row.usage === "sempre_vazia" ? "structure_only" : row.description.startsWith("correspondencia") ? "record_map" : row.itemId === "contas.ct_valor" ? "money_transport" : "historical_record";
-    return Object.freeze({ ...row, table: match[1]!, column: match[2]!, destination } as LegacyColumnPlan);
+    const describedModel = row.description.split(" → ")[1];
+    // O vínculo financeiro descrito pelo legado ainda não existe no esquema; preservar no acervo.
+    const targetModel = row.usage === "sempre_vazia" || describedModel === "FinancialReconciliationLink" || describedModel === "(sem destino)"
+      ? "HistoricalRecord" : describedModel!;
+    return Object.freeze({ ...row, table: match[1]!, column: match[2]!, destination, targetModel } as LegacyM04ColumnPlan);
   });
   for (const [table, count] of Object.entries(COUNTS)) if (counts.get(table) !== count) throw new Error(`legacy_m04_table_count:${table}`);
   for (const [origin, count] of Object.entries(ORIGIN_COUNTS)) if (origins.get(origin) !== count) throw new Error(`legacy_m04_origin_count:${origin}`);
