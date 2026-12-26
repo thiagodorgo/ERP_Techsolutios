@@ -135,3 +135,21 @@ test("reenvio concorrente acha recibo mesmo se despacho avançou entre leituras"
   assert.equal(transitions, 0);
   assert.equal(receiptReads, 2);
 });
+
+test("etapa aceita UUID em maiúsculas e usa identidade canônica no recibo", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const id = "aabbccdd-0000-4000-8000-000000000004";
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const repo = {
+    findById: async () => ({ id, operatorUserId: "ator", status: "arrived", workOrderId: "os" }),
+    findMobileStageReceipt: async () => undefined,
+    transitionMobileStage: async (_input: unknown, receipt: { dispatchId: string }) => {
+      assert.equal(receipt.dispatchId, id);
+      return { kind: "accepted", dispatchId: id, workOrderId: "os" };
+    },
+  };
+  const svc = new FieldDispatchService(repo as never, {} as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const body = { actions: [{ client_action_id: "uuid-maiusculo", type: "field_dispatch.status_change", payload: { dispatch_id: id.toUpperCase(), status: "arrived" } }] };
+  const result = await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), { dispatches: async () => svc });
+  assert.equal(result.summary.accepted, 1);
+});

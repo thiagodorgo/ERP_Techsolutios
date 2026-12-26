@@ -765,7 +765,7 @@ export class FieldDispatchService {
     if (!this.repository.findMobileStageReceipt || !this.repository.transitionMobileStage) {
       throw new FieldDispatchError(503, "SERVICE_UNAVAILABLE", "stage_sync_unavailable", "Dispatch stage sync is unavailable.");
     }
-    const receipt = { tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId: input.clientActionId, fingerprint: input.fingerprint, dispatchId: input.dispatchId };
+    const receipt = { tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId: input.clientActionId, fingerprint: input.fingerprint, dispatchId: input.dispatchId.toLowerCase() };
     // Uma colisão é recusada sem devolver dados da pessoa que gravou a chave.
     const replay = await this.repository.findMobileStageReceipt(receipt);
     const current = actorMutatesAssignedOnly(actor) ? await this.get(actor, input.dispatchId) : await this.getForRead(actor, input.dispatchId);
