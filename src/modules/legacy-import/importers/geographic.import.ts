@@ -6,6 +6,20 @@ import { LegacyImportError, type ProjectLegacyGeographicCatalogInput } from "../
 
 type GeographicTx = Prisma.TransactionClient;
 
+export function compareLegacyGeographicProjection(
+  projection: ProjectLegacyGeographicCatalogInput["projection"],
+  persisted: { codes: readonly { kind: string; code: string; name: string; uf?: string | null; version: string; isAttended: boolean }[]; historicalRecords: readonly unknown[]; maps: readonly unknown[]; issues: readonly unknown[]; structureOnlyTables: readonly unknown[] },
+) {
+  const comparisons: Array<{ sourceTable: string; sourceKey: string; field: string; sourceValue: unknown; targetValue: unknown }> = [];
+  for (const code of projection.codes) {
+    const target = persisted.codes.find((row) => row.kind === code.kind && row.code === code.code && row.isAttended === code.isAttended);
+    for (const field of ["kind", "code", "name", "uf", "version", "isAttended"] as const) {
+      comparisons.push({ sourceTable: "geographic_codes", sourceKey: `${code.kind}:${code.code}:${code.isAttended}`, field, sourceValue: code[field] ?? null, targetValue: target ? target[field] ?? null : undefined });
+    }
+  }
+  return comparisons;
+}
+
 export async function persistLegacyGeographicProjection(
   tx: GeographicTx,
   tenantId: string,
