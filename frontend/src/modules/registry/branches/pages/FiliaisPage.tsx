@@ -21,6 +21,7 @@ import {
   formatBranchDate,
   formatCnpj,
   hasBranchLogo,
+  branchMissingFields,
   isBranchProfileIncomplete,
 } from "../branches.adapter";
 import type { BranchActiveFilter, BranchItem, BranchKind, BranchesFilters } from "../branches.types";
@@ -222,7 +223,19 @@ export function FiliaisPage() {
       width: "18%",
       sortable: true,
       sortValue: (branch) => situationLabel(branch),
-      render: (branch) => <Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip>,
+      render: (branch) => {
+        const missing = branch.kind === "FILIAL" ? branchMissingFields(branch) : [];
+        return (
+          <>
+            <Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip>
+            {missing.length > 0 ? (
+              <span title={`Falta: ${missing.join(", ")}`} style={{ marginLeft: "var(--space-8)" }}>
+                <Chip tone="warning">Falta completar</Chip>
+              </span>
+            ) : null}
+          </>
+        );
+      },
     },
   ];
 

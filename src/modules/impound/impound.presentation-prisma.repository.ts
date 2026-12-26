@@ -4,6 +4,8 @@ import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
 import {
   derivePresentationState,
+  type CloseOpenForReleaseInput,
+  isPresentationOverdue,
   type PresentationListQuery,
   type PresentationRepository,
 } from "./impound.presentation.repository.js";
@@ -75,6 +77,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
       return {
         presentation,
         state: derivePresentationState(presentation, input.now),
+        overdue: isPresentationOverdue(presentation, input.now),
         plate: row.plate ?? undefined,
         brand: row.brand ?? undefined,
         model: row.model ?? undefined,
@@ -103,6 +106,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
         SELECT ${input.tenantId}::uuid AS tenant_id,
                ${input.state ?? null}::text AS state,
                ${input.notified ?? null}::boolean AS notified,
+               ${input.overdue ?? null}::boolean AS overdue,
                ${input.now}::timestamptz AS now,
                ${input.limit}::int AS lim,
                ${input.offset}::int AS off
@@ -136,6 +140,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
              (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
              (params.state = 'PRESENTED' AND p.voided_at IS NULL AND p.presented_at IS NOT NULL) OR
              (params.state = 'VOIDED'    AND p.voided_at IS NOT NULL))
+           AND (params.overdue IS NULL OR params.overdue =
+             (p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at < params.now))
            AND (params.notified IS NULL OR
              (params.notified = true  AND pn.status = 'ISSUED') OR
              (params.notified = false AND (pn.id IS NULL OR pn.status <> 'ISSUED')))
@@ -276,6 +282,13 @@ export class PrismaPresentationRepository implements PresentationRepository {
     return rows.map(mapPresentation);
   }
 
+  async closeOpenForRelease(input: CloseOpenForReleaseInput): Promise<void> {
+    await this.client.impoundPresentation.updateMany({
+      where: { tenant_id: input.tenantId, release_id: input.releaseId, presented_at: null, voided_at: null },
+      data: { presented_at: input.presentedAt, presented_by: input.actorId ?? null, updated_by: input.actorId ?? null },
+    });
+  }
+
   private async requireOpen(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation> {
     const current = await this.findById(tenantId, processId, presentationId);
     if (!current) throw notFound();
@@ -303,6 +316,7 @@ export class RlsPrismaPresentationRepository implements PresentationRepository {
   }
   void(input: VoidPresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).void(input)); }
   listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).listOverdueCandidates(tenantId, now, limit, afterId)); }
+  closeOpenForRelease(input: CloseOpenForReleaseInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).closeOpenForRelease(input)); }
 }
 
 export async function createPrismaPresentationRepository(): Promise<RlsPrismaPresentationRepository> {

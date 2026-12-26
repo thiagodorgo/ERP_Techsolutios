@@ -13,8 +13,9 @@ import { countActiveFilters, EMPTY_LIST_FILTERS, toApiFilters, type WorkOrdersLi
 import { runAdvance, runRevokeConfirm, runRevokeDiscovery, type RevokeTarget } from "../work-orders-row.handlers";
 import { listStatusKind } from "../work-orders.state";
 import { useWorkOrders } from "../useWorkOrders";
+import { useYardPendingCount } from "../useWorkOrderYardOptions";
 import type { WorkOrderListItem } from "../work-orders.types";
-import { filterWorkOrderList, readTab, targetDef } from "./views/work-orders.shared";
+import { filterWorkOrderList, readTab, targetDef, YardPendingBlock } from "./views/work-orders.shared";
 import type { WorkOrdersListState, WorkOrdersViewModel } from "./views/work-orders.view-model";
 import { WorkOrdersViewA } from "./views/WorkOrdersViewA";
 import { WorkOrdersViewB } from "./views/WorkOrdersViewB";
@@ -39,12 +40,19 @@ export function WorkOrdersPage() {
   const [listFilters, setListFilters] = useState<WorkOrdersListFilterState>(EMPTY_LIST_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { priority: filterPriority, from: filterFrom, to: filterTo } = listFilters;
-  const apiFilters = useMemo(() => toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), [filterPriority, filterFrom, filterTo]);
+  // Só existe para OS antigas, anteriores ao pátio obrigatório; o filtro é do servidor porque a lista carregada não bastaria.
+  const yardPendingOnly = searchParams.get("alvo") === "sem-patio";
+  const apiFilters = useMemo(
+    () => ({ ...toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), ...(yardPendingOnly ? { yard: "none" as const } : {}) }),
+    [filterPriority, filterFrom, filterTo, yardPendingOnly],
+  );
   // B-SAN3-01 (P-008) — `status` decide o painel (§7): vazio ≠ erro ≠ sem permissão; `stale` acende a faixa
   // "dados desatualizados" sem apagar a lista. Nada aqui recebe OS fabricada.
   const { items, allItems, pagination, loading, source, status, error, stale, lastUpdatedAt, refresh, context } = useWorkOrders(apiFilters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
+  // A contagem é relida quando a lista é relida (inclusive depois de completar um pátio pela janela).
+  const yardPending = useYardPendingCount(context, true, lastUpdatedAt);
 
   const state: WorkOrdersListState = {
     tab: readTab(searchParams.get("aba")),
@@ -171,6 +179,15 @@ export function WorkOrdersPage() {
       <WorkOrdersListFilterCard id="os-filtros" value={listFilters} now={now} onChange={updateListFilters} onClear={() => updateListFilters(EMPTY_LIST_FILTERS)} />
     ) : null;
 
+  const yardPendingBlock =
+    kind === "data" && ((yardPending.status === "ready" && yardPending.total > 0) || yardPending.status === "error") ? (
+      <YardPendingBlock
+        total={yardPending.status === "ready" ? yardPending.total : null}
+        pressed={yardPendingOnly}
+        onToggle={() => onState({ ...state, target: yardPendingOnly ? null : "sem-patio" })}
+      />
+    ) : null;
+
   const openDetail = (id: string) => {
     if (openWindow) writeState({ ...state, openId: id });
     else navigate(`/work-orders/${id}`);
@@ -192,7 +209,12 @@ export function WorkOrdersPage() {
     state,
     activeFilterCount,
     headerActions,
-    filterCard,
+    filterCard: (
+      <>
+        {yardPendingBlock}
+        {filterCard}
+      </>
+    ),
     expandedId,
     rowBusy,
     rowError,

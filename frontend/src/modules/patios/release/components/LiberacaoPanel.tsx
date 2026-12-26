@@ -14,7 +14,7 @@ import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodo
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, resolveReleaseStage } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -29,7 +29,7 @@ import {
   startRelease,
   undoApproval,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
+import type { ApproveInput, CardSaveResult, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
 import { useLegacyBilledPeriod, useRelease } from "../useRelease";
 import { pendingSettlementKey, readPendingSettlement } from "../useSettlement";
 import { useSettlementReceipts } from "../useSettlementReceipts";
@@ -116,7 +116,7 @@ function ProcessReleasePanel({
   const { can, permissions } = usePermissions();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck } = useRelease(process.id);
+  const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck, applyRelease } = useRelease(process.id);
 
   const legacyBilled = useLegacyBilledPeriod(process.id);
 
@@ -149,6 +149,7 @@ function ProcessReleasePanel({
   const canRevert = permissions.includes("release:revert") && can("impound:transition");
 
   const [busy, setBusy] = useState(false);
+  const runningRef = useRef(false);
   const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string; readonly reason?: string | null } | null>(null);
   // Resposta que não chegou ao iniciar, concluir ou sair para reparo: não se sabe se o ato aconteceu. Até uma leitura boa
   // depois disso, a tela não oferece o mesmo ato de novo.
@@ -195,8 +196,12 @@ function ProcessReleasePanel({
   const carrierWarning = isCarrierDenial(savedCarrier.state) ? CARRIER_DENIAL_MESSAGES[savedCarrier.state] : null;
   const errorIn = (scope: ActionScope): string | null => (actionError?.scope === scope ? actionError.message : null);
 
-  async function run(scope: ActionScope, action: () => Promise<unknown>): Promise<boolean> {
-    if (busy) return false;
+  // Os dois cartões que mostram a janela do que mudou; nos outros atos a recusa vira aviso e a pessoa clica de novo.
+  const isCard = (scope: ActionScope): boolean => scope === "quem-retira" || scope === "transporte";
+
+  async function run(scope: ActionScope, action: () => Promise<unknown>): Promise<CardSaveResult> {
+    if (busy || runningRef.current) return { saved: false };
+    runningRef.current = true;
     setBusy(true);
     setActionError(null);
     setLostAnswerAt(null);
@@ -204,16 +209,29 @@ function ProcessReleasePanel({
       await action();
       await reload(true);
       onDone();
-      return true;
+      return { saved: true };
     } catch (err) {
       const refused = err instanceof ReleaseActionError && err.status >= 400 && err.status < 500;
       if (!refused && (scope === "conclusao" || scope === "reparo" || scope === "geral")) {
         setLostAnswerAt(new Date().toISOString());
         await reload(true);
         onDone();
-        return false;
+        return { saved: false };
       }
-      setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação.", reason: err instanceof ReleaseActionError ? err.reason : null });
+      const changed = err instanceof ReleaseActionError ? err.conflict : undefined;
+      if (changed && isCard(scope)) {
+        const current = await reload(true);
+        // `null`: a liberação deixou de estar em andamento, e o painel já mostra a etapa nova.
+        return current === null || (current && current.id !== release?.id) ? { saved: false } : { saved: false, conflict: { ...changed, current: current ?? null } };
+      }
+      const message = changed
+        ? releaseStaleMessage(changed.changedFields)
+        : err instanceof ReleaseActionError
+          ? err.message
+          : isCard(scope)
+            ? "A resposta do servidor não chegou. O que você informou continua aqui: salve de novo."
+            : "Não foi possível concluir a ação de liberação.";
+      setActionError({ scope, message, reason: err instanceof ReleaseActionError ? err.reason : null });
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
       if (err instanceof ReleaseActionError && err.status === 409) {
@@ -224,8 +242,9 @@ function ProcessReleasePanel({
         }
         await reload(true);
       }
-      return false;
+      return { saved: false };
     } finally {
+      runningRef.current = false;
       setBusy(false);
     }
   }
@@ -255,13 +274,9 @@ function ProcessReleasePanel({
   const settleUnanswered = canSettle && !settleOpen && readPendingSettlement(pendingSettlementKey(activeContext?.tenantId, session?.user.id, process.id)) !== null;
 
   const handleStart = () => void run("geral", () => startRelease(context, process.id));
-  // Antes de gravar, a tela relê a liberação: outra pessoa pode ter mudado o que está sendo mandado.
-  const readCurrent = async (): Promise<ReleaseDto | undefined> => {
-    const fresh = await reload(true);
-    return fresh && fresh.id === release?.id ? fresh : undefined;
-  };
-  const handleRecipient = (input: RecipientInput) => void run("quem-retira", () => setRecipient(context, process.id, input));
-  const handleTransport = (input: TransportInput) => run("transporte", () => setTransport(context, process.id, input));
+  const reread = () => reload(true);
+  const handleRecipient = (input: RecipientInput) => run("quem-retira", async () => applyRelease(await setRecipient(context, process.id, input)));
+  const handleTransport = (input: TransportInput) => run("transporte", async () => applyRelease(await setTransport(context, process.id, input)));
   async function saveCheck(code: string, satisfied: boolean): Promise<void> {
     if (busy || savingRef.current.has(code)) return;
     savingRef.current.add(code);
@@ -289,7 +304,7 @@ function ProcessReleasePanel({
   const handleCheck = (code: string, satisfied: boolean) => void saveCheck(code, satisfied);
   const checksSaving = savingCodes.size > 0;
   // Recusada, relê: o documento escolhido pode ter sido apagado, ou outra pessoa já autorizou.
-  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input)).then((saved) => (saved ? undefined : reload(true)));
+  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input)).then(({ saved }) => (saved ? undefined : reload(true)));
   const approvalCard = {
     processId: process.id,
     context,
@@ -303,7 +318,7 @@ function ProcessReleasePanel({
     undoRefused: actionError?.scope === "desfazer" && isFinalUndoRefusal(actionError.reason ?? null),
     onUndoOpen: () => setActionError(null),
   };
-  const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
+  const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id, release?.version ?? ""));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
   // sem liberação ativa) e avisa o pai, que relê o processo (de volta à custódia ativa).
   async function revert(input: RevertInput): Promise<void> {
@@ -322,7 +337,7 @@ function ProcessReleasePanel({
   }
   const handleRevert = (input: RevertInput) => void revert(input);
   const handlePrepareRepair = (input: ForRepairInput) => void run("reparo", () => startForRepair(context, process.id, input));
-  const handleEffectRepair = () => void run("reparo", () => startForRepair(context, process.id));
+  const handleEffectRepair = () => void run("reparo", () => startForRepair(context, process.id, { expectedVersion: release?.version ?? "" }));
   const handleReturnRepair = () => void run("reparo", () => returnFromRepair(context, process.id));
 
   // B-LEG-M03-CONFERENCIA-PERIODO (F3) — veículo do sistema antigo sem conferência: o motivo do bloqueio e o botão. Não
@@ -532,7 +547,7 @@ function ProcessReleasePanel({
                 savingCodes={savingCodes}
                 automaticCodes={automaticCodes}
                 error={errorIn("quem-retira")}
-                readCurrent={readCurrent}
+                onReread={reread}
                 onRecipient={handleRecipient}
                 onCheck={handleCheck}
               />
@@ -547,7 +562,7 @@ function ProcessReleasePanel({
                 canProcess={canProcess}
                 busy={busy}
                 error={errorIn("transporte")}
-                readCurrent={readCurrent}
+                onReread={reread}
                 onSave={handleTransport}
               />
             </div>

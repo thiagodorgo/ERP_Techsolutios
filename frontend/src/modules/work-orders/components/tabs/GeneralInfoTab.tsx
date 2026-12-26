@@ -8,6 +8,7 @@ import { approveOperationalApproval, listPendingApprovals, rejectOperationalAppr
 import { entityTypeLabel } from "../../approval.types";
 import type { OperationalApproval } from "../../approval.types";
 import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel, workOrderYardLabel } from "../../work-orders.adapter";
+import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
 import { WorkOrderChecklistsPanel, useWorkOrderChecklistsAppearance } from "../WorkOrderChecklistsPanel";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
@@ -155,7 +156,12 @@ export function GeneralInfoTab({
             <div style={{ borderRight: "1px solid #F1F5F9", borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Técnico" value={workOrder.assignedOperatorId ? "Atribuída" : "A atribuir"} /></div>
             <div style={{ borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Agenda" value={fmtDate(workOrder.scheduledFor)} /></div>
             <div style={{ borderRight: "1px solid #F1F5F9" }}><InfoCell label="Criada em" value={fmtDate(workOrder.createdAt)} /></div>
-            <InfoCell label="Pátio" value={workOrderYardLabel(workOrder) ?? "Não informado"} />
+            <div>
+              <InfoCell label="Pátio" value={workOrderYardLabel(workOrder) ?? "Não informado"} />
+              {context && permissions ? (
+                <WorkOrderYardAction workOrder={workOrder} context={context} permissions={permissions} onChanged={() => onChecklistsChanged?.()} />
+              ) : null}
+            </div>
             {showChecklistsPanel ? null : <div style={{ gridColumn: "1 / -1", borderTop: "1px solid var(--border-subtle)" }}><ChecklistSetCell workOrder={workOrder} /></div>}
           </div>
         </div>

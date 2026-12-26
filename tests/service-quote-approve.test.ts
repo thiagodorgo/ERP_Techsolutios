@@ -64,7 +64,7 @@ async function seedServiceCatalog(ctx: ServiceQuoteActorContext): Promise<string
 
 async function seedCustomer(ctx: ServiceQuoteActorContext): Promise<string> {
   const service = createMemoryCustomerService();
-  const created = await service.create(ctx, { name: `Cliente ${randomUUID()}` });
+  const created = await service.create(ctx, { name: `Cliente ${randomUUID()}`, document: "52998224725", phone: "11999990000" });
   return created.id;
 }
 

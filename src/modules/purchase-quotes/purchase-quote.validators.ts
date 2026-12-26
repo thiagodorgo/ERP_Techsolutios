@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import {
   PURCHASE_QUOTE_STATUSES,
   PurchaseQuoteError,
+  type PurchaseQuoteHiddenValueItemInput,
   type PurchaseQuoteItemInput,
   type PurchaseQuoteStatus,
 } from "./purchase-quote.types.js";
@@ -95,6 +96,21 @@ function optionalShortText(value: unknown, field: string, max: number): string |
 }
 
 export function parseItems(value: unknown): PurchaseQuoteItemInput[] {
+  return parseItemList(value, (item, field) => ({ unitValue: parseMoney(item.unit_value ?? item.unitValue, `${field}.unit_value`) }));
+}
+
+/** Itens de quem não vê o valor: `unit_value` pode faltar, e o `id` diz qual item gravado é. */
+export function parseItemsWithHiddenValue(value: unknown): PurchaseQuoteHiddenValueItemInput[] {
+  return parseItemList(value, (item, field) => {
+    const unitValue = item.unit_value ?? item.unitValue ?? null;
+    return {
+      id: parseOptionalUuid(item.id, `${field}.id`) ?? null,
+      unitValue: unitValue === null ? null : parseMoney(unitValue, `${field}.unit_value`),
+    };
+  });
+}
+
+function parseItemList<V>(value: unknown, parseRest: (item: RawRecord, field: string) => V): Array<Omit<PurchaseQuoteItemInput, "unitValue"> & V> {
   if (!Array.isArray(value) || value.length === 0) {
     throw invalid("items_required", "Informe ao menos um item na cotação.", "items");
   }
@@ -109,7 +125,7 @@ export function parseItems(value: unknown): PurchaseQuoteItemInput[] {
       description,
       partNumber: optionalShortText(item.part_number ?? item.partNumber, `items[${index}].part_number`, 80),
       quantity: parseQuantity(item.quantity, `items[${index}].quantity`),
-      unitValue: parseMoney(item.unit_value ?? item.unitValue, `items[${index}].unit_value`),
+      ...parseRest(item, `items[${index}]`),
     };
   });
 }

@@ -22,6 +22,7 @@ import {
   resetLetterCadastrosRuntimeForTests,
 } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
 import { PNG_BYTES } from "./helpers/upload-fixtures.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 function headers(role: string): Record<string, string> {
   return { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-roles": role };
@@ -226,9 +227,10 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
       () => attachmentService.createUploadedAttachment(actorWithCreatePermission, item.entityType, item.entityId, upload),
       (error: unknown) => (error as { statusCode?: number }).statusCode === 404,
     );
+    // A entidade deste anexo está fora do alcance: a posse vem antes da chave, e a resposta é a do anexo ausente.
     await assert.rejects(
       () => attachmentService.getAttachmentDownload(actorWithoutPermission, attachment.id),
-      (error: unknown) => (error as { statusCode?: number }).statusCode === 403,
+      (error: unknown) => (error as { statusCode?: number }).statusCode === 404,
     );
     await assert.rejects(
       () => attachmentService.getAttachmentDownload(actorWithReadPermission, attachment.id),
@@ -253,7 +255,7 @@ test("selo: download de artefato de outro órgão/org → 404", async () => {
 test("PATCH /branches/:id aceita letterhead_geometry válida e recusa inválida; novo default 70×70/120×70", async () => {
   await withServer(async (baseUrl) => {
     const h = headers("tenant_admin");
-    const created = await fetch(`${baseUrl}/api/v1/branches`, { method: "POST", headers: h, body: JSON.stringify({ name: "Filial sintética", code: `F-${randomUUID().slice(0, 8)}` }) });
+    const created = await fetch(`${baseUrl}/api/v1/branches`, { method: "POST", headers: h, body: JSON.stringify({ ...FILIAL_COMPLETA, name: "Filial sintética", code: `F-${randomUUID().slice(0, 8)}` }) });
     assert.equal(created.status, 201); const body = await created.json() as { data: { id: string; letterheadGeometry: string } };
     assert.equal(body.data.letterheadGeometry, "letterhead_70x70_120x70");
     const valid = await fetch(`${baseUrl}/api/v1/branches/${body.data.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ letterhead_geometry: "letterhead_270x99" }) });

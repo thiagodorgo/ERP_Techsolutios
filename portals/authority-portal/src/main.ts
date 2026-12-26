@@ -9,6 +9,7 @@ import {
   listQueue,
   listQueues,
   login,
+  redeemAccessLink,
   requestRemoval,
   type DecideInput,
   type LoginOutcome,
@@ -88,7 +89,7 @@ function nav(active: NavKey): HTMLElement {
 }
 
 // ── LOGIN ────────────────────────────────────────────────────────────────────────────────────────────────────────
-function renderLogin(prefillUsername = ""): void {
+function renderLogin(prefillUsername = "", success = ""): void {
   if (!root) return;
   viewSeq += 1;
   portalQueues = null; // fora da sessão nenhuma fila do órgão fica em memória
@@ -140,10 +141,97 @@ function renderLogin(prefillUsername = ""): void {
     el("main", { class: "screen" }, [
       el("h1", { class: "screen-title" }, ["Acesso da autoridade"]),
       el("p", { class: "screen-lead" }, ["Entre com suas credenciais para solicitar a remoção de veículo e acompanhar os pátios do órgão."]),
+      ...(success ? [el("p", { class: "form-success", role: "status" }, [success])] : []),
       form,
       el("p", { class: "legal-note" }, ["Acesso oficial e auditado. Uso exclusivo da autoridade solicitante credenciada."]),
     ]),
   );
+}
+
+// ── CRIAR SENHA PELO LINK (B-CRED-AUTORIDADE-LINK) ──────────────────────────────────────────────────────────────
+// O e-mail traz o link com o código depois do "#", parte do endereço que o navegador não manda ao servidor. A tela tira o
+// código do endereço ANTES de qualquer chamada e o guarda só na variável local do formulário: nada em armazenamento.
+const ACCESS_LINK_PREFIX = "#criar-senha=";
+const PASSWORD_MIN = 10;
+const PASSWORD_MAX = 200;
+
+function takeAccessLinkToken(): string | null {
+  if (!location.hash.startsWith(ACCESS_LINK_PREFIX)) return null;
+  const token = location.hash.slice(ACCESS_LINK_PREFIX.length);
+  history.replaceState(null, "", location.pathname + location.search);
+  return token;
+}
+
+/** true = havia um link no endereço e a tela de criar senha assumiu. */
+function openAccessLink(): boolean {
+  const token = takeAccessLinkToken();
+  if (token === null) return false;
+  signOut(); // quem abre o link começa do zero, mesmo com outro acesso aberto nesta aba
+  if (token) renderCreatePassword(token);
+  else renderInvalidLink();
+  return true;
+}
+
+function passwordField(id: string, label: string): HTMLInputElement {
+  return el("input", {
+    class: "field-input", id, name: id, type: "password", autocomplete: "new-password", maxLength: PASSWORD_MAX, ariaLabel: label, required: true,
+  });
+}
+
+function renderCreatePassword(token: string): void {
+  if (!root) return;
+  const seq = ++viewSeq;
+  const password = passwordField("new-password", "Nova senha");
+  const repeat = passwordField("repeat-password", "Repetir a senha");
+  const error = el("p", { class: "form-error", role: "alert" });
+  const submit = el("button", { class: "btn-primary", type: "submit" }, ["Criar senha"]);
+  const form = el("form", { class: "card form", noValidate: true }, [
+    el("label", { class: "field-label", htmlFor: "new-password" }, ["Nova senha"]),
+    password,
+    el("p", { class: "field-hint" }, ["10 caracteres ou mais, diferente do seu usuário."]),
+    el("label", { class: "field-label", htmlFor: "repeat-password" }, ["Repetir a senha"]),
+    repeat,
+    error,
+    submit,
+  ]);
+  const refuse = (message: string, field?: HTMLInputElement): void => {
+    error.textContent = message;
+    field?.focus();
+  };
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    if (password.value.length < PASSWORD_MIN) return refuse("A senha precisa ter 10 caracteres ou mais.", password);
+    if (password.value !== repeat.value) return refuse("As duas senhas estão diferentes.", repeat);
+    if (isOffline()) return refuse("Você está sem internet. Conecte-se e toque em Criar senha de novo.");
+    error.textContent = "";
+    submit.disabled = true;
+    submit.textContent = "Criando a senha…";
+    void redeemAccessLink(token, password.value).then((outcome) => {
+      if (seq !== viewSeq) return;
+      if (outcome.kind === "created") return renderLogin("", "Senha criada. Entre com seu usuário.");
+      if (outcome.kind === "invalid_link") return renderInvalidLink();
+      submit.disabled = false;
+      submit.textContent = "Criar senha";
+      if (outcome.kind === "invalid_password") return refuse("A senha precisa ter de 10 a 200 caracteres e ser diferente do seu usuário.", password);
+      if (outcome.kind === "rate_limited") return refuse("Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente de novo.");
+      return refuse("Não foi possível criar a senha agora. Verifique a conexão e tente de novo.");
+    });
+  });
+
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen" }, [
+      el("h1", { class: "screen-title" }, ["Criar senha"]),
+      el("p", { class: "screen-lead" }, ["Escolha a senha do seu acesso ao portal. Este link vale uma vez só."]),
+      form,
+    ]),
+  );
+}
+
+function renderInvalidLink(): void {
+  renderMessage("Este link não vale mais", "Peça um novo ao pátio. Se você acabou de criar a senha, volte ao acesso e entre com ela.", "");
 }
 
 function runLogin(username: string, password: string): void {
@@ -1352,7 +1440,9 @@ function renderMessage(title: string, body: string, username: string): void {
 
 applyTheme(currentTheme());
 watchLocationPermission();
-renderLogin();
+if (!openAccessLink()) renderLogin();
+// Com o portal já aberto, tocar no link do e-mail só troca o fim do endereço, sem recarregar a página.
+window.addEventListener("hashchange", () => void openAccessLink());
 
 // Registro do service worker (PWA installable / offline-tolerante). Falha silenciosa não quebra o acesso.
 if ("serviceWorker" in navigator) {

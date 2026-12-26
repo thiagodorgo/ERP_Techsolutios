@@ -23,6 +23,7 @@ import {
   type FinancialYardAccess,
 } from "../src/modules/financial-entries/financial-entry.repository.js";
 import { FinancialEntryService } from "../src/modules/financial-entries/financial-entry.service.js";
+import { accountReachFromYards } from "../src/modules/financial-entries/financial-yard-scope.js";
 import type {
   CreateSettlementBatchRecord,
   SettlementBatchTransaction,
@@ -398,6 +399,12 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
         if (!canAccessRequiredYard(who, yardId) || ![YARD_1, YARD_2].includes(yardId)) throw yardNotFoundError();
       },
       linkedYardIds: async (_tenantId, accountId) => accountYards[accountId] ?? [],
+      accountReach: async () => {
+        if (who.organizationWide) return { organizationWide: true, reachable: new Set(Object.keys(accountYards)), consolidated: new Set(Object.keys(accountYards)) };
+        const links = Object.entries(accountYards).flatMap(([account_id, yards]) => yards.map((yard_id) => ({ account_id, yard_id })));
+        const entries = w.entries.snapshotTenantForUow(TENANT).filter((row) => row.deletedAt == null).map((row) => ({ account_id: row.accountId, yard_id: row.yardId ?? null }));
+        return accountReachFromYards(links, entries, who.yardIds);
+      },
       involvedYardIds: async (_tenantId, accountId) => [
         ...new Set([
           ...(accountYards[accountId] ?? []),

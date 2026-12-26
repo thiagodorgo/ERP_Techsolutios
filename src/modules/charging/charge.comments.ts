@@ -13,6 +13,7 @@ import {
 } from "./charge.process-access.js";
 import { getMemoryChargeRepositoryForTests } from "./charge.service.js";
 import { ChargeError, type ChargeActorContext } from "./charge.types.js";
+import { maskRawPanInFreeText } from "./card-number-mask.js";
 import { parseOptionalUuid, parseRequiredUuid } from "./charge.validators.js";
 
 export type ChargeComment = {
@@ -37,13 +38,21 @@ interface CommentRepository {
   create(input: CreateComment, scopeActor?: ChargeActorContext): Promise<ChargeComment>;
 }
 
-export function toChargeCommentDto(comment: ChargeComment) {
+/** Identificadores do processo lido no servidor: escritos por inteiro num texto livre, nunca são tomados por cartão. */
+export function ownProcessIdentifiers(process: unknown): readonly string[] {
+  if (!process || typeof process !== "object") return [];
+  const fields = process as Record<string, unknown>;
+  return [fields.id, fields.vehiclePlate, fields.vehicleChassis, fields.vehicleRenavam,
+    fields.engineNumber, fields.authorityCaseNumber].filter((value): value is string => typeof value === "string" && value.length > 0);
+}
+
+export function toChargeCommentDto(comment: ChargeComment, identifiers: readonly string[] = []) {
   return {
     id: comment.id,
     processId: comment.processId,
     chargeId: comment.chargeId,
     authorName: comment.authorName,
-    body: comment.body,
+    body: maskRawPanInFreeText(comment.body, identifiers) ?? "",
     alert: comment.alert,
     createdAt: comment.createdAt.toISOString(),
   };
@@ -57,21 +66,21 @@ export class ChargeCommentsService {
   ) {}
 
   // B-LEG-M03-03r — portão de pátio dos métodos de ator: fora do recorte = processo de id desconhecido (404).
-  private async assertProcessInScope(actor: ChargeActorContext, processId: string): Promise<void> {
-    await assertChargeProcessInScope(actor, processId, this.getProcess, processNotFound);
+  private async assertProcessInScope(actor: ChargeActorContext, processId: string): Promise<readonly string[]> {
+    return ownProcessIdentifiers(await assertChargeProcessInScope(actor, processId, this.getProcess, processNotFound));
   }
 
   async list(actor: ChargeActorContext, processIdValue: unknown, chargeIdValue?: unknown) {
     const processId = parseRequiredUuid(processIdValue, "processId");
-    await this.assertProcessInScope(actor, processId); // recorte-patio-03r comments-list
+    const identifiers = await this.assertProcessInScope(actor, processId); // recorte-patio-03r comments-list
     const chargeId = parseOptionalUuid(chargeIdValue, "chargeId");
     if (!(await this.repository.processExists(actor.tenantId, processId))) throw processNotFound();
-    return (await this.repository.list(actor.tenantId, processId, chargeId)).map(toChargeCommentDto);
+    return (await this.repository.list(actor.tenantId, processId, chargeId)).map((comment) => toChargeCommentDto(comment, identifiers));
   }
 
   async create(actor: ChargeActorContext, processIdValue: unknown, bodyValue: unknown) {
     const processId = parseRequiredUuid(processIdValue, "processId");
-    await this.assertProcessInScope(actor, processId); // recorte-patio-03r comments-create
+    const identifiers = await this.assertProcessInScope(actor, processId); // recorte-patio-03r comments-create
     const body = typeof bodyValue === "object" && bodyValue !== null && !Array.isArray(bodyValue)
       ? bodyValue as Record<string, unknown> : {};
     const text = typeof body.body === "string" ? body.body.trim() : "";
@@ -90,9 +99,9 @@ export class ChargeCommentsService {
       processId,
       chargeId,
       authorUserId: actor.userId,
-      body: text,
+      body: maskRawPanInFreeText(text, identifiers) ?? "",
       alert: body.alert === true,
-    }, actor));
+    }, actor), identifiers);
   }
 }
 

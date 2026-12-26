@@ -310,6 +310,7 @@ export type QuickPartyType = "customer" | "supplier";
 export type QuickPartyPayload = {
   readonly name: string;
   readonly document?: string;
+  readonly documentText?: string; // cliente: o documento como foi enviado, para achar o cadastro antigo
   readonly phone?: string;
   readonly email?: string;
   readonly address?: string;

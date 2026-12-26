@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -5,12 +6,15 @@ import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
+const equipeCompleta = () => ({ leader_user_id: randomUUID(), branch_id: randomUUID() });
+
 test("POST /teams cria equipe e retorna 201 sem vazar tenant", async () => {
   await withTeamApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
+        ...equipeCompleta(),
         name: "Equipe Guincho Matriz",
         leader_user_id: seed.leaderA.id,
         status: "active",
@@ -36,12 +40,12 @@ test("POST /teams sem status usa 'active' por padrao", async () => {
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Sem Status" },
+      body: { ...equipeCompleta(), name: "Equipe Sem Status" },
     });
 
     assert.equal(created.status, 201);
     assert.equal(created.body.data.status, "active");
-    assert.equal(created.body.data.leaderUserId, null);
+    assert.ok(created.body.data.leaderUserId);
   });
 });
 
@@ -50,12 +54,12 @@ test("GET /teams pagina e filtra por nome via ?search", async () => {
     await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Alfa" },
+      body: { ...equipeCompleta(), name: "Equipe Alfa" },
     });
     await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Bravo" },
+      body: { ...equipeCompleta(), name: "Equipe Bravo" },
     });
 
     const paged = await requestJson(baseUrl, "/api/v1/teams?limit=1", {
@@ -79,7 +83,7 @@ test("GET /teams/:id retorna a equipe com a lista de membros", async () => {
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Detalhe" },
+      body: { ...equipeCompleta(), name: "Equipe Detalhe" },
     });
     await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
@@ -105,7 +109,7 @@ test("PATCH /teams/:id atualiza campos", async () => {
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Editavel", status: "active" },
+      body: { ...equipeCompleta(), name: "Equipe Editavel", status: "active" },
     });
     const updated = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}`, {
       method: "PATCH",
@@ -124,7 +128,7 @@ test("PATCH /teams/:id { is_active:false } desativa e o filtro ?is_active=false 
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Ativa" },
+      body: { ...equipeCompleta(), name: "Equipe Ativa" },
     });
     const deactivated = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}`, {
       method: "PATCH",
@@ -151,7 +155,7 @@ test("[isolamento] GET /teams/:id de outra organizacao retorna 404", async () =>
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Tenant A" },
+      body: { ...equipeCompleta(), name: "Equipe Tenant A" },
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -167,17 +171,17 @@ test("[isolamento] a lista da organizacao B nunca contem itens da organizacao A"
     await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe A-1" },
+      body: { ...equipeCompleta(), name: "Equipe A-1" },
     });
     await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe A-2" },
+      body: { ...equipeCompleta(), name: "Equipe A-2" },
     });
     await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { name: "Equipe B-1" },
+      body: { ...equipeCompleta(), name: "Equipe B-1" },
     });
 
     const listA = await requestJson(baseUrl, "/api/v1/teams", {
@@ -203,6 +207,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; o registro perte
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
+        ...equipeCompleta(),
         name: "Equipe Forjada",
         tenant_id: seed.tenantB.id,
         tenantId: seed.tenantB.id,
@@ -226,17 +231,17 @@ test("[isolamento] POST nome duplicado no mesmo tenant retorna 409; mesmo nome e
     const first = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Unica" },
+      body: { ...equipeCompleta(), name: "Equipe Unica" },
     });
     const duplicateSameTenant = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Unica" },
+      body: { ...equipeCompleta(), name: "Equipe Unica" },
     });
     const sameNameOtherTenant = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: { name: "Equipe Unica" },
+      body: { ...equipeCompleta(), name: "Equipe Unica" },
     });
 
     assert.equal(first.status, 201);
@@ -251,11 +256,11 @@ test("[isolamento] POST sem permissao de escrita (operator) retorna 403; sem hea
     const asOperator = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { name: "Equipe Sem Permissao" },
+      body: { ...equipeCompleta(), name: "Equipe Sem Permissao" },
     });
     const unauthenticated = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
-      body: { name: "Equipe Anonima" },
+      body: { ...equipeCompleta(), name: "Equipe Anonima" },
     });
 
     assert.equal(asOperator.status, 403);
@@ -268,7 +273,7 @@ test("POST /teams/:id/members adiciona um usuario do proprio tenant e retorna 20
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Com Membros", leader_user_id: seed.leaderA.id },
+      body: { ...equipeCompleta(), name: "Equipe Com Membros", leader_user_id: seed.leaderA.id },
     });
     const added = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
@@ -287,17 +292,17 @@ test("POST /teams/:id/members com membro duplicado retorna 409", async () => {
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Duplicada" },
+      body: { ...equipeCompleta(), name: "Equipe Duplicada" },
     });
     const first = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { userId: seed.memberA.id },
+      body: { userId: seed.memberA.id, roleInTeam: "operador" },
     });
     const duplicate = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { userId: seed.memberA.id },
+      body: { userId: seed.memberA.id, roleInTeam: "operador" },
     });
 
     assert.equal(first.status, 201);
@@ -311,12 +316,12 @@ test("DELETE /teams/:id/members/:userId remove o vinculo; remocao repetida retor
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Remocao" },
+      body: { ...equipeCompleta(), name: "Equipe Remocao" },
     });
     await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { userId: seed.memberA.id },
+      body: { userId: seed.memberA.id, roleInTeam: "operador" },
     });
 
     const removed = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members/${seed.memberA.id}`, {
@@ -339,18 +344,18 @@ test("[isolamento] operacoes de membro sem teams:update (operator) retornam 403"
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Protegida" },
+      body: { ...equipeCompleta(), name: "Equipe Protegida" },
     });
     await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { userId: seed.memberA.id },
+      body: { userId: seed.memberA.id, roleInTeam: "operador" },
     });
 
     const addAsOperator = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { userId: seed.leaderA.id },
+      body: { userId: seed.leaderA.id, roleInTeam: "operador" },
     });
     const removeAsOperator = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}/members/${seed.memberA.id}`, {
       method: "DELETE",
@@ -367,12 +372,12 @@ test("POST /teams com type administrativa e default operacional (B-LEG-M12-09)",
     const admin = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Departamento Administrativo", type: "administrative" },
+      body: { ...equipeCompleta(), name: "Departamento Administrativo", type: "administrative" },
     });
     const operational = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Operacional" },
+      body: { ...equipeCompleta(), name: "Equipe Operacional" },
     });
 
     assert.equal(admin.status, 201);
@@ -387,7 +392,7 @@ test("PATCH /teams/:id { type } atualiza e GET lista devolve o tipo", async () =
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Tipo", type: "operational" },
+      body: { ...equipeCompleta(), name: "Equipe Tipo", type: "operational" },
     });
 
     const updated = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}`, {
@@ -410,7 +415,7 @@ test("POST /teams com type invalido retorna 400", async () => {
     const created = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { name: "Equipe Invalida", type: "outro" },
+      body: { ...equipeCompleta(), name: "Equipe Invalida", type: "outro" },
     });
 
     assert.equal(created.status, 400);

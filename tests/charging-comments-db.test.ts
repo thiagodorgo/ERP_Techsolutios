@@ -74,6 +74,17 @@ if (!connectionString) {
       assert.equal((await service.list(actor, a.processId)).length, 1);
       await assert.rejects(service.list(actor, b.processId), (error: any) => error.reason === "process_not_found");
       await assert.rejects(service.create(actor, b.processId, { body: "cruzado" }), (error: any) => error.reason === "process_not_found");
+      // Cartão: o que chega ao banco já vai mascarado; o comentário antigo sai mascarado na leitura e não é regravado.
+      const withCard = await service.create(actor, a.processId, { body: "pago 4111\n1111\n1111\n1111, proc. 0001234-56.2026.8.26.0100" });
+      const safe = "pago ****\n****\n****\n1111, proc. 0001234-56.2026.8.26.0100";
+      assert.equal(withCard.body, safe);
+      const storedBody = async (id: string) => (await admin.processChargeComment.findFirstOrThrow({ where: { id } })).body;
+      assert.equal(await storedBody(withCard.id), safe);
+      const old = await admin.processChargeComment.create({ data: { tenant_id: a.tenantId, process_id: a.processId, author_user_id: a.userId, body: "antigo 4111 1111 1111 1111" } });
+      const listed = await service.list(actor, a.processId);
+      assert.equal(listed.find((item) => item.id === old.id)?.body, "antigo **** **** **** 1111");
+      assert.equal(listed.find((item) => item.id === withCard.id)?.body, safe);
+      assert.equal(await storedBody(old.id), "antigo 4111 1111 1111 1111");
       const directCross = await role.client.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${b.tenantId}, true)`;
         return tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM process_charge_comments WHERE tenant_id = ${a.tenantId}::uuid`;

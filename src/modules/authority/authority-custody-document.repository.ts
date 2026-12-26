@@ -16,14 +16,7 @@ export class InMemoryAuthorityCustodyDocumentScopeRepository implements Authorit
   async hasProcessAccess(tenantId: string, credentialId: string, processId: string): Promise<boolean> {
     const process = await this.impound.findProcessById(tenantId, processId);
     if (!process?.serviceOrderId) return false;
-    return this.removals
-      .readForTests()
-      .some(
-        (row) =>
-          row.tenantId === tenantId &&
-          row.credentialId === credentialId &&
-          row.workOrderId === process.serviceOrderId,
-      );
+    return this.removals.workOrderIdsOfCredential(tenantId, credentialId).includes(process.serviceOrderId);
   }
 }
 
@@ -37,8 +30,11 @@ export class PrismaAuthorityCustodyDocumentScopeRepository implements AuthorityC
         FROM impound_processes ip
         JOIN authority_removal_requests arr
           ON arr.tenant_id = ip.tenant_id
-         AND arr.work_order_id = ip.service_order_id
          AND arr.credential_id = ${credentialId}::uuid
+        JOIN authority_removal_requests principal
+          ON principal.tenant_id = arr.tenant_id
+         AND principal.id = COALESCE(arr.merged_into_id, arr.id) -- TRI:m-17
+         AND principal.work_order_id = ip.service_order_id
         WHERE ip.tenant_id = ${tenantId}::uuid
           AND ip.id = ${processId}::uuid
         LIMIT 1

@@ -1,0 +1,314 @@
+import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { FinancialCashSessionError } from "./financial-cash-session.service.js";
+import type { CashSessionTransaction } from "./financial-cash-session.repository.js";
+import type { FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
+
+/**
+ * B-PAGINA-DO-CAIXA F1 — leitura do pedido e montagem da resposta das duas rotas do dia (movimento e histórico).
+ * Só regras puras de parse/alcance e a montagem das respostas (as âncoras de mutação M-02..M-05 vivem aqui);
+ * o SQL fica no repositório Prisma e a orquestração de escopo no serviço do balcão.
+ */
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** As cinco formas de pagamento do movimento; a barra por forma mostra todas, sempre. */
+export const MOVEMENT_METHODS = ["cash", "pix", "card", "transfer", "boleto"] as const;
+
+const REMOVED_USER_LABEL = "Usuário removido";
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
+const MAX_OFFSET = 10_000;
+
+const DAY_MS = 86_400_000;
+
+export type YardScope = { readonly organizationWide: boolean; readonly yardIds: readonly string[] };
+
+/** O pátio está no alcance do ator? (organização inteira conta para todo pátio). null/undefined = sem pátio. */
+export function reaches(scope: YardScope, yardId: string | null | undefined): boolean {
+  return scope.organizationWide || (yardId !== null && yardId !== undefined && scope.yardIds.includes(yardId));
+}
+
+export type MovementsQuery = {
+  readonly day: string;
+  readonly start: Date;
+  readonly end: Date;
+  readonly yardId?: string;
+  readonly method?: string;
+  readonly search?: string;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type HistoryQuery = {
+  readonly from: Date;
+  readonly to: Date;
+  readonly yardId?: string;
+  readonly personId?: string;
+  readonly onlyToReview: boolean;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export function parseMovementsQuery(query: unknown): MovementsQuery {
+  const raw = asRecord(query);
+  const { day, start, end } = resolveBusinessDay(readValue(raw, "day"), true);
+  const method = readValue(raw, "method");
+  if (method !== undefined && !(MOVEMENT_METHODS as readonly string[]).includes(method)) {
+    throw counterError(400, "invalid_method", "Forma de pagamento inválida.");
+  }
+  const search = readValue(raw, "search")?.trim();
+  return {
+    day,
+    start,
+    end,
+    yardId: optionalUuid(readValue(raw, "yard_id"), "yard_id"),
+    method,
+    search: search !== undefined && search !== "" ? search.slice(0, 20) : undefined,
+    limit: boundedInt(readValue(raw, "limit"), DEFAULT_LIMIT, 1, MAX_LIMIT),
+    offset: boundedInt(readValue(raw, "offset"), 0, 0, MAX_OFFSET),
+  };
+}
+
+export function parseHistoryQuery(query: unknown): HistoryQuery {
+  const raw = asRecord(query);
+  const today = deriveBusinessDate(new Date());
+  const defaultFromDay = deriveBusinessDate(new Date(Date.now() - 29 * DAY_MS)); // 30 dias de início
+  const fromDay = readValue(raw, "from") ?? defaultFromDay;
+  const toDay = readValue(raw, "to") ?? today;
+  const range = historyRange(fromDay, toDay);
+  const only = readValue(raw, "only");
+  if (only !== undefined && only !== "to_review") throw counterError(400, "invalid_only", "Filtro 'only' inválido.");
+  return {
+    from: range.from,
+    to: range.to,
+    yardId: optionalUuid(readValue(raw, "yard_id"), "yard_id"),
+    personId: optionalUuid(readValue(raw, "person_id"), "person_id"),
+    onlyToReview: only === "to_review",
+    limit: boundedInt(readValue(raw, "limit"), DEFAULT_LIMIT, 1, MAX_LIMIT),
+    offset: boundedInt(readValue(raw, "offset"), 0, 0, MAX_OFFSET),
+  };
+}
+
+/** Dia do caixa em America/Sao_Paulo: a faixa [start, end) do dia civil de registro. Nega "hoje" quando o cliente omite. */
+export function resolveBusinessDay(rawDay: string | undefined, _clockNow: boolean): { readonly day: string; readonly start: Date; readonly end: Date } {
+  const day = rawDay === undefined || rawDay === "" ? deriveBusinessDate(new Date()) : rawDay;
+  if (!DATE_ONLY_PATTERN.test(day)) throw counterError(400, "invalid_day", "Dia inválido: use AAAA-MM-DD.");
+  const start = parseBusinessDate(day);
+  if (Number.isNaN(start.getTime())) throw counterError(400, "invalid_day", "Dia inválido: use AAAA-MM-DD.");
+  const end = new Date(start.getTime() + DAY_MS);
+  return { day, start, end };
+}
+
+export type YardCashMovementsResponse = {
+  readonly day: string;
+  readonly totals: {
+    readonly received: string;
+    readonly byMethod: Record<string, string>;
+  };
+  readonly total: number;
+  readonly items: readonly YardCashMovementItem[];
+};
+
+export type YardCashMovementItem = {
+  readonly id: string;
+  readonly kind: YardCashMovementKind;
+  readonly at: string;
+  readonly yardId: string;
+  readonly method: string;
+  readonly amount: string;
+  readonly receivedBy: string | null;
+  readonly inDrawer: boolean;
+  readonly paidOn: string | null;
+  readonly processId: string | null;
+  readonly receiptId: string | null;
+  readonly vehicle: { readonly plate: string; readonly model: string | null } | null;
+};
+
+export type YardCashHistoryResponse = {
+  readonly total: number;
+  readonly people: readonly { readonly id: string; readonly name: string }[];
+  readonly toReview: { readonly count: number; readonly short: string; readonly over: string };
+  readonly items: readonly YardCashHistoryItem[];
+};
+
+export type YardCashHistoryItem = {
+  readonly id: string;
+  readonly yardId: string;
+  readonly yardName: string;
+  readonly accountName: string | null;
+  readonly opening: string;
+  readonly expected: string | null;
+  readonly counted: string | null;
+  readonly difference: string | null;
+  readonly differenceJustification: string | null;
+  readonly openedBy: string;
+  readonly openedAt: string;
+  readonly closedBy: string | null;
+  readonly closedAt: string | null;
+  readonly received: string;
+  readonly otherInflow: string;
+  readonly otherOutflow: string;
+  readonly previousCounted: string | null;
+};
+
+export async function mountMovements(
+  ctx: CashSessionTransaction,
+  actor: FinancialCashSessionActor,
+  scope: YardScope,
+  query: MovementsQuery,
+): Promise<YardCashMovementsResponse> {
+  const { day, start, end, yardId, method, search, limit, offset } = query;
+  if (yardId !== undefined && !reaches(scope, yardId)) throw counterCashNotFound(); // MOVEMENTS_YARD_SCOPE
+  const yardIds = yardId !== undefined ? [yardId] : scope.organizationWide ? null : [...scope.yardIds];
+  const totals = await ctx.sumDayByMethod(actor.tenantId, yardIds, start, end); // WHOLE_DAY_TOTALS
+  const page = await ctx.findDayRows(actor.tenantId, yardIds, start, end, { method, search }, limit, offset);
+  const names = await ctx.findUserNames(actor.tenantId, page.rows.map((row) => row.createdBy));
+  const nameOf = (id: string): string => names.get(id) ?? REMOVED_USER_LABEL;
+  const byMethod: Record<string, string> = {};
+  let receivedCents = 0n;
+  for (const key of MOVEMENT_METHODS) {
+    const cents = totals.get(key) ?? 0n;
+    byMethod[key] = money(cents);
+    receivedCents += cents;
+  }
+  return {
+    day,
+    totals: { received: money(receivedCents), byMethod },
+    total: page.total,
+    items: page.rows.map((row) => {
+      const showVehicle = reaches(scope, row.processYardId); // VEHICLE_ONLY_IF_REACHED
+      return {
+        id: row.id,
+        kind: row.kind,
+        at: row.at.toISOString(),
+        yardId: row.yardId,
+        method: row.method,
+        amount: money(row.amountCents),
+        receivedBy: row.kind === "other_out" ? null : nameOf(row.createdBy), // OUTFLOW_IS_ANONYMOUS
+        inDrawer: row.inDrawer,
+        paidOn: row.paidOn?.toISOString() ?? null,
+        processId: row.kind === "settlement" && showVehicle ? row.processId : null,
+        receiptId: row.kind === "settlement" && showVehicle ? row.receiptId : null,
+        vehicle:
+          row.kind === "settlement" && showVehicle && row.plate !== null
+            ? { plate: row.plate, model: row.model }
+            : null,
+      };
+    }),
+  };
+}
+
+export async function mountHistory(
+  ctx: CashSessionTransaction,
+  actor: FinancialCashSessionActor,
+  scope: YardScope,
+  query: HistoryQuery,
+): Promise<YardCashHistoryResponse> {
+  const { from, to, yardId, personId, onlyToReview, limit, offset } = query;
+  if (yardId !== undefined && !reaches(scope, yardId)) throw counterCashNotFound(); // HISTORY_YARD_SCOPE
+  const yardIds = yardId !== undefined ? [yardId] : scope.organizationWide ? null : [...scope.yardIds]; // HISTORY_YARD_TOTALS
+  const page = await ctx.findClosedSessions(
+    actor.tenantId,
+    yardIds,
+    { from, to, yardId, personId, onlyToReview },
+    limit,
+    offset,
+  );
+  const [flowsBySession, people, toReview] = await Promise.all([
+    ctx.sumSessionFlows(actor.tenantId, page.rows.map((row) => row.id)),
+    ctx.findHistoryPeople(actor.tenantId, yardIds, from, to),
+    ctx.sumToReview(actor.tenantId, yardIds, startOfDayDaysAgo(29)),
+  ]);
+  const names = await ctx.findUserNames(
+    actor.tenantId,
+    page.rows.flatMap((row) => [row.openedBy, row.closedBy ?? ""]),
+  );
+  return {
+    total: page.total,
+    people,
+    toReview: { count: toReview.count, short: money(toReview.shortCents), over: money(toReview.overCents) },
+    items: page.rows.map((row) => {
+      const flows = flowsBySession.get(row.id);
+      const otherInflow = flows?.otherInflowCents ?? 0n;
+      const otherOutflow = flows?.otherOutflowCents ?? 0n;
+      const expectedCents = row.expectedCents ?? row.openingCents;
+      return {
+        id: row.id,
+        yardId: row.yardId,
+        yardName: row.yardName,
+        accountName: row.accountName,
+        opening: money(row.openingCents),
+        expected: row.expectedCents === null ? null : money(row.expectedCents),
+        counted: row.countedCents === null ? null : money(row.countedCents),
+        difference: row.differenceCents === null ? null : money(row.differenceCents),
+        differenceJustification: row.differenceJustification,
+        openedBy: names.get(row.openedBy) ?? REMOVED_USER_LABEL,
+        openedAt: row.openedAt.toISOString(),
+        closedBy: row.closedBy === null ? null : (names.get(row.closedBy) ?? REMOVED_USER_LABEL),
+        closedAt: row.closedAt?.toISOString() ?? null,
+        received: money(expectedCents - row.openingCents - otherInflow + otherOutflow),
+        otherInflow: money(otherInflow),
+        otherOutflow: money(otherOutflow),
+        previousCounted: row.previousCountedCents === null ? null : money(row.previousCountedCents),
+      };
+    }),
+  };
+}
+
+/** Período do histórico: `to` é inclusivo e vira o início do dia seguinte; teto de 366 dias. */
+function historyRange(fromDay: string, toDay: string): { readonly from: Date; readonly to: Date } {
+  const from = parseBusinessDate(fromDay);
+  const toStart = parseBusinessDate(toDay);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(toStart.getTime())) {
+    throw counterError(400, "invalid_period", "Período inválido: use AAAA-MM-DD.");
+  }
+  const to = new Date(toStart.getTime() + DAY_MS);
+  if (to.getTime() - from.getTime() > 366 * DAY_MS) throw counterError(400, "invalid_period", "Período maior que 366 dias.");
+  if (to.getTime() <= from.getTime()) throw counterError(400, "invalid_period", "Período vazio.");
+  return { from, to };
+}
+
+/** Início do dia civil de negócio `days` dias atrás (30 dias = 29 de volta até hoje). */
+function startOfDayDaysAgo(days: number): Date {
+  return parseBusinessDate(deriveBusinessDate(new Date(Date.now() - days * DAY_MS)));
+}
+
+function money(cents: bigint): string {
+  const negative = cents < 0n;
+  const absolute = negative ? -cents : cents;
+  return `${negative ? "-" : ""}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function readValue(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function optionalUuid(raw: string | undefined, field: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const candidate = raw.trim().toLowerCase();
+  if (!UUID_PATTERN.test(candidate)) throw counterError(400, `invalid_${field}`, `Campo inválido: ${field}.`);
+  return candidate;
+}
+
+function boundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined) return fallback;
+  if (!/^\d+$/.test(raw)) throw counterError(400, "invalid_pagination", "Paginação inválida: use inteiros não negativos.");
+  const value = Number(raw);
+  if (value < min || value > max) throw counterError(400, "invalid_pagination", "Paginação inválida: valor fora do intervalo permitido.");
+  return value;
+}
+
+function counterError(statusCode: number, reason: string, message: string): FinancialCashSessionError {
+  return new FinancialCashSessionError(statusCode, reason, message);
+}
+
+function counterCashNotFound(): FinancialCashSessionError {
+  return counterError(404, "cash_session_not_found", "Caixa não encontrado para este pátio.");
+}

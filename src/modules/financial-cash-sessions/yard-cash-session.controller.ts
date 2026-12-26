@@ -31,6 +31,16 @@ export class YardCashSessionController {
     };
   }
 
+  async movements(request: Request) {
+    const actor = requireTenantContext(request);
+    return { data: await (await this.resolveService()).movements(actor, request.query) };
+  }
+
+  async history(request: Request) {
+    const actor = requireTenantContext(request);
+    return { data: await (await this.resolveService()).history(actor, request.query) };
+  }
+
   async open(request: Request) {
     const actor = requireTenantContext(request);
     const item = await (await this.resolveService()).open(actor, (request.body ?? {}) as Record<string, unknown>);

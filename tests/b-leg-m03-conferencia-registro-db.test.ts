@@ -74,7 +74,7 @@ if (!url) {
     return { tenantId, userId, yards: [await yard("Pátio A"), await yard("Pátio B")], profileId: profile.id, batchId: batch.id, actor: actorOf(tenantId, userId) };
   }
 
-  async function seed(org: Org = own, options: { yard?: 0 | 1; promoted?: boolean } = {}): Promise<string> {
+  async function seed(org: Org = own, options: { yard?: 0 | 1; promoted?: boolean; paidOn?: string | null } = {}): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
       tenant_id: org.tenantId, profile_id: org.profileId, yard_id: org.yards[options.yard ?? 0], origin_authority: "Autoridade",
       vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
@@ -84,7 +84,7 @@ if (!url) {
     const key = randomUUID();
     const record = await admin.historicalRecord.create({ data: {
       tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, record_class: "work", period_state: "historical",
-      payload: { ve_data_pagto: "2026-06-15", ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: org.batchId,
+      payload: { ve_data_pagto: options.paidOn === undefined ? "2026-06-15" : options.paidOn, ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: org.batchId,
     } });
     if (options.promoted) {
       await admin.historicalLink.create({ data: {
@@ -100,6 +100,8 @@ if (!url) {
     return process.id;
   }
 
+  // Sem data de pagamento no antigo a diária corre depois do último dia cobrado (quem já pagou: b-pagou-para-diaria-legado-db).
+  const seedUnpaid = (org: Org = own): Promise<string> => seed(org, { paidOn: null });
   const lines = (processId: string) => admin.processCharge.findMany({ where: { process_id: processId }, orderBy: [{ kind: "asc" }, { ref_date: "asc" }, { created_at: "asc" }] });
   const checks = (processId: string) => admin.legacyBilledPeriodCheck.findMany({ where: { impound_process_id: processId }, orderBy: { seq: "asc" } });
   const audits = (processId: string) => admin.auditLog.findMany({
@@ -205,7 +207,7 @@ if (!url) {
   }
 
   test("registro db: isolamento por organizacao e patio", async () => {
-    const mine = await seed();
+    const mine = await seedUnpaid();
     const registered = await service.register(own.actor, mine, confirmed("2026-06-14"));
     assert.deepEqual(registered.effect, { reversedDailies: 0, postedDailies: 5, postingBlocked: false });
 
@@ -255,7 +257,7 @@ if (!url) {
   });
 
   test("registro db: correcao estorna e relanca", async () => {
-    const processId = await seed();
+    const processId = await seedUnpaid();
     const first = await service.register(own.actor, processId, confirmed("2026-06-14"));
     assert.deepEqual(await erp(processId), { days: ["15", "16", "17", "18", "19"], total: "225.00" });
     const second = await service.register(own.actor, processId, confirmed("2026-06-16", { expected_check_id: first.id, note: "recibo novo" }));
@@ -299,7 +301,7 @@ if (!url) {
 
     // "Divergente" e abertura da liberação ao mesmo tempo: nunca fica liberação aberta com a última conferência divergente.
     for (const releaseFirst of [true, false]) {
-      const racing = await seed();
+      const racing = await seedUnpaid();
       const first = await service.register(own.actor, racing, confirmed("2026-06-14"));
       const divergent = (): Promise<unknown> => service.register(own.actor, racing, { status: "divergent", expected_check_id: first.id, note: "não bate" });
       const start = (): Promise<unknown> => new RlsPrismaReleaseRepository(role.client).startReleaseAtomic({
@@ -399,7 +401,7 @@ if (!url) {
   });
 
   test("registro db: corrige estorna quita e sai", async () => {
-    const processId = await seed();
+    const processId = await seedUnpaid();
     const first = await service.register(own.actor, processId, confirmed("2026-06-14"));
     const second = await service.register(own.actor, processId, confirmed("2026-06-16", { expected_check_id: first.id, note: "recibo novo" }));
     const zeroed = (await lines(processId)).filter((line) => line.settlement_note === "estornada na conferência");
@@ -412,13 +414,13 @@ if (!url) {
     await assert.rejects(service.register(own.actor, processId, confirmed("2026-06-12", { expected_check_id: second.id, note: "tarde" })), reasonIs("legacy_billed_period_release_active"));
 
     // Linha zerada e carimbada não vira "dia já pago" na correção seguinte.
-    const again = await seed();
+    const again = await seedUnpaid();
     let last = await service.register(own.actor, again, confirmed("2026-06-14"));
     for (const day of ["16", "12", "17"]) last = await service.register(own.actor, again, confirmed(`2026-06-${day}`, { expected_check_id: last.id, note: `até ${day}` }));
     assert.deepEqual(await erp(again), { days: ["18", "19"], total: "90.00" });
 
     // Pagou os mesmos dias nos dois sistemas: a correção para, e a saída não fica presa.
-    const twice = await seed();
+    const twice = await seedUnpaid();
     const current = await service.register(own.actor, twice, confirmed("2026-06-14"));
     await settle(twice);
     await assert.rejects(
@@ -504,9 +506,9 @@ if (!url) {
     assert.equal((await service.queue(org.actor, { limit: "2", offset: "4" })).data.length, 1);
 
     const review = await service.review(org.actor, done, "2026-06-16");
-    assert.deepEqual([review.status, review.blockedReason, review.legacy], ["confirmed", null, { paidOn: "2026-06-15", items: null }]);
+    assert.deepEqual([review.status, review.blockedReason, review.legacy], ["confirmed", null, { paidOn: "2026-06-15", paidOnIssue: null, items: null }]);
     assert.deepEqual([review.history.length, review.current?.legacyBilledThrough, review.current?.checkedBy], [1, "2026-06-14", "Quem confere"]);
-    assert.deepEqual([review.effect?.firstErpDay, review.effect?.dailyCount, review.effect?.total, review.effect?.reversedDailies], ["2026-06-17", 3, "135.00", 2]);
+    assert.deepEqual([review.effect?.firstErpDay, review.effect?.dailyCount, review.effect?.total, review.effect?.reversedDailies], ["2026-06-17", 3, "135.00", 0], "pagou no antigo: nenhuma diária foi lançada");
     assert.equal(JSON.stringify(review).includes("98765"), false);
     const archived = await service.review(org.actor, promoted, undefined);
     assert.deepEqual([archived.blockedReason, archived.effect, archived.legacy.paidOn], ["legacy_billed_period_promoted_undecided", null, "2026-06-15"]);

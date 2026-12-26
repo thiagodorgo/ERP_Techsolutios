@@ -216,6 +216,7 @@ export function validarFixture(f) {
   for (const [i, l] of lista(f.localizacoes).entries()) {
     exige(usuario(l?.usuario) && typeof l?.latitude === "number" && typeof l?.longitude === "number", `localizacoes[${i}]`);
   }
+  exige(!lista(f.viaturas).length || lista(f.patios).length > 0, "viaturas: falta um patio de base");
   const clientes = nomes("clientes");
   const viaturas = new Set(lista(f.viaturas).map((v) => normalizarPlaca(v?.placa)));
   const equipes = nomes("equipes");
@@ -483,7 +484,7 @@ async function et2(ctx) {
         if (fs.existsSync(arquivoProvisoria(ctx, email))) {
           throw new ErroMotor(5, `ESTADO_INESPERADO ET2 ha provisoria de ${u.chave} sem usuario: recrie o diretorio de saida`);
         }
-        const r = await chamar(ctx, "POST", "/users", admin.token, { name: u.nome, email, roles: [u.papel] });
+        const r = await chamar(ctx, "POST", "/users", admin.token, { name: u.nome, email, roles: [u.papel], cpf: u.cpf });
         if (r.status === 409) return JA_EXISTE;
         const criado = dadoDe(exigir(r, [201], "admin", "POST /users", "ET2").json);
         // A provisoria volta UMA vez, no 201: vai para o disco antes de qualquer outra chamada.
@@ -522,24 +523,22 @@ async function et3(ctx) {
     );
     ctx.ids.clientes[x.nome] = item.id;
   }
-  for (const x of f.viaturas ?? []) {
-    const placa = normalizarPlaca(x.placa);
-    const corpo = { plate: placa };
-    if (x.tipo) corpo.type = x.tipo;
-    if (x.modelo) corpo.model = x.modelo;
-    if (inteiro(x.ano)) corpo.year = x.ano;
-    const { item } = await garantir(
+  // A filial vem antes da equipe: a equipe nasce com filial (e com líder).
+  for (const fl of f.filiais ?? []) {
+    const gestao = sessaoDoPapel(ctx, "manager");
+    const { cnpj, cep: postalCode, rua: street, cidade: city, uf: state } = fl;
+    const { item: filial } = await garantir(
       contagem,
-      async () => (await buscar("/vehicles", placa)).find((i) => normalizarPlaca(i.plate) === placa),
-      criador(ctx, admin, "/vehicles", corpo, "ET3"),
+      async () => (await lerLista(ctx, gestao, "/branches?kind=FILIAL", "ET3")).find((i) => i.code === fl.codigo),
+      criador(ctx, gestao, "/branches", { name: fl.nome, code: fl.codigo, kind: "FILIAL", cnpj, postalCode, street, city, state }, "ET3"),
     );
-    ctx.ids.viaturas[placa] = item.id;
+    ctx.ids.filiais[fl.nome] = filial.id;
   }
   for (const x of f.equipes ?? []) {
     const { item } = await garantir(
       contagem,
       async () => (await buscar("/teams", x.nome)).find((i) => i.name === x.nome),
-      criador(ctx, admin, "/teams", { name: x.nome }, "ET3"),
+      criador(ctx, admin, "/teams", { name: x.nome, leader_user_id: ctx.ids.usuarios[x.membros?.[0]], branch_id: ctx.ids.filiais[x.filial] }, "ET3"),
     );
     ctx.ids.equipes[x.nome] = item.id;
     for (const membro of x.membros ?? []) {
@@ -548,7 +547,7 @@ async function et3(ctx) {
       await garantir(
         contagem,
         async () => ((await lerUm(ctx, admin, `/teams/${item.id}`, "ET3"))?.members ?? []).find((m) => m.userId === userId),
-        criador(ctx, admin, `/teams/${item.id}/members`, { user_id: userId }, "ET3"),
+        criador(ctx, admin, `/teams/${item.id}/members`, { user_id: userId, role_in_team: "member" }, "ET3"),
       );
     }
   }
@@ -608,6 +607,15 @@ export function corpoDoPatio(pt, ids) {
   return { name: pt.nome, address: pt.endereco, timezone: pt.fuso, branch_id: ids.filiais[pt.filial] };
 }
 
+// Corpo do POST /vehicles. B-VIATURA-PATIO-DE-BASE: toda viatura leva o patio de base — o primeiro da fixture, o mesmo da OS.
+export function corpoDaViatura(x, ids, fixture) {
+  const corpo = { plate: normalizarPlaca(x.placa), base_yard_id: ids.patios[fixture.patios[0].nome] };
+  if (x.tipo) corpo.type = x.tipo;
+  if (x.modelo) corpo.model = x.modelo;
+  if (inteiro(x.ano)) corpo.year = x.ano;
+  return corpo;
+}
+
 async function et4(ctx) {
   const contagem = contar("ET4");
   const f = ctx.fixture;
@@ -627,14 +635,6 @@ async function et4(ctx) {
       criador(ctx, gestao, "/jurisdiction-profiles", corpo, "ET4"),
     );
     ctx.ids.perfis[p.nome] = item.id;
-  }
-  for (const fl of f.filiais ?? []) {
-    const { item: filial } = await garantir(
-      contagem,
-      async () => (await lerLista(ctx, gestao, "/branches?kind=FILIAL", "ET4")).find((i) => i.code === fl.codigo),
-      criador(ctx, gestao, "/branches", { name: fl.nome, code: fl.codigo, kind: "FILIAL" }, "ET4"),
-    );
-    ctx.ids.filiais[fl.nome] = filial.id;
   }
   for (const pt of f.patios ?? []) {
     const { item: patio } = await garantir(
@@ -669,6 +669,17 @@ async function et4(ctx) {
         }
       }
     }
+  }
+  // Depois dos patios: a viatura so nasce com o patio de base.
+  const admin = ctx.sessoes.admin;
+  for (const x of f.viaturas ?? []) {
+    const corpo = corpoDaViatura(x, ctx.ids, f);
+    const { item } = await garantir(
+      contagem,
+      async () => (await lerLista(ctx, admin, `/vehicles?search=${encodeURIComponent(corpo.plate)}`, "ET4")).find((i) => normalizarPlaca(i.plate) === corpo.plate),
+      criador(ctx, admin, "/vehicles", corpo, "ET4"),
+    );
+    ctx.ids.viaturas[corpo.plate] = item.id;
   }
   return contagem;
 }

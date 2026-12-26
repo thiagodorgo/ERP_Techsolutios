@@ -170,6 +170,28 @@ export async function login(username: string, password: string): Promise<LoginOu
   }
 }
 
+// B-CRED-AUTORIDADE-LINK — troca o link recebido por e-mail pela senha que o agente escolheu. O código do link vai SÓ no
+// corpo. Link vencido, usado, anulado ou desconhecido dá a mesma resposta: a tela não sabe qual foi, e não supõe.
+export type CreatePasswordOutcome = { readonly kind: "created" | "invalid_link" | "invalid_password" | "rate_limited" | "error" };
+
+export async function redeemAccessLink(token: string, password: string): Promise<CreatePasswordOutcome> {
+  try {
+    const response = await fetch("/portal/v1/authority/access-link/redeem", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token, password }),
+    });
+    if (response.status === 204) return { kind: "created" };
+    if (response.status === 429) return { kind: "rate_limited" };
+    if (response.status !== 400) return { kind: "error" };
+    const body = (await response.json().catch(() => null)) as { error?: { reason?: string } } | null;
+    const reason = body?.error?.reason;
+    return { kind: reason === "invalid_or_expired_link" ? "invalid_link" : reason === "invalid_password" ? "invalid_password" : "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
 // B-GRAVE-LOC-GATE-AUTORIDADE — aviso de localização. GET /location-notice traz versão + texto + se já aceito +
 // se ainda é exigido; POST /location-notice/accept grava o aceite da versão vigente (204, idempotente). A sessão JWE
 // autoriza (Bearer). O portal NUNCA envia nem recebe coordenada: a permissão de geolocalização é conferida SÓ no

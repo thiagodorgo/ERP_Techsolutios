@@ -1,6 +1,10 @@
 import { Router } from "express";
 
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
+import { getAccountSecurityService } from "../auth/auth-runtime.js";
+import { sendAccountSecurityError } from "../auth/routes/auth.routes.js";
+import type { AccountSecurityService } from "../auth/services/account-security.service.js";
+import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { requirePlatformPermission } from "./platform-permissions.js";
@@ -41,6 +45,7 @@ export function createPlatformRouter(
     createDefaultPlatformOrganizationsService(coreSaasService),
   resolveTenantDetailService: PlatformTenantDetailServiceResolver = () =>
     createDefaultPlatformTenantDetailService(coreSaasService),
+  resolveAccountSecurityService: () => Promise<AccountSecurityService> = getAccountSecurityService,
 ): Router {
   const router = Router();
 
@@ -205,6 +210,40 @@ export function createPlatformRouter(
       response.status(201).json({
         data: tenant,
       });
+    }),
+  );
+
+  router.post(
+    "/tenants/:tenantId/admin-user/:userId/invite",
+    requirePlatformPermission("platform:users:create_admin"),
+    handleAsyncRoute(async (request, response) => {
+      const tenantId = readRouteParam(request.params.tenantId);
+      const userId = readRouteParam(request.params.userId);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
+        response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "userId must be a valid UUID." } });
+        return;
+      }
+      if (!coreSaasService) {
+        sendAccountSecurityError(response, new Error("core_saas_unavailable"));
+        return;
+      }
+      try {
+        const target = await coreSaasService.getUserForTenant(userId, tenantId);
+        if (!target.roles.includes("tenant_admin")) {
+          response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
+          return;
+        }
+      } catch (error) {
+        if (!(error instanceof CoreSaasError && error.statusCode === 404)) throw error;
+        response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
+        return;
+      }
+      try {
+        await (await resolveAccountSecurityService()).resendInvitation(tenantId, userId, resolveRequestActor(request)!.userId!);
+        response.status(202).json({ data: { accepted: true } });
+      } catch (error) {
+        sendAccountSecurityError(response, error);
+      }
     }),
   );
 

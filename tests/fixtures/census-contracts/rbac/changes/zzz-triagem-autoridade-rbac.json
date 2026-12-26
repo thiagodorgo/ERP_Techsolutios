@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "id": "triagem-autoridade-rbac",
+  "reason": "Pedidos da autoridade: leitura ou aceite conforme os perfis nomeados na migração; plataforma sem herança destas chaves.",
+  "decisionRef": "decisoes-dono.md:1951 e 3034",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:update"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "authority_removals:read",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "field_dispatcher",
+      "permission": "authority_removals:read",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "field_dispatcher",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "authority_removals:read",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "authority_removals:read",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "authority_removals:read",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:update"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:update"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "authority_removals:read",
+      "after": "tow_drivers:update"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "authority_removals:receive",
+      "after": "authority_removals:read"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "authority_removals:read",
+      "after": "tow_drivers:update"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "authority_removals:receive",
+      "after": "authority_removals:read"
+    }
+  ]
+}

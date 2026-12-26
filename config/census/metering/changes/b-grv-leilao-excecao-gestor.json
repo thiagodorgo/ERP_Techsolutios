@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-GRV-LEILAO-EXCECAO-GESTOR",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS dos registros de exceção do gestor do grupo.",
+  "decisionRef": "prisma/migrations/20261229113000_auction_same_person_exceptions/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "auction_same_person_exceptions"
+    }
+  ]
+}

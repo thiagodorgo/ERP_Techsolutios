@@ -1,3 +1,4 @@
+import { isValidCnpj, isValidCpf } from "../parties/party.validators.js";
 import { CustomerError } from "./customer.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -44,7 +45,22 @@ export function parseOptionalDocument(value: unknown): string | undefined {
     throw new CustomerError(400, "CUSTOMER_INVALID", "invalid_document", "document contains invalid characters.");
   }
 
-  return normalized;
+  // CPF ou CNPJ com dígito conferido; grava só os dígitos, para o mesmo documento não entrar duas vezes.
+  const digits = normalized.replace(/\D/g, "");
+  if (!isValidCpf(digits) && !isValidCnpj(digits)) {
+    throw new CustomerError(400, "CUSTOMER_INVALID", "invalid_document", "CPF ou CNPJ inválido.");
+  }
+
+  return digits;
+}
+
+// As formas em que um CPF/CNPJ pode estar gravado: só dígitos (atual), pontuada (cadastro antigo) e o próprio
+// texto enviado, que o validador antigo aceitava com qualquer pontuação. A primeira é a preferida.
+export function documentForms(document: string): string[] {
+  const digits = document.replace(/\D/g, "");
+  if (digits.length === 11) return [...new Set([digits, digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4"), document])];
+  if (digits.length === 14) return [...new Set([digits, digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"), document])];
+  return [document];
 }
 
 export function parseOptionalPhone(value: unknown): string | undefined {

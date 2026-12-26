@@ -175,6 +175,8 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM auction_pickup_authorizations`);
         await tx.$executeRawUnsafe(`DELETE FROM process_exits WHERE kind = 'AUCTION_PICKUP'`);
       });
+      // A 20261229113000 (exceção do gestor no leilão) aponta para a autorização de retirada: sai antes dela.
+      await db.$executeRawUnsafe(`BEGIN;\n${rollbackSql(readFileSync("prisma/migrations/20261229113000_auction_same_person_exceptions/migration.sql", "utf8"))}\nCOMMIT;`);
       await db.$executeRawUnsafe(`BEGIN;\n${rollbackSql(sql)}\nCOMMIT;`);
       const tablesAfterDown = await db.$queryRawUnsafe<Array<{ t: string }>>(
         `SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'auction_pickup%'`);

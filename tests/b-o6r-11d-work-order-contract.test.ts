@@ -181,7 +181,7 @@ test("[B-O6R-11d N2] sync_assign_payload pelo lote, com a OS atribuída a U, é 
     const viatura = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: h,
-      body: { plate: "QWE1R23", model: "Guincho" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "QWE1R23", model: "Guincho" },
     });
     assert.equal(viatura.status, 201, JSON.stringify(viatura.body));
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {

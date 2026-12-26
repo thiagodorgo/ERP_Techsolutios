@@ -5,6 +5,7 @@ import { lockAndAssertLegacyImportLease } from "../legacy-import-lease.js";
 import { normalizeLegacySourceKey } from "../dictionaries/index.js";
 import { PROMOTION_LINK_RELATION } from "../../legacy-archive/legacy-archive-promotion.types.js";
 import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "../legacy-import-issues.service.js";
+import { claimLegacyImportBranchForWrite } from "../legacy-import-branch-binding.js";
 import type { LegacyImportIssueCode } from "../legacy-import-issues.types.js";
 import type {
   LegacyImportLeaseIdentity,
@@ -110,7 +111,14 @@ export async function applyLegacyM01Projection(
         where: { tenant_id: tenantId, relation: PROMOTION_LINK_RELATION, historical_record_id: { in: recordIds } },
         select: { historical_record_id: true },
       });
-      return applySlice(tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)));
+      const yardIds = slice.flatMap(({ step }) => (step.kind === "process" ? [step.yardId] : []));
+      const yards = await tx.yard.findMany({
+        where: { tenant_id: tenantId, id: { in: [...new Set(yardIds)] } },
+        select: { id: true, branch_id: true },
+      });
+      const yardBranchById = new Map(yards.map((yard) => [yard.id.toLowerCase(), yard.branch_id?.toLowerCase() ?? null]));
+      return applySlice(
+        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardBranchById);
     });
     for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
     for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
@@ -148,6 +156,7 @@ async function applySlice(
   lease: LegacyImportLeaseIdentity,
   slice: readonly { readonly record: ArchivedM01Vehicle; readonly step: M01ProjectionStep }[],
   promotedRecordIds: ReadonlySet<string>,
+  yardBranchById: ReadonlyMap<string, string | null>,
 ): Promise<LegacyM01ProjectionCounters> {
   await lockAndAssertLegacyImportLease(tx, tenantId, lease);
   const sliceKeys = slice.map(({ record }) => record.sourceKey);
@@ -167,6 +176,13 @@ async function applySlice(
     targets.push({ targetId: map.target_id, importBatchId: map.import_batch_id });
     existingBySourceKey.set(map.source_key, targets);
   }
+
+  const claimedBranches = new Set<string>();
+  const ensureBranchClaim = async (branchId: string): Promise<void> => {
+    if (claimedBranches.has(branchId)) return;
+    await claimLegacyImportBranchForWrite(tx, tenantId, branchId);
+    claimedBranches.add(branchId);
+  };
 
   const counters = emptyCounters();
   counters.total = slice.length;
@@ -253,6 +269,13 @@ async function applySlice(
       await legacyM01ProjectionFailpoint?.(record.sourceKey);
       continue;
     }
+    // Pátio de outra filial não recebe processo; corrigida a filial do pátio, a retomada do lote o cria.
+    if (yardBranchById.get(step.yardId.toLowerCase()) !== step.branchId.toLowerCase()) {
+      await hold(record.sourceKey, "PATIO_FILIAL_DIVERGENTE", "filial_do_patio_divergente");
+      await legacyM01ProjectionFailpoint?.(record.sourceKey);
+      continue;
+    }
+    await ensureBranchClaim(step.branchId);
     const process = await tx.impoundProcess.create({
       data: {
         tenant_id: tenantId,

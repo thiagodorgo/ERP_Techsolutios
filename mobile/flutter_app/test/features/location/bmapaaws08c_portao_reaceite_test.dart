@@ -1,5 +1,5 @@
 // B-MAPA-AWS-08 (F8), emenda em-mapaf8b-orq-1835: o aceite acontece no PORTÃO
-// de localização ("Li e aceito"), então o portão tem de mostrar o mesmo aviso
+// de localização ("Entendi"), então o portão tem de mostrar o mesmo aviso
 // da tela de Privacidade (a posição vai à Amazon Web Services e pode ser
 // processada fora do Brasil), tirado da fonte única
 // `locationConsentProcessorsText`, e dizer o motivo certo do reaceite quando a
@@ -48,9 +48,7 @@ void main() {
         expect(find.textContaining('fora do Brasil'), findsOneWidget);
         // O motivo certo: o aviso mudou; a organização registrou o anterior.
         expect(
-          find.text(
-            'O aviso de localização mudou. Leia e aceite para continuar.',
-          ),
+          find.text('O aviso de localização mudou. Leia para continuar.'),
           findsOneWidget,
         );
         expect(find.textContaining('não registrou'), findsNothing);
@@ -64,7 +62,7 @@ void main() {
       world.signIn();
       await pumpGateApp(tester, world);
 
-      expect(find.text('Falta aceitar o aviso'), findsOneWidget);
+      expect(find.text('Falta ler o aviso'), findsOneWidget);
       expect(find.text(locationConsentProcessorsText), findsOneWidget);
     });
   });

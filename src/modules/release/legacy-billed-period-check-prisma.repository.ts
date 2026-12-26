@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls, withTenantRlsBudget } from "../../database/rls.js";
+import { localDateStr } from "../charging/charge.accrual.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "../charging/charge.process-access.js";
+import { confirmLegacyPaidStop } from "../charging/charge.repository.js";
 import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
@@ -12,8 +14,8 @@ import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import {
   dailiesCoveredByLegacy, LEGACY_COVERED_DAILY_REVERSAL_DESCRIPTION,
-  parseLegacyPaidOn,
   settledDays,
+  standingDailies,
   standingOtherCharges,
   type LegacyCheckBlock,
   type LegacyCheckQueue,
@@ -34,7 +36,15 @@ import {
   type LegacyOtherChargeItem,
   type LegacyOtherChargesAnswer,
 } from "./legacy-billed-period-check.validators.js";
-import { readLegacyBilledPeriodTx, readLegacyChargeBasisTx, type LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
+import {
+  checkLegacyPaidOn,
+  legacyPaidOnOfPageSql,
+  legacyPaidStopCandidate,
+  readLegacyBilledPeriodTx,
+  readLegacyChargeBasisTx,
+  readLegacyPaidOnTx,
+  type LegacyBilledPeriodStatus,
+} from "./release-legacy-billed-period.js";
 import { ReleaseError } from "./release.types.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — grava a conferência do que o sistema antigo já cobrou. Dinheiro: tudo numa
@@ -58,7 +68,7 @@ export type LegacyCheckQueueFilter = {
 export interface LegacyCheckRepository {
   register(input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered>;
   review(actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource>;
-  queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue>;
+  queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter, now?: Date): Promise<LegacyCheckQueue>;
 }
 
 type ProcessForCheck = {
@@ -117,7 +127,10 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
     if (through !== null) assertLegacyThroughDay(input, through, input.note, legacyCheckDays({ ...context, enteredAt: locked.enteredAt }, input.now));
     const lines = await charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
     // Estorno ANTES de qualquer lançamento: diária positiva fora do novo período cobriria por engano um dia novo.
-    reversedDailies = await reverseCoveredDailies(charges, input, lines);
+    // B-PAGOU-PARA-DIARIA (F2) — pagou tudo no antigo e não deve nada aqui: nenhuma diária do ERP fica em pé.
+    const stopDay = await paidStopDayTx(tx, input, lines, context.timezone);
+    const toReverse = stopDay === null ? dailiesCoveredByLegacy(lines, through) : standingDailies(lines); // LEGACY_PAID_STOP_REVERSES_ALL
+    reversedDailies = await reverseCoveredDailies(charges, input, toReverse);
     otherChargeIds = await settleOtherCharges(tx, charges, input, lines);
   }
 
@@ -158,8 +171,15 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   return { id: check.id, status: input.status, legacyBilledThrough: through, checkedAt: input.now, reversedDailies };
 }
 
-async function reverseCoveredDailies(charges: PrismaChargeRepository, input: RegisterLegacyCheckInput, lines: readonly ProcessCharge[]): Promise<number> {
-  const toReverse = dailiesCoveredByLegacy(lines, input.legacyBilledThrough);
+// Todas as linhas lidas sob a trava contam: a conferência que está sendo gravada é a mais nova do processo.
+async function paidStopDayTx(tx: Prisma.TransactionClient, input: RegisterLegacyCheckInput, lines: readonly ProcessCharge[], timezone: string): Promise<string | null> {
+  const answered = { through: input.legacyBilledThrough, otherCharges: input.otherCharges?.answer ?? null, checkedAt: input.now };
+  if (answered.through === null || answered.otherCharges !== "none") return null;
+  const candidate = legacyPaidStopCandidate(answered, await readLegacyPaidOnTx(tx, input.tenantId, input.processId));
+  return candidate && confirmLegacyPaidStop(candidate, lines, timezone);
+}
+
+async function reverseCoveredDailies(charges: PrismaChargeRepository, input: RegisterLegacyCheckInput, toReverse: readonly ProcessCharge[]): Promise<number> {
   const daysSettledError = () => new LegacyDaysSettledError(settledDays(toReverse));
   if (toReverse.some((line) => line.settledAt !== undefined)) throw daysSettledError(); // LEGACY_CHECK_SETTLED
   if (toReverse.length === 0) return 0;
@@ -308,37 +328,15 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     checkedAt: check.checked_at,
     checkedByName: names.get(check.checked_by) ?? null,
   }));
-  const paid = await tx.$queryRaw<Array<{ paid_on: string | null }>>`
-    WITH page AS (SELECT ip.id, ip.tenant_id FROM impound_processes ip WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid)
-    SELECT paid.paid_on FROM (${legacyPaidOnOfPageSql()}) paid
-  `;
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
   return {
     status,
     block,
     history,
-    legacy: { paidOn: parseLegacyPaidOn(paid[0]?.paid_on) },
+    legacy: { paidOn: await readLegacyPaidOnTx(tx, tenantId, processId) },
     lines: await charges.listCharges({ tenantId, processId }),
     context,
   };
-}
-
-// Só a data de pagamento sai do cadastro antigo. "ve_valor_pago" é o valor do leilão e não é lido.
-// Junta de uma vez os veículos de `page` (id e tenant_id), e só eles: pelo mapa da carga ou pelo vínculo do arquivo. São dois
-// ramos, e não um OR, porque cada um entra pelo seu índice; com o OR o banco relia o arquivo inteiro a cada linha da fila.
-function legacyPaidOnOfPageSql(): Prisma.Sql {
-  return Prisma.sql`
-    SELECT DISTINCT ON (found.process_id) found.process_id, found.paid_on FROM (
-      SELECT page.id AS process_id, hr.id, hr.imported_at, hr.payload ->> 've_data_pagto' AS paid_on FROM page
-      JOIN legacy_record_maps lrm ON lrm.tenant_id = page.tenant_id AND lrm.source_system = 'patio_legacy'
-        AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = page.id
-      JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND hr.source_key = lrm.source_key
-      UNION ALL
-      SELECT page.id, hr.id, hr.imported_at, hr.payload ->> 've_data_pagto' FROM page
-      JOIN historical_links hl ON hl.tenant_id = page.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
-        AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = page.id
-      JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND hr.id = hl.historical_record_id
-    ) found ORDER BY found.process_id, found.imported_at DESC, found.id`;
 }
 
 // A fila: processos que vieram do antigo e ainda estão no pátio, com a MESMA regra de situação do motor de diárias.
@@ -350,7 +348,7 @@ function queueBaseSql(tenantId: string, scope: EffectiveUserAccessScope): Prisma
     : Prisma.sql`(ip.yard_id = ANY(${[...scope.yardIds]}::uuid[]) OR ip.profile_id = ANY(${[...scope.authorityIds]}::uuid[]))`; // QUEUE_IN_REACH
   return Prisma.sql`
     SELECT ip.id, ip.tenant_id, ip.vehicle_plate, NULLIF(concat_ws(' ', ip.vehicle_brand, ip.vehicle_model), '') AS vehicle,
-           ip.yard_id, y.name AS yard_name, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
+           ip.yard_id, y.name AS yard_name, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
            CASE
              WHEN map.hit IS NULL THEN 'promoted'
              WHEN chk.status = 'divergent' THEN 'divergent'
@@ -385,6 +383,7 @@ type QueueSqlRow = {
   vehicle: string | null;
   yard_id: string | null;
   yard_name: string | null;
+  timezone: string;
   entered_at: Date | null;
   legacy_billed_through: Date | null;
   checked_at: Date | null;
@@ -392,7 +391,7 @@ type QueueSqlRow = {
   paid_on: string | null;
 };
 
-async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue> {
+async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, filter: LegacyCheckQueueFilter, now: Date): Promise<LegacyCheckQueue> {
   const scope = await resolveActorAccessScope(
     { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
     actor,
@@ -428,7 +427,7 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
       status: row.conference,
       legacyBilledThrough: fromDbDay(row.legacy_billed_through),
       checkedAt: row.checked_at,
-      legacyPaidOn: parseLegacyPaidOn(row.paid_on),
+      legacyPaidOn: checkLegacyPaidOn(row.paid_on, localDateStr(row.checked_at ?? now, row.timezone)).day,
     })),
     total: totals[0]?.n ?? 0,
     counts,
@@ -452,8 +451,8 @@ export class RlsPrismaLegacyCheckRepository implements LegacyCheckRepository {
     return withTenantRls(this.client, actor.tenantId, (tx) => readReviewTx(tx, actor, processId));
   }
 
-  queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue> {
-    return withTenantRls(this.client, actor.tenantId, (tx) => readQueueTx(tx, actor, filter));
+  queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter, now: Date = new Date()): Promise<LegacyCheckQueue> {
+    return withTenantRls(this.client, actor.tenantId, (tx) => readQueueTx(tx, actor, filter, now));
   }
 }
 
