@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Modal } from "../../../components/ui";
 import { listWorkOrderCreateGrants, setWorkOrderCreateGrant } from "../users.service";
 import type { User, UsersApiContext, WorkOrderCreateGrant } from "../users.types";
@@ -13,6 +13,8 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
   const [expiry, setExpiry] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     let active = true;
     setGrants(null);
@@ -29,14 +31,20 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
     if (!reason.trim()) { setError("Informe o motivo."); return; }
     setBusy(true); setError(null); setNotice(null);
     try {
-      const opposite = live.find((grant) => grant.effect !== effect);
-      const result = await setWorkOrderCreateGrant(context, user.id, effect, reason.trim(), expiry ? new Date(expiry).toISOString() : null, opposite?.id);
+      const opposite = grants?.find((grant) => !grant.revokedAt && grant.effect !== effect);
+      const result = await setWorkOrderCreateGrant(context, user.id, effect, reason.trim(), expiry ? new Date(expiry).toISOString() : null, opposite?.id, () => mounted.current);
+      if (!mounted.current) return;
+      const current = Date.now();
+      const activeGrants = result.filter((grant) => !grant.revokedAt && Date.parse(grant.startsAt) <= current && (!grant.expiresAt || Date.parse(grant.expiresAt) > current));
+      const isAllowed = !activeGrants.some((grant) => grant.effect === "deny") && (baseAllowed || activeGrants.some((grant) => grant.effect === "allow"));
       setGrants(result);
-      setNotice("Liberação atualizada. As sessões desta pessoa foram encerradas.");
+      if (isAllowed === (effect === "allow")) setNotice("Liberação atualizada. As sessões desta pessoa foram encerradas.");
+      else setError("A consulta não confirmou o acesso solicitado. Revise e tente novamente.");
     } catch {
+      if (!mounted.current) return;
       setGrants(null);
       setError("Não foi possível concluir a alteração. Consulte novamente e tente outra vez.");
-    } finally { setBusy(false); }
+    } finally { if (mounted.current) setBusy(false); }
   }
   return <Modal title="Inserir chamado" size="lg" open onClose={onClose}>
     <p>{user.name}</p>
