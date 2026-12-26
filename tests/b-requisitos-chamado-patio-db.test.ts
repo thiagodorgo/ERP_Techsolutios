@@ -225,7 +225,7 @@ if (!databaseUrl) {
       readAudience: async () => { throw new Error("banco fora"); },
       notifications: async () => { throw new Error("sino fora"); },
     });
-    await quebrado({ kind: "created", tenantId: m.org, credentialId: semPatio, callId: randomUUID(), plate: placa(), yardIds: [], occurredAt: new Date() });
+    await quebrado({ kind: "created", tenantId: m.org, credentialId: semPatio, callId: randomUUID(), plate: placa(), yardIds: [], contentYardId: null, occurredAt: new Date() });
   });
 
   test("T-18 dois pedidos da mesma placa dão um chamado, e o aceite uma OS só", async () => {

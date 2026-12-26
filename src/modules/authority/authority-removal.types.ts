@@ -87,6 +87,7 @@ export type CreateAuthorityRemovalResult = {
   readonly changed: boolean; // houve gravação (falso no reenvio idêntico)
   readonly joined: boolean;
   readonly yardIds: readonly string[]; // pátios do principal e do conteúdo que chegou, para o aviso
+  readonly contentYardId: string | null; // pátio do conteúdo que chegou agora: só quem o alcança lê o que chegou
 };
 
 // Porta de ESCRITA (memory×prisma). Só devolve depois de gravar; falha técnica repetida LANÇA (5xx), nunca vira sucesso.

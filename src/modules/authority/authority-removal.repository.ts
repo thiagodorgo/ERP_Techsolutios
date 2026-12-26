@@ -138,7 +138,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         const sameOwn = row.credentialId === input.credentialId && (row.clientActionId ?? row.rawInput?.clientActionId) === input.clientActionId;
         const entry = row.joinedEntries.find((item) => item.credentialId === input.credentialId && item.clientActionId === input.clientActionId && item.hash === input.rawInput?.hash);
         if ((sameOwn && row.rawInput?.hash === input.rawInput?.hash) || entry) {
-          return { requestId: row.id, principalId: principalOf(row).id, created: false, changed: false, joined: !sameOwn && entry?.joined === true, yardIds: [] };
+          return { requestId: row.id, principalId: principalOf(row).id, created: false, changed: false, joined: !sameOwn && entry?.joined === true, yardIds: [], contentYardId: null };
         }
         if (sameOwn) {
           body = { ...input, clientActionId: undefined };
@@ -153,7 +153,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       active.joinedEntries.push(entry);
       if (own && own !== active) own.joinedEntries.push(entry);
       const requestId = own?.id ?? this.push(body, yardId, active.id, input.clientActionId);
-      return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, yardId) };
+      return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, yardId), contentYardId: yardId ?? null };
     }
     for (const row of mine) {
       const status = orderStatus.get(row.id);
@@ -162,7 +162,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       }
     }
     const requestId = this.push(body, yardId, null, input.clientActionId);
-    return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId) };
+    return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
   }
 
   private push(input: CreateAuthorityRemovalInput, yardId: string | null, mergedIntoId: string | null, sourceActionId?: string): string {
@@ -298,7 +298,7 @@ async function writeEntry(unit: RemovalUnit, input: CreateAuthorityRemovalInput)
   if (plate) await unit.closeFinished(plate);
   const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: null });
   await unit.audit({ actorUserId: null, action: "authority_removal.requested", callId: requestId, metadata: { joined: false } });
-  return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId) };
+  return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
 }
 
 // O mesmo envio de novo: conteúdo igual tem um efeito só; conteúdo diferente vai ao pedido vivo desse envio, ou vira pedido
@@ -315,7 +315,7 @@ async function findRepeated(
     const sameOwn = row.own && row.ownAction === input.clientActionId && (row.ownHash ?? "") === hash;
     if (!entry && !sameOwn) continue;
     const joined = !sameOwn && entry?.joined === true;
-    return { done: { requestId: row.id, principalId: row.principalId, created: false, changed: false, joined, yardIds: [] }, reuseAction: true };
+    return { done: { requestId: row.id, principalId: row.principalId, created: false, changed: false, joined, yardIds: [], contentYardId: null }, reuseAction: true };
   }
   return { activeId: known.find(isActiveRemoval)?.principalId, reuseAction: known.length === 0 };
 }
@@ -339,7 +339,7 @@ async function joinEntry(
     requestId = ownMergedId ?? (await unit.insert({ ...input, clientActionId: reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: active.id }));
   }
   await unit.audit({ actorUserId: null, action: "authority_removal.joined", callId: active.id, metadata: { joined: true, sameCredential: samePerson } });
-  return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, yardId) };
+  return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, yardId), contentYardId: yardId ?? null };
 }
 
 export async function createPrismaAuthorityRemovalRepository(): Promise<PrismaAuthorityRemovalRepository> {
