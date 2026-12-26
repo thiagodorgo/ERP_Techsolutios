@@ -65,9 +65,16 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
       const rows = await tx.$queryRaw<Array<{ user_id: string; new_email: string }>>`UPDATE user_email_changes SET used_at = ${input.now} WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${input.now} AND EXISTS (SELECT 1 FROM users account JOIN tenants organization ON organization.id = account.tenant_id WHERE account.id = user_email_changes.user_id AND account.tenant_id = user_email_changes.tenant_id AND account.status = 'active' AND organization.status = 'active') RETURNING user_id, new_email`;
       const row = rows[0];
       if (!row) return false;
-      const updated = await tx.user.updateMany({ where: { tenant_id: input.tenantId, id: row.user_id }, data: { email: row.new_email } });
-      if (updated.count !== 1) throw new Error("email_change_user_not_found");
-      await tx.localAuthCredential.updateMany({ where: { tenant_id: input.tenantId, user_id: row.user_id }, data: { email: row.new_email } });
+      try {
+        const updated = await tx.user.updateMany({ where: { tenant_id: input.tenantId, id: row.user_id }, data: { email: row.new_email } });
+        if (updated.count !== 1) throw new Error("email_change_user_not_found");
+        await tx.localAuthCredential.updateMany({ where: { tenant_id: input.tenantId, user_id: row.user_id }, data: { email: row.new_email } });
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+          throw new CoreSaasError(409, "CONFLICT", "email_already_used", "email_already_used");
+        }
+        throw error;
+      }
       await tx.authSession.updateMany({ where: { tenant_id: input.tenantId, user_id: row.user_id, revoked_at: null }, data: { revoked_at: input.now } });
       await tx.auditLog.create({ data: { tenant_id: input.tenantId, action: "auth.email_change.confirmed", entity: "user", entity_id: row.user_id } });
       return true;

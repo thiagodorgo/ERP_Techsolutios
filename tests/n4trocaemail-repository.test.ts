@@ -131,3 +131,26 @@ test("aviso persistido é repetido após falha de envio e só então marcado", a
   await recoverEmailChangeNotices(client as never, sender);
   assert.equal(marked, true);
 });
+
+test("confirmação de endereço ocupado retorna conflito sem expor o titular", async () => {
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ user_id: "person", new_email: "used@example.test" }],
+    user: { updateMany: async () => { throw Object.assign(new Error("unique constraint"), { code: "P2002", meta: { target: ["tenant_id", "email"] } }); } },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  await assert.rejects(repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), (error: any) => error.statusCode === 409 && error.reason === "email_already_used" && !error.message.includes("used@example.test"));
+});
+
+test("consumo exige pedido ainda não utilizado", async () => {
+  let consume = "";
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (parts: TemplateStringsArray) => { consume = parts.join("?"); return []; },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
+  assert.match(consume, /used_at IS NULL/);
+});

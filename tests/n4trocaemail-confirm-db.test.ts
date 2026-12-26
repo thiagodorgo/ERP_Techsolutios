@@ -79,3 +79,30 @@ test("pedidos concorrentes e confirmação concorrente preservam um único pedid
     await db.$disconnect();
   }
 });
+
+test("endereço ocupado depois do pedido deixa confirmação e sessão intactas", async () => {
+  const connectionString = process.env.DATABASE_URL;
+  assert.ok(connectionString, "DATABASE_URL é obrigatório");
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const suffix = randomUUID();
+  let tenantId: string | undefined;
+  try {
+    const org = await createOrgWithUser(db, { name: "Teste conflito", slug: `troca-conflito-${suffix}`, email: `${suffix}@example.test`, password: "TesteSenha123!", roleKey: "tenant_admin" });
+    tenantId = org.tenantId;
+    const target = await db.user.create({ data: { tenant_id: tenantId, name: "Pessoa", email: `alvo-${suffix}@example.test` } });
+    const session = await db.authSession.create({ data: { tenant_id: tenantId, user_id: target.id, refresh_token_hash: suffix, expires_at: new Date(Date.now() + 3600000) } });
+    const repo = new PrismaEmailChangeRepository(db);
+    const tokenHash = createHash("sha256").update(suffix).digest("hex");
+    const email = `ocupado-${suffix}@example.test`;
+    await repo.replace({ tenantId, userId: target.id, actorUserId: org.userId, newEmail: email, tokenHash, expiresAt: new Date(Date.now() + 3600000) });
+    await db.user.create({ data: { tenant_id: tenantId, name: "Outra pessoa", email } });
+    await assert.rejects(repo.confirm({ tenantId, tokenHash, now: new Date() }), (error: any) => error.statusCode === 409 && error.reason === "email_already_used");
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: target.id } })).email, target.email);
+    assert.equal((await db.authSession.findUniqueOrThrow({ where: { id: session.id } })).revoked_at, null);
+    const changes = await db.$queryRaw<Array<{ used_at: Date | null }>>`SELECT used_at FROM user_email_changes WHERE tenant_id = ${tenantId}::uuid AND token_hash = ${tokenHash}`;
+    assert.equal(changes[0]?.used_at, null);
+  } finally {
+    if (tenantId) await cleanupIdentityFixture(db, [tenantId]);
+    await db.$disconnect();
+  }
+});
