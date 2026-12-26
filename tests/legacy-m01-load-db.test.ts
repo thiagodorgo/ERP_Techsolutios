@@ -1,3 +1,4 @@
+import "./fixtures/legacy-m01/prisma-mode.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
