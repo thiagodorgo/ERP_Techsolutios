@@ -28,8 +28,8 @@ function buildRemovalYardAccessPredicate(scope: EffectiveUserAccessScope): Prism
 
 // O pedido juntado de OUTRO órgão segue a mesma regra do pedido: o pátio dele, ou a empresa inteira. O que o próprio órgão do
 // pedido mandou depois é do mesmo pedido e aparece sempre. O que fica de fora é contado, nunca mostrado.
-export function canReadJoinedEntry(scope: EffectiveUserAccessScope, entry: JoinedRemovalEntry, principal: { credentialId: string; authorityUnitId: string | null }): boolean {
-  return scope.organizationWide || (entry.yardId !== null && scope.yardIds.has(entry.yardId)) || (entry.yardId === null && (entry.credentialId === principal.credentialId || (principal.authorityUnitId !== null && entry.authorityUnitId === principal.authorityUnitId))); // TRI:m-12
+export function canReadJoinedEntry(scope: EffectiveUserAccessScope, entry: JoinedRemovalEntry, principal: { readonly credentialId: string }): boolean {
+  return scope.organizationWide || entry.credentialId === principal.credentialId || (entry.yardId !== null && scope.yardIds.has(entry.yardId)); // TRI:m-12
 }
 
 const ITEM_FROM = Prisma.sql`
@@ -122,7 +122,7 @@ export class PrismaAuthorityRemovalQueueRepository {
             AND ${buildRemovalYardAccessPredicate(reach)}`);
         if (principal.length === 0) visibleMergedId = null;
       }
-      const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, entry, { credentialId: row.credential_id, authorityUnitId: row.authority_unit_id }));
+      const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, entry, { credentialId: row.credential_id }));
       const credentialIds = [...new Set(joinedEntries.map((entry) => entry.credentialId))];
       const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
         SELECT id, authority_name FROM authority_credentials

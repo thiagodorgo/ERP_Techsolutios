@@ -39,7 +39,8 @@ test('T2 conteúdo do p2 no pedido do p1: quem recebe o quê (HTTP)', async () =
   const m = await mundo(); const s = await cenario(m);
   for (const [n, q] of [['p1', s.o.p1], ['p2', s.o.p2], ['dois', s.o.dois], ['gestor', m.gestor]] as const) console.log('T2', n, JSON.stringify(desde(await avisos(m, q), s.antes, 'authority.removal_new_info').map((x) => ({ msg: x.message, src: x.sourceId, url: x.actionUrl, meta: x.metadata }))));
   const t1 = JSON.stringify(desde(await avisos(m, s.o.p1), s.antes, 'authority.removal_new_info'));
-  for (const x of [s.plate, 'RUA-DO-P2', 'ORGAO-DOIS', s.principal.id, s.absorvido.id, m.p2, '/patios/pedidos']) assert.ok(!t1.includes(x), `p1 recebeu ${x}`);
+  for (const x of ['RUA-DO-P2', 'ORGAO-DOIS', s.absorvido.id, m.p2]) assert.ok(!t1.includes(x), `p1 recebeu ${x}`);
+  for (const x of [s.plate, s.principal.id, '/patios/pedidos']) assert.ok(t1.includes(x), `p1 enxerga o pedido e ficou sem ${x}`);
   const t2 = JSON.stringify(desde(await avisos(m, s.o.p2), s.antes, 'authority.removal_new_info')); assert.ok(!t2.includes(s.principal.id)); assert.ok(!t2.includes(m.p1));
   const d2 = await noConsole(m, s.o.p2, 'GET', `/${s.absorvido.id}`); assert.deepEqual([d2.status, d2.body.data.mergedIntoId], [200, null]);
   for (const st of ['?limit=100', '?status=CANCELLED&limit=100']) { const l = await noConsole(m, s.o.p2, 'GET', st); console.log('T2 lista p2', st, l.status, JSON.stringify(l.body).includes(s.absorvido.id)); assert.ok(!JSON.stringify(l.body).includes(s.principal.id)); }

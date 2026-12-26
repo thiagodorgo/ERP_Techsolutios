@@ -24,12 +24,26 @@ test("abrir detalhe sem acesso à novidade preserva o sinal", async () => {
   assert.deepEqual(writes, []);
 });
 
-test("mesma credencial não revela conteúdo em pátio inacessível", async () => {
-  const { repository, row } = setup();
+// D-DONO-2612-MESMO-ORGAO-PODE-VER.
+test("complemento da mesma credencial aparece inteiro, mesmo em pátio que a pessoa não alcança, e abrir tira o sinal", async () => {
+  const { repository, row, writes } = setup();
   row.joined_entries[0].credentialId = "cred";
-  const detail = await repository.find(actor, "pedido", false);
-  assert.equal(detail?.joined.length, 0);
-  assert.equal(detail?.joinedHiddenCount, 1);
+  const detail = await repository.find(actor, "pedido", true);
+  assert.equal(detail?.joined.length, 1);
+  assert.match(JSON.stringify(detail?.joined), /XYZ1A23/);
+  assert.equal(detail?.joinedHiddenCount, 0);
+  assert.equal(writes.length, 1);
+});
+
+test("complemento de outro órgão em pátio inacessível, ou sem pátio, é contado e nunca mostrado", async () => {
+  for (const yardId of ["b", null]) {
+    const { repository, row } = setup();
+    row.joined_entries[0].yardId = yardId;
+    const detail = await repository.find(actor, "pedido", false);
+    assert.equal(detail?.joined.length, 0);
+    assert.equal(detail?.joinedHiddenCount, 1);
+    assert.doesNotMatch(JSON.stringify(detail), /XYZ1A23/);
+  }
 });
 
 test("abrir novidade acessível remove o sinal", async () => {
