@@ -1,0 +1,403 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
+import 'package:erp_techsolutions_mobile/core/location/field_location_store.dart';
+import 'package:erp_techsolutions_mobile/core/location/field_location_service.dart';
+import 'package:erp_techsolutions_mobile/core/location/field_location_api.dart';
+import 'package:erp_techsolutions_mobile/core/location/device_location_provider.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_capture_service.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_signal_source.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
+import 'package:erp_techsolutions_mobile/core/location/field_location_models.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_buffer_owner_store.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_store.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_sync.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_api.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_codec.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_sync_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _tenant = 'ct1187-review-tenant';
+TelemetryEvent _event(String id) => TelemetryEvent(
+  localId: id,
+  tenantId: _tenant,
+  clientActionId: id,
+  eventType: TelemetryEventType.heartbeat,
+  capturedAt: DateTime.utc(2026, 12, 25, 8),
+  latitude: -23,
+  longitude: -46,
+  createdAt: DateTime.utc(2026, 12, 25, 8),
+  syncStatus: SyncStatus.pending,
+  retryCount: 0,
+);
+
+class _Html400 implements HttpClientAdapter {
+  _Html400([
+    this.body = '<html>proxy rejected request</html>',
+    this.status = 400,
+    this.contentType = 'text/html',
+  ]);
+  final String body;
+  final int status;
+  final String contentType;
+  @override
+  Future<ResponseBody> fetch(options, requestStream, cancelFuture) async =>
+      ResponseBody.fromString(
+        body,
+        status,
+        headers: {
+          Headers.contentTypeHeader: [contentType],
+        },
+      );
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _Marks implements LocationBufferOwnerStore {
+  final values = <String, String>{};
+  Future<void> Function()? beforeWrite;
+  @override
+  Future<String?> readBufferOwner(String tenantId) async => values[tenantId];
+  @override
+  Future<void> writeBufferOwner(String tenantId, String userId) async {
+    await beforeWrite?.call();
+    values[tenantId] = userId;
+  }
+}
+
+class _Consent implements LocationConsentStore {
+  @override
+  Future<bool> hasAcceptedManualCapture() async => true;
+  @override
+  Future<LocationConsentDecision?> pendingDecisionFor(
+    LocationConsentOwner owner,
+  ) async => null;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Device implements DeviceLocationProvider {
+  int reads = 0;
+  @override
+  Future<DeviceLocationResult> currentLocation() async {
+    reads++;
+    return DeviceLocationResult.available(
+      FieldLocationFix(
+        latitude: -23,
+        longitude: -46,
+        recordedAt: DateTime.utc(2026),
+      ),
+    );
+  }
+}
+
+class _Signal implements TelemetrySignalSource {
+  @override
+  Future<TelemetrySignalType?> currentSignal() async => null;
+}
+
+WorkOrder _order() => WorkOrder(
+  localId: 'os',
+  tenantId: _tenant,
+  code: 'OS',
+  title: 'Ordem',
+  customerName: 'Cliente',
+  serviceAddress: 'Rua',
+  status: WorkOrderStatus.inService,
+  priority: WorkOrderPriority.normal,
+  syncStatus: SyncStatus.synced,
+  createdAt: DateTime.utc(2026),
+);
+
+class _AcceptApi implements TelemetryApi {
+  final sent = <String>[];
+  @override
+  Future<List<TelemetrySyncResult>> sendBatch(
+    List<TelemetryEvent> events,
+  ) async {
+    sent.addAll(events.map((event) => event.clientActionId));
+    return [
+      for (final event in events)
+        TelemetrySyncResult(
+          clientActionId: event.clientActionId,
+          status: 'accepted',
+        ),
+    ];
+  }
+}
+
+class _RaceApi implements TelemetryApi {
+  _RaceApi({this.splitBatch = true});
+  final bool splitBatch;
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  var calls = 0;
+
+  @override
+  Future<List<TelemetrySyncResult>> sendBatch(
+    List<TelemetryEvent> events,
+  ) async {
+    calls++;
+    if (calls == 1 && splitBatch) throw const TelemetryUnidentifiedRefusal();
+    entered.complete();
+    await release.future;
+    throw const ApiServerError(statusCode: 503);
+  }
+}
+
+void main() {
+  test('transient HTML 400 leaves queued GPS event intact', () async {
+    final store = InMemoryTelemetryLocalStore([_event('o1')]);
+    final api = DioTelemetryApi(
+      Dio(BaseOptions(baseUrl: 'http://ct1187.invalid'))
+        ..httpClientAdapter = _Html400(),
+    );
+    await TelemetrySyncService(store: store, api: api).flushTenant(_tenant);
+    expect(await store.eventsForTenant(_tenant), hasLength(1));
+  });
+
+  for (final status in [400, 422]) {
+    for (final body in [
+      '',
+      '{}',
+      '{"error":{"reason":""}}',
+      '{"error":{"reason":null}}',
+      '{"error":{"reason":42}}',
+    ]) {
+      test(
+        'HTTP $status without contract reason retains event: $body',
+        () async {
+          final store = InMemoryTelemetryLocalStore([_event('no-reason')]);
+          final api = DioTelemetryApi(
+            Dio(BaseOptions(baseUrl: 'http://test.invalid'))
+              ..httpClientAdapter = _Html400(body, status, 'application/json'),
+          );
+          final result = await TelemetrySyncService(
+            store: store,
+            api: api,
+          ).flushTenant(_tenant);
+          expect(result.failed, 1);
+          expect(
+            (await store.eventsForTenant(_tenant)).single.syncStatus,
+            SyncStatus.failed,
+          );
+        },
+      );
+    }
+  }
+
+  test('claim descarta posição nas duas filas antes de marcar dono', () async {
+    final field = InMemoryFieldLocationStore();
+    await field.save(
+      FieldLocationEvent(
+        localId: 'field',
+        tenantId: _tenant,
+        workOrderLocalId: 'os',
+        latitude: -23,
+        longitude: -46,
+        recordedAt: DateTime.utc(2026),
+        syncStatus: SyncStatus.pending,
+        retryCount: 0,
+        createdAt: DateTime.utc(2026),
+      ),
+    );
+    final tele = InMemoryTelemetryLocalStore([_event('gps')]);
+    await tele.enqueue(
+      TelemetryEvent(
+        localId: 'sem-gps',
+        tenantId: _tenant,
+        clientActionId: 'sem-gps',
+        eventType: TelemetryEventType.appConnect,
+        capturedAt: DateTime.utc(2026),
+        createdAt: DateTime.utc(2026),
+        syncStatus: SyncStatus.pending,
+        retryCount: 0,
+      ),
+    );
+    final marks = _Marks();
+    var checked = false;
+    marks.beforeWrite = () async {
+      expect(await field.eventsForTenant(_tenant), isEmpty);
+      expect((await tele.eventsForTenant(_tenant)).map((e) => e.localId), [
+        'sem-gps',
+      ]);
+      checked = true;
+    };
+    final sync = LocationConsentSync(
+      store: _Consent(),
+      currentOwner: () =>
+          const LocationConsentOwner(tenantId: _tenant, userId: 'current-user'),
+      api: () => throw StateError('no pending decision expected'),
+      fieldLocationStore: () => field,
+      telemetryStore: () => tele,
+      bufferOwner: marks,
+    );
+    expect(await sync.claimBuffer(_tenant), isTrue);
+    expect(checked, isTrue);
+    expect(marks.values[_tenant], 'current-user');
+  });
+
+  test('primeiro ponto manual é criado depois do claim e preservado', () async {
+    final field = InMemoryFieldLocationStore();
+    final tele = InMemoryTelemetryLocalStore([_event('legacy')]);
+    final marks = _Marks();
+    final device = _Device();
+    final sync = LocationConsentSync(
+      store: _Consent(),
+      currentOwner: () =>
+          const LocationConsentOwner(tenantId: _tenant, userId: 'current-user'),
+      api: () => throw StateError('no pending decision expected'),
+      fieldLocationStore: () => field,
+      telemetryStore: () => tele,
+      bufferOwner: marks,
+    );
+    final service = FieldLocationSyncService(
+      store: field,
+      api: const PendingFieldLocationApi(),
+      deviceLocationProvider: device,
+      consentSync: sync,
+    );
+    final result = await service.captureForWorkOrder(
+      tenantId: _tenant,
+      workOrder: _order(),
+    );
+    expect(result.status, FieldLocationCaptureStatus.queued);
+    expect(marks.values[_tenant], 'current-user');
+    expect(await tele.eventsForTenant(_tenant), isEmpty);
+    expect(await sync.settleDecision(_tenant), isTrue);
+    expect(await field.eventsForTenant(_tenant), hasLength(1));
+  });
+
+  test('falha na marca impede GPS automático e manual', () async {
+    final field = InMemoryFieldLocationStore();
+    final tele = InMemoryTelemetryLocalStore();
+    final marks = _Marks()..beforeWrite = () async => throw StateError('falha');
+    final device = _Device();
+    final sync = LocationConsentSync(
+      store: _Consent(),
+      currentOwner: () =>
+          const LocationConsentOwner(tenantId: _tenant, userId: 'current-user'),
+      api: () => throw StateError('no pending decision expected'),
+      fieldLocationStore: () => field,
+      telemetryStore: () => tele,
+      bufferOwner: marks,
+    );
+    final auto = TelemetryCaptureService(
+      store: tele,
+      deviceLocationProvider: device,
+      consentStore: _Consent(),
+      signalSource: _Signal(),
+      hasLocationSendPermission: () => true,
+      claimBuffer: sync.claimBuffer,
+    );
+    final manual = FieldLocationSyncService(
+      store: field,
+      api: const PendingFieldLocationApi(),
+      deviceLocationProvider: device,
+      consentSync: sync,
+    );
+    final a = await auto.captureHeartbeat(tenantId: _tenant);
+    final b = await manual.captureForWorkOrder(
+      tenantId: _tenant,
+      workOrder: _order(),
+    );
+    expect(a.outcome, TelemetryCaptureOutcome.skippedUnavailable);
+    expect(b.status, FieldLocationCaptureStatus.unavailable);
+    expect(device.reads, 0);
+    expect(await tele.eventsForTenant(_tenant), isEmpty);
+    expect(await field.eventsForTenant(_tenant), isEmpty);
+    expect(marks.values, isEmpty);
+  });
+
+  test('mesmo dono mantém os pontos', () async {
+    final tele = InMemoryTelemetryLocalStore([_event('gps')]);
+    final marks = _Marks()..values[_tenant] = 'current-user';
+    final sync = LocationConsentSync(
+      store: _Consent(),
+      currentOwner: () =>
+          const LocationConsentOwner(tenantId: _tenant, userId: 'current-user'),
+      api: () => throw StateError('no pending decision expected'),
+      fieldLocationStore: () => InMemoryFieldLocationStore(),
+      telemetryStore: () => tele,
+      bufferOwner: marks,
+    );
+    expect(await sync.claimBuffer(_tenant), isTrue);
+    expect(await tele.eventsForTenant(_tenant), hasLength(1));
+  });
+
+  test(
+    'legacy unowned buffer is not attributed to the first account after upgrade',
+    () async {
+      final store = InMemoryTelemetryLocalStore([
+        _event('legacy-from-previous-user'),
+      ]);
+      final marks = _Marks();
+      final sync = LocationConsentSync(
+        store: _Consent(),
+        currentOwner: () => const LocationConsentOwner(
+          tenantId: _tenant,
+          userId: 'current-user',
+        ),
+        api: () => throw StateError('no pending decision expected'),
+        fieldLocationStore: () => InMemoryFieldLocationStore(),
+        telemetryStore: () => store,
+        bufferOwner: marks,
+      );
+      expect(await sync.settleDecision(_tenant), isTrue);
+      final api = _AcceptApi();
+      await TelemetrySyncService(store: store, api: api).flushTenant(_tenant);
+      expect(api.sent, isEmpty);
+    },
+  );
+
+  for (final drift in [false, true]) {
+    for (final split in [false, true]) {
+      test(
+        'revocation discard racing a transient item failure does not restore GPS (drift=$drift, split=$split)',
+        () async {
+          final TelemetryLocalStore store;
+          if (drift) {
+            final db = AppDatabase(NativeDatabase.memory());
+            addTearDown(db.close);
+            store = DriftTelemetryLocalStore(db);
+          } else {
+            store = InMemoryTelemetryLocalStore();
+          }
+          await store.enqueue(_event('o3'));
+          await store.enqueue(
+            TelemetryEvent(
+              localId: 'sem-gps',
+              tenantId: _tenant,
+              clientActionId: 'sem-gps',
+              eventType: TelemetryEventType.appConnect,
+              capturedAt: DateTime.utc(2026, 12, 25, 9),
+              createdAt: DateTime.utc(2026),
+              syncStatus: SyncStatus.pending,
+              retryCount: 0,
+            ),
+          );
+          final api = _RaceApi(splitBatch: split);
+          final flushing = TelemetrySyncService(
+            store: store,
+            api: api,
+          ).flushTenant(_tenant);
+          await api.entered.future;
+          await store.discardLocationEventsForTenant(_tenant);
+          api.release.complete();
+          await flushing;
+          final remaining = await store.eventsForTenant(_tenant);
+          expect(remaining.map((e) => e.localId), ['sem-gps']);
+          expect(remaining.single.syncStatus, SyncStatus.failed);
+          expect(remaining.single.retryCount, 1);
+        },
+      );
+    }
+  }
+}

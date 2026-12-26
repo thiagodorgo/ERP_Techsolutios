@@ -21,7 +21,7 @@ export function PurchaseOrdersContent({ items, permissions, busyId, onAction }: 
   return <div style={gridStyle}>{items.map((order) => <Card key={order.id}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-8)" }}><strong>{order.title}</strong><Chip>{order.status}</Chip></div>
     <p style={{ color: "var(--text-secondary)" }}>{order.supplierName ?? "Fornecedor não informado"}</p>
-    <div>{order.items.map((item) => <div key={item.id} style={itemStyle}><span>{item.description}</span><span>{item.quantity} × R$ {item.unitValue}</span></div>)}</div>
+    <div>{order.items.map((item) => <div key={item.id} style={itemStyle}><span>{item.description}</span><span>{item.quantity} × {item.unitValue === null ? "—" : `R$ ${item.unitValue}`}</span></div>)}</div>
     <div style={actionsStyle}>
       {canUpdate && order.status === "draft" ? <><Button variant="secondary" onClick={() => onAction?.(order.id, "edit")} disabled={busyId === order.id}><Pencil size={16} /> Editar</Button><Button onClick={() => onAction?.(order.id, "submit")} disabled={busyId === order.id}><FilePlus2 size={16} /> Enviar</Button></> : null}
       {canApprove && order.status === "submitted" ? <><Button onClick={() => onAction?.(order.id, "approve")} disabled={busyId === order.id}><Check size={16} /> Aprovar</Button><Button variant="secondary" onClick={() => onAction?.(order.id, "reject")} disabled={busyId === order.id}><X size={16} /> Rejeitar</Button></> : null}

@@ -49,7 +49,7 @@ if (!url) {
   const posted = (items: unknown[], existing: string[] = []) => ({ other_charges: { answer: "posted", new_items: items, existing_charge_ids: existing } });
 
   const actorOf = (tenantId: string, userId: string): ChargeActorContext => ({
-    tenantId, userId, roles: ["manager"], permissions: ["charging:settle", "charging:create", "legacy_archive:read_financial"],
+    tenantId, userId, roles: ["manager"], permissions: ["charging:settle", "charging:create", "release:process"],
   });
 
   async function createUser(tenantId: string, scope: { scope_type: string; yard_id?: string }): Promise<string> {
@@ -225,12 +225,15 @@ if (!url) {
       assert.equal(await snapshot(processId), untouched);
     }
     assert.equal(refusals.size, 1, "a mesma resposta para outra organização, outro pátio e inexistente");
-    // Vê o processo, mas não tem a organização inteira.
-    await assert.rejects(service.register(yardActor, mine, confirmed("2026-06-14")), reasonIs("organization_scope_required"));
-    await assert.rejects(service.queue(yardActor, {}), reasonIs("organization_scope_required"));
+    // Quem é de um pátio confere o veículo dele (correção com o registro lido) e a fila só traz o pátio dele.
+    const yardCheck = await service.register(yardActor, mine, confirmed("2026-06-14", { expected_check_id: registered.id, note: "conferente do pátio" }));
+    assert.equal(yardCheck.status, "confirmed");
+    const yardPage = await service.queue(yardActor, {});
+    assert.deepEqual(yardPage.data.map((row) => row.processId), [mine], "a fila do pátio só tem o veículo do pátio dele");
 
-    // Concessão trocada entre o portão e a trava: quem decide é a releitura sob a trava.
-    for (const [yard, reason] of [[own.yards[1], "process_not_found"], [own.yards[0], "organization_scope_required"]] as const) {
+    // Concessão trocada entre o portão e a trava: quem decide é a releitura sob a trava. Dentro do pátio, confere;
+    // fora dele, o mesmo 404 e nada é gravado.
+    for (const [yard, denied] of [[own.yards[1], true], [own.yards[0], false]] as const) {
       const userId = await createUser(own.tenantId, { scope_type: "ORGANIZATION" });
       const target = await seed();
       const real = new RlsUserAccessScopeRepository(role.client);
@@ -239,8 +242,13 @@ if (!url) {
         await admin.userAccessScope.updateMany({ where: { user_id: userId }, data: { scope_type: "YARD", yard_id: yard } });
         return rows;
       } } });
-      await assert.rejects(revoked.register(actorOf(own.tenantId, userId), target, confirmed("2026-06-14")), reasonIs(reason));
-      assert.equal((await checks(target)).length, 0);
+      if (denied) {
+        await assert.rejects(revoked.register(actorOf(own.tenantId, userId), target, confirmed("2026-06-14")), reasonIs("process_not_found"));
+        assert.equal((await checks(target)).length, 0);
+      } else {
+        assert.equal((await revoked.register(actorOf(own.tenantId, userId), target, confirmed("2026-06-14"))).status, "confirmed");
+        assert.equal((await checks(target)).length, 1);
+      }
     }
 
     const page = await service.queue(other.actor, {});

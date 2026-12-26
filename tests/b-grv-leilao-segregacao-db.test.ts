@@ -481,4 +481,102 @@ if (!connectionString) {
       await role.drop();
     }
   });
+
+  // ───────────────────────── T-09 ─────────────────────────
+  // F2: quem registrou o arremate não autoriza, não troca a autorização e não registra a saída; a vaga e a situação
+  // ficam iguais em cada recusa. Quem não arrematou faz os três atos (trocar exige aprovador distinto do autor, regra
+  // irmã do #1062, por isso a troca vem de um terceiro com a concessão individual).
+  async function createPickupParty(ctx: Ctx): Promise<string> {
+    const key = `${Date.now() % 1_000_000}${String(Math.floor(Math.random() * 100_000)).padStart(5, "0")}`.padStart(11, "0").slice(-11);
+    const party = await client.party.create({
+      data: { tenant_id: ctx.tenantId, kind: "PERSON", display_name: "Arrematante 01", document_type: "CPF", document_key: key, identity_confidence: "CONFIRMED", is_active: true },
+    });
+    return party.id;
+  }
+
+  async function assignPickupSpot(ctx: Ctx): Promise<string> {
+    return withTenantRls(client, ctx.tenantId, async (tx) => {
+      const [area] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES (${ctx.tenantId}::uuid, ${ctx.yardId}::uuid, 'BLOCK', 'Q1') RETURNING id`;
+      const [spot] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO yard_spots (tenant_id, area_id, code, status, current_process_id)
+        VALUES (${ctx.tenantId}::uuid, ${area.id}::uuid, ${`S-${randomUUID().slice(0, 6)}`}, 'OCCUPIED', ${ctx.processId}::uuid) RETURNING id`;
+      return spot!.id;
+    });
+  }
+
+  async function grantPickupRevoke(ctx: Ctx, userId: string): Promise<void> {
+    const permission = await client.permission.findUniqueOrThrow({ where: { key: "auction:pickup_authorization_revoke" } });
+    await client.userPermissionGrant.create({
+      data: {
+        tenant_id: ctx.tenantId, user_id: userId, permission_id: permission.id, effect: "allow",
+        starts_at: new Date(Date.now() - 2 * HOUR), expires_at: new Date(Date.now() + MS_PER_DAY), revoked_at: null,
+        reason: "Concessão individual de teste", created_by: userId, updated_by: userId,
+      },
+    });
+  }
+
+  async function pickupState(ctx: Ctx, spotId: string): Promise<{ status: string; authorizations: number; pickups: number; spot: string }> {
+    return withTenantRls(client, ctx.tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM impound_processes WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
+      const [auths] = await tx.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM auction_pickup_authorizations WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid`;
+      const [picks] = await tx.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM auction_pickups WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid`;
+      const [spot] = await tx.$queryRaw<Array<{ s: string }>>`
+        SELECT status AS s FROM yard_spots WHERE id = ${spotId}::uuid`;
+      return { status: row!.status, authorizations: auths!.n, pickups: picks!.n, spot: spot!.s };
+    });
+  }
+
+  test("segregacao: quem arrematou nao autoriza nem entrega", async () => {
+    const ctx = await seed("seg-09", "AUCTION_ELIGIBLE");
+    const second = await secondUser(ctx);
+    const third = await secondUser(ctx);
+    const winner = await createPickupParty(ctx);
+    const spotId = await assignPickupSpot(ctx);
+    await toLotted(ctx, 1);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, sale());
+    await auction.closeAuction(actor(ctx, second), ctx.processId, confirm());
+
+    const pickupActor = (userId: string) => ({
+      ...actor(ctx, userId),
+      permissions: ["auction:pickup", "impound:transition", "auction:pickup_authorization_revoke"],
+    });
+    const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" } };
+
+    const before = await pickupState(ctx, spotId);
+    assert.deepEqual(before, { status: "AUCTION_CLOSED", authorizations: 0, pickups: 0, spot: "OCCUPIED" }, "arranjo: leilão encerrado, vaga ocupada");
+
+    // 1. Quem registrou o arremate não autoriza.
+    assert.equal(await outcome(() => auction.authorizePickup(pickupActor(ctx.userId), ctx.processId, body)), "403 self_pickup_forbidden");
+    assert.deepEqual(await pickupState(ctx, spotId), before, "autorizar negado: vaga e situação iguais");
+
+    // 2. A segunda pessoa autoriza.
+    const authorization = await auction.authorizePickup(pickupActor(second), ctx.processId, body);
+    assert.equal(authorization.created, true);
+    const authorized = await pickupState(ctx, spotId);
+    assert.deepEqual(authorized, { status: "AUCTION_CLOSED", authorizations: 1, pickups: 0, spot: "OCCUPIED" });
+
+    // 3. Quem registrou o arremate não registra a saída.
+    assert.equal(await outcome(() => auction.recordPickup(pickupActor(ctx.userId), ctx.processId)), "403 self_pickup_forbidden");
+    assert.deepEqual(await pickupState(ctx, spotId), authorized, "retirar negado: vaga e situação iguais");
+
+    // 4. Quem registrou o arremate não troca a autorização (com a concessão individual, para chegar à comparação).
+    await grantPickupRevoke(ctx, ctx.userId);
+    assert.equal(await outcome(() => auction.replacePickupAuthorization(pickupActor(ctx.userId), ctx.processId, authorization.authorization.id, { ...body, reason: "Tentativa de troca" })), "403 self_pickup_forbidden");
+    assert.deepEqual(await pickupState(ctx, spotId), authorized, "trocar negado: vaga e situação iguais");
+
+    // 5. Outro aprovador que não arrematou troca a autorização.
+    await grantPickupRevoke(ctx, third);
+    const replacement = await auction.replacePickupAuthorization(pickupActor(third), ctx.processId, authorization.authorization.id, { ...body, reason: "Troca por outro aprovador" });
+    assert.equal(replacement.created, true);
+
+    // 6. A segunda pessoa entrega.
+    const pickup = await auction.recordPickup(pickupActor(second), ctx.processId);
+    assert.equal(pickup.created, true);
+    assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 2, pickups: 1, spot: "FREE" });
+  });
 }

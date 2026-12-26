@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
+import { lockPartyTx } from "../../parties/external-lookup/external-lookup-prisma.repository.js";
 import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import type { M08ProjectionTarget, M08ProjectionTargetTx } from "./m08.import.js";
 import type { PlannedParty } from "./m08.js";
@@ -170,6 +171,7 @@ export async function createPrismaM08ProjectionTarget(
         const writer: M08AtomicWriter = {
           ensureParty,
           async createContact(contactData) {
+            await lockPartyTx(tx, actor.tenantId, contactData.party_id);
             await tx.partyContact.updateMany({
               where: {
                 tenant_id: actor.tenantId,
@@ -371,6 +373,9 @@ export async function createPrismaM08PeopleTarget(
               street: input.street ?? null, number: input.number ?? null, postal_code: input.postalCode ?? null,
               phone: input.phone ?? null, email: input.email ?? null }, select: { id: true } });
             if (existing) return { id: existing.id, created: false };
+            // Mesma trava da pessoa dos outros escritores de contato: sem ela, a carga e uma correção simultânea deixam
+            // dois vigentes. Só no caminho que escreve, para a recarga idêntica não prender ninguém.
+            await lockPartyTx(tx, actor.tenantId, input.partyId);
             await tx.partyContact.updateMany({ where: { tenant_id: actor.tenantId, party_id: input.partyId, kind: input.kind, is_current: true }, data: { is_current: false } });
             const created = await tx.partyContact.create({ data: { tenant_id: actor.tenantId, party_id: input.partyId,
               kind: input.kind, source: input.source, street: input.street ?? null, number: input.number ?? null,

@@ -426,6 +426,8 @@ const requestedUrls: string[] = [];
 function installFetch(table: RouteTable): void {
   const impl: FetchImpl = async (input) => {
     const url = String(input);
+    // A contagem das OS antigas sem pátio (F3) é outro pedido: nesta suíte não há nenhuma.
+    if (url.includes("yard=none&limit=1")) return new Response(JSON.stringify({ items: [], pagination: { limit: 1, offset: 0, total: 0 } }), { status: 200, headers: { "content-type": "application/json" } });
     requestedUrls.push(url);
     for (const [pattern, respond] of table) if (pattern.test(url)) return respond(url);
     throw new Error(`rota não prevista no stub de fetch: ${url}`);

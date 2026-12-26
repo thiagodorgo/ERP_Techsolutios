@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-senha-convite-f1-t13",
+  "reason": "Registra no ratchet T13 o destino da chave do upsert da credencial que saiu de setPasswordAndRevoke: a B-SENHA-CONVITE-ANTES-DO-EMAIL F1 extraiu o upsert para upsertPairPassword (mesmo acesso local_auth_credentials, mesma chave composta tenant_id_user_id), então a chave antiga some e a nova entra em NOVAS_APOS_CONVERSAO.",
+  "decisionRef": "B-SENHA-CONVITE-F1",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.setPasswordAndRevoke\ttx.localAuthCredential\tlocalAuthCredential.upsert\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: o upsert da credencial saiu de setPasswordAndRevoke para a função própria upsertPairPassword (extraída para ser usada pelos dois caminhos — o par do link e os irmãos da família). A chave NOVA (upsertPairPassword.localAuthCredential.upsert, o mesmo acesso, mesma chave composta tenant_id_user_id, mesma contagem ×1) está registrada com motivo em NOVAS_APOS_CONVERSAO no guarda."
+    }
+  ]
+}

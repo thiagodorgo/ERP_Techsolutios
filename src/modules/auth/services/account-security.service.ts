@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { hashPassword } from "./password.service.js";
 import {
   createOpaqueToken,
@@ -128,6 +130,11 @@ export interface AccountSecurityRepository {
   runSecondFactorUnit?<R>(
     tenantId: string,
     userId: string,
+    work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient) => Promise<R>,
+  ): Promise<R>;
+  // A unidade travada do pedido de recuperação: os desafios da família inteira gravados juntos, um pedido por vez.
+  runPasswordRecoveryUnit?<R>(
+    pairs: readonly RecoveryPair[],
     work: (repository: AccountSecurityRepository) => Promise<R>,
   ): Promise<R>;
   // B-EMAIL-SES — auditoria `critical` da falha de envio (só `purpose`, `failureClass` e `provider`).
@@ -156,14 +163,25 @@ export type AccountSecurityDeliveryInput = {
   readonly expiresAt: Date;
   readonly tenantId: string;
   readonly userId: string;
-  // Chave do limite POR PESSOA (a mesma nas contas irmãs da família de senha). Sem ela vale o `userId`.
-  readonly personId?: string;
+  // Chaves do limite POR PESSOA (uma por par da família de senha). Sem elas vale só o `userId`.
+  readonly personKeys?: readonly string[];
+  // O envio já foi reservado no limite por `admit`: a entrega não conta de novo nem barra.
+  readonly admitted?: boolean;
 };
+
+// Abre a sessão DENTRO da unidade travada do 2º fator (`tx`; ausente nos dublês sem banco): ela só existe se o passe
+// foi consumido na mesma transação, e a troca de senha, que toma as mesmas travas, a alcança.
+export type SecondFactorSessionOpener<S> = (
+  pair: SecurityLoginPair,
+  method: SecondFactorMethod,
+  tx?: Prisma.TransactionClient,
+) => Promise<S>;
 
 export type AccountSecurityDelivery = {
   isAvailable(): boolean;
   // Opcional: os dublês antigos não limitam; a entrega por e-mail real limita por usuário e por organização.
-  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean;
+  // Verdadeiro RESERVA o envio, antes de gravar: quem grava um link novo tem o envio garantido no limite.
+  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personKeys?: readonly string[] }): boolean;
   deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void>;
   deliverPasswordRecovery(input: AccountSecurityDeliveryInput): Promise<void>;
 };
@@ -200,7 +218,8 @@ export class AccountSecurityError extends Error {
       | "inactive_account"
       | "delivery_unavailable"
       | "delivery_rate_limited"
-      | "invitation_not_pending",
+      | "invitation_not_pending"
+      | "account_security_unavailable",
     readonly statusCode: number,
   ) {
     super(reason);
@@ -226,8 +245,10 @@ export class AccountSecurityService {
     if (!this.delivery.isAvailable()) throw new AccountSecurityError("delivery_unavailable", 503);
     const user = await this.repository.findSecurityUserById(tenantId, userId);
     assertEligible(user);
-    // B-EMAIL-SES — limite por usuário e por organização ANTES de gravar: o convite anterior continua valendo.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId })) {
+    // B-SENHA-CONVITE (CA-01/CA-19) — o limite é POR PESSOA e vem ANTES de gravar (o convite anterior continua
+    // valendo): a entrega só passa se TODAS as chaves da família tiverem ficha.
+    const personKeys = personLimitKeys(await this.passwordFamilyPairs(tenantId, userId));
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId, personKeys })) {
       throw new AccountSecurityError("delivery_rate_limited", 429);
     }
     const token = sealActionToken(tenantId, user.email, this.rootSecret);
@@ -241,7 +262,7 @@ export class AccountSecurityService {
       actorUserId,
     });
     try {
-      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId });
+      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId, personKeys, admitted: Boolean(this.delivery.admit) });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId, actorUserId, purpose: "invitation" });
       throw new AccountSecurityError("delivery_unavailable", 503);
@@ -313,37 +334,43 @@ export class AccountSecurityService {
     // Anti-enumeração: inexistente, usuário inativo e organização inativa produzem exatamente o
     // mesmo retorno público e não chamam a entrega.
     if (!isEligible(user)) return null;
-    const family = this.repository.familyPairsOf
-      ? await this.repository.familyPairsOf(tenantId, user.userId)
-      : [{ tenantId, userId: user.userId }];
-    const personId = [user.userId, ...family.map((pair) => pair.userId)].sort()[0]!;
-    // B-EMAIL-SES — acima do limite: mesma resposta pública, sem desafio novo e sem envio.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personId })) {
+    const family = await this.passwordFamilyPairs(tenantId, user.userId);
+    const personKeys = personLimitKeys(family);
+    // B-SENHA-CONVITE (CA-01/CA-19) — acima do limite POR PESSOA: mesma resposta pública, sem desafio novo e sem envio.
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId, personKeys })) {
       return family;
     }
     const issuedAt = this.clock().getTime();
     const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
     const expiresAt = new Date(issuedAt + PASSWORD_RECOVERY_TTL_MS);
     // Pedido novo derruba os links pendentes das contas irmãs: cada uma recebe um desafio cujo segredo ninguém tem, o
-    // que revoga os anteriores pelo mesmo caminho do pedido comum.
-    for (const pair of family) {
-      if (pair.tenantId === tenantId && pair.userId === user.userId) continue;
-      await this.repository.replacePasswordRecovery({
-        tenantId: pair.tenantId,
-        userId: pair.userId,
-        tokenHash: hashOpaqueValue(createOpaqueToken()),
+    // que revoga os anteriores pelo mesmo caminho do pedido comum. Tudo numa unidade só: entre pedidos simultâneos,
+    // vale exatamente o link do último a gravar.
+    const replaceFamily = async (repository: AccountSecurityRepository): Promise<void> => {
+      for (const pair of family) {
+        if (pair.tenantId === tenantId && pair.userId === user.userId) continue;
+        await repository.replacePasswordRecovery({
+          tenantId: pair.tenantId,
+          userId: pair.userId,
+          tokenHash: hashOpaqueValue(createOpaqueToken()),
+          expiresAt,
+        });
+      }
+      await repository.replacePasswordRecovery({
+        tenantId,
+        userId: user.userId,
+        tokenHash: hashOpaqueValue(token),
+        ...(requestFingerprint ? { requestHash: hashOpaqueValue(requestFingerprint) } : {}),
         expiresAt,
       });
-    }
-    await this.repository.replacePasswordRecovery({
-      tenantId,
-      userId: user.userId,
-      tokenHash: hashOpaqueValue(token),
-      ...(requestFingerprint ? { requestHash: hashOpaqueValue(requestFingerprint) } : {}),
-      expiresAt,
-    });
+    };
+    await (this.repository.runPasswordRecoveryUnit
+      ? this.repository.runPasswordRecoveryUnit(family, replaceFamily)
+      : replaceFamily(this.repository));
     try {
-      await this.delivery.deliverPasswordRecovery({ email: user.email, token, expiresAt, tenantId, userId: user.userId, personId });
+      await this.delivery.deliverPasswordRecovery({
+        email: user.email, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
+      });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
       // O endpoint público continua uniforme; a indisponibilidade deve ser observada internamente
@@ -369,6 +396,10 @@ export class AccountSecurityService {
 
   async completePasswordRecovery(token: string, password: string): Promise<PasswordConsumptionResult> {
     return this.consumePassword(token, password, "recovery");
+  }
+
+  private async passwordFamilyPairs(tenantId: string, userId: string): Promise<readonly RecoveryPair[]> {
+    return this.repository.familyPairsOf ? this.repository.familyPairsOf(tenantId, userId) : [{ tenantId, userId }];
   }
 
   async startMfaEnrollment(input: {
@@ -514,15 +545,16 @@ export class AccountSecurityService {
     return challenge;
   }
 
-  async verifyLoginChallenge(token: string, code: string): Promise<{
+  async verifyLoginChallenge<S = undefined>(token: string, code: string, openSession?: SecondFactorSessionOpener<S>): Promise<{
     readonly challenge: StoredMfaLoginChallenge;
     readonly method: Exclude<SecondFactorMethod, "enrollment">;
     readonly recoveryCodesRemaining: number;
+    readonly session?: S;
   }> {
     const challenge = await this.inspectLoginChallenge(token, "verify");
     // B-SEG-2FA-PASSE (F3) — o erro de código DEVOLVE (o contador precisa confirmar antes de virar exceção); passe
     // fechado e bloqueio LANÇAM sem ter gravado nada; passe que não se consome desfaz o código gasto.
-    const outcome = await this.inSecondFactorUnit(challenge, async (repository) => {
+    const outcome = await this.inSecondFactorUnit(challenge, async (repository, tx) => {
       await assertChallengeStillOpen(repository, challenge, token);
       const enrollment = await repository.findEnrollment(challenge.tenantId, challenge.userId);
       if (enrollment?.lockedUntil && enrollment.lockedUntil > this.clock()) {
@@ -545,7 +577,8 @@ export class AccountSecurityService {
       const recoveryCodesRemaining = repository.countRemainingRecoveryCodes
         ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
         : 0;
-      return { method, recoveryCodesRemaining };
+      const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), method, tx);
+      return { method, recoveryCodesRemaining, session };
     });
     if ("error" in outcome) throw outcome.error;
     return { challenge, ...outcome };
@@ -553,7 +586,7 @@ export class AccountSecurityService {
 
   private inSecondFactorUnit<R>(
     challenge: StoredMfaLoginChallenge,
-    work: (repository: AccountSecurityRepository) => Promise<R>,
+    work: (repository: AccountSecurityRepository, tx?: Prisma.TransactionClient) => Promise<R>,
   ): Promise<R> {
     return this.repository.runSecondFactorUnit
       ? this.repository.runSecondFactorUnit(challenge.tenantId, challenge.userId, work)
@@ -575,26 +608,33 @@ export class AccountSecurityService {
     })) };
   }
 
-  async confirmChallengeEnrollment(token: string, code: string): Promise<{
+  async confirmChallengeEnrollment<S = undefined>(token: string, code: string, openSession?: SecondFactorSessionOpener<S>): Promise<{
     readonly challenge: StoredMfaLoginChallenge;
     readonly recoveryCodes: readonly string[];
+    readonly session?: S;
   }> {
     const challenge = await this.inspectLoginChallenge(token, "enroll");
     // B-SEG-2FA-PASSE (F3) — ativar, criar os códigos e consumir o passe na MESMA unidade: com 401, nada fica ativo.
-    const result = await this.inSecondFactorUnit(challenge, async (repository) => {
+    const result = await this.inSecondFactorUnit(challenge, async (repository, tx) => {
       await assertChallengeStillOpen(repository, challenge, token);
-      return this.confirmMfaEnrollment(
+      const { recoveryCodes } = await this.confirmMfaEnrollment(
         { tenantId: challenge.tenantId, userId: challenge.userId, code },
         repository,
         () => consumeChallengeAndClearFailures(repository, challenge),
       );
+      const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), "enrollment", tx);
+      return { recoveryCodes, session };
     });
-    return { challenge, recoveryCodes: result.recoveryCodes };
+    return { challenge, ...result };
   }
 
-  async readLoginPairForChallenge(challenge: StoredMfaLoginChallenge): Promise<SecurityLoginPair> {
-    if (!this.repository.readLoginPair) throw new AccountSecurityError("second_factor_check_unavailable", 503);
-    const pair = await this.repository.readLoginPair(challenge.tenantId, challenge.userId);
+  async readLoginPairForChallenge(
+    challenge: StoredMfaLoginChallenge,
+    // Na unidade travada, o repositório dela.
+    repository: AccountSecurityRepository = this.repository,
+  ): Promise<SecurityLoginPair> {
+    if (!repository.readLoginPair) throw new AccountSecurityError("second_factor_check_unavailable", 503);
+    const pair = await repository.readLoginPair(challenge.tenantId, challenge.userId);
     if (!pair) throw new AccountSecurityError("inactive_account", 401);
     return pair;
   }
@@ -666,6 +706,13 @@ async function consumeChallengeAndClearFailures(
 
 export function requiresMfaForPermissions(permissions: readonly string[]): boolean {
   return requiresSecondFactorForAccess({ roles: [], permissions });
+}
+
+// B-SENHA-CONVITE (CA-01/CA-19) — as chaves do limite POR PESSOA: UMA por par (organização, usuário) da família de
+// senha. Nunca a menor nem a identidade: a menor muda quando entra outra organização, e a identidade muda de "nenhuma"
+// para "uma" na primeira religação. As chaves nunca vão para log, auditoria nem e-mail.
+function personLimitKeys(family: readonly RecoveryPair[]): readonly string[] {
+  return family.map(recoveryPairKey);
 }
 
 function recoveryPairKey(pair: RecoveryPair): string {

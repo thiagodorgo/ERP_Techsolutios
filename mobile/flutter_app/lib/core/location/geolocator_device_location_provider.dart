@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:geolocator/geolocator.dart' as geo;
 
 import 'device_location_provider.dart';
 import 'field_location_models.dart';
 import 'location_consent_store.dart';
+import 'location_tracking_settings.dart';
 
 abstract class GeolocatorLocationPort {
   Future<bool> isLocationServiceEnabled();
@@ -24,13 +26,27 @@ abstract interface class LocationGateGeolocatorPort {
   Future<bool> openLocationSettings();
 }
 
+/// Posições contínuas, para o trabalho seguir com o app minimizado. Separada
+/// da porta histórica pelo mesmo motivo do portão.
+abstract interface class LocationUpdatesGeolocatorPort {
+  Stream<geo.Position> positionUpdates(geo.LocationSettings settings);
+}
+
 class NativeGeolocatorLocationPort
-    implements GeolocatorLocationPort, LocationGateGeolocatorPort {
+    implements
+        GeolocatorLocationPort,
+        LocationGateGeolocatorPort,
+        LocationUpdatesGeolocatorPort {
   const NativeGeolocatorLocationPort();
 
   @override
   Future<bool> isLocationServiceEnabled() {
     return geo.Geolocator.isLocationServiceEnabled();
+  }
+
+  @override
+  Stream<geo.Position> positionUpdates(geo.LocationSettings settings) {
+    return geo.Geolocator.getPositionStream(locationSettings: settings);
   }
 
   @override
@@ -74,17 +90,83 @@ class NativeGeolocatorLocationPort
 }
 
 class GeolocatorDeviceLocationProvider
-    implements DeviceLocationProvider, DeviceLocationStatusReader {
+    implements
+        DeviceLocationProvider,
+        DeviceLocationStatusReader,
+        ContinuousLocationTracker {
   GeolocatorDeviceLocationProvider({
     required GeolocatorLocationPort port,
     required LocationConsentStore consentStore,
     this.timeout = const Duration(seconds: 12),
+    DateTime Function()? clock,
   }) : _port = port,
-       _consentStore = consentStore;
+       _consentStore = consentStore,
+       _clock = clock ?? DateTime.now;
 
   final GeolocatorLocationPort _port;
   final LocationConsentStore _consentStore;
   final Duration timeout;
+  final DateTime Function() _clock;
+
+  /// Uma posição do fluxo contínuo vale como "a de agora" por duas cadências.
+  static const _updateFreshness = Duration(minutes: 2);
+
+  StreamSubscription<geo.Position>? _updates;
+  int _trackingCycle = 0;
+  geo.Position? _lastUpdate;
+  DateTime? _lastUpdateAt;
+
+  @override
+  void startTracking() {
+    final port = _port;
+    if (port is! LocationUpdatesGeolocatorPort) return;
+    unawaited(
+      _openUpdates(port as LocationUpdatesGeolocatorPort, ++_trackingCycle),
+    );
+  }
+
+  Future<void> _openUpdates(
+    LocationUpdatesGeolocatorPort port,
+    int cycle,
+  ) async {
+    try {
+      // O mesmo portão da leitura avulsa: sem aceite e sem permissão, nada
+      // é pedido ao aparelho.
+      if (!await _consentStore.hasAcceptedManualCapture()) return;
+      if (_permissionUnavailable(await _port.checkPermission()) != null) return;
+      // Parou (ou outro pedido começou) durante a conferência.
+      if (cycle != _trackingCycle || _updates != null) return;
+      _updates = port
+          .positionUpdates(locationTrackingSettings(defaultTargetPlatform))
+          .listen(
+            (position) {
+              _lastUpdate = position;
+              _lastUpdateAt = _clock();
+            },
+            onError: (Object _) {
+              _lastUpdate = null;
+            },
+          );
+    } catch (_) {
+      // Sem o fluxo contínuo a captura segue pela leitura avulsa.
+    }
+  }
+
+  @override
+  void stopTracking() {
+    _trackingCycle++;
+    final updates = _updates;
+    _updates = null;
+    _lastUpdate = null;
+    _lastUpdateAt = null;
+    if (updates != null) unawaited(updates.cancel());
+  }
+
+  geo.Position? _recentUpdate() {
+    final at = _lastUpdateAt;
+    if (at == null || _clock().difference(at) > _updateFreshness) return null;
+    return _lastUpdate;
+  }
 
   @override
   Future<DeviceLocationStatus> status() async {
@@ -134,6 +216,13 @@ class GeolocatorDeviceLocationProvider
     final unavailable = _permissionUnavailable(permission);
     if (unavailable != null) {
       return DeviceLocationResult.unavailable(unavailable);
+    }
+
+    // Um só fluxo: com as posições contínuas ligadas, a leitura usa a última
+    // delas em vez de pedir outra ao aparelho.
+    final recent = _recentUpdate();
+    if (recent != null) {
+      return DeviceLocationResult.available(_fixFromPosition(recent));
     }
 
     try {

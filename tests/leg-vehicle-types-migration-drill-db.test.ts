@@ -71,6 +71,7 @@ async function grants(): Promise<Record<string, string[]>> {
        JOIN roles r ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id
       WHERE p.key = ANY($1::text[])
+        AND r.tenant_id IS NULL
       ORDER BY 1, 2`,
     [...KEYS],
   )) as Array<{ role: string; permission: string }>;

@@ -13,20 +13,20 @@ tela o que a sessão não permite.
 ```bash
 cd mobile/flutter_app
 flutter pub get
-flutter run
+flutter run --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local
 ```
 
-Sem nenhum `--dart-define`, o app abre no **modo de demonstração local**: login local, organização
-de demonstração e dados de exemplo, sem chamar o servidor.
+O modo de demonstração local exige as duas opções acima. Sem elas, a entrada é remota;
+sem endereço de servidor configurado, o aplicativo mostra uma mensagem na entrada.
 
 ## Configuração de build (`--dart-define`)
 
 | Chave | Padrão | O que faz |
 |---|---|---|
-| `ERP_AUTH_MODE` | `local` | `local` usa o login de demonstração; `remote` usa o login real no servidor. |
+| `ERP_AUTH_MODE` | `remote` | `local` só usa demonstração quando `ERP_ENV=dev`; qualquer outra combinação usa o servidor. |
 | `ERP_ENV` | `production` | `dev` liga as ferramentas de desenvolvimento (tela de diagnóstico, acesso rápido no login). Build de produção nunca usa `dev`. |
-| `API_BASE_URL` | `http://10.0.2.2:3000` | Endereço do servidor da API. O padrão é o computador local visto pelo emulador Android. |
-| `PORTAL_BASE_URL` | `http://10.0.2.2:3100` | Endereço do portal público usado pela Autoridade para desafio, contexto e saída. |
+| `API_BASE_URL` | desenvolvimento: `http://10.0.2.2:3000`; produção: vazio | Endereço absoluto da API, obrigatório na entrada remota. Em produção exige HTTPS e host não local. |
+| `PORTAL_BASE_URL` | desenvolvimento: `http://10.0.2.2:3100`; produção: vazio | Endereço do portal público da Autoridade. Em produção exige HTTPS e host não local; sua ausência não bloqueia o técnico. |
 | `ERP_APP_VERSION` | `1.0.0` | Versão informada na telemetria. Mantenha igual ao `version:` do `pubspec.yaml`. |
 
 Exemplo de build ligado a um servidor:
@@ -43,7 +43,12 @@ flutter run \
 ```bash
 dart format --output=none --set-exit-if-changed lib test
 flutter analyze
-flutter test --reporter compact
+flutter test --concurrency=2 test/core/config \
+  test/features/bmobile_gate_chave_test.dart \
+  test/features/bsan319b_acesso_nao_permitido_test.dart --reporter compact
+flutter test --concurrency=2 --reporter compact \
+  --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local \
+  --dart-define=API_BASE_URL=http://10.0.2.2:3000
 ```
 
 O CI usa a versão fixa do Flutter definida em `.github/workflows/ci.yml`. Os testes de cada

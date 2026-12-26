@@ -75,6 +75,8 @@ export function legacyBillingErrorMessage(reason: string | null, status: number)
       return "Há cobranças novas com a mesma descrição. Descreva cada uma de um jeito.";
     case "charge_permission_required":
       return "Seu perfil não lança cobrança nova. Marque uma já lançada ou chame o gestor.";
+    case "organization_scope_required":
+      return "Lançar cobrança nova com valor digitado exige acesso à organização inteira. Marque uma cobrança já lançada ou peça a quem vê a empresa inteira.";
     default:
       break;
   }
@@ -190,6 +192,7 @@ export function adaptReview(response: unknown): LegacyReview {
     paidOn: day(data.legacy.paidOn),
     charges: (Array.isArray(data.otherCharges) ? data.otherCharges : []).map(adaptCharge).filter((charge): charge is LegacyErpCharge => charge !== null),
     effect: adaptEffect(data.effect),
+    canPostNewItems: data.canPostNewItems === true,
   };
 }
 

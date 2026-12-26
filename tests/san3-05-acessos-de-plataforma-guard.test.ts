@@ -942,10 +942,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M11-05: setPasswordAndRevoke é helper privado chamado SÓ de consumeInvitationAndSetPassword e de consumePasswordRecoveryAndSetPassword, os dois dentro do callback de withTenantRls; o tx recebido tem o GUC da organização como 1ª instrução da transação (src/database/rls.ts) e o updateMany que revoga as sessões repete tenant_id e user_id.",
   ],
   [
-    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.setPasswordAndRevoke", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M11-05: o mesmo helper e o mesmo tx dos dois consume*; o upsert da credencial usa a chave composta tenant_id_user_id e repete tenant_id nos dados — nenhuma escrita sai da organização do token de uso único consumido na transação.",
-  ],
-  [
     k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-LEG-M11-05: a trilha do convite emitido nasce dentro do callback de withTenantRls de replaceInvitation; o tx já tem o GUC da organização e o create repete tenant_id, actor_user_id e entity_id do convite criado na mesma transação.",
   ],
@@ -1586,9 +1582,26 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` (o laço de `writePasswordToFamily`) revoga as sessões dos outros pares da família da senha no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita e o do token reposto no finally; o repositório repete tenant_id e user_id. T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts provam sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
+  // B-SENHA-CONVITE-ANTES-DO-EMAIL F1: as 5 chaves novas do repositório dos fluxos de conta, coladas da saída do gerador no head do bloco.
   [
-    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×1"),
-    "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` grava o hash recuperado nos outros pares da família da senha (vínculos não-religação da mesma identidade, `readActorPasswordFamily`) no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita; o repositório filtra tenant_id + user_id. T-04/T-05 provam sob papel NOSUPERUSER NOBYPASSRLS.",
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.lockFamilyCredentials", "tx", "RAW-SQL($queryRaw)", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: lockFamilyCredentials é o 2º passo da escrita da família (depois de lockPersonPasswordFlow) e trava as credenciais em ordem fixa (tenant_id, user_id) com SELECT ... FOR UPDATE /* pessoa-credenciais */, dentro do tx de withTenantRls de consumeInvitationAndSetPassword/consumePasswordRecoveryAndSetPassword (GUC da organização como 1ª instrução — src/database/rls.ts); o SELECT repete tenant_id e a tabela é FORCE RLS. T-06 de tests/b-senha-convite-pessoa-db.test.ts prova a ordem fixa da família sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.revokeOpenLinks", "tx.passwordRecoveryChallenge", "passwordRecoveryChallenge.updateMany", "password_recovery_challenges", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: revokeOpenLinks revoga os desafios de recuperação dos pares-irmãos da mesma pessoa quando um link é usado; o updateMany restringe por tenant_id + user_id (chave composta) dentro do tx de withTenantRls de consumeInvitationAndSetPassword. T-03 de tests/b-senha-convite-pessoa-db.test.ts prova a revogação cruzada dos irmãos sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.revokeOpenLinks", "tx.userInvitation", "userInvitation.updateMany", "user_invitations", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: o mesmo revokeOpenLinks revoga os convites abertos dos pares-irmãos da mesma pessoa (updateMany por tenant_id + user_id) no mesmo tx de withTenantRls; complementa a revogação do convite do próprio par já registrada no bloco B-LEG-M11-05. Coberto por T-03 de tests/b-senha-convite-pessoa-db.test.ts (o link usado revoga os outros da mesma pessoa).",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.upsertPairPassword", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: o upsert da credencial saiu de setPasswordAndRevoke para a função própria upsertPairPassword, usada por applyPersonPassword (aceite do convite) e por writeRecoveredPasswordToFamily (recuperação da família); chave composta tenant_id_user_id e tenant_id repetido nos dados, no tx de withTenantRls do consume*. A chave antiga (setPasswordAndRevoke.localAuthCredential.upsert) saiu do guarda via t13/changes/b-senha-convite-f1-t13.json. T-04/T-23 de tests/b-senha-convite-pessoa-db.test.ts provam a gravação da senha em todos os pátios da pessoa.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.writeRecoveredPasswordToFamily", "tx.user", "user.findFirstOrThrow", "users", "PARAMETRO(tx)", "×1"),
+    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: writeRecoveredPasswordToFamily resolve cada par da família (readActorPasswordFamily) por tx.user.findFirstOrThrow (tenant_id + user_id) para setIdentityRlsContext do par antes de upsertPairPassword, no tx de withTenantRls de consumePasswordRecoveryAndSetPassword. Coberto por T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts e por T-04/T-23 de tests/b-senha-convite-pessoa-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.appendReplacementAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),

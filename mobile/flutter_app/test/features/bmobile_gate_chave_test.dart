@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/config/app_config.dart';
+import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -25,7 +27,6 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
-import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -119,7 +120,10 @@ class _RotaDoApp extends StatelessWidget {
   Widget build(BuildContext context) {
     appRouter.go(local);
     return ProviderScope(
-      overrides: [bootstrapSessionProvider.overrideWith((_) async => sessao)],
+      overrides: [
+        bootstrapSessionProvider.overrideWith((_) async => sessao),
+        syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
+      ],
       child: MaterialApp.router(routerConfig: appRouter),
     );
   }
@@ -266,42 +270,29 @@ void main() {
       );
       expect(_bloqueado, findsNothing);
       expect(find.text('Acesso não permitido'), findsNothing);
-      expect(
-        find.text('Esta área não está disponível nesta versão do aplicativo.'),
-        findsOneWidget,
-      );
+      if (kIsDevMode) {
+        expect(find.byType(DiagnosticsScreen), findsOneWidget);
+      } else {
+        expect(
+          find.text(
+            'Esta área não está disponível nesta versão do aplicativo.',
+          ),
+          findsOneWidget,
+        );
+      }
     });
   });
 
   // ── T3: a régua do app é a da rota, célula a célula ───────────────────────
 
-  // B-LEG-M02-03c (T-22) — o atalho "Vistoria de pátio" do Início segue o G6.
-  group('T1 — G6, atalho Vistoria de pátio da tela inicial (T-22)', () {
-    Finder atalho() =>
-        find.widgetWithText(MobileActionTile, 'Vistoria de pátio');
-    for (final papel in _papeis) {
-      testWidgets('G6 · $papel', (tester) async {
-        final sessao = _sessaoDoPapel(papel);
-        await _montar(
-          tester,
-          _inicio(sessao, tela: HomeScreen(session: sessao)),
-        );
-        expect(atalho(), _libera(papel, 'G6') ? findsOneWidget : findsNothing);
-      });
-    }
-    testWidgets('o atalho abre a lista de pátio', (tester) async {
-      final sessao = _sessaoDoPapel('field_technician');
+  // COMUM-APP-VISUAL-2412 (F01): o atalho "Vistoria de pátio" saiu do Início — a rota
+  // /yard-processes não existe no roteador real, então o atalho apontava para lugar nenhum.
+  // O gate G6 continua valendo (T3); só não há mais atalho na home.
+  group('T1 — G6, sem atalho de Vistoria de pátio no Início (F01)', () {
+    testWidgets('nenhum papel vê o atalho', (tester) async {
+      final sessao = _sessaoDoPapel('tenant_admin');
       await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      expect(_libera('field_technician', 'G6'), isTrue);
-      await tester.tap(atalho());
-      await tester.pumpAndSettle();
-      expect(find.text('rota da lista de pátio'), findsOneWidget);
-    });
-    testWidgets('G6_sem_modulo → sem o atalho', (tester) async {
-      final sessao = _sessaoDoCaso('G6_sem_modulo');
-      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      expect(_caso('G6_sem_modulo')['libera'], isFalse);
-      expect(atalho(), findsNothing);
+      expect(find.text('Vistoria de pátio'), findsNothing);
     });
   });
 
@@ -345,7 +336,25 @@ void main() {
 
   group('T5 — Diagnóstico na tela inicial só com modoDev', () {
     Finder icone() => find.byTooltip('Diagnóstico');
-    Finder atalho() => find.widgetWithText(MobileActionTile, 'Diagnóstico');
+    Finder atalho() => find.ancestor(
+      of: find.text('Diagnóstico'),
+      matching: find.byKey(const Key('home-diagnostico')),
+    );
+    // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (sincronização
+    // automática). A âncora de rolagem vira "Despesas", o atalho fixo do
+    // tenant_admin (que tem expense_report:create).
+    Finder despesas() => find.ancestor(
+      of: find.text('Despesas'),
+      matching: find.byKey(const Key('home-despesas')),
+    );
+
+    // COMUM-APP-VISUAL-2412: os atalhos ficam abaixo de "Seu dia"; no estoque
+    // vazio da fixture eles caem abaixo da dobra — rola até a fileira (o
+    // ícone do cabeçalho é fixo e continua achável). A régua do teste não muda.
+    Future<void> rolarAteAtalhos(WidgetTester tester) async {
+      await tester.scrollUntilVisible(despesas(), 300);
+      await tester.pumpAndSettle();
+    }
 
     testWidgets('modoDev: false → sem o ícone e sem o atalho', (tester) async {
       final sessao = _sessaoDoPapel('tenant_admin');
@@ -353,6 +362,7 @@ void main() {
         tester,
         _inicio(sessao, tela: HomeScreen(session: sessao, modoDev: false)),
       );
+      await rolarAteAtalhos(tester);
       expect(icone(), findsNothing);
       expect(atalho(), findsNothing);
     });
@@ -362,35 +372,31 @@ void main() {
         tester,
         _inicio(sessao, tela: HomeScreen(session: sessao, modoDev: true)),
       );
+      await rolarAteAtalhos(tester);
       expect(icone(), findsOneWidget);
       expect(atalho(), findsOneWidget);
     });
-    testWidgets(
-      'sem o argumento → o padrão é o de produção (sem Diagnóstico)',
-      (tester) async {
-        final sessao = _sessaoDoPapel('tenant_admin');
-        await _montar(
-          tester,
-          _inicio(sessao, tela: HomeScreen(session: sessao)),
-        );
-        expect(icone(), findsNothing);
-        expect(atalho(), findsNothing);
-      },
-    );
+    testWidgets('sem o argumento → acompanha o ambiente do build', (
+      tester,
+    ) async {
+      final sessao = _sessaoDoPapel('tenant_admin');
+      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
+      await rolarAteAtalhos(tester);
+      expect(icone(), kIsDevMode ? findsOneWidget : findsNothing);
+      expect(atalho(), kIsDevMode ? findsOneWidget : findsNothing);
+    });
 
     // J-561, C2B-04: o app de verdade monta `const HomeScreen()` (router.dart), que lê a sessão pelo provider. O
-    // atalho "Sincronizar" prova que a home do provider foi montada (não é o carregamento nem o erro).
-    Finder sincronizar() =>
-        find.widgetWithText(MobileActionTile, 'Sincronizar');
-
+    // atalho "Despesas" prova que a home do provider foi montada (não é o carregamento nem o erro).
     testWidgets(
-      'pelo ramo do provider (const HomeScreen(), o do app) → sem Diagnóstico',
+      'pelo ramo do provider (const HomeScreen(), o do app) → acompanha o ambiente',
       (tester) async {
         final sessao = _sessaoDoPapel('tenant_admin');
         await _montar(tester, _inicio(sessao, tela: const HomeScreen()));
-        expect(sincronizar(), findsOneWidget);
-        expect(icone(), findsNothing);
-        expect(atalho(), findsNothing);
+        await rolarAteAtalhos(tester);
+        expect(despesas(), findsOneWidget);
+        expect(icone(), kIsDevMode ? findsOneWidget : findsNothing);
+        expect(atalho(), kIsDevMode ? findsOneWidget : findsNothing);
       },
     );
     testWidgets(
@@ -401,7 +407,8 @@ void main() {
           tester,
           _inicio(sessao, tela: const HomeScreen(modoDev: true)),
         );
-        expect(sincronizar(), findsOneWidget);
+        await rolarAteAtalhos(tester);
+        expect(despesas(), findsOneWidget);
         expect(icone(), findsOneWidget);
         expect(atalho(), findsOneWidget);
       },

@@ -548,7 +548,7 @@ test("[CA-08] rota da decisão: manager (só damages:update) recebe 403; tenant_
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
   const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
-    const vehicle = await call("/api/v1/vehicles", "POST", headers(registrar, "tenant_admin"), { plate: "TOI8A08", model: "Guincho" });
+    const vehicle = await call("/api/v1/vehicles", "POST", headers(registrar, "tenant_admin"), { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "TOI8A08", model: "Guincho" });
     assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
     const profile = await call("/api/v1/operator-profiles", "POST", headers(registrar, "tenant_admin"), {
       user_id: randomUUID(),

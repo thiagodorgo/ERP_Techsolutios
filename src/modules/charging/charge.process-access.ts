@@ -58,9 +58,9 @@ export async function assertChargeProcessInScope(
   processId: string,
   getProcess: ChargeProcessReader,
   notFound: () => ChargeError = chargeProcessNotFoundError,
-): Promise<void> {
+): Promise<unknown> {
   try {
-    await getProcess(actor, processId); // recorte-patio-03r gate
+    return await getProcess(actor, processId); // recorte-patio-03r gate
   } catch (error) {
     if (error instanceof ImpoundError && error.statusCode === 404 && error.code === "IMPOUND_NOT_FOUND") {
       throw notFound(); // recorte-patio-03r uniform

@@ -2051,6 +2051,10 @@
   "classe": "OS·07a",
   "n": 1
  },
+ "ROTA PATCH /api/v1/work-orders/:workOrderId/yard": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/yard-areas/:areaId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

@@ -43,7 +43,7 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
   /// Um detalhe aberto por vez (`D-PADRAO-BLOCOS-CLICAVEIS`).
   String? _openRow;
 
-  /// A ação em curso ('accept', 'decline' ou 'revoke'), ou nada.
+  /// A ação em curso ('accept' ou 'decline'), ou nada.
   String? _busy;
 
   late final _ConsentScreenSync consentSync = _ConsentScreenSync(this);
@@ -163,7 +163,6 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
       busy: _busy,
       onAccept: () => consentSync.accept(tenantId),
       onDecline: () => consentSync.decline(tenantId),
-      onRevoke: () => consentSync.revoke(tenantId),
       blockedState: _blockedState,
     );
   }
@@ -187,24 +186,20 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
       const _UsageRow(
         id: 'quando',
         icon: Icons.touch_app_outlined,
-        title: 'Ao enviar na OS e a cada minuto',
+        title: 'A cada minuto, durante o uso',
         lines: [locationConsentWhenText],
       ),
       const _UsageRow(
         id: 'fechado',
         icon: Icons.block_outlined,
-        title: 'Com o app fechado, nada',
+        title: 'Com o app encerrado, nada',
         lines: [locationConsentClosedAppText],
       ),
       const _UsageRow(
         id: 'mudar',
-        icon: Icons.undo_outlined,
-        title: 'Retirar o aceite',
-        lines: [
-          'Você pode retirar o aceite em Perfil › Privacidade. Sem o aceite, o app deixa de abrir até você aceitar de novo.',
-          'Ao retirar o aceite, a captura para na hora, e a localização ainda não enviada é apagada do celular. Atendimentos, vistorias, fotos e despesas ficam guardados.',
-          locationConsentHistoryText,
-        ],
+        icon: Icons.history_outlined,
+        title: 'O que fica guardado',
+        lines: [locationConsentHistoryText],
       ),
       _UsageRow(
         id: 'registro',
@@ -260,33 +255,6 @@ class _ConsentScreenSync {
 
   Future<void> decline(String tenantId) =>
       _run('decline', (sync) => sync.decline(tenantId));
-
-  Future<void> revoke(String tenantId) => _confirmAndRevoke(tenantId);
-
-  Future<void> _confirmAndRevoke(String tenantId) async {
-    final confirmed = await showDialog<bool>(
-      context: _state.context,
-      builder: (context) => AlertDialog(
-        title: const Text('Retirar o aceite da localização?'),
-        content: const Text(
-          'O app será bloqueado até você aceitar de novo. O que você já fez continua guardado.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Retirar e bloquear'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await _run('revoke', (sync) => sync.revoke(tenantId));
-    }
-  }
 
   Future<void> _run(
     String action,

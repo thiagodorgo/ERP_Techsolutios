@@ -10,6 +10,7 @@ export function toVehicleDto(vehicle: Vehicle) {
     status: vehicle.status,
     notes: vehicle.notes ?? null,
     isActive: vehicle.isActive,
+    baseYardId: vehicle.baseYardId ?? null,
     createdBy: vehicle.createdBy ?? null,
     updatedBy: vehicle.updatedBy ?? null,
     createdAt: vehicle.createdAt.toISOString(),
@@ -27,6 +28,7 @@ export function toVehicleListDto(result: ListVehiclesResult) {
       year: vehicle.year ?? null,
       status: vehicle.status,
       isActive: vehicle.isActive,
+      baseYardId: vehicle.baseYardId ?? null,
       createdAt: vehicle.createdAt.toISOString(),
     })),
     pagination: {

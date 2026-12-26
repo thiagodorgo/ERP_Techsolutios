@@ -148,7 +148,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('nada é capturado com o app fechado ou minimizado'),
+        find.textContaining('Se você encerrar o app, o envio para.'),
         findsOneWidget,
       );
       expect(find.text('Aceitar captura manual'), findsOneWidget);
@@ -162,27 +162,27 @@ void main() {
       expect(provider.currentLocationCalls, 0);
     });
 
-    testWidgets('12. botao Enviar localizacao agora chama provider uma vez', (
+    // Sem botão de enviar localização (D-DONO-2412): o envio é automático.
+    testWidgets('12. o cartão não tem botão de enviar localização', (
       tester,
     ) async {
       final provider = _CountingDeviceLocationProvider(_fix());
       await tester.pumpWidget(_cardApp(deviceProvider: provider));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Enviar localização agora'));
-      await tester.pumpAndSettle();
-
-      expect(provider.currentLocationCalls, 1);
+      expect(find.text('Enviar localização agora'), findsNothing);
+      expect(find.text('Abrir mapa'), findsOneWidget);
+      expect(provider.currentLocationCalls, 0);
     });
 
-    test('13. adapter nao referencia stream de posicao, timer nem segundo '
-        'plano; o unico stream e o do estado do servico (B-LOC-GATE-APP)', () {
+    // D-DONO-2512-APP-TRES-RESPOSTAS: a localização segue com o app
+    // minimizado. O fluxo contínuo de posição passa a existir, em UM lugar.
+    test('13. adapter sem timer proprio; um so stream de posicao e um so do '
+        'estado do servico, cada um no metodo da porta', () {
       final source = File(
         'lib/core/location/geolocator_device_location_provider.dart',
       ).readAsStringSync();
       final forbidden = [
-        'getPosition'
-            'Stream',
         'Timer'
             '.periodic',
         'Timer(',
@@ -208,7 +208,18 @@ void main() {
         r'Stream\(\);\s*\}',
       );
       expect(body.allMatches(source).length, 1);
-      expect(RegExp('Stream<').allMatches(source).length, 2);
+      final positionStream = RegExp(
+        'getPosition'
+        'Stream',
+      );
+      expect(positionStream.allMatches(source).length, 1);
+      final positionBody = RegExp(
+        r'Stream<geo\.Position> positionUpdates\(geo\.LocationSettings settings\)'
+        r' \{\s*return geo\.Geolocator\.getPosition'
+        r'Stream\(locationSettings: settings\);\s*\}',
+      );
+      expect(positionBody.allMatches(source).length, 1);
+      expect(RegExp('Stream<').allMatches(source).length, 4);
     });
 
     test('14. AutoSyncCoordinator continua sem captura automatica', () async {
@@ -310,7 +321,8 @@ void main() {
   });
 
   group('B-106 arquivos nativos e KPIs', () {
-    test('18. AndroidManifest nao contem permissoes background', () {
+    test('18. AndroidManifest tem o servico em primeiro plano e nao pede '
+        'localizacao em segundo plano', () {
       final manifest = File(
         'android/app/src/main/AndroidManifest.xml',
       ).readAsStringSync();
@@ -328,16 +340,12 @@ void main() {
       );
       expect(
         manifest,
-        isNot(
-          contains(
-            'FOREGROUND_SERVICE'
-            '_LOCATION',
-          ),
-        ),
+        contains('android.permission.FOREGROUND_SERVICE_LOCATION"'),
       );
+      expect(manifest, contains('android.permission.FOREGROUND_SERVICE"'));
     });
 
-    test('19. Info.plist nao contem Always/background location', () {
+    test('19. Info.plist tem o modo de localizacao e nao pede "sempre"', () {
       final plist = File('ios/Runner/Info.plist').readAsStringSync();
 
       expect(plist, contains('NSLocationWhenInUseUsageDescription'));
@@ -360,15 +368,12 @@ void main() {
         ),
       );
       expect(
-        plist,
-        isNot(
-          contains(
-            'UIBackground'
-            'Modes',
-          ),
+        plist.replaceAll('\r\n', '\n'),
+        contains(
+          '<key>UIBackgroundModes</key>\n\t<array>\n'
+          '\t\t<string>location</string>\n\t</array>',
         ),
       );
-      expect(plist, isNot(contains('<string>location</string>')));
     });
 
     test('20. KPIs mantem B-106 no historico e latest pode avancar', () {

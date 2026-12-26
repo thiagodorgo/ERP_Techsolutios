@@ -106,7 +106,7 @@ export function settledDays(dailies: readonly ProcessCharge[]): readonly string[
   return [...new Set(dailies.filter((line) => line.settledAt !== undefined).map((line) => line.refDate!))].sort();
 }
 
-export function toLegacyCheckReviewDto(source: LegacyCheckReviewSource, days: LegacyCheckDays | null, effect: LegacyCheckEffect | null) {
+export function toLegacyCheckReviewDto(source: LegacyCheckReviewSource, days: LegacyCheckDays | null, effect: LegacyCheckEffect | null, canPostNewItems: boolean) {
   const { legacy, lines } = source;
   return {
     status: source.status,
@@ -128,6 +128,7 @@ export function toLegacyCheckReviewDto(source: LegacyCheckReviewSource, days: Le
       amount: centsToMoney(dailyNetCents(line.id, lines)),
       settled: line.settledAt !== undefined,
     })),
+    canPostNewItems, // LEGACY_CHECK_CAN_POST
     effect,
   };
 }

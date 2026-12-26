@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -18,6 +20,8 @@ import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/new_work_order_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -108,6 +112,7 @@ Widget _wrapWo(
   BootstrapSession session = _sessionFull,
   List<WorkOrder> seed = const [],
   List<Override> extra = const [],
+  ThemeData? tema,
 }) {
   final router = GoRouter(
     initialLocation: '/',
@@ -122,7 +127,7 @@ Widget _wrapWo(
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
       ...extra,
     ],
-    child: MaterialApp.router(routerConfig: router),
+    child: MaterialApp.router(routerConfig: router, theme: tema),
   );
 }
 
@@ -157,6 +162,51 @@ Widget _wrapExp(
 void main() {
   // ── 1. WorkOrderListScreen — search bar ─────────────────────────────────
 
+  for (final tema in [
+    ErpMobileTheme.light(),
+    ErpMobileTheme.dark(),
+    ErpMobileTheme.highContrast(),
+  ]) {
+    final c = tema.extension<PsCores>()!;
+    double contraste(Color a, Color b) {
+      final x = a.computeLuminance(), y = b.computeLuminance();
+      return (math.max(x, y) + .05) / (math.min(x, y) + .05);
+    }
+
+    testWidgets('lista ${tema.brightness} campo de busca tem borda 3:1', (
+      t,
+    ) async {
+      await t.pumpWidget(_wrapWo(const WorkOrderListScreen(), tema: tema));
+      await t.pumpAndSettle();
+      final field = t.widget<TextField>(find.byType(TextField));
+      expect(
+        contraste(
+          field.decoration!.enabledBorder!.borderSide.color,
+          c.superficie,
+        ),
+        greaterThanOrEqualTo(3),
+      );
+    });
+    testWidgets('lista ${tema.brightness} filtro inativo tem borda 3:1', (
+      t,
+    ) async {
+      await t.pumpWidget(_wrapWo(const WorkOrderListScreen(), tema: tema));
+      await t.pumpAndSettle();
+      final box = t.widget<Container>(
+        find
+            .ancestor(
+              of: find.text('Agendadas'),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final decoration = box.decoration! as BoxDecoration;
+      expect(
+        contraste(decoration.border!.top.color, decoration.color!),
+        greaterThanOrEqualTo(3),
+      );
+    });
+  }
   group('WorkOrderListScreen — search bar', () {
     testWidgets('1. search bar visivel na tela', (tester) async {
       await tester.pumpWidget(_wrapWo(const WorkOrderListScreen()));
@@ -296,7 +346,7 @@ void main() {
     ) async {
       const etapas = {
         WorkOrderStatus.scheduled: 'A INICIAR',
-        WorkOrderStatus.enRoute: 'EM ROTA',
+        WorkOrderStatus.enRoute: 'A CAMINHO',
         WorkOrderStatus.arrived: 'NO LOCAL',
         WorkOrderStatus.inService: 'EM ATENDIMENTO',
         WorkOrderStatus.completed: 'CONCLUÍDA',
@@ -573,12 +623,16 @@ void main() {
   // ── 8. HomeScreen — greeting + next OS + RDV ────────────────────────────
 
   group('HomeScreen — melhorias B083', () {
-    testWidgets('23. saudacao usa parte do email do usuario', (tester) async {
+    testWidgets('23. cartão mostra função e email sem inventar nome', (
+      tester,
+    ) async {
       await tester.pumpWidget(_wrapExp(HomeScreen(session: _sessionFull)));
       await tester.pumpAndSettle();
 
-      // Cartão do usuário exibe o prefixo do e-mail (tecnico)
-      expect(find.textContaining('tecnico'), findsWidgets);
+      // Sem nome na sessão, não usar o prefixo do e-mail como nome.
+      expect(find.text('Técnico de Campo'), findsOneWidget);
+      expect(find.text(_sessionFull.user.email), findsOneWidget);
+      expect(find.text('tecnico'), findsNothing);
     });
 
     testWidgets('24. proxima OS aparece quando ha OS do tenant', (
@@ -614,10 +668,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      // COMUM-APP-VISUAL-2412: a próxima OS vem em destaque, com a ação de agora.
+      expect(find.text('Instalacao home-os-1'), findsOneWidget);
+      expect(find.text('Iniciar'), findsOneWidget);
     });
 
-    testWidgets('25. RDV summary card aparece com relatorio local', (
+    testWidgets('25. atalho Despesas aparece com relatorio local', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -630,19 +686,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      // COMUM-APP-VISUAL-2412: o cartão-resumo de RDV saiu da home; a porta do RDV é o atalho Despesas.
+      await tester.scrollUntilVisible(find.text('Despesas'), 300);
+      expect(find.text('Despesas'), findsOneWidget);
     });
 
     testWidgets('26. acoes rapidas visiveis com permissoes completas', (
       tester,
     ) async {
       // B-MOBILE-GATE-CHAVE (resposta 2.2): o atalho de Diagnóstico só existe no modo de desenvolvimento.
+      // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (a sincronização é automática).
       await tester.pumpWidget(
         _wrapExp(HomeScreen(session: _sessionFull, modoDev: true)),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Sincronizar'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Despesas'), 300);
+      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.text('Sincronizar'), findsNothing);
       expect(find.text('Diagnóstico'), findsOneWidget);
     });
 
