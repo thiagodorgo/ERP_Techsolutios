@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import type { LegacyImportIssueSeverity, LegacyImportIssueState } from "./legacy-import-issues.types.js";
-import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import type { LegacyCutoverReadinessReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 export const CUTOVER_STAGES = ["T-7", "T0", "opening"] as const;
 export type CutoverStage = (typeof CUTOVER_STAGES)[number];
@@ -55,9 +55,7 @@ type PublicCutoverSummary = {
   readonly gates: Readonly<Record<CutoverGateId, CutoverGateResult>>;
 } & Partial<PublicCutoverCounts & Omit<CutoverIdentity, "batch_ref">>;
 
-export type CutoverGateReport = {
-  readonly status: "ready" | "blocked";
-  readonly blockers: readonly string[];
+export type CutoverGateReport = LegacyCutoverReadinessReport & {
   readonly summary?: PublicCutoverSummary;
   readonly gates: Readonly<Record<CutoverGateId, CutoverGateResult>>;
 };
@@ -158,7 +156,7 @@ export function evidenceDigest(value: unknown): string {
 }
 
 export function isCutoverIdentity(value: CutoverIdentity): boolean {
-  return /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
+  return typeof value.batch_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
     && /^[a-f0-9]{64}$/.test(value.manifest_sha256) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.approved_head)
     && [value.contract_version, value.transformer_version].every((version) => typeof version === "string" && /^[a-zA-Z0-9._@-]{1,64}$/.test(version));
 }

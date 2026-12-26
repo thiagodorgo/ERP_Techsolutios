@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto";
-import { LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
+import { LEGACY_IMPORT_ISSUE_CODES, LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
 import { CUTOVER_DECISION_REFS, CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC, evaluateCutoverOrigins, isCutoverStage, matchesCutoverIdentity, type BoundCutoverOrigin, type CutoverFlowResult, type CutoverGateId, type CutoverGateReport, type CutoverIdentity, type CutoverOrigins, type GateEvidence, type ReadCutoverOrigins } from "./cutover-origins.js";
 
 export type { CutoverGateReport } from "./cutover-origins.js";
 
 /** F10a has no runtime readers. A submitted payload cannot provide its own proof. */
 export function validateCutoverReadiness(input: unknown): CutoverGateReport {
+  if (isRecord(input) && isCutoverStage(input.stage)) return evaluateCutoverOrigins(input.stage);
   const blocked = evaluateCutoverOrigins();
-  if (!isRecord(input) || !isCutoverStage(input.stage)) {
-    return { ...blocked, blockers: ["invalid_stage", ...blocked.blockers] };
-  }
-  return evaluateCutoverOrigins(input.stage);
+  return { ...blocked, blockers: ["invalid_stage", ...blocked.blockers] };
 }
 
 /** Bind a reader at service composition time. Only the stage crosses the request boundary. */
@@ -50,7 +48,7 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
   if (restoreDrill) evidence.gate_11 = checkOrigin(identity, restoreDrill, (drill) => {
     const { backup_bytes, restored_from_bytes, expected_counts, restored_counts } = drill;
     if (drill.restore_exit_code !== 0 || !(backup_bytes instanceof Uint8Array) || !(restored_from_bytes instanceof Uint8Array)
-      || !backup_bytes.length || !isAggregate(expected_counts) || !isAggregate(restored_counts) || !Object.keys(expected_counts).length
+      || !backup_bytes.length || !isAggregate(expected_counts) || !isAggregate(restored_counts) || !["tenants", "users", "rls_policies", "tables"].every((key) => isNonnegativeIntegerString(expected_counts[key]))
       || aggregateKey(expected_counts) !== aggregateKey(restored_counts)) return;
     const digest = createHash("sha256").update(backup_bytes).digest("hex");
     if (digest !== createHash("sha256").update(restored_from_bytes).digest("hex")) return;
@@ -76,8 +74,9 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
     return { areas: area_approvals, administrative: administrative_record };
   });
   if (publicEvidence) evidence.gate_17 = checkOrigin(identity, publicEvidence, (artifacts) => {
-    if (!artifacts.length) return;
-    return artifacts.map(sanitizeCutoverEvidence);
+    const sanitized = artifacts.map(sanitizeCutoverEvidence);
+    const snapshots = sanitized.flatMap((artifact) => typeof artifact.snapshot_sha256 === "string" ? [artifact.snapshot_sha256] : []);
+    if (snapshots.length && snapshots.every((snapshot) => snapshot === identity.snapshot_sha256)) return sanitized;
   });
   return evidence;
 }
@@ -222,23 +221,48 @@ function aggregateKey(value: Record<string, string>): string {
   return JSON.stringify(Object.keys(value).sort().map((key) => [key, value[key]]));
 }
 
-export type PublicCutoverEvidence = Readonly<Record<string, string>>;
+export type PublicCutoverEvidence = Readonly<Record<string, string | readonly number[] | Readonly<Record<string, string>>>>;
+
+const publicCountFields = new Set(["source_count", "target_count", "held_count", "structure_only_count", "media_bytes", "throughput_per_second", "peak_disk_bytes"]);
+const publicHashFields = new Set(["snapshot_sha256", "manifest_sha256", "integrity_sha256"]);
+const rejectionCodes: ReadonlySet<string> = new Set(LEGACY_IMPORT_ISSUE_CODES);
+const forbiddenPublicKeys = new Set(["tenant_id", "token", "path", "bucket", "storage_key", "base64", "binary", "email", "document", "payload", "name"]);
 
 /** Accept only individually validated, public aggregate fields. */
 export function sanitizeCutoverEvidence(input: unknown): PublicCutoverEvidence {
   if (!isRecord(input)) throw new Error("legacy_cutover_invalid_public_evidence");
-  const countFields = new Set(["source_count", "target_count", "held_count", "structure_only_count"]);
-  const forbiddenPublicKeys = new Set(["tenant_id", "token", "path", "bucket", "storage_key", "base64"]);
-  const result: Record<string, string> = {};
+  assertNoPrivateEvidenceKeys(input);
+  const result: Record<string, PublicCutoverEvidence[string]> = {};
   for (const [key, value] of Object.entries(input)) {
-    const normalizedKey = key.toLowerCase();
-    if (forbiddenPublicKeys.has(normalizedKey) || typeof value !== "string") throw new Error("legacy_cutover_invalid_public_evidence");
-    if (key === "snapshot_sha256" && /^[a-f0-9]{64}$/.test(value)) result[key] = value;
-    else if (countFields.has(key) && /^(0|[1-9][0-9]*)$/.test(value)) result[key] = value;
+    if (publicHashFields.has(key) && typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) result[key] = value;
+    else if (publicCountFields.has(key) && isNonnegativeIntegerString(value)) result[key] = value;
     else if (key === "status" && (value === "blocked" || value === "ready")) result[key] = value;
-    else throw new Error("legacy_cutover_invalid_public_evidence");
+    else if (key === "phase_durations_ms" && Array.isArray(value) && value.every(isDuration)) result[key] = [...value];
+    else if (key === "rejections" && isRecord(value) && Object.entries(value).every(([code, count]) => rejectionCodes.has(code) && isNonnegativeIntegerString(count))) {
+      result[key] = { ...(value as Record<string, string>) };
+    } else throw new Error("legacy_cutover_invalid_public_evidence");
   }
   return result;
+}
+
+function assertNoPrivateEvidenceKeys(input: Record<string, unknown>): void {
+  const pending: object[] = [input];
+  const visited = new WeakSet<object>();
+  while (pending.length) {
+    const item = pending.pop()!;
+    if (visited.has(item)) continue;
+    visited.add(item);
+    for (const [key, value] of Object.entries(item)) {
+      const normalizedKey = key.toLowerCase();
+      if (forbiddenPublicKeys.has(normalizedKey)) throw new Error("legacy_cutover_forbidden_public_key");
+      if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) throw new Error("legacy_cutover_invalid_public_evidence");
+      if (value !== null && typeof value === "object") pending.push(value);
+    }
+  }
+}
+
+function isNonnegativeIntegerString(value: unknown): value is string {
+  return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value);
 }
 
 /** Checks the internal rehearsal record for inconsistencies before it is written. */

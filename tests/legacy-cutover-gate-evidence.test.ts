@@ -108,7 +108,8 @@ test("T-10A-10: T5, T7, restore e os dois recibos M14-11 têm origens independen
   const t5 = { screen: "T5" as const, response_status: 200, accepted_at_utc: "2026-12-22T03:00:00.000Z" };
   const t7 = { ...t5, screen: "T7" as const };
   const archive = new Uint8Array([3, 5]);
-  const drill = { restore_exit_code: 0, backup_bytes: archive, restored_from_bytes: archive.slice(), expected_counts: { tables: "3" }, restored_counts: { tables: "3" } };
+  const restoreCounts = { tenants: "1", users: "1", rls_policies: "2", tables: "3" };
+  const drill = { restore_exit_code: 0, backup_bytes: archive, restored_from_bytes: archive.slice(), expected_counts: restoreCounts, restored_counts: { ...restoreCounts } };
   const pre = makeRollbackProof("pre_open");
   const post = makeRollbackProof("post_open");
   const verify = (screens?: (typeof t5 | typeof t7)[], restore?: typeof drill, proofs?: unknown[]) => createCutoverReadinessVerifier(async () => ({

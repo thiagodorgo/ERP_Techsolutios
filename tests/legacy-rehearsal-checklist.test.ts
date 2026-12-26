@@ -39,8 +39,8 @@ test("T-10A-04: comparação ignora ordem das chaves e rejeita ausência de dado
 test("T-10A-12: evidência pública rejeita campos privados mesmo aninhados", async () => {
   const { sanitizeCutoverEvidence } = await import("../src/modules/legacy-import/cutover-gates.js");
   assert.equal(typeof sanitizeCutoverEvidence, "function");
-  for (const key of ["tenant_id", "token", "path", "bucket", "storage_key", "base64"]) {
-    assert.throws(() => sanitizeCutoverEvidence({ counts: { [key]: "sensitive" } }));
+  for (const key of ["tenant_id", "TENANT_ID", "token", "path", "bucket", "storage_key", "base64"]) {
+    assert.throws(() => sanitizeCutoverEvidence({ counts: { [key]: "sensitive" } }), { message: "legacy_cutover_forbidden_public_key" });
   }
 });
 
@@ -48,6 +48,10 @@ test("T-10A-13: evidência pública conserva somente os agregados permitidos", a
   const { sanitizeCutoverEvidence } = await import("../src/modules/legacy-import/cutover-gates.js");
   const evidence = { snapshot_sha256: "a".repeat(64), source_count: "100", target_count: "95", held_count: "5", structure_only_count: "0", status: "blocked" };
   assert.deepEqual(sanitizeCutoverEvidence(evidence), evidence);
+  const measurements = { ...evidence, manifest_sha256: "b".repeat(64), media_bytes: "42", peak_disk_bytes: "200", throughput_per_second: "17", phase_durations_ms: [100, 101], rejections: { MISSING_MEDIA: "2" } };
+  assert.deepEqual(sanitizeCutoverEvidence(measurements), measurements);
+  assert.throws(() => sanitizeCutoverEvidence({ ...measurements, rejections: { UNRECOGNIZED: "1" } }));
+  assert.throws(() => sanitizeCutoverEvidence({ ...measurements, phase_durations_ms: [100, Number.POSITIVE_INFINITY] }));
   assert.throws(() => sanitizeCutoverEvidence({ ...evidence, unexpected: "private" }));
 });
 
