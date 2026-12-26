@@ -62,11 +62,20 @@ if (!connectionString) {
         tenant_id: org.tenantId,
         user_id: org.userId,
         full_name: "Tecnico do reenvio",
-        tracking_consent: true,
-        tracking_consent_at: new Date(),
       },
     });
     const sessao = await entrar(h, { tenantId: org.tenantId, email: org.email, password: org.password });
+    // O consentimento entra pelo aceite do titular, como no app; o cadastro nunca nasce consentido.
+    const aceite = await requestJson(h.baseUrl, "/api/v1/mobile/location-consent", {
+      method: "POST",
+      headers: portador(sessao.accessToken),
+      body: {
+        client_action_id: randomUUID(),
+        decided_at: new Date(Date.now() + 1_000).toISOString(),
+        text_version: "2026-11.b-san3-17.v1",
+      },
+    });
+    assert.equal(aceite.status, 200, JSON.stringify(aceite.body));
 
     const enviar = async (events: ReturnType<typeof evento>[]) => {
       const response = await requestJson(h.baseUrl, "/api/v1/mobile/telemetry", {
