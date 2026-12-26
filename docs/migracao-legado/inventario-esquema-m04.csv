@@ -1,0 +1,192 @@
+item_id;tipo;origem;descricao;status_erp;em_uso;modulo
+bancos.bc_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+bancos.bc_codigo;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+bancos.bc_empresa;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+bancos.bc_matriz;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+bancos.bc_cod_func;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;ativo;M04
+bancos.bc_descricao;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;ativo;M04
+bancos.bc_saldo;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+bancos.bc_saldoanterior;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_situacao;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_data;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+bancos.bc_cc;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_saldocontabil;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+bancos.bc_saldoreal;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+bancos.bc_caixa;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_codbanco;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+bancos.bc_cobrregistrada;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+bancos.bc_digconta;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_agencia;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_digagencia;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_carteira;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+bancos.bc_nomebanco;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+bancos.bc_codcedente;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+bancos.bc_modalidade;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+bancos.bc_path_impr;COL;F3v2/dinheiro;sem_destino → (sem destino);nao;sempre_vazia;M04
+bancos.bc_val_bl;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+bancos.bc_hist_bl;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;sempre_vazia;M04
+bancos.bc_ultcheque;COL;F3v2/dinheiro;sem_destino → (sem destino);nao;sempre_vazia;M04
+bancos.bc_tipo_cobr_bl;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+bancos.bc_ult_fech;COL;F3v2/dinheiro;sem_destino → (sem destino);nao;sempre_vazia;M04
+bancos.bc_apagado;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;ativo;M04
+centro_custo.cc_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+centro_custo.cc_empresa;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+centro_custo.cc_descricao;COL;F3v2/dinheiro;trabalho → CostCenter;nao;ativo;M04
+centro_custo.cc_grupo;COL;F3v2/dinheiro;trabalho → CostCenter;nao;sempre_vazia;M04
+centro_custo.cc_apagado;COL;F3v2/dinheiro;trabalho → CostCenter;nao;ativo;M04
+conta_corrente.cc_nome_pessoa;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_emissao;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_vencto;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_pagto;COL;F3v2/dinheiro;trabalho → FinancialEntry;sim;ativo;M04
+conta_corrente.cc_pago;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_valor;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_impostos;COL;F3v2/dinheiro;trabalho → FinancialReconciliationLink;nao;ativo;M04
+conta_corrente.cc_municipio;COL;F3v2/dinheiro;trabalho → FinancialReconciliationLink;nao;ativo;M04
+conta_corrente.cc_tipo_docto;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_status_cod;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_bloq_bankname;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_bloq_codebank;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;ativo;M04
+conta_corrente.cc_bloq_carteira;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;ativo;M04
+conta_corrente.cc_bloq_carteira_desc;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;ativo;M04
+conta_corrente.cc_bloq_agencia;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;ativo;M04
+conta_corrente.cc_bloq_conta;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;ativo;M04
+conta_corrente.cc_bloq_agencia_dv;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;ativo;M04
+conta_corrente.cc_bloq_conta_dv;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+conta_corrente.cc_bloq_tipdocto;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_canc;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+conta_corrente.cc_cart_descricao;COL;F3v2/dinheiro;trabalho → FinancialEntry;sim;ativo;M04
+conta_corrente.cc_cart_bandeira;COL;F3v2/dinheiro;trabalho → FinancialEntry;sim;sempre_vazia;M04
+contas.ct_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+contas.ct_empresa;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+contas.ct_docto;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_cliente_forn;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_nome;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_cpfcnpj;COL;F3v2/dinheiro;trabalho → Customer;sim;ativo;M04
+contas.ct_emissao;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_vencto;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_valor;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_parc;COL;F3v2/dinheiro;trabalho → FinancialTitle;nao;ativo;M04
+contas.ct_canc;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_tipdoc;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_loccob;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;ativo;M04
+contas.ct_pagto;COL;F3v2/dinheiro;trabalho → FinancialEntry;sim;ativo;M04
+contas.ct_valorpago;COL;F3v2/dinheiro;trabalho → FinancialEntry;sim;ativo;M04
+contas.ct_taxa;COL;F3v2/dinheiro;trabalho → FinancialEntry;nao;sem_uso_no_codigo;M04
+contas.ct_obs;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_receber_pagar;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_quitado;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_referencia;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_status_cod;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_status_nome;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_bloq_bankname;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;sempre_vazia;M04
+contas.ct_bloq_codebank;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+contas.ct_bloq_carteira;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+contas.ct_bloq_carteira_desc;COL;F3v2/dinheiro;trabalho → FinancialAccount;nao;sempre_vazia;M04
+contas.ct_bloq_agencia;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+contas.ct_bloq_conta;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+contas.cl_bloq_agencia_dv;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+contas.cl_bloq_conta_dv;COL;F3v2/dinheiro;trabalho → FinancialAccount;sim;sempre_vazia;M04
+contas.cl_bloq_tipdocto;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;sempre_vazia;M04
+contas.cl_bloq_aceite;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+contas.ct_banco;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_historico;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_histcompl;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_apagado;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+contas.ct_centro_custo;COL;F3v2/dinheiro;trabalho → FinancialTitle;nao;ativo;M04
+contas.ct_baixado_por;COL;F3v2/dinheiro;trabalho → FinancialEntry;sim;ativo;M04
+contas.ct_origem;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+contas.ct_json;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+financeiras.fn_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+financeiras.fn_nome;COL;F3v2/dinheiro;trabalho → FinancialInstitution;nao;ativo;M04
+historico.ht_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+historico.ht_empresa;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+historico.ht_matriz;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;sempre_vazia;M04
+historico.ht_cod;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;ativo;M04
+historico.ht_descricao;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;ativo;M04
+historico.ht_grupo;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;sempre_vazia;M04
+historico.ht_tipogrup;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;sempre_vazia;M04
+historico.ht_dc;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;sempre_vazia;M04
+historico.ht_ordem;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;sempre_vazia;M04
+historico.ht_centro_custo;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;sempre_vazia;M04
+historico.ht_desc_centrocusto;COL;F3v2/dinheiro;trabalho → CostCenter;nao;sempre_vazia;M04
+historico.ht_custo_fixo;COL;F3v2/dinheiro;trabalho → CostCenter;nao;sempre_vazia;M04
+historico.ht_apagado;COL;F3v2/dinheiro;trabalho → CostCenter;nao;ativo;M04
+origem_conta.oc_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+origem_conta.oc_empresa;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+origem_conta.oc_descricao;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;ativo;M04
+origem_conta.oc_apagado;COL;F3v2/dinheiro;trabalho → FinancialCategory;nao;ativo;M04
+patio_split.ps_nome_pessoa;COL;F3v2/dinheiro;trabalho → Supplier;sim;sempre_vazia;M04
+veiculos_custo.vc_id;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+veiculos_custo.vc_id_veic;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;nao;ativo;M04
+veiculos_custo.vc_id_plataforma;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+veiculos_custo.vc_desc_servico;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+veiculos_custo.vc_valor;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+veiculos_custo.vc_apagado;COL;F3v2/dinheiro;trabalho → FinancialTitle;sim;ativo;M04
+veiculos_custo.vc_consulta;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;ativo;M04
+atendimento_seguradora.at_valor_cliente;COL;F3v2/veiculos;trabalho → FinancialTitle;sim;sem_uso_no_codigo;M04
+auto_socorro.as_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M04
+auto_socorro.as_empresa;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M04
+auto_socorro.as_razao;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_fantasia;COL;F3v2/veiculos;trabalho → Supplier;nao;ativo;M04
+auto_socorro.as_endereco;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_end_num;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_end_comp;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_bairro;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_cidade;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_uf;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_cep;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_rgie;COL;F3v2/veiculos;trabalho → Supplier;nao;ativo;M04
+auto_socorro.as_cpfcnpj;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_fone;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_email;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_cont;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_fonecont;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_celular;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_banco1;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_ag1;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_cc1;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_contbanco1;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_banco2;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_ag2;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_cc2;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_contbanco2;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_cadastro;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_setor;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M04
+auto_socorro.as_funcionario;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M04
+auto_socorro.as_observ;COL;F3v2/veiculos;trabalho → Supplier;sim;ativo;M04
+auto_socorro.as_cod_cid;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_ativo;COL;F3v2/veiculos;trabalho → Supplier;sim;sem_uso_no_codigo;M04
+auto_socorro.as_apagado;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M04
+auto_socorro.as_banco;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M04
+auto_socorro.as_percentual;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+auto_socorro.as_perc_sistema;COL;F3v2/veiculos;sem_destino → (sem destino);nao;sempre_vazia;M04
+patios.pa_caixa;COL;F3v2/veiculos;trabalho → FinancialAccount;sim;ativo;M04
+veiculos.ve_valor_pago;COL;F3v2/veiculos;trabalho → FinancialEntry;sim;ativo;M04
+veiculos.ve_data_lancto;COL;F3v2/veiculos;trabalho → FinancialEntry;sim;ativo;M04
+pessoas.pe_id;COL;F3v2/vistoria-pessoas;correspondencia → LegacyRecordMap;nao;ativo;M04
+pessoas.pe_empresa;COL;F3v2/vistoria-pessoas;correspondencia → LegacyRecordMap;nao;ativo;M04
+pessoas.pe_razao;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_endereco;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_cidade;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_uf;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_cep;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_cpfcnpj;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_fone;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_email;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_cont;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_fonecont;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_celular;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_banco1;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_ag1;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_cc1;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_contbanco1;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_banco2;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_ag2;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_cc2;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_contbanco2;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_cadastro;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_funcionario;COL;F3v2/vistoria-pessoas;correspondencia → LegacyRecordMap;nao;ativo;M04
+pessoas.pe_observ;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
+pessoas.pe_cod_cid;COL;F3v2/vistoria-pessoas;historico → HistoricalRecord;nao;sempre_vazia;M04
+pessoas.pe_ativo;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;so_leitura;M04
+pessoas.pe_apagado;COL;F3v2/vistoria-pessoas;trabalho → Customer;sim;ativo;M04
