@@ -13,6 +13,7 @@ export interface FuelLogRepository {
   create(input: CreateFuelLogInput): Promise<FuelLog>;
   list(input: ListFuelLogsInput): Promise<ListFuelLogsResult>;
   findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
+  findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
   update(input: UpdateFuelLogInput): Promise<FuelLog | undefined>;
   /** R1.2 — highest odometer already recorded for a vehicle (all logs, active or not). */
   maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined>;
@@ -62,6 +63,10 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
   async findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
     const fuelLog = this.fuelLogs.get(fuelLogId);
     return fuelLog?.tenantId === tenantId ? fuelLog : undefined;
+  }
+
+  async findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+    return this.findById(tenantId, fuelLogId);
   }
 
   async update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {

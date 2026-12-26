@@ -763,6 +763,12 @@ export class FinancialTitleService {
   // CHOKEPOINT assertPeriodOpen (competência fechada → 422 period_closed). A idempotência (2º título ATIVO
   // da mesma fonte+direção) é a rede do repositório: P2002 (Prisma) / índice simulado (InMemory) → 409
   // source_already_launched. Revalida os campos defensivamente (mesmo padrão de createForWorkOrder).
+  /** Resolve o mesmo pátio da criação financeira para a origem que grava em unidade própria. */
+  async resolveSourceYard(actor: FinancialTitleActorContext, yardId?: string): Promise<string | undefined> {
+    if (yardId) await this.yardAccess?.assertUsable(actor, yardId);
+    return this.resolveTitleYard(actor, undefined, yardId);
+  }
+
   async createForSource(actor: FinancialTitleActorContext, input: CreateFinancialTitleForSourceInput): Promise<FinancialTitle> {
     const issueDate = input.issueDate ?? new Date();
     const competencia = deriveCompetencia(issueDate);

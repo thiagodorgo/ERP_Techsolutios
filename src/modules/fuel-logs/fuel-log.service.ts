@@ -311,6 +311,39 @@ export class FuelLogService {
    * by the maintenance module (F2 R1.2) so the odometer stays monotonic across
    * BOTH fuel_logs and maintenance_orders.
    */
+  /** Lançamento da rota antiga: origem e conta sob as mesmas travas e com dados da origem. */
+  async launchPayable(actor: FuelLogActorContext, fuelLogId: string, amount: number, dueDate: string, yardId?: string) {
+    const observed = await this.getEntity(actor, fuelLogId);
+    const { deriveCompetencia } = await import("../../config/business-time.js");
+    const { periodClosedError, sourceAlreadyLaunchedError } = await import("../financial-titles/financial-title.repository.js");
+    const { FinancialTitleError } = await import("../financial-titles/financial-title.types.js");
+    const { roundMoney } = await import("../financial-titles/financial-title.validators.js");
+    const work = async (unit: FuelLogUnit) => {
+      if (!unit.finance) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+      const period = deriveCompetencia(observed.fueledAt);
+      await unit.finance.assertPeriodOpenShared(period, periodClosedError);
+      const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, fuelLogId);
+      if (!locked) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
+      if (deriveCompetencia(locked.fueledAt) !== period) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+      if (await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable")) throw sourceAlreadyLaunchedError();
+      if (roundMoney(locked.totalValue) !== roundMoney(amount)) throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "payable_amount_mismatch", "O valor deve ser o do abastecimento.");
+      if (!locked.isActive || locked.stationType === "internal" || locked.paymentMode === "internal" || locked.paymentMode === "expense_report" || locked.totalValue <= 0) {
+        throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "fuel_log_not_payable", "Este abastecimento não gera conta.");
+      }
+      const saved = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId, paymentDueDate: locked.paymentMode === "paid_now" ? deriveBusinessDate(locked.fueledAt) : dueDate, updatedBy: actor.userId });
+      if (!saved) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
+      const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
+      await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name, { launchLegacy: true, yardId });
+      const title = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable");
+      if (!title) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "source_not_launched", "Conta não criada.");
+      return title;
+    };
+    if (this.references.unit) return this.references.unit.run(actor, work);
+    const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+    const financial = await createDefaultFinancialUnitOfWork();
+    return financial.run(actor.tenantId, (ctx) => this.unitWithoutTransaction.run(actor, (unit) => work({ ...unit, finance: ctx })));
+  }
+
   async getMaxOdometerForVehicle(actor: FuelLogActorContext, vehicleId: string): Promise<number | undefined> {
     return this.repository.maxOdometerForVehicle(actor.tenantId, vehicleId);
   }

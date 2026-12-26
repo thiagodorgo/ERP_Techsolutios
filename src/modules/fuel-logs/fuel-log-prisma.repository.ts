@@ -81,6 +81,11 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
     return fuelLog ? mapFuelLogRecord(fuelLog) : undefined;
   }
 
+  async findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+    await this.client.$queryRaw`SELECT id FROM fuel_logs WHERE tenant_id = ${tenantId}::uuid AND id = ${fuelLogId}::uuid FOR UPDATE`;
+    return this.findById(tenantId, fuelLogId);
+  }
+
   async update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {
     const updated = await this.client.fuelLog.updateManyAndReturn({
       where: {
@@ -147,6 +152,10 @@ export class RlsPrismaFuelLogRepository implements FuelLogRepository {
 
   findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findById(tenantId, fuelLogId));
+  }
+
+  findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findByIdForUpdate(tenantId, fuelLogId));
   }
 
   update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {

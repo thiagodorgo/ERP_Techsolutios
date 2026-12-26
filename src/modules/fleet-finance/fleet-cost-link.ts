@@ -21,9 +21,10 @@ export async function reconcileFleetCostInUnit(
   actor: FuelLogActorContext,
   log: FuelLog,
   supplierName: string | undefined,
+  options?: { readonly launchLegacy?: boolean; readonly yardId?: string },
 ): Promise<void> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, "fuel_log", log.id, "payable");
-  const wanted = shouldHaveTitle(log, current);
+  const wanted = shouldHaveTitle(log, current) || (!!options?.launchLegacy && log.paymentMode === "not_informed" && log.isActive && log.stationType === "external" && roundMoney(log.totalValue) > 0);
   const amount = roundMoney(log.totalValue);
   const dueDate = parseBusinessDate(log.paymentDueDate ?? log.fueledAt);
   const same = (title: FinancialTitle): boolean => wanted && title.amount === amount &&
@@ -63,7 +64,7 @@ export async function reconcileFleetCostInUnit(
   const title = await ctx.titles.create({
     tenantId: actor.tenantId, direction: "payable", partyType: log.supplierId ? "supplier" : "other", partyId: log.supplierId,
     partyName: supplierName ?? "Posto não informado", description: "Abastecimento da frota", amount, currency: "BRL",
-    issueDate: log.fueledAt, dueDate, status: "open", competencia, sourceType: "fuel_log", sourceId: log.id,
+    issueDate: log.fueledAt, dueDate, status: "open", competencia, sourceType: "fuel_log", sourceId: log.id, yardId: options?.yardId,
     createdBy: actor.userId, updatedBy: actor.userId,
   });
   await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: title.id, kind: "launched",

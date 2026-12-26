@@ -251,10 +251,22 @@ test("POST /fuel-logs/:id/payable cria conta a pagar (201), badge derivado no GE
   });
 });
 
+test("[FI-01] conta manual de abastecimento recusa valor diferente do gasto", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
+    const response = await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
+      method: "POST", headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
+      body: { party_type: "supplier", party_name: "Posto", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" },
+    });
+    assert.equal(response.status, 422, JSON.stringify(response));
+    assert.equal(response.body.error.reason, "payable_amount_mismatch");
+  });
+});
+
 test("POST /fuel-logs/:id/payable duas vezes → 409 source_already_launched (idempotência por origem)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const fuelLogId = await createFuelLog(baseUrl, seed.tenantA, seed.managerA);
-    const body = { party_type: "supplier", party_name: "Posto Central", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" };
+    const body = { party_type: "supplier", party_name: "Posto Central", amount: 320.5, due_date: "2026-08-10", issue_date: "2026-07-10" };
 
     const first = await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
       method: "POST",
@@ -280,7 +292,7 @@ test("DELETE /fuel-logs/:id/payable retira (soft-delete) → GET vira null → R
     const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
     const repo = getMemoryFuelLogRepositoryForTests();
     await repo.update({ tenantId: seed.tenantA.id, fuelLogId, paymentMode: "not_informed" } as Parameters<typeof repo.update>[0]);
-    const body = { party_type: "supplier", party_name: "Posto Central", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" };
+    const body = { party_type: "supplier", party_name: "Posto Central", amount: 320.5, due_date: "2026-08-10", issue_date: "2026-07-10" };
 
     await requestJson(baseUrl, `/api/v1/fuel-logs/${fuelLogId}/payable`, {
       method: "POST",
