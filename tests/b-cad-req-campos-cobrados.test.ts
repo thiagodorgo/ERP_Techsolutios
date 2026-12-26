@@ -113,7 +113,11 @@ const pessoa = () => {
 };
 const filial = () =>
   cria("/branches", { name: `Filial ${n()}`, code: `F-${n()}`, cnpj: "11222333000181", postalCode: "01000000", street: "Rua Um", city: "Cidade", state: "SP" });
-const patio = async (branch?: string) => cria("/yards", { name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: branch ?? (await filial()) });
+const corpoDoPatio = async (branch?: string) => ({
+  name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: branch ?? (await filial()), yard_group_id: await cria("/yard-groups", { name: `Grupo ${n()}` }),
+  financial_account_id: await conta(), city_ibge_code: "3550308", zip_code: "01001000", timezone: "America/Sao_Paulo",
+});
+const patio = async (branch?: string) => cria("/yards", await corpoDoPatio(branch));
 const area = async () => cria(`/yards/${await patio()}/areas`, { name: `Área ${n()}`, code: `A${n()}`, kind: "BLOCK" });
 
 const uuid = () => randomUUID();
@@ -176,8 +180,8 @@ const CASOS: Record<string, Caso> = {
     campos: { company_document: ["cnpj"], address: ["street", "number", "district", "city", "state", "postalCode"] },
   },
   yard: {
-    monta: async () => ({ rota: "/yards", corpo: { name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: await filial() } }),
-    campos: { branch_id: ["branch_id"], yard_group_id: [], financial_account_id: [] },
+    monta: async () => ({ rota: "/yards", corpo: await corpoDoPatio() }),
+    campos: Object.fromEntries(["branch_id", "yard_group_id", "financial_account_id", "city_ibge_code", "zip_code", "timezone"].map((campo) => [campo, [campo]])),
   },
   yardGroup: {
     monta: async () => ({ rota: "/yard-groups", corpo: { name: `Grupo ${n()}` } }),

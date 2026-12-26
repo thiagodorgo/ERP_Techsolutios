@@ -491,6 +491,7 @@ export function AuctionPanel({
       {appraisalRound !== null ? (
         <Modal title="Avaliação sigilosa (art. 28)" open onClose={() => closeDialog(() => setAppraisalRound(null))} size="lg">
           <AppraisalForm
+            key={appraisalRound}
             bare
             defaultRound={appraisalRound}
             appraisalAmount={auction.edicts.find((edict) => edict.roundNumber === appraisalRound)?.appraisalAmount ?? null}

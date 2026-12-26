@@ -316,7 +316,7 @@ test("T-18 · CA-16: editar outro campo não envia a validade", async () => {
       (propsOf(input()).onChange as (event: unknown) => void)({ target: { value: "" } });
     });
     await submit();
-    assert.deepEqual(server.patches().at(-1)!.body, { authorizedUntil: null }, "apagar a data envia null");
+    assert.deepEqual(server.patches().at(-1)!.body, { authorizedUntil: null, expected_authorized_until: day }, "apagar a data envia null e a validade que a tela leu");
 
     await click(buttonWith(page.container, /Editar/));
     const next = addDays(TODAY, 50);
@@ -324,7 +324,7 @@ test("T-18 · CA-16: editar outro campo não envia a validade", async () => {
       (propsOf(input()).onChange as (event: unknown) => void)({ target: { value: next } });
     });
     await submit();
-    assert.deepEqual(server.patches().at(-1)!.body, { authorizedUntil: next }, "mudar a data envia o dia");
+    assert.deepEqual(server.patches().at(-1)!.body, { authorizedUntil: next, expected_authorized_until: null }, "mudar a data envia o dia e a validade que a tela leu");
   } finally {
     await page.unmount();
   }

@@ -423,7 +423,7 @@ async function createTeam(baseUrl: string, headers: Record<string, string>, name
 }
 
 async function createService(baseUrl: string, headers: Record<string, string>, name: string): Promise<void> {
-  const response = await requestJson(baseUrl, "/api/v1/service-catalog", { method: "POST", headers, body: { name } });
+  const response = await requestJson(baseUrl, "/api/v1/service-catalog", { method: "POST", headers, body: { name, service_type: "reboque", category: "assistance", pricing_mode: "on_estimate", is_vehicle_service: false } });
   assert.equal(response.status, 201, `createService failed: ${JSON.stringify(response.body)}`);
 }
 

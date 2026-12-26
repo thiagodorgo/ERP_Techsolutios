@@ -21,6 +21,7 @@ import {
   getMemoryVehicleTypeRepositoryForTests,
   resetVehicleTypeRuntimeForTests,
 } from "../src/modules/vehicle-types/vehicle-types.service.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M12-12C (fatia 1) — data de entrada declarada na criação do processo e categoria do veículo derivada do tipo.
 // Dados sintéticos (nenhum dado real do sistema velho).
@@ -77,7 +78,7 @@ test("T-U1: entrada declarada do dia ⇒ declaredEnteredAt igual ao informado, e
   const service = freshService();
   const a = actor();
   const declared = currentMinute();
-  const created = await service.create(a, minimumEntry({ entered_at: declared.toISOString() }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: declared.toISOString() })));
   assert.equal(created.declaredEnteredAt?.toISOString(), declared.toISOString());
   assert.equal(created.enteredAt, undefined);
   assert.equal(created.status, "IN_REMOVAL");
@@ -85,7 +86,8 @@ test("T-U1: entrada declarada do dia ⇒ declaredEnteredAt igual ao informado, e
 
 test("T-U2: sem entered_at ⇒ declaredEnteredAt vazio (comportamento de hoje)", async () => {
   const service = freshService();
-  const created = await service.create(actor(), minimumEntry());
+  const a = actor();
+  const created = await service.create(a, withVehicleType(a, minimumEntry()));
   assert.equal(created.declaredEnteredAt, undefined);
   assert.equal(created.enteredAt, undefined);
 });
@@ -94,7 +96,7 @@ test("T-U3: entered_at uma hora à frente ⇒ 422 entry_date_in_future no campo 
   const service = freshService();
   const a = actor();
   const future = new Date(Date.now() + 60 * 60_000).toISOString();
-  await assert.rejects(() => service.create(a, minimumEntry({ entered_at: future })), isError(422, "entry_date_in_future", "enteredAt"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ entered_at: future }))), isError(422, "entry_date_in_future", "enteredAt"));
   assert.equal((await service.list(a, {})).total, 0);
 });
 
@@ -103,7 +105,7 @@ test("T-U4: entered_at de ontem sem autorização diária ⇒ 403 late_entry_gra
   const a = actor();
   const yesterday = new Date(currentMinute().getTime() - DAY_MS).toISOString();
   await assert.rejects(
-    () => service.create(a, minimumEntry({ entered_at: yesterday, entry_date_reason: "Chegada registrada com atraso" })),
+    () => service.create(a, withVehicleType(a, minimumEntry({ entered_at: yesterday, entry_date_reason: "Chegada registrada com atraso" }))),
     (error: unknown) =>
       error instanceof ImpoundError &&
       error.statusCode === 403 &&
@@ -112,7 +114,7 @@ test("T-U4: entered_at de ontem sem autorização diária ⇒ 403 late_entry_gra
       error.field === "enteredAt",
   );
   // Sem motivo, a recusa vem antes da autorização: o campo do motivo.
-  await assert.rejects(() => service.create(a, minimumEntry({ entered_at: yesterday })), isError(400, "required_field", "entryDateReason"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ entered_at: yesterday }))), isError(400, "required_field", "entryDateReason"));
   assert.equal((await service.list(a, {})).total, 0);
 });
 
@@ -129,7 +131,7 @@ test("T-U5: entered_at de ontem com autorização do dia e motivo ⇒ criado, e 
     validOn: deriveBusinessDate(new Date()),
   });
   const yesterday = new Date(currentMinute().getTime() - DAY_MS);
-  const created = await service.create(a, minimumEntry({ entered_at: yesterday.toISOString(), entry_date_reason: "Chegada registrada com atraso" }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: yesterday.toISOString(), entry_date_reason: "Chegada registrada com atraso" })));
   assert.equal(created.declaredEnteredAt?.toISOString(), yesterday.toISOString());
   const [opening] = await repository.listEvents(a.tenantId, created.id);
   assert.equal(opening?.seq, 1);
@@ -143,7 +145,7 @@ test("T-U5: entered_at de ontem com autorização do dia e motivo ⇒ criado, e 
 test("T-U6: entered_at ilegível ⇒ 400 invalid_date no campo enteredAt", async () => {
   const service = freshService();
   const a = actor();
-  await assert.rejects(() => service.create(a, minimumEntry({ entered_at: "não é data" })), isError(400, "invalid_date", "enteredAt"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ entered_at: "não é data" }))), isError(400, "invalid_date", "enteredAt"));
   assert.equal((await service.list(a, {})).total, 0);
 });
 
@@ -157,21 +159,21 @@ test("T-U7: granularidade por minuto — o minuto corrente é aceito, o seguinte
   const service = freshService();
   const a = actor();
   const minute = currentMinute();
-  const created = await service.create(a, minimumEntry({ entered_at: minute.toISOString() }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: minute.toISOString() })));
   assert.equal(created.declaredEnteredAt?.toISOString(), minute.toISOString(), "o minuto corrente é aceito pelo serviço");
   const nextMinute = new Date(minute.getTime() + ENTRY_DATE_MINUTE_MS + 1_000).toISOString();
-  await assert.rejects(() => service.create(a, minimumEntry({ entered_at: nextMinute })), isError(422, "entry_date_in_future", "enteredAt"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ entered_at: nextMinute }))), isError(422, "entry_date_in_future", "enteredAt"));
 });
 
 test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o horário do evento", async () => {
   const service = freshService();
   const a = actor();
   const declared = new Date(currentMinute().getTime() - 5 * 60_000);
-  const comDeclaracao = await service.create(a, minimumEntry({ entered_at: declared.toISOString() }));
+  const comDeclaracao = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: declared.toISOString() })));
   const recebido = await service.transition(a, comDeclaracao.id, { to: "RECEPTION" });
   assert.equal(recebido.enteredAt?.toISOString(), declared.toISOString());
 
-  const semDeclaracao = await service.create(a, minimumEntry({ vehicle_plate: "XYZ9K87" }));
+  const semDeclaracao = await service.create(a, withVehicleType(a, minimumEntry({ vehicle_plate: "XYZ9K87" })));
   const antes = Date.now();
   const recebido2 = await service.transition(a, semDeclaracao.id, { to: "RECEPTION" });
   assert.ok(recebido2.enteredAt, "a recepção grava a entrada");
@@ -183,7 +185,7 @@ test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o hor
 test("T-U9: sem entered_at o payload do evento de abertura NÃO tem a chave entryDate (hash de hoje preservado)", async () => {
   const service = freshService();
   const a = actor();
-  const created = await service.create(a, minimumEntry());
+  const created = await service.create(a, withVehicleType(a, minimumEntry()));
   const [opening] = await getMemoryImpoundRepositoryForTests().listEvents(a.tenantId, created.id);
   assert.deepEqual(opening?.payload, { from: null, to: "IN_REMOVAL", reason: "process_opened" });
   assert.equal(Object.hasOwn(opening?.payload as object, "entryDate"), false);
@@ -193,7 +195,7 @@ test("T-U31: vehicle_type_id de categoria TRUCK sem vehicle_category ⇒ o proce
   const service = freshService();
   const a = actor();
   const truck = await seedVehicleType(a.tenantId, "TRUCK");
-  const created = await service.create(a, minimumEntry({ vehicle_type_id: truck }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ vehicle_type_id: truck })));
   assert.equal(created.vehicleCategory, "TRUCK");
   assert.equal(created.vehicleTypeId, truck);
 });
@@ -202,7 +204,7 @@ test("T-U32: vehicle_category explícito vence a categoria do tipo", async () =>
   const service = freshService();
   const a = actor();
   const truck = await seedVehicleType(a.tenantId, "TRUCK");
-  const created = await service.create(a, minimumEntry({ vehicle_type_id: truck, vehicle_category: "MOTORCYCLE" }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ vehicle_type_id: truck, vehicle_category: "MOTORCYCLE" })));
   assert.equal(created.vehicleCategory, "MOTORCYCLE");
 });
 
@@ -211,8 +213,8 @@ test("T-U33: vehicle_type_id inexistente (ou de outra organização) ⇒ 404 not
   const a = actor();
   const b = actor();
   const alheio = await seedVehicleType(b.tenantId, "CAR");
-  await assert.rejects(() => service.create(a, minimumEntry({ vehicle_type_id: randomUUID() })), isError(404, "not_found"));
-  await assert.rejects(() => service.create(a, minimumEntry({ vehicle_type_id: alheio })), isError(404, "not_found"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ vehicle_type_id: randomUUID() }))), isError(404, "not_found"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ vehicle_type_id: alheio }))), isError(404, "not_found"));
   assert.equal((await service.list(a, {})).total, 0);
 });
 
@@ -220,8 +222,8 @@ test("T-U34: DTO de detalhe e de lista expõem declaredEnteredAt (ISO ou null)",
   const service = freshService();
   const a = actor();
   const declared = currentMinute();
-  const com = await service.create(a, minimumEntry({ entered_at: declared.toISOString() }));
-  const sem = await service.create(a, minimumEntry({ vehicle_plate: "XYZ9K87" }));
+  const com = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: declared.toISOString() })));
+  const sem = await service.create(a, withVehicleType(a, minimumEntry({ vehicle_plate: "XYZ9K87" })));
   assert.equal(toImpoundProcessDto(com).declaredEnteredAt, declared.toISOString());
   assert.equal(toImpoundProcessDto(sem).declaredEnteredAt, null);
   const lista = toImpoundProcessListDto(await service.list(a, {}));
@@ -253,7 +255,7 @@ test("T-U35: create, detalhe, lista, eventos e prévia não expõem tenant_id/to
     const criado = await fetch(`${base}/impound-processes`, {
       method: "POST",
       headers,
-      body: JSON.stringify(minimumEntry({ profile_id: profileId, yard_id: yardId, entered_at: currentMinute().toISOString() })),
+      body: JSON.stringify(withVehicleType({ tenantId }, minimumEntry({ profile_id: profileId, yard_id: yardId, entered_at: currentMinute().toISOString() }))),
     });
     assert.equal(criado.status, 201);
     const criadoTexto = await criado.text();
