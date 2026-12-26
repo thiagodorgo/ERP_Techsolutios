@@ -25,6 +25,10 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     const service = new JurisdictionService(createPrismaJurisdictionRepository(db), { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
     const actor = { tenantId, userId: users[0]!.id, roles: [], permissions: [] };
     await assert.rejects(
+      () => service.create(actor, { name: tag, scope: "PUBLIC_AGREEMENT" }),
+      (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 422 && (error as { reason?: string }).reason === "jurisdiction_scope_required",
+    );
+    await assert.rejects(
       () => service.create(actor, { name: tag, scope: "PUBLIC_AGREEMENT", appliesToAllYards: false, yardIds: [yards[0]!.id, randomUUID()] }),
       (error: unknown) => error instanceof Error && error.message.includes("23503") && error.message.includes("jurisdiction_profile_yards_tenant_id_yard_id_fkey"),
     );
