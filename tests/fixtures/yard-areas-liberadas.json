@@ -98,6 +98,8 @@
   "GET /document-types/:documentTypeId",
   "GET /expense-categories",
   "GET /expense-policies",
+  "PATCH /expense-policies/:policyId",
+  "POST /expense-policies",
   "GET /faq",
   "GET /faq/:faqId",
   "GET /financial-institutions",

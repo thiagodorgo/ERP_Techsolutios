@@ -146,6 +146,13 @@ export type ExpenseSyncCommand =
 
 type RawRecord = Record<string, unknown>;
 
+export function assertReportCostCenter(input: CreateExpenseReportInput): void {
+  if (!input.costCenter) {
+    throw new ExpenseManagementError(422, "EXPENSE_INVALID", "expense_report_incomplete",
+      "Informe o centro de custo ou marque Não se aplica.", "cost_center");
+  }
+}
+
 /** Create: empregado resolvido pela permissão do ator (só quem lê todos escolhe outro empregado). */
 export function parseCreateReportCommand(actor: ExpenseActorContext, body: RawRecord): CreateExpenseReportInput {
   const periodStart = parseRequiredDate(body.periodStart ?? body.period_start, "periodStart");
@@ -162,7 +169,8 @@ export function parseCreateReportCommand(actor: ExpenseActorContext, body: RawRe
     origin: assertNonEmptyString(body.origin, "origin", 80),
     workOrderId: parseOptionalUuid(body.workOrderId ?? body.work_order_id, "workOrderId"),
     projectId: optionalString(body.projectId ?? body.project_id, 120),
-    costCenter: optionalString(body.costCenter ?? body.cost_center, 120),
+    costCenter: (body.cost_center_not_applicable ?? body.costCenterNotApplicable) === true
+      ? "Não se aplica" : optionalString(body.costCenter ?? body.cost_center, 120),
     city: optionalString(body.city, 120),
     advanceAmount: parseNonNegativeNumber(body.advanceAmount ?? body.advance_amount, "advanceAmount", 0),
     currency: optionalString(body.currency, 8) ?? "BRL",

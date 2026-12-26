@@ -1054,6 +1054,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /financial-institutions/:financialInstitutionId",
     "GET /expense-categories",
     "GET /expense-policies",
+    "POST /expense-policies",
+    "PATCH /expense-policies/:policyId",
     "GET /faq",
     "POST /faq",
     "GET /faq/:faqId",

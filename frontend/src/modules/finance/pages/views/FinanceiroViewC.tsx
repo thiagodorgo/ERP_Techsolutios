@@ -187,6 +187,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       subtitle={`${longToday()} · baixe o que venceu, confira o que entrou e saiu e concilie com o banco.`}
       actions={
         <>
+          {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
           {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
               <Play size={14} aria-hidden="true" />

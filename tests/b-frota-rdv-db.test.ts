@@ -345,7 +345,7 @@ async function bootstrap(connection: string) {
       const [result] = await sync(actor, [{
         clientActionId: randomUUID(),
         type: "expense_report.create",
-        payload: { periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", advanceAmount: 0, ...(workOrderId ? { workOrderId } : {}) },
+        payload: { periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operacao", advanceAmount: 0, ...(workOrderId ? { workOrderId } : {}) },
       }]);
       assert.equal(result?.status, "processed", `relatório: ${JSON.stringify(result)}`);
       return result!.resultRef!;

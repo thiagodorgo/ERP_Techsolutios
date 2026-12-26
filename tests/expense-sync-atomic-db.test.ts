@@ -208,14 +208,14 @@ if (!connectionString) {
   test("A4b · replay semanticamente igual (aliases snake_case, datas equivalentes, ordem, defaults explícitos, envelope) é processed/replayed", async () => {
     const t = await seedTenant("a4b");
     const id = randomUUID();
-    const original = (await sync(h.serviceA, t.tech1, [{ clientActionId: id, type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field" } }]))[0];
+    const original = (await sync(h.serviceA, t.tech1, [{ clientActionId: id, type: "expense_report.create", payload: { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao" } }]))[0];
     const equivalent: SyncAction = {
       client_action_id: id,
       clientActionId: id,
       type: "expense_report.create",
       tenantId: randomUUID(),
       retryCount: 3,
-      payload: { currency: "BRL", advance_amount: 0, origin: "field", period_end: "2026-06-30T00:00:00.000Z", period_start: "2026-06-01T00:00:00Z", tenantId: randomUUID(), local_id: "PC-1" },
+      payload: { currency: "BRL", advance_amount: 0, origin: "field", cost_center: "Operacao", period_end: "2026-06-30T00:00:00.000Z", period_start: "2026-06-01T00:00:00Z", tenantId: randomUUID(), local_id: "PC-1" },
     };
     const [replayed] = await sync(h.serviceB, t.tech1, [equivalent]);
     assert.deepEqual(pick(replayed), { clientActionId: id, status: "processed", errorCode: null, resultRef: original.resultRef, replayed: true });
@@ -439,10 +439,10 @@ if (!connectionString) {
     const service = new h.Service(repository);
     const invalid: Array<[unknown, string]> = [
       [{ clientActionId: "a10-1", type: "expense_receipt.attach", payload: { itemId: randomUUID() } }, "unsupported_action"],
-      [{ clientActionId: "a10-2", type: "expense_report.create", payload: { periodEnd: "2026-06-30", origin: "field" } }, "required_field"],
+      [{ clientActionId: "a10-2", type: "expense_report.create", payload: { periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao" } }, "required_field"],
       [{ clientActionId: "a10-3", type: "expense_item.create", payload: { report_local_id: "PC-1", category_id: "fuel", amount: 10 } }, "required_field"],
       [{ clientActionId: "a10-4", type: "expense_report.submit", payload: { reportId: "nao-uuid" } }, "invalid_uuid"],
-      [{ clientActionId: "a10-5", type: "expense_report.create", payload: { periodStart: "2026-06-30", periodEnd: "2026-06-01", origin: "field" } }, "invalid_period"],
+      [{ clientActionId: "a10-5", type: "expense_report.create", payload: { periodStart: "2026-06-30", periodEnd: "2026-06-01", origin: "field", cost_center: "Operacao" } }, "invalid_period"],
     ];
     for (const [action, reason] of invalid) {
       await assert.rejects(service.syncExpenseActions(t.tech1, { actions: [action] }), (e: unknown) => isDomainError(e, 400, reason), reason);
@@ -859,7 +859,7 @@ async function counts(tenantId: string) {
 }
 
 function createPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", advanceAmount: 100, ...overrides };
+  return { periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operacao", advanceAmount: 100, ...overrides };
 }
 
 function createAction(clientActionId: string, overrides: Record<string, unknown> = {}): SyncAction {
