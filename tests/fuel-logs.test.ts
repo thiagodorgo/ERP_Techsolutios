@@ -40,6 +40,14 @@ test("[F1] forma reservada expense_report não pode ser enviada pelo corpo", asy
   );
 });
 
+test("[F1] forma reservada not_informed não pode ser enviada pelo corpo", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  await assert.rejects(
+    () => service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "not_informed" }),
+    (error: any) => error.reason === "invalid_payment_mode",
+  );
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,

@@ -146,6 +146,10 @@ export class FuelLogService {
    * abastecimento.
    */
   async createOrReplay(actor: FuelLogActorContext, body: RawRecord): Promise<CreateFuelLogOutcome> {
+    const paymentMode = body.payment_mode ?? body.paymentMode;
+    if (paymentMode === "expense_report" || paymentMode === "not_informed") {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento reservada.");
+    }
     const key = readClientActionKey(actor, body);
 
     // A repetição vem ANTES das demais validações: o pedido já gravado não volta a ser julgado pelo hodômetro de agora.
