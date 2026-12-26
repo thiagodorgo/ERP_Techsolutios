@@ -303,18 +303,18 @@ if (!connectionString) {
       for (const [metodo, caminho] of [
         ["GET", "/FINANCIAL-SUMMARY"],
         ["GET", "/financial-summary/"],
-        ["GET", "/Sessions/"],
-        ["POST", `/AUTH/users/${amplo.userId}/RESET-PASSWORD/`],
+        ["GET", "/FINANCIAL-TITLES/NEXT-DOCUMENT/"],
+        ["POST", `/AUCTION-EVENTS/${b.evento}/CANCEL/`],
       ] as const) {
         assert.deepEqual((await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined)).corpo, RECUSA, caminho);
       }
       assert.equal((await chamar(quem, "HEAD", "/financial-summary")).status, 403);
       for (const [metodo, caminho] of [
-        ["GET", "/sess%69ons"],
-        ["GET", "//sessions"],
+        ["GET", "/financial-titles/next-docum%65nt"],
+        ["GET", "//financial-summary"],
         ["GET", "/%66inancial-summary"],
-        ["POST", `/auth//users/${amplo.userId}/reset-password`],
-        ["POST", `/auth/us%65rs/${amplo.userId}/reset-password`],
+        ["POST", `/auction-events//${b.evento}/cancel`],
+        ["POST", `/auction-%65vents/${b.evento}/cancel`],
       ] as const) {
         const resposta = await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined);
         assert.ok(resposta.status === 403 || resposta.status === 404, `${metodo} ${caminho}: ${resposta.status}`);
@@ -334,7 +334,7 @@ if (!connectionString) {
       };
       global.prisma = { $transaction: async () => { throw new Error("banco fora"); } };
       try {
-        const pedido = { method: "GET", baseUrl: "/api/v1", path: "/sessions", actor: { tenantId: org, userId: amplo.userId } };
+        const pedido = { method: "GET", baseUrl: "/api/v1", path: "/financial-summary", actor: { tenantId: org, userId: amplo.userId } };
         await createYardAreaGate()(pedido as never, resposta as never, () => { passou = true; });
       } finally {
         global.prisma = original;

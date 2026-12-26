@@ -1,6 +1,8 @@
 import { Router, type Request } from "express";
 
 import type { AuditEvent } from "../types/core-saas.types.js";
+import { resolveUsersReach } from "../access-scope/user-target-reach.js";
+import { canReadUserTarget, isSamePerson } from "../access-scope/user-access-scope.js";
 import { requirePermission, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import { handleAsyncRoute } from "./http.js";
@@ -37,7 +39,15 @@ type AuditQuery = {
   readonly offset: number;
 };
 
-export function createAuditRouter(service: ICoreSaasService): Router {
+type AuditActor = { readonly tenantId: string; readonly userId: string };
+type ReadableActors = (actor: AuditActor, ids: readonly string[]) => Promise<ReadonlySet<string>>;
+
+const readableActors: ReadableActors = async (actor, ids) => {
+  const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: ids });
+  return new Set(ids.filter((id) => canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(actor.userId, id))));
+};
+
+export function createAuditRouter(service: ICoreSaasService, resolveReadableActors: ReadableActors = readableActors): Router {
   const router = Router();
 
   router.get(
@@ -48,7 +58,9 @@ export function createAuditRouter(service: ICoreSaasService): Router {
       const query = parseAuditQuery(request);
 
       const all = await service.getAuditEventsForTenant(actor.tenantId);
+      const visible = await resolveReadableActors(actor, [...new Set(all.map((event) => event.actor_user_id))]);
       const filtered = all
+        .filter((event) => visible.has(event.actor_user_id)) // usuario-alvo=auditoria-lista
         .filter((event) => matchesFilters(event, query))
         .sort((left, right) => sortMs(right.timestamp) - sortMs(left.timestamp));
 

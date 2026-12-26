@@ -842,9 +842,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /users/options",
   ]),
   ...area({
-    area: "senhas-sessoes-e-trilha", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S2",
+    area: "senhas-sessoes-e-trilha", class: "SEPARA", owner: null,
     reach: ["audit.read", "sessions:read", "sessions:revoke", "users.manage"],
-    evidence: null,
+    evidence: "tests/b-usuarios-por-patio-db.test.ts",
   }, [
     "POST /auth/users/:userId/reset-password",
     "POST /auth/users/:userId/reset-second-factor",

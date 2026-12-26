@@ -333,6 +333,7 @@ if (!connectionString) {
     });
 
     await h.admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: user.id, role_id: role.id } });
+    await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     for (const key of grantedPermissions) {
       const permission = await h.admin.permission.upsert({

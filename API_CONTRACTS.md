@@ -306,6 +306,8 @@ Fontes: `src/modules/auth/routes/auth.routes.ts`, `identity-links.routes.ts`, `m
 | GET | `/sessions/access-history` | `audit.read` | Histórico de acessos (último login por usuário). |
 | POST | `/sessions/:id/revoke` | `sessions:revoke` | Revogação administrativa de sessão (idempotente; cross-tenant → 404). **B-USERS-SEG-DESATIVADO:** o access token da sessão revogada é recusado na próxima requisição (`401 session_inactive`); as outras sessões do mesmo usuário seguem. |
 
+**Alcance por pessoa:** os resets administrativos e a revogação exigem alcance de gestão sobre o alvo; alvo invisível responde como inexistente e alvo visível fora da alçada recebe `403 target_not_manageable`. Sessões, histórico e eventos de auditoria omitem pessoas invisíveis antes da paginação; filtros por pessoa invisível têm o mesmo resultado que uma pessoa inexistente. A permissão da rota continua obrigatória.
+
 `GET /health/ready` (superfície de infra, §2) ganhou o campo **`login_without_org: "active"|"inactive"`**
 no topo do corpo, **fora de `checks`** — reportado, nunca contado no veredito 200/503; a causa de um
 `inactive` vive só em log estruturado do servidor (runbook de ativação: `docs/deployment.md`).
