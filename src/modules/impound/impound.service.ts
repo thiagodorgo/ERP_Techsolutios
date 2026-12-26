@@ -1380,6 +1380,15 @@ export class ImpoundService {
     return this.repository.getInspectionPhotoAttachment(tenantId, processId, attachmentId);
   }
 
+  async linkServiceOrder(actor: ImpoundActorContext, processId: string, body: RawRecord) {
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "service_order_id")) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "unknown_field", "Only service_order_id is accepted.");
+    }
+    return this.repository.linkServiceOrder({ tenantId: actor.tenantId, actorId: actor.userId,
+      processId: parseRequiredUuid(processId, "processId"), serviceOrderId: parseRequiredUuid(body.service_order_id, "service_order_id"),
+      scope: await this.resolveScope(actor) });
+  }
+
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
     return this.withEntryBranchNames(actor.tenantId, (await this.getWithScope(actor, processId)).process);
   }

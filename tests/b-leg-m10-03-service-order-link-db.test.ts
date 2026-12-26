@@ -1,0 +1,115 @@
+import "dotenv/config";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after } from "node:test";
+import { requestJson } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  test("T-B-DB05 exige PostgreSQL migrado", { skip: "backend-postgres fornece banco" });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+  let h: SessaoRealHarness | undefined;
+  after(async () => { if (h) await desmontarSessaoReal(h); });
+
+  test("T-B-DB05: vinculo de OS respeita tenant patio estado e unique", async (t) => {
+    h = await montarSessaoReal(databaseUrl);
+    const admin = h.admin;
+    const posture = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+      "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", h.role.roleName);
+    assert.deepEqual(posture[0], { rolsuper: false, rolbypassrls: false });
+    const a = await novaOrganizacao(h, "link-a", { roleKey: "manager" });
+    const b = await novaOrganizacao(h, "link-b", { roleKey: "manager" });
+    await admin.tenant.updateMany({ where: { id: { in: [a.tenantId, b.tenantId] } }, data: { modules: [...TODOS_OS_MODULOS] } });
+    const permission = await ensurePermission(admin, "impound:update");
+    await admin.rolePermission.createMany({ data: [{ role_id: a.roleId, permission_id: permission.id }, { role_id: b.roleId, permission_id: permission.id }], skipDuplicates: true });
+    await concederEmpresaInteira(admin, a.tenantId, a.userId);
+    const user = await novoUsuario(h, a.tenantId, "link-patio", "manager");
+    const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
+    const branch = await insertFilialSql(admin, a.tenantId, { name: "Filial" });
+    const yard1 = await admin.yard.create({ data: { tenant_id: a.tenantId, branch_id: branch, name: "Pátio 1", address: "Rua 1" } });
+    const yard2 = await admin.yard.create({ data: { tenant_id: a.tenantId, branch_id: branch, name: "Pátio 2", address: "Rua 2" } });
+    await admin.userAccessScope.create({ data: { tenant_id: a.tenantId, user_id: user.userId, scope_type: "YARD", yard_id: yard1.id, created_by: a.userId, updated_by: a.userId } });
+    const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: a.tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" } });
+    const catalog = await admin.serviceCatalog.create({ data: { tenant_id: a.tenantId, name: "Remoção", custody_profile_id: profile.id } });
+    const os = async (yardId: string | null, tenant = a.tenantId) => admin.workOrder.create({ data: { tenant_id: tenant, code: randomUUID(), title: "Remoção", status: "completed", yard_id: yardId, ...(tenant === a.tenantId ? { service_catalog_id: catalog.id } : {}) } });
+    const process = async (yardId: string | null, status = "IN_REMOVAL") => admin.impoundProcess.create({ data: {
+      tenant_id: a.tenantId, yard_id: yardId, profile_id: profile.id, origin_authority: "Autoridade", vehicle_plate: "ABC1D23", status,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+      regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+    } });
+    const tokenOrg = (await entrar(h, { tenantId: a.tenantId, email: a.email, password: a.password })).accessToken;
+    const tokenYard = (await entrar(h, { tenantId: a.tenantId, email: user.email, password: user.password })).accessToken;
+    const put = (token: string, processId: string, orderId: string) => requestJson(h!.baseUrl, `/api/v1/impound-processes/${processId}/service-order-link`, { method: "PUT", headers: portador(token), body: { service_order_id: orderId } });
+    const [p1, p2, pClosed, pOther, pLegacy, order1, order2, orderOther, orderNone, orderForeign] = await Promise.all([
+      process(yard1.id), process(yard1.id), process(yard1.id, "ACTIVE_CUSTODY"), process(yard2.id), process(null),
+      os(yard1.id), os(yard1.id), os(yard2.id), os(null), os(null, b.tenantId),
+    ]);
+    await t.test("usuario com impound:update vincula no proprio patio e recebe 404 no outro patio", async () => {
+      const [dentro, fora, ordemDentro, ordemFora] = await Promise.all([
+        process(yard1.id), process(yard2.id), os(yard1.id), os(yard2.id),
+      ]);
+      const negado = await put(tokenYard, fora.id, ordemFora.id);
+      assert.equal(negado.status, 404, JSON.stringify(negado.body));
+      assert.equal(negado.body.error?.reason, "not_found");
+      assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: fora.id } })).service_order_id, null);
+      const permitido = await put(tokenYard, dentro.id, ordemDentro.id);
+      assert.equal(permitido.status, 200, JSON.stringify(permitido.body));
+      assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: dentro.id } })).service_order_id, ordemDentro.id);
+    });
+    const notFound = async (processId: string, orderId: string) => {
+      const result = await put(tokenYard, processId, orderId);
+      assert.equal(result.status, 404);
+      assert.equal(result.body.error?.reason, "not_found");
+    };
+    await notFound(pOther.id, order1.id);
+    await notFound(p1.id, orderOther.id);
+    await notFound(p1.id, orderNone.id);
+    await notFound(pLegacy.id, order1.id);
+    await notFound(p1.id, orderForeign.id);
+    const mismatch = await put(tokenOrg, p1.id, orderOther.id);
+    assert.equal(mismatch.status, 409);
+    assert.equal(mismatch.body.error?.reason, "yard_mismatch");
+    const first = await put(tokenYard, p1.id, order1.id);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const replay = await put(tokenYard, p1.id, order1.id);
+    assert.equal(replay.status, 200);
+    assert.deepEqual(replay.body, first.body);
+    assert.equal(await admin.custodyEvent.count({ where: { tenant_id: a.tenantId, process_id: p1.id, type: "ADJUSTMENT" } }), 1);
+    for (const [p, orderId, reason] of [[p1.id, order2.id, "process_already_linked"], [p2.id, order1.id, "service_order_already_linked"], [pClosed.id, order2.id, "process_state_disallows_service_order_link"]] as const) {
+      const result = await put(tokenYard, p, orderId);
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal(result.body.error?.reason, reason);
+    }
+    assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: p2.id } })).service_order_id, null);
+    assert.equal(await admin.custodyEvent.count({ where: { tenant_id: a.tenantId, process_id: p2.id } }), 0);
+    const [race1, race2, raceOrder] = await Promise.all([process(yard1.id), process(yard1.id), os(yard1.id)]);
+    const race = await Promise.all([put(tokenYard, race1.id, raceOrder.id), put(tokenYard, race2.id, raceOrder.id)]);
+    assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(await admin.impoundProcess.count({ where: { tenant_id: a.tenantId, service_order_id: raceOrder.id } }), 1);
+    assert.equal(await admin.custodyEvent.count({ where: { tenant_id: a.tenantId, process_id: { in: [race1.id, race2.id] }, type: "ADJUSTMENT" } }), 1);
+    const legacy = await put(tokenOrg, pLegacy.id, orderNone.id);
+    assert.equal(legacy.status, 200);
+    // Uma falha no evento, depois do UPDATE, deve reverter o vínculo e a âncora pela rota.
+    const [rollbackProcess, rollbackOrder] = await Promise.all([process(yard1.id), os(yard1.id)]);
+    await admin.$executeRawUnsafe(`CREATE FUNCTION n4vincos3_db05_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.process_id = '${rollbackProcess.id}'::uuid AND NEW.type = 'ADJUSTMENT' THEN RAISE EXCEPTION 'falha de evento de teste'; END IF; RETURN NEW; END $$`);
+    try {
+      await admin.$executeRawUnsafe("CREATE TRIGGER n4vincos3_db05_fail_event BEFORE INSERT ON custody_events FOR EACH ROW EXECUTE FUNCTION n4vincos3_db05_fail_event()");
+      const failure = await put(tokenYard, rollbackProcess.id, rollbackOrder.id);
+      assert.equal(failure.status, 400, JSON.stringify(failure.body));
+      const unchanged = await admin.impoundProcess.findUniqueOrThrow({ where: { id: rollbackProcess.id } });
+      assert.equal(unchanged.service_order_id, null);
+      assert.equal(unchanged.custody_seq_head, 0);
+      assert.equal(await admin.custodyEvent.count({ where: { tenant_id: a.tenantId, process_id: rollbackProcess.id } }), 0);
+    } finally {
+      await admin.$executeRawUnsafe("DROP TRIGGER IF EXISTS n4vincos3_db05_fail_event ON custody_events");
+      await admin.$executeRawUnsafe("DROP FUNCTION IF EXISTS n4vincos3_db05_fail_event()");
+    }
+  });
+}

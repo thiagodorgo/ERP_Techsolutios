@@ -4,6 +4,7 @@ import { endOfBusinessDay } from "../../config/business-time.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import {
@@ -402,7 +403,53 @@ export type SpotAccessScope = {
   readonly yardId: string;
 };
 
+export type ServiceOrderLinkInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly serviceOrderId: string;
+  readonly actorId: string;
+  readonly scope: EffectiveUserAccessScope;
+};
+
+export type ServiceOrderLinkResult = {
+  readonly processId: string;
+  readonly serviceOrderId: string;
+  readonly linkedAt: Date;
+  readonly linkedBy: string | null;
+};
+
+export function serviceOrderLinkNotFound(): ImpoundError {
+  return new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process or service order was not found.");
+}
+
+export function serviceOrderLinkConflict(reason: string): ImpoundError {
+  return new ImpoundError(409, "IMPOUND_CONFLICT", reason, "Service order cannot be linked to this process.");
+}
+
+// As duas implementações usam as mesmas guardas, na mesma ordem, já com os objetos travados ou em memória.
+export function validateServiceOrderLink(input: {
+  scope: EffectiveUserAccessScope;
+  process: { yardId?: string | null; profileId: string; status: string; serviceOrderId?: string | null };
+  order: { yardId?: string | null; status: string; custodyProfileId?: string | null };
+  usedByOther: boolean;
+}): "replay" | "link" {
+  const { scope, process, order } = input;
+  if (!canAccessRequiredYard(scope, process.yardId)) throw serviceOrderLinkNotFound();
+  if (!canAccessRequiredYard(scope, order.yardId)) throw serviceOrderLinkNotFound();
+  if (order.yardId && order.yardId !== process.yardId) throw serviceOrderLinkConflict("yard_mismatch");
+  if (input.usedByOther) throw serviceOrderLinkConflict("service_order_already_linked");
+  if (process.serviceOrderId) return "replay"; // O chamador já rejeitou uma OS diferente.
+  if (process.status !== "IN_REMOVAL" && process.status !== "RECEPTION") {
+    throw serviceOrderLinkConflict("process_state_disallows_service_order_link");
+  }
+  if (order.status !== "completed") throw new ImpoundError(422, "IMPOUND_INVALID", "work_order_not_completed", "Service order is not completed.");
+  if (!order.custodyProfileId) throw new ImpoundError(422, "IMPOUND_INVALID", "work_order_not_removal", "Service order is not a removal.");
+  if (order.custodyProfileId !== process.profileId) throw new ImpoundError(422, "IMPOUND_INVALID", "custody_profile_mismatch", "Custody profile does not match.");
+  return "link";
+}
+
 export interface ImpoundRepository {
+  linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult>;
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   // B-GRV-PROCESSO-ENTRADA-REENVIO — o processo que ESTE envio já abriu, com a impressão do pedido gravado.
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined>;
@@ -1836,6 +1883,31 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     documentRepository.registerProcessForTests(input.tenantId, input.processId);
     documentRepository.registerJudicialReleaseForTests(input.tenantId, input.processId, subject);
     return { process: appended.process, exit, termDocumentId: term.documentId };
+  }
+
+  async linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult> {
+    // Carrega os módulos antes de ler qualquer estado; depois disso não há await até a gravação.
+    const [{ getMemoryWorkOrderRepositoryForTests }, { getMemoryServiceCatalogRepositoryForTests }] = await Promise.all([
+      import("../work-orders/work-order.service.js"), import("../service-catalog/service-catalog.service.js"),
+    ]);
+    const process = this.processes.get(input.processId);
+    const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(input.tenantId, input.serviceOrderId);
+    if (!process || process.tenantId !== input.tenantId || !order) throw serviceOrderLinkNotFound();
+    const catalog = order.serviceCatalogId ? getMemoryServiceCatalogRepositoryForTests().findForCustodyLink(input.tenantId, order.serviceCatalogId) : undefined;
+    const usedByOther = [...this.processes.values()].some((other) => other.tenantId === input.tenantId && other.id !== process.id && other.serviceOrderId === order.id);
+    // Não revelar conflitos de um processo fora do alcance.
+    if (!canAccessRequiredYard(input.scope, process.yardId) || !canAccessRequiredYard(input.scope, order.yardId)) throw serviceOrderLinkNotFound();
+    if (order.yardId && order.yardId !== process.yardId) throw serviceOrderLinkConflict("yard_mismatch");
+    if (usedByOther) throw serviceOrderLinkConflict("service_order_already_linked");
+    if (process.serviceOrderId && process.serviceOrderId !== order.id) throw serviceOrderLinkConflict("process_already_linked");
+    const decision = validateServiceOrderLink({ scope: input.scope, process, order: { ...order, custodyProfileId: catalog?.custodyProfileId }, usedByOther });
+    if (decision === "replay") {
+      const event = this.events.find((item) => item.tenantId === input.tenantId && item.processId === process.id && item.type === "ADJUSTMENT" && item.payload !== null && typeof item.payload === "object" && "kind" in item.payload && "serviceOrderId" in item.payload && item.payload.kind === "service_order_linked" && item.payload.serviceOrderId === order.id);
+      return { processId: process.id, serviceOrderId: order.id, linkedAt: event?.occurredAt ?? process.createdAt, linkedBy: event?.actorId ?? null };
+    }
+    const now = new Date();
+    this.appendInternal({ ...process, serviceOrderId: order.id }, { type: "ADJUSTMENT", payload: { kind: "service_order_linked", serviceOrderId: order.id }, occurredAt: now, actorId: input.actorId });
+    return { processId: process.id, serviceOrderId: order.id, linkedAt: now, linkedBy: input.actorId };
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {

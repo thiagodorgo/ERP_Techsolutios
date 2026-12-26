@@ -3435,6 +3435,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/impound-processes/:processId/service-order-link": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

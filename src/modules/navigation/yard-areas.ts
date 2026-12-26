@@ -314,6 +314,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
   ...area({
+    area: "processos", class: "SEPARA", owner: null,
+    reach: ["impound:update"],
+    evidence: "tests/b-leg-m10-03-service-order-link-db.test.ts",
+  }, [
+    "PUT /impound-processes/:processId/service-order-link",
+  ]),
+  ...area({
     area: "entrada", class: "SEPARA", owner: null,
     reach: ["charging:read", "impound:create", "impound:read"],
     evidence: "tests/b-fecha-recepcao-acesso-db.test.ts",

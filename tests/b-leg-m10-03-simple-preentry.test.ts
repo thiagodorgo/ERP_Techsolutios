@@ -122,3 +122,163 @@ test("preentrada so nasce com proprietario, placa, modelo e cor, e diz tudo o qu
     error instanceof ImpoundError && JSON.stringify(error.details) === JSON.stringify({ missing: ["owner_name", "vehicle_color"] }));
   assert.equal((await service.list(actor, {})).total, 0);
 });
+
+test("vinculo de OS inexistente retorna not_found", async () => {
+  resetImpoundRuntimeForTests();
+  const { app } = await import("../src/app.js");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const tenant = randomUUID();
+    const headers = { "content-type": "application/json", "x-tenant-id": tenant, "x-user-id": randomUUID(), "x-role": "manager" };
+    const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() };
+    const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes`;
+    const created = await fetch(base, { method: "POST", headers, body: JSON.stringify(body) });
+    assert.equal(created.status, 201);
+    const process = await created.json() as { data: { id: string } };
+    assert.ok(process.data.id);
+    assert.match(process.data.id, /^[0-9a-f-]{36}$/i);
+    const result = await fetch(`${base}/${process.data.id}/service-order-link`, { method: "PUT", headers, body: JSON.stringify({ service_order_id: randomUUID() }) });
+    assert.equal(result.status, 404);
+    assert.match(result.headers.get("content-type") ?? "", /application\/json/);
+    const payload = await result.json() as { error?: { reason?: string } };
+    assert.equal(payload.error?.reason, "not_found");
+    assert.equal("tenant_id" in (payload.error ?? {}), false);
+    assert.equal("tenantId" in (payload.error ?? {}), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+async function fixtureVinculo() {
+  resetImpoundRuntimeForTests();
+  const [{ getMemoryWorkOrderRepositoryForTests }, { getMemoryServiceCatalogRepositoryForTests }, { getMemoryJurisdictionRepositoryForTests }, { getMemoryImpoundRepositoryForTests, ImpoundService }] = await Promise.all([
+    import("../src/modules/work-orders/work-order.service.js"), import("../src/modules/service-catalog/service-catalog.service.js"),
+    import("../src/modules/jurisdiction/jurisdiction.service.js"), import("../src/modules/impound/impound.service.js"),
+  ]);
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const actor: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:update", "impound:read"] };
+  const profile = await getMemoryJurisdictionRepositoryForTests().createProfile({ tenantId, name: randomUUID(), scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60, auctionEdictBusinessDays: 15, dailyModel: "ROLLING_24H", dailyCap: "SIX_MONTHS", releaseRequirements: [] });
+  const catalog = await getMemoryServiceCatalogRepositoryForTests().create({ tenantId, name: randomUUID(), requiresDestination: false, status: "active", custodyProfileId: profile.id });
+  const orders = getMemoryWorkOrderRepositoryForTests();
+  const repository = getMemoryImpoundRepositoryForTests();
+  const order = (yard: string | null = yardId, status: "completed" | "open" = "completed", catalogId: string | undefined = catalog.id, tenant = tenantId) => orders.create({ tenantId: tenant, title: "Remoção", code: randomUUID(), priority: "medium", status, yardId: yard, serviceCatalogId: catalogId });
+  const process = (yard: string | undefined = yardId) => repository.createProcess({ tenantId, profileId: profile.id, yardId: yard, vehicleUnidentified: true, originAuthority: "Autoridade", openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL" }, occurredAt: new Date(), actorId: actor.userId } });
+  const scoped = (yards: string[]) => new ImpoundService(repository, undefined, { async listByUserForTenant() { return yards.map((id) => ({ scope_type: "YARD", yard_id: id })); } });
+  return { actor, profile, catalog, tenantId, yardId, order, process, repository, scoped, service: new ImpoundService(repository) };
+}
+
+const isLinkError = (status: number, reason: string) => (error: unknown) => error instanceof ImpoundError && error.statusCode === status && error.reason === reason;
+
+test("T-B07: rota vincula OS, repete sem evento novo e exige impound update", async () => {
+  const f = await fixtureVinculo();
+  const process = await f.process();
+  const os = await f.order();
+  const { app } = await import("../src/app.js");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${process.id}/service-order-link`;
+    const headers = (role: string) => ({ "content-type": "application/json", "x-tenant-id": f.tenantId, "x-user-id": f.actor.userId, "x-role": role });
+    const body = JSON.stringify({ service_order_id: os.id });
+    assert.equal((await fetch(url, { method: "PUT", headers: headers("viewer"), body })).status, 403);
+    const response = await fetch(url, { method: "PUT", headers: headers("manager"), body });
+    assert.equal(response.status, 200);
+    const first = await response.json() as { data: Record<string, unknown> };
+    assert.deepEqual(Object.keys(first.data).sort(), ["linkedAt", "linkedBy", "processId", "serviceOrderId"]);
+    assert.equal(first.data.processId, process.id);
+    assert.equal(first.data.serviceOrderId, os.id);
+    assert.equal(first.data.linkedBy, f.actor.userId);
+    assert.equal(typeof first.data.linkedAt, "string");
+    const after = await f.repository.findProcessById(f.tenantId, process.id);
+    assert.equal(after?.serviceOrderId, os.id);
+    assert.equal(after?.yardId, process.yardId);
+    const events = await f.repository.listEvents(f.tenantId, process.id);
+    assert.equal(events.length, 2);
+    assert.deepEqual(events[1]?.payload, { kind: "service_order_linked", serviceOrderId: os.id });
+    const repeat = await fetch(url, { method: "PUT", headers: headers("manager"), body });
+    assert.equal(repeat.status, 200);
+    assert.deepEqual(await repeat.json(), first);
+    assert.equal((await f.repository.listEvents(f.tenantId, process.id)).length, 2);
+    const injected = await fetch(url, { method: "PUT", headers: headers("manager"), body: JSON.stringify({ service_order_id: os.id, tenant_id: randomUUID() }) });
+    assert.equal(injected.status, 400);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("T-B08: vinculo diferente, OS ja usada e estado proibido retornam tres 409 sem gravar", async () => {
+  const f = await fixtureVinculo();
+  const [p1, p2, p3, os1, os2] = await Promise.all([f.process(), f.process(), f.process(), f.order(), f.order()]);
+  await f.service.linkServiceOrder(f.actor, p1.id, { service_order_id: os1.id });
+  await assert.rejects(() => f.service.linkServiceOrder(f.actor, p1.id, { service_order_id: os2.id }), isLinkError(409, "process_already_linked"));
+  await assert.rejects(() => f.service.linkServiceOrder(f.actor, p2.id, { service_order_id: os1.id }), isLinkError(409, "service_order_already_linked"));
+  await f.repository.applyTransition({ tenantId: f.tenantId, processId: p3.id, expectedFrom: "IN_REMOVAL", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "ACTIVE_CUSTODY" }, occurredAt: new Date() } });
+  const before = (await f.repository.listEvents(f.tenantId, p3.id)).length;
+  await assert.rejects(() => f.service.linkServiceOrder(f.actor, p3.id, { service_order_id: os2.id }), isLinkError(409, "process_state_disallows_service_order_link"));
+  assert.equal((await f.repository.listEvents(f.tenantId, p1.id)).length, 2);
+  assert.equal((await f.repository.listEvents(f.tenantId, p2.id)).length, 1);
+  assert.equal((await f.repository.listEvents(f.tenantId, p3.id)).length, before);
+  assert.equal((await f.repository.findProcessById(f.tenantId, p1.id))?.serviceOrderId, os1.id);
+  assert.equal((await f.repository.findProcessById(f.tenantId, p2.id))?.serviceOrderId, undefined);
+});
+
+test("vinculo confere tenant e patios, incluindo nulos, antes dos conflitos", async () => {
+  const f = await fixtureVinculo();
+  const otherYard = randomUUID();
+  const [p, os, outside, noYard, foreign] = await Promise.all([f.process(), f.order(), f.order(otherYard), f.order(null), f.order(f.yardId, "completed", f.catalog.id, randomUUID())]);
+  const restricted = f.scoped([f.yardId]);
+  await assert.rejects(() => restricted.linkServiceOrder(f.actor, p.id, { service_order_id: foreign.id }), isLinkError(404, "not_found"));
+  await assert.rejects(() => restricted.linkServiceOrder(f.actor, p.id, { service_order_id: outside.id }), isLinkError(404, "not_found"));
+  await assert.rejects(() => f.scoped([f.yardId, otherYard]).linkServiceOrder(f.actor, p.id, { service_order_id: outside.id }), isLinkError(409, "yard_mismatch"));
+  await assert.rejects(() => restricted.linkServiceOrder(f.actor, p.id, { service_order_id: noYard.id }), isLinkError(404, "not_found"));
+  const legacy = await f.repository.createProcess({ tenantId: f.tenantId, profileId: f.profile.id, vehicleUnidentified: true, originAuthority: "Autoridade", openingEvent: { type: "STATUS_CHANGE", payload: {}, occurredAt: new Date() } });
+  await assert.rejects(() => restricted.linkServiceOrder(f.actor, legacy.id, { service_order_id: os.id }), isLinkError(404, "not_found"));
+  assert.equal((await f.repository.listEvents(f.tenantId, p.id)).length, 1);
+  const linked = await f.service.linkServiceOrder(f.actor, p.id, { service_order_id: noYard.id });
+  assert.equal(linked.serviceOrderId, noYard.id);
+});
+
+test("vinculo exige OS concluida, remocao e perfil de custodia igual", async () => {
+  const f = await fixtureVinculo();
+  const p = await f.process();
+  const open = await f.order(f.yardId, "open");
+  const noCatalog = await f.order(f.yardId, "completed", "");
+  const otherProfile = await f.repository.createProcess({ tenantId: f.tenantId, profileId: randomUUID(), yardId: f.yardId, vehicleUnidentified: true, originAuthority: "Autoridade", openingEvent: { type: "STATUS_CHANGE", payload: {}, occurredAt: new Date() } });
+  const valid = await f.order();
+  await assert.rejects(() => f.service.linkServiceOrder(f.actor, p.id, { service_order_id: open.id }), isLinkError(422, "work_order_not_completed"));
+  await assert.rejects(() => f.service.linkServiceOrder(f.actor, p.id, { service_order_id: noCatalog.id }), isLinkError(422, "work_order_not_removal"));
+  await assert.rejects(() => f.service.linkServiceOrder(f.actor, otherProfile.id, { service_order_id: valid.id }), isLinkError(422, "custody_profile_mismatch"));
+  assert.equal((await f.repository.listEvents(f.tenantId, p.id)).length, 1);
+});
+
+test("corrida em memoria pela mesma OS grava em um unico processo", async () => {
+  const f = await fixtureVinculo();
+  const [p1, p2, os] = await Promise.all([f.process(), f.process(), f.order()]);
+  const attempts = await Promise.allSettled([f.service.linkServiceOrder(f.actor, p1.id, { service_order_id: os.id }), f.service.linkServiceOrder(f.actor, p2.id, { service_order_id: os.id })]);
+  assert.equal(attempts.filter((item) => item.status === "fulfilled").length, 1);
+  const rejected = attempts.find((item) => item.status === "rejected");
+  assert.ok(rejected && rejected.status === "rejected");
+  assert.ok(isLinkError(409, "service_order_already_linked")(rejected.reason));
+  const events = await Promise.all([f.repository.listEvents(f.tenantId, p1.id), f.repository.listEvents(f.tenantId, p2.id)]);
+  assert.deepEqual(events.map((items) => items.length).sort(), [1, 2]);
+});
+
+test("preentrada exige placa com conteudo normalizado mesmo com chassi", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
+  const full = { entry_mode: "simple_preentry", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_chassis: "9BWZZZ377VT004251", vehicle_model: "Modelo", vehicle_color: "Preta", owner_name: "Pessoa Teste" };
+  for (const plate of ["", "  ", "---", ". / !"]) {
+    await assert.rejects(() => service.create(actor, { ...full, vehicle_plate: plate }), (error: unknown) =>
+      error instanceof ImpoundError && error.statusCode === 422 && error.reason === "creation_requirement_missing" && error.field === "vehicle_plate", plate);
+  }
+  await assert.rejects(() => service.create(actor, { ...full, vehicle_plate: "---", vehicle_unidentified: true, unidentified_reason: "Sem identificação" }), (error: unknown) =>
+    error instanceof ImpoundError && error.statusCode === 422 && error.reason === "creation_requirement_missing" && error.field === "vehicle_plate");
+  assert.equal((await service.list(actor, {})).total, 0);
+});

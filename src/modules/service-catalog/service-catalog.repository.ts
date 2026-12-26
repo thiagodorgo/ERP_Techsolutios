@@ -71,6 +71,12 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
     };
   }
 
+  // Leitura síncrona para a unidade atômica em memória que vincula OS e custódia.
+  findForCustodyLink(tenantId: string, serviceId: string): ServiceCatalog | undefined {
+    const service = this.services.get(serviceId);
+    return service?.tenantId === tenantId ? service : undefined;
+  }
+
   async findById(tenantId: string, serviceId: string): Promise<ServiceCatalog | undefined> {
     const service = this.services.get(serviceId);
     return service?.tenantId === tenantId ? this.withProfileName(service) : undefined;
