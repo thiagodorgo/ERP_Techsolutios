@@ -74,7 +74,7 @@ if (!connectionString) {
        WHERE a.attrelid = 'public.impound_releases'::regclass AND a.attnum > 0 AND NOT a.attisdropped
          AND a.attname::text = ANY($1::text[]) ORDER BY a.attname::text`, Object.keys(COLUMNS));
     const constraints = await client.$queryRawUnsafe<Array<{ name: string; def: string }>>(
-      `SELECT conname::text AS name, pg_get_constraintdef(oid, true) AS def FROM pg_constraint
+      `SELECT conname::text AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
         WHERE conrelid = 'public.impound_releases'::regclass AND conname::text = ANY($1::text[]) AND convalidated ORDER BY conname::text`, Object.keys(CONSTRAINTS));
     return {
       columns: Object.fromEntries(columns.map((column) => [column.name, { type: column.type, notnull: column.notnull, def: column.def ?? "" }])),
