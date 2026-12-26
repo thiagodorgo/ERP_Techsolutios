@@ -311,7 +311,7 @@ export const envSchema = z.object({
   AWS_CUR_ATHENA_DATABASE: z.string().trim().optional().default(""),
   AWS_CUR_ATHENA_WORKGROUP: z.string().trim().optional().default(""),
   AWS_CUR_ATHENA_OUTPUT_LOCATION: z.string().trim().optional().default(""),
-  // Ω1b-2 — Geocodificação de endereços de OS (dev-only). Master switch DESLIGADO por default:
+  // Geocodificação de endereços de OS. Master switch DESLIGADO por default:
   // com false o backend usa o NoopGeocoder (nenhuma chamada externa) — CI e prod ficam seguros.
   GEOCODING_ENABLED: booleanFlag(false),
   AWS_LOCATION_REGION: z.string().trim().min(1).default("sa-east-1"),
