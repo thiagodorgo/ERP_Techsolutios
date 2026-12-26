@@ -1,5 +1,10 @@
 # API_CONTRACTS.md — Contratos REST `/api/v1` (ERP Techsolutions)
 
+## Troca administrada do e-mail de acesso
+
+`POST /api/v1/users/:userId/email-change` exige `users.manage` e recebe `{ "email": "novo@example.test" }`. A organização vem do ator autenticado; a pessoa não pode solicitar a própria troca. Responde `202 { "data": { "delivery": "sent" | "not_sent" } }`; `not_sent` indica que o pedido foi gravado, mas o link não foi enviado. O pedido substitui o anterior. `DELETE /api/v1/users/:userId/email-change` cancela o pedido pendente e responde `204`.
+
+`POST /api/v1/auth/email-change/confirm` é público e recebe `{ "token": "..." }` no corpo. Um link válido responde `200 { "data": { "email_changed": true } }`; link inválido, vencido, cancelado ou já usado responde `400`. A confirmação altera o e-mail e revoga as sessões do usuário na mesma transação. O limite por IP pode responder `429`. O token deve ser mantido fora de URLs enviadas ao servidor e de registros de auditoria.
 ## Pré-entrada simples da recepção (`impound_simple_preentry@2026-12-14.em-m1003-b`)
 
 `POST /api/v1/impound-processes`, protegido por `impound:create`, aceita `entry_mode: "simple_preentry"`. Sem esse discriminador o contrato anterior é preservado. A organização é a do ator; `tenant_id` no corpo é ignorado. O pátio precisa estar no recorte, assim como a autoridade quando houver recorte de autoridade.
