@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
+import { readWriterAndTargetReach } from "../../core-saas/access-scope/effective-reach.js";
+import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
 import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
 import { resetActorRank, resetTargetRank } from "../../core-saas/permissions/role-hierarchy.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
@@ -211,6 +213,14 @@ export class IdentityLinkService {
     private readonly verifyPasswordFn: typeof verifyPassword = verifyPassword,
     private readonly options: IdentityLinkServiceOptions = {},
   ) {}
+
+  private async assertUserTargetReachable(tx: Prisma.TransactionClient, actor: AuthenticatedActor, targetUserId: string, _operation: "reset-password" | "reset-second-factor"): Promise<void> {
+    const reach = await readWriterAndTargetReach(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId });
+    if (!reach || !canReadUserTarget(reach.writer, reach.target, reach.sameUser)) {
+      throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
+    }
+    if (!canManageUserTarget(reach.writer, reach.target, reach.sameUser)) throw targetNotManageableError();
+  }
 
   // GET /auth/identity-links — vínculos da própria identidade (transação nomeada do §3.7).
   // Resposta: id do vínculo + dados da organização + data — NUNCA identity_id (varredura por
@@ -788,6 +798,8 @@ export class IdentityLinkService {
             throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
           }
 
+          await this.assertUserTargetReachable(tx, actor, target.id, "reset-password");
+          assertDeadline(deadline);
           if (target.status !== "active") {
             throw identityLinkError(
               409,
@@ -970,6 +982,8 @@ export class IdentityLinkService {
             throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
           }
 
+          await this.assertUserTargetReachable(tx, actor, target.id, "reset-second-factor");
+          assertDeadline(resetDeadline);
           if (target.status !== "active") {
             throw identityLinkError(
               409,
