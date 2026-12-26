@@ -96,3 +96,22 @@ test("T-13 trava segue a tabela de estados nos três momentos", () => {
   assert.equal(evaluateLockState("antes", { ...base, semData: 2 }), "NAO_MEDIU");
   assert.equal(evaluateLockState("antes", { ...base, reboques: -1 }), "NAO_MEDIU");
 });
+
+test("R1 operação exige --gravar e respeita visibilidade e alcance de pátio", async () => {
+  const { shouldApply, assertOperatorMayRecover } = await import("../scripts/reboques-sem-autorizacao.js");
+  assert.equal(shouldApply(true, false), false);
+  assert.equal(shouldApply(true, true), true);
+  assert.equal(shouldApply(false, true), false);
+  await assert.rejects(() => assertOperatorMayRecover(async () => undefined, async () => true), /reboque_fora_do_alcance/);
+  await assert.rejects(() => assertOperatorMayRecover(async () => ({ yardId: "p2" }), async () => false), /reboque_fora_do_alcance/);
+  await assert.doesNotReject(() => assertOperatorMayRecover(async () => ({ yardId: "p1" }), async (yard) => yard === "p1"));
+  await assert.doesNotReject(() => assertOperatorMayRecover(async () => ({ yardId: null }), async () => false));
+});
+
+test("R1 usa a mesma guarda de permissão do PATCH inclusive tela legada", async () => {
+  const { assertPatchPermission } = await import("../scripts/reboques-sem-autorizacao.js");
+  const legacy = { tenantId: "org", userId: "user", roles: ["legacy_yard_supervisor"] as const, permissions: ["provider_vehicles:update"] as const };
+  await assert.rejects(() => assertPatchPermission(legacy), /operador_sem_permissao/);
+  await assert.doesNotReject(() => assertPatchPermission({ ...legacy, permissions: [...legacy.permissions, "screen:registry.providerVehicles"] }));
+  await assert.doesNotReject(() => assertPatchPermission({ ...legacy, roles: ["tenant_admin"] }));
+});
