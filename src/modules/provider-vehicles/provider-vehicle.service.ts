@@ -89,6 +89,7 @@ export class ProviderVehicleService {
     return this.repository.create({
       tenantId: actor.tenantId,
       plate,
+      transporterPartyId: parseTransporterChange(body),
       kind,
       supplierId: supplierId as string,
       yardId: yardId as string,
@@ -158,6 +159,7 @@ export class ProviderVehicleService {
     const input: UpdateProviderVehicleInput = {
       tenantId: actor.tenantId,
       vehicleId: existing.id,
+      transporterPartyId: parseTransporterChange(body),
       plate: body.plate !== undefined ? parsePlate(body.plate) : undefined,
       kind: body.kind !== undefined ? parseKind(body.kind) : undefined,
       supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
@@ -191,6 +193,13 @@ export class ProviderVehicleService {
 function isCleared(body: RawRecord, snake: string, camel: string): boolean {
   if (body[snake] === undefined && body[camel] === undefined) return false;
   return !optionalString(body[snake] ?? body[camel]);
+}
+
+function parseTransporterChange(body: RawRecord): string | null | undefined {
+  const value = body.transporterPartyId !== undefined ? body.transporterPartyId : body.transporter_party_id;
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return parseRequiredUuid(value, "transporterPartyId");
 }
 
 export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {

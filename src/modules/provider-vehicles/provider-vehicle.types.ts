@@ -64,6 +64,7 @@ export type ProviderVehicle = {
   readonly tenantId: string;
   readonly branchId?: string;
   readonly supplierId?: string;
+  readonly transporterPartyId?: string;
   // Pátio de lotação do reboque (cadastro novo exige; o legado incompleto fica null até completar).
   readonly yardId?: string;
   readonly plate: string;
@@ -102,6 +103,7 @@ export type ListProviderVehicleResult = {
 // A filial é derivada do pátio quando o corpo não a informa (nunca obrigatória no corpo).
 export type CreateProviderVehicleInput = {
   readonly tenantId: string;
+  readonly transporterPartyId?: string | null;
   readonly plate: string;
   readonly kind: ProviderVehicleKind;
   readonly supplierId: string;
@@ -129,6 +131,7 @@ export type UpdateProviderVehicleInput = Partial<
 > & {
   readonly tenantId: string;
   readonly vehicleId: string;
+  readonly transporterPartyId?: string | null;
   // Quem grava: o pátio atual e o de destino precisam estar no alcance dele, com a linha travada.
   readonly actorUserId: string;
   // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.
@@ -149,6 +152,10 @@ export function yardNotFoundError(): ProviderVehicleError {
 
 export function supplierNotVisibleError(): ProviderVehicleError {
   return new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "supplier_not_found", "Fornecedor não encontrado nesta organização.");
+}
+
+export function transporterNotFoundError(): ProviderVehicleError {
+  return new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "transporter_not_found", "Transportador não encontrado nesta organização.");
 }
 
 export class ProviderVehicleError extends Error {
