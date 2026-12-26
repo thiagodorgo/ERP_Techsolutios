@@ -683,34 +683,34 @@ function key(value: unknown): string | undefined {
   return normalized || undefined;
 }
 
-function nonZeroKey(value: unknown): string | null {
+export function nonZeroKey(value: unknown): string | null {
   const normalized = key(value);
   return normalized && normalized !== "0" ? normalized : null;
 }
 
-function text(value: unknown): string | undefined {
+export function text(value: unknown): string | undefined {
   if (value === null || value === undefined) return undefined;
   const normalized = String(value).trim();
   return normalized || undefined;
 }
 
-function isDeleted(value: unknown): boolean {
+export function isDeleted(value: unknown): boolean {
   return typeof value === "string" && value.trim().toUpperCase() === "S";
 }
 
-function decimalText(value: unknown): string | null {
+export function decimalText(value: unknown): string | null {
   if (value === null || value === undefined || String(value).trim() === "") return null;
   const normalized = String(value).trim().replace(",", ".");
   return /^-?\d+(\.\d+)?$/.test(normalized) ? normalized : null;
 }
 
-function nonNegativeDecimalText(value: unknown): string | null {
+export function nonNegativeDecimalText(value: unknown): string | null {
   const normalized = decimalText(value);
   if (normalized === null) return null;
   return normalized.startsWith("-") ? null : normalized;
 }
 
-function uf(value: unknown): string | null {
+export function uf(value: unknown): string | null {
   const normalized = text(value)?.toUpperCase();
   return normalized && /^[A-Z]{2}$/.test(normalized) ? normalized : null;
 }
