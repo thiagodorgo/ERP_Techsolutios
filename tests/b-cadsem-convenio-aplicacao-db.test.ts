@@ -26,7 +26,7 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     const actor = { tenantId, userId: users[0]!.id, roles: [], permissions: [] };
     await assert.rejects(
       () => service.create(actor, { name: tag, scope: "PUBLIC_AGREEMENT", appliesToAllYards: false, yardIds: [yards[0]!.id, randomUUID()] }),
-      (error: any) => error.code === "P2010" && error.meta?.code === "23503",
+      (error: unknown) => error instanceof Error && error.message.includes("23503") && error.message.includes("jurisdiction_profile_yards_tenant_id_yard_id_fkey"),
     );
     const remaining = await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid AND name = ${tag}`;
     assert.equal(Number(remaining[0]!.count), 0);
