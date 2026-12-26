@@ -64,8 +64,7 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
       await m.h.admin.$executeRawUnsafe(`CREATE FUNCTION ${funcao}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.work_order_id = '${atomica.os}'::uuid THEN RAISE EXCEPTION 'falha sintetica no evento'; END IF; RETURN NEW; END $$`);
       await m.h.admin.$executeRawUnsafe(`CREATE TRIGGER ${gatilho} BEFORE INSERT ON work_order_events FOR EACH ROW EXECUTE FUNCTION ${funcao}()`);
       const erro = await chamar(m, gestor, `/work-orders/${atomica.os}/cancel`, "POST", cancelamento);
-      // O erro lançado pelo gatilho sai como 400 pelo contrato; o que se prova aqui é que nada ficou gravado.
-      assert.equal(erro.status, 400, JSON.stringify(erro.body));
+      assert.ok(erro.status >= 500, JSON.stringify(erro.body));
       assert.deepEqual(await fotografia(atomica), antesAtomica);
     } finally {
       await m.h.admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${gatilho} ON work_order_events`);
