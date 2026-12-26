@@ -21,7 +21,7 @@ let otherProfileId: string;
 let yardA: string;
 let yardB: string;
 let foreignYard: string;
-let actors: { a: string; b: string; outsideYard: string; outsideTenant: string };
+let actors: { a: string; b: string; blind: string; outsideYard: string; outsideTenant: string };
 
 type Reply = { status: number; body: any };
 
@@ -64,15 +64,21 @@ before(async () => {
   foreignYard = await yard(otherTenantId);
   const persistedRole = await admin.role.findFirst({ where: { tenant_id: null, key: "legacy_unit_manager" } });
   assert.ok(persistedRole, "perfil canônico provisionado");
-  const actor = async (orgId: string, yardId: string) => {
+  const actor = async (orgId: string, yardId: string, denyPersonal = false) => {
     const email = `teste-${randomUUID()}@example.invalid`;
     const person = await admin.user.create({ data: { tenant_id: orgId, name: "Gestor de teste", email, status: "active" } });
     await admin.userRoleAssignment.create({ data: { tenant_id: orgId, user_id: person.id, role_id: persistedRole.id } });
     await admin.userAccessScope.create({ data: { tenant_id: orgId, user_id: person.id, scope_type: "YARD", yard_id: yardId, created_by: person.id, updated_by: person.id } });
+    if (denyPersonal) {
+      const inserted = await admin.$executeRawUnsafe(
+        "INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, reason, created_by, updated_by) SELECT $1::uuid, $2::uuid, id, 'deny', 'Teste sem leitura pessoal', $2::uuid, $2::uuid FROM permissions WHERE key = 'parties:read_personal'", orgId, person.id,
+      );
+      assert.equal(inserted, 1, "negação de leitura pessoal aplicada");
+    }
     return signAccessToken({ user_id: person.id, tenant_id: orgId, email, roles: ["legacy_unit_manager"] });
   };
   actors = {
-    a: await actor(tenantId, yardA), b: await actor(tenantId, yardA),
+    a: await actor(tenantId, yardA), b: await actor(tenantId, yardA), blind: await actor(tenantId, yardA, true),
     outsideYard: await actor(tenantId, yardB), outsideTenant: await actor(otherTenantId, foreignYard),
   };
 });
@@ -202,4 +208,51 @@ test("T-14: terceiro com versão velha não cria papel nem altera a liberação"
     (SELECT count(*)::int FROM impound_outbox_events WHERE tenant_id = $1::uuid AND process_id = $2::uuid) AS outbox,
     (SELECT count(*)::int FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid) AS charges`, tenantId, target.processId);
   assert.deepEqual(countsAfter, countsBefore);
+});
+
+test("T-04 parcial: token de uma liberação substituída não edita a linha nova", async () => {
+  const target = await seed(tenantId, profileId, yardA);
+  const oldView = await request(actors.a, target.processId, "");
+  assert.equal(oldView.status, 200, JSON.stringify(oldView.body));
+  const oldVersion = oldView.body.data.version as string;
+  // Fixture de substituição: o fluxo HTTP de revogar/reabrir e a corrida real ainda precisam de prova separada.
+  await admin.$transaction(async (tx: any) => {
+    await tx.impoundRelease.update({ where: { id: target.releaseId }, data: { status: "REVOKED" } });
+    await tx.impoundRelease.create({ data: {
+      tenant_id: tenantId, process_id: target.processId, kind: "STANDARD", status: "IN_PROGRESS", recipient_name: "Nova pessoa de teste",
+    } });
+  });
+  const current = await request(actors.a, target.processId, "");
+  assert.equal(current.status, 200, JSON.stringify(current.body));
+  assert.notEqual(current.body.data.version, oldVersion);
+  const before = await admin.impoundRelease.findUnique({ where: { id: current.body.data.id } });
+  const refused = await request(actors.a, target.processId, "/recipient", { expected_version: oldVersion, recipient_name: "Não deve gravar" });
+  assert.deepEqual([refused.status, refused.body.error.reason], [409, "release_replaced"]);
+  assert.deepEqual(await admin.impoundRelease.findUnique({ where: { id: current.body.data.id } }), before);
+});
+
+test("T-15: escrita igual carimba versão e duas abas sem leitura pessoal são indistinguíveis", async () => {
+  const target = await seed(tenantId, profileId, yardA);
+  const read = await request(actors.a, target.processId, "");
+  const blindRead = await request(actors.blind, target.processId, "");
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(blindRead.status, 200, JSON.stringify(blindRead.body));
+  const initial = read.body.data.version as string;
+  assert.equal(blindRead.body.data.version, initial);
+  assert.notEqual(blindRead.body.data.recipientName, "Pessoa de teste");
+  const sameValue = await request(actors.a, target.processId, "/recipient", { expected_version: initial, recipient_name: "Pessoa de teste" });
+  assert.equal(sameValue.status, 200, JSON.stringify(sameValue.body));
+  assert.notEqual(sameValue.body.data.version, initial);
+  const saved = await admin.impoundRelease.findUnique({ where: { id: target.releaseId } });
+  assert.equal(saved.content_version, 2);
+  assert.equal(saved.field_versions.recipientName.v, 2);
+  assert.equal(typeof saved.field_versions.recipientName.by, "string");
+  assert.equal(JSON.stringify(saved.field_versions).includes("Pessoa de teste"), false);
+  const sameBlind = await request(actors.blind, target.processId, "/recipient", { expected_version: initial, recipient_name: "Pessoa de teste" });
+  const otherBlind = await request(actors.blind, target.processId, "/recipient", { expected_version: initial, recipient_name: "Outra pessoa" });
+  assert.deepEqual([sameBlind.status, otherBlind.status], [409, 409]);
+  assert.deepEqual(sameBlind.body, otherBlind.body);
+  assert.deepEqual(sameBlind.body.error.details, { currentVersion: sameValue.body.data.version, changedFields: ["recipientName"] });
+  assert.equal(JSON.stringify(sameBlind.body).includes("Pessoa de teste"), false);
+  assert.deepEqual(await admin.impoundRelease.findUnique({ where: { id: target.releaseId } }), saved);
 });
