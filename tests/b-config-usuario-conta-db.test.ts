@@ -19,6 +19,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const url = process.env.DATABASE_URL;
 
@@ -89,6 +90,7 @@ if (!url) {
     await admin.auditLog.deleteMany({ where });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
+    await admin.branch.deleteMany({ where });
     await admin.tenant.deleteMany({ where: { id: { in: [...tenantIds] } } });
   }
 
@@ -104,7 +106,8 @@ if (!url) {
     const X = await tenantOf("X");
     const Y = await tenantOf("Y");
     yardName = `Pátio Conta ${suffix}`;
-    const yard = await admin.yard.create({ data: { tenant_id: X, name: yardName, address: "Rua A", address_city: "Cidade", address_state: "SP" } });
+    const branchId = await insertFilialSql(admin, X);
+    const yard = await admin.yard.create({ data: { tenant_id: X, branch_id: branchId, name: yardName, address: "Rua A", address_city: "Cidade", address_state: "SP" } });
 
     const userOf = async (key: string, tenantId: string, name: string, preferences?: object) => {
       const user = await admin.user.create({ data: { tenant_id: tenantId, name, email: `conta-${key}-${suffix}@example.invalid`, status: "active", ...(preferences ? { ui_preferences: preferences } : {}) } });
