@@ -66,6 +66,8 @@ import {
 } from "./work-order-cancellation.gate.js";
 
 export interface CommissionRepository {
+  policyYardExists(tenantId: string, yardId: string): Promise<boolean>;
+  activePolicyNameExists(tenantId: string, name: string): Promise<boolean>;
   createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy>;
   listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>>;
   createBasisEvent(input: CreateCommissionBasisEventInput): Promise<CommissionBasisEvent>;
@@ -122,6 +124,17 @@ export type SeedCommissionCalculationInput = {
 
 export class InMemoryCommissionRepository implements CommissionRepository, CommissionUnit {
   private readonly policies = new Map<string, CommissionPolicy>();
+  private readonly policyYards = new Set<string>();
+
+  registerPolicyYardForTests(tenantId: string, yardId: string): void { this.policyYards.add(`${tenantId}:${yardId}`); }
+  async policyYardExists(tenantId: string, yardId: string): Promise<boolean> {
+    if (this.policyYards.has(`${tenantId}:${yardId}`)) return true;
+    const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+    return !!(await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId));
+  }
+  async activePolicyNameExists(tenantId: string, name: string): Promise<boolean> {
+    return [...this.policies.values()].some((policy) => policy.tenantId === tenantId && policy.name === name && policy.status !== "archived");
+  }
   private readonly basisEvents = new Map<string, CommissionBasisEvent>();
   private readonly calculations = new Map<string, CommissionCalculation>();
   private readonly statements = new Map<string, CommissionStatement>();
@@ -169,6 +182,7 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
       tenantId: input.tenantId,
       name: input.name,
       scope: input.scope,
+      yardId: input.yardId,
       vertical: input.vertical,
       status: input.status,
       effectiveFrom: input.effectiveFrom,
@@ -188,6 +202,7 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
   async listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {
     const items = this.sortedPolicies()
       .filter((policy) => policy.tenantId === input.tenantId)
+      .filter((policy) => !input.allowedYardIds || policy.scope !== "yard" || (!!policy.yardId && input.allowedYardIds.includes(policy.yardId)))
       .filter((policy) => !input.status || policy.status === input.status)
       .filter((policy) => !input.vertical || policy.vertical === input.vertical);
 

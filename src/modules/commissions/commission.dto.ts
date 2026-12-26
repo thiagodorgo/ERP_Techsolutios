@@ -19,6 +19,7 @@ export function toCommissionPolicyDto(policy: CommissionPolicy) {
     id: policy.id,
     name: policy.name,
     scope: policy.scope,
+    yardId: policy.yardId ?? null,
     vertical: policy.vertical,
     status: policy.status,
     effectiveFrom: policy.effectiveFrom.toISOString(),

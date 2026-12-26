@@ -51,6 +51,7 @@ export type CommissionPolicy = {
   readonly tenantId: string;
   readonly name: string;
   readonly scope: string;
+  readonly yardId?: string;
   readonly vertical: string;
   readonly status: CommissionPolicyStatus;
   readonly effectiveFrom: Date;
@@ -125,6 +126,7 @@ export type ListCommissionsInput = {
 export type ListCommissionPoliciesInput = ListCommissionsInput & {
   readonly status?: CommissionPolicyStatus;
   readonly vertical?: string;
+  readonly allowedYardIds?: readonly string[];
 };
 
 export type ListCommissionBasisEventsInput = ListCommissionsInput & {
@@ -281,6 +283,7 @@ export type CreateCommissionPolicyInput = {
   readonly tenantId: string;
   readonly name: string;
   readonly scope: string;
+  readonly yardId?: string;
   readonly vertical: string;
   readonly status: CommissionPolicyStatus;
   readonly effectiveFrom: Date;

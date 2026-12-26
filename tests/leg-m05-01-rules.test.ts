@@ -19,7 +19,7 @@ test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continu
   const yardId = randomUUID();
   const user = actor(tenantId);
 
-  const recipient = await service.createRecipient(user, {
+  const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: "Pátio sintético",
     paymentAccountRef: "acct_synthetic_01",
@@ -72,7 +72,7 @@ test("T-08: campos mortos do legado não ativam nem importam regra operacional",
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
-  const recipient = await service.createRecipient(user, {
+  const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: "Recebedor sintético",
   });
@@ -113,7 +113,7 @@ test("T-08 A-05: repositório em memória só ativa rascunho em DRAFT, como o do
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
-  const recipient = await service.createRecipient(user, {
+  const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: "Recebedor sintético",
     paymentAccountRef: "acct_synthetic_02",

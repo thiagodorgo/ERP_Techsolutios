@@ -244,7 +244,7 @@ if (!connectionString) {
           );
           const recipientOtherYard = await service.createRecipient(
             fixture.actorA,
-            {
+            { effectiveFrom: "2026-01-01T00:00:00Z",
               yardId: fixture.yardOther,
               displayName: "Recebedor do outro pátio",
             },
@@ -263,7 +263,7 @@ if (!connectionString) {
           );
           const recipientB = await tenantBService.createRecipient(
             fixture.actorB,
-            {
+            { effectiveFrom: "2026-01-01T00:00:00Z",
               yardId: fixture.yardB,
               displayName: "Recebedor B",
             },
@@ -304,7 +304,7 @@ if (!connectionString) {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
           );
-          const pending = await service.createRecipient(fixture.actorA, {
+          const pending = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardEligibility,
             displayName: "Recebedor pendente",
           });
@@ -406,7 +406,7 @@ if (!connectionString) {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
           );
-          const recipient = await service.createRecipient(fixture.actorA, {
+          const recipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardOrder,
             displayName: "Recebedor da ordem de vigência",
           });
@@ -496,7 +496,7 @@ if (!connectionString) {
             percentage: "5",
             reason: "rascunho que não pode sumir",
           });
-          const loneRecipient = await service.createRecipient(fixture.actorA, {
+          const loneRecipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardDelete,
             displayName: "Recebedor sem regra",
           });
@@ -662,7 +662,7 @@ async function createConfirmedRecipient(
   actor: PayoutActor,
   yardId: string,
 ) {
-  const recipient = await service.createRecipient(actor, {
+  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: `Recebedor ${yardId.slice(0, 8)}`,
   });

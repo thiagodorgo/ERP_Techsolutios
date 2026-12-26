@@ -75,7 +75,7 @@ async function organization() {
       tenant_id: tenant, source_system: sourceSystem, source_table: "patios", source_key: String(index + 1), source_key_normalized: String(index + 1),
       target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: mapBatch,
     } });
-    const recipient = await payouts.createRecipient(actor, { yardId: yard, displayName: `Recebedor da carga ${index + 1}` });
+    const recipient = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: `Recebedor da carga ${index + 1}` });
     await payouts.confirmRecipientAccount(actor, recipient.id, "conta-opaca");
     await payouts.publishYardPayoutProfile(actor, {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],

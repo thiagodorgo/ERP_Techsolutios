@@ -1,4 +1,5 @@
 import type { PayoutRepository } from "./payout.repository.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   PayoutError,
   YARD_PAYOUT_RECEIPT_MODES,
@@ -15,6 +16,7 @@ import {
 type RecipientInput = {
   readonly yardId: string;
   readonly displayName: string;
+  readonly effectiveFrom?: string | Date;
   readonly paymentAccountRef?: string;
 };
 
@@ -56,11 +58,20 @@ export class PayoutService {
   async createRecipient(actor: PayoutActor, input: RecipientInput): Promise<PayoutRecipient> {
     const yardId = requiredUuid(input.yardId, "yardId");
     const displayName = requiredText(input.displayName, "displayName", 160);
+    const effectiveFrom = input.effectiveFrom ? new Date(input.effectiveFrom) : undefined;
+    if (!effectiveFrom || !Number.isFinite(effectiveFrom.getTime())) {
+      throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
+    }
+    assertCreationRequirements("payoutRecipient", { yard_id: yardId, name: displayName, effective_from: effectiveFrom });
+    if (await this.repository.recipientNameExists(actor.tenantId, yardId, displayName)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
+    }
     const paymentAccountRef = optionalOpaqueRef(input.paymentAccountRef);
     return this.repository.createRecipient({
       tenantId: actor.tenantId,
       yardId,
       displayName,
+      effectiveFrom,
       paymentAccountRef,
       actorId: actor.userId,
       occurredAt: this.clock(),
@@ -75,6 +86,9 @@ export class PayoutService {
     const id = requiredUuid(recipientId, "recipientId");
     const current = await this.repository.findRecipient(actor.tenantId, id);
     if (!current) throw notFound("recipient_not_found");
+    if (await this.repository.recipientNameExists(actor.tenantId, current.yardId, current.displayName, current.id)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
+    }
     const accountRef = optionalOpaqueRef(paymentAccountRef) ?? current.paymentAccountRef;
     if (!accountRef) {
       throw new PayoutError(422, "payment_account_required", "A payment account is required before activation.");

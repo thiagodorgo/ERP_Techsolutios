@@ -32,6 +32,10 @@ export class PrismaPayoutRepository {
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
 
+  async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
+    return !!(await this.client.payoutRecipient.findFirst({ where: { tenant_id: tenantId, yard_id: yardId, display_name: name, status: { not: "INACTIVE" }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } }));
+  }
+
   async createRecipient(
     input: CreatePayoutRecipientRecord,
   ): Promise<PayoutRecipient> {
@@ -40,6 +44,7 @@ export class PrismaPayoutRepository {
         tenant_id: input.tenantId,
         yard_id: input.yardId,
         display_name: input.displayName,
+        ...{ effective_from: input.effectiveFrom },
         status: "PENDING_ACCOUNT",
         payment_account_ref: input.paymentAccountRef ?? null,
         created_by: input.actorId,
@@ -316,6 +321,10 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
 
+  recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).recipientNameExists(tenantId, yardId, name, exceptId));
+  }
+
   createRecipient(
     input: CreatePayoutRecipientRecord,
   ): Promise<PayoutRecipient> {
@@ -412,6 +421,7 @@ type PayoutRecipientRecord = {
   readonly tenant_id: string;
   readonly yard_id: string;
   readonly display_name: string;
+  readonly effective_from?: Date | null;
   readonly status: string;
   readonly payment_account_ref: string | null;
   readonly account_confirmed_at: Date | null;
@@ -468,6 +478,7 @@ function mapRecipient(row: PayoutRecipientRecord): PayoutRecipient {
     tenantId: row.tenant_id,
     yardId: row.yard_id,
     displayName: row.display_name,
+    effectiveFrom: row.effective_from ?? undefined,
     status: row.status as PayoutRecipient["status"],
     paymentAccountRef: row.payment_account_ref ?? undefined,
     accountConfirmedAt: row.account_confirmed_at ?? undefined,

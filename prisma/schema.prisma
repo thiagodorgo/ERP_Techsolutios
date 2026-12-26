@@ -4254,6 +4254,7 @@ model FieldDispatchEvent {
 model CommissionPolicy {
   id              String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id       String                  @db.Uuid
+  yard_id         String?                 @db.Uuid
   name            String
   scope           String
   vertical        String
@@ -4267,6 +4268,7 @@ model CommissionPolicy {
   basis_events    CommissionBasisEvent[]
   calculations    CommissionCalculation[]
   created_by_user User?                   @relation("CommissionPolicyCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict)
+  yard            Yard?                   @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "commission_policies_yard_fkey")
   rules           CommissionPolicyRule[]
   tenant          Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
@@ -4733,6 +4735,7 @@ model Yard {
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
   payout_recipients    PayoutRecipient[]
+  commission_policies  CommissionPolicy[]
   payout_rules         PayoutRule[]
   yard_payout_profiles YardPayoutProfile[]
   purchase_quotes      PurchaseQuote[]
@@ -4825,6 +4828,7 @@ model PayoutRecipient {
   tenant_id            String   @db.Uuid
   yard_id              String   @db.Uuid
   display_name         String
+  effective_from       DateTime? @db.Timestamptz(6)
   status               String   @default("PENDING_ACCOUNT")
   payment_account_ref  String?
   account_confirmed_at DateTime? @db.Timestamptz(6)

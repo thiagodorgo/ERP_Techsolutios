@@ -9,10 +9,10 @@ const otherYard = "00000000-0000-4000-8000-000000000004";
 
 test("perfil exige recebedor confirmado do mesmo pátio", async () => {
   const service = new PayoutService(new InMemoryPayoutRepository());
-  const other = await service.createRecipient(actor, { yardId: otherYard, displayName: "Outro", paymentAccountRef: "account" });
+  const other = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: otherYard, displayName: "Outro", paymentAccountRef: "account" });
   await service.confirmRecipientAccount(actor, other.id);
-  const pending = await service.createRecipient(actor, { yardId: yard, displayName: "Pendente" });
-  const valid = await service.createRecipient(actor, { yardId: yard, displayName: "Confirmado", paymentAccountRef: "account" });
+  const pending = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: "Pendente" });
+  const valid = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: "Confirmado", paymentAccountRef: "account" });
   await service.confirmRecipientAccount(actor, valid.id);
   const publish = (recipientId: string) => service.publishYardPayoutProfile(actor, { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId, percentage: "100" }] });
   await assert.rejects(publish(other.id), { reason: "payout_share_recipient_out_of_yard", statusCode: 422 });

@@ -30,6 +30,7 @@
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
     "email": "E-mail",
+    "effective_from": "Início da vigência",
     "event_id": "Evento",
     "external_device_key": "Identificador do rastreador",
     "financial_account_id": "Conta financeira",
@@ -63,6 +64,7 @@
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
+    "vertical": "Vertical",
     "vehicle_class": "Classe de veículo",
     "vehicle_id": "Veículo",
     "work_order_id": "Ordem de serviço",
@@ -70,6 +72,24 @@
     "yard_id": "Pátio"
   },
   "cadastros": {
+    "commissionPolicy": {
+      "classe": "CADASTRO",
+      "exige": ["name", "scope", "vertical", "effective_from"],
+      "conferidoEm": { "arquivo": "src/modules/commissions/commission.service.ts", "funcao": "createPolicy" },
+      "tela": null,
+      "teste": "tests/b-cadsem-comissao-escopo.test.ts",
+      "rotas": ["POST /api/v1/commissions/policies"],
+      "falta": null
+    },
+    "payoutRecipient": {
+      "classe": "CADASTRO",
+      "exige": ["yard_id", "name", "effective_from"],
+      "conferidoEm": { "arquivo": "src/modules/payouts/payout.service.ts", "funcao": "createRecipient" },
+      "tela": null,
+      "teste": "tests/b-cadsem-recebedor.test.ts",
+      "rotas": [],
+      "falta": null
+    },
     "tenant": {
       "classe": "CADASTRO",
       "exige": [
@@ -1909,7 +1929,6 @@
     "MODELO checklistRun",
     "MODELO checklistRunAnswer",
     "MODELO commissionBasisEvent",
-    "MODELO commissionPolicy",
     "MODELO commissionPolicyRule",
     "MODELO cycleCount",
     "MODELO cycleCountEntry",
@@ -1965,7 +1984,6 @@
     "MODELO partyKind",
     "MODELO partyMergeEvent",
     "MODELO passwordRecoveryChallenge",
-    "MODELO payoutRecipient",
     "MODELO payoutRule",
     "MODELO portalAccessLog",
     "MODELO processCharge",
@@ -2047,7 +2065,6 @@
     "ROTA POST /api/v1/cheques/:chequeId/deposit",
     "ROTA POST /api/v1/cheques/:chequeId/unlink-title",
     "ROTA POST /api/v1/commissions/basis-events",
-    "ROTA POST /api/v1/commissions/policies",
     "ROTA POST /api/v1/commissions/reconcile",
     "ROTA POST /api/v1/commissions/settlements",
     "ROTA POST /api/v1/cycle-counts",

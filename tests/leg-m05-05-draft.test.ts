@@ -37,7 +37,7 @@ test("T-19 maquininha não gera DRAFT e PLATFORM_ACCOUNT exige partes", async ()
 test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares legados", async () => {
   const repository = new InMemoryPayoutRepository();
   const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"));
-  const recipient = await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor A" });
+  const recipient = await service.createRecipient(actorA, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yardA, displayName: "Recebedor A" });
   // Perfil histórico incompleto, anterior à validação de publicação.
   const profile = await repository.publishYardPayoutProfile({
     tenantId: tenantA, actorId: userA, occurredAt: new Date("2026-01-01T00:00:00Z"),
@@ -72,7 +72,7 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
 test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {
   const repository = new InMemoryPayoutRepository();
   const service = new PayoutService(repository);
-  await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor solto" });
+  await service.createRecipient(actorA, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yardA, displayName: "Recebedor solto" });
   const recipientsBefore = repository.listRecipients(tenantA).length;
   await assert.rejects(
     service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: randomUUID(), reason: "importação" }),
@@ -85,7 +85,7 @@ test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {
 test("T-23 memória: perfil da organização B não influencia A", async () => {
   const repository = new InMemoryPayoutRepository();
   const service = new PayoutService(repository);
-  const recipientB = await service.createRecipient(actorB, { yardId: yardB, displayName: "Recebedor B" });
+  const recipientB = await service.createRecipient(actorB, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yardB, displayName: "Recebedor B" });
   await service.confirmRecipientAccount(actorB, recipientB.id, "conta-opaca-b");
   await service.publishYardPayoutProfile(actorB, {
     yardId: yardB,

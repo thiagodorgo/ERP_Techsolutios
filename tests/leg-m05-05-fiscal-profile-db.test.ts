@@ -112,7 +112,7 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
   });
   const payouts = new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
   const actor = { tenantId: tenantA, userId: userA };
-  const recipient = await payouts.createRecipient(actor, { yardId: yardA, displayName: "Recebedor sintético", paymentAccountRef: "conta-opaca-a" });
+  const recipient = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yardA, displayName: "Recebedor sintético", paymentAccountRef: "conta-opaca-a" });
   await payouts.confirmRecipientAccount(actor, recipient.id);
   const profile = await payouts.publishYardPayoutProfile(actor, {
     yardId: yardA, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],

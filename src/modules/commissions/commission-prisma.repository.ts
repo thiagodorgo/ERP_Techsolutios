@@ -71,12 +71,21 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 export class PrismaCommissionRepository implements CommissionRepository, CommissionUnit {
   constructor(private readonly client: PrismaExecutor) {}
 
+  async policyYardExists(tenantId: string, yardId: string): Promise<boolean> {
+    return !!(await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { id: true } }));
+  }
+
+  async activePolicyNameExists(tenantId: string, name: string): Promise<boolean> {
+    return !!(await this.client.commissionPolicy.findFirst({ where: { tenant_id: tenantId, name, status: { not: "archived" } }, select: { id: true } }));
+  }
+
   async createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy> {
     const policy = await this.client.commissionPolicy.create({
       data: {
         tenant_id: input.tenantId,
         name: input.name,
         scope: input.scope,
+        ...{ yard_id: input.yardId ?? null },
         vertical: input.vertical,
         status: input.status,
         effective_from: input.effectiveFrom,
@@ -1241,6 +1250,14 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
 export class RlsPrismaCommissionRepository implements CommissionRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
+  policyYardExists(tenantId: string, yardId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).policyYardExists(tenantId, yardId));
+  }
+
+  activePolicyNameExists(tenantId: string, name: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).activePolicyNameExists(tenantId, name));
+  }
+
   createPolicy(input: CreateCommissionPolicyInput): Promise<CommissionPolicy> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaCommissionRepository(tx).createPolicy(input));
   }
@@ -1356,6 +1373,7 @@ const policyInclude = {
 function buildPolicyWhere(input: ListCommissionPoliciesInput): Prisma.CommissionPolicyWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.allowedYardIds ? { OR: [{ scope: { not: "yard" } }, { scope: "yard", ...{ yard_id: { in: [...input.allowedYardIds] } } }] } : {}),
     ...(input.status ? { status: input.status } : {}),
     ...(input.vertical ? { vertical: input.vertical } : {}),
   };
@@ -1460,6 +1478,7 @@ function mapPolicyRecord(record: PolicyRecord): CommissionPolicy {
     tenantId: record.tenant_id,
     name: record.name,
     scope: record.scope,
+    yardId: record.yard_id ?? undefined,
     vertical: record.vertical,
     status: record.status as CommissionPolicyStatus,
     effectiveFrom: record.effective_from,
@@ -1560,6 +1579,7 @@ type PolicyRecord = {
   readonly tenant_id: string;
   readonly name: string;
   readonly scope: string;
+  readonly yard_id?: string | null;
   readonly vertical: string;
   readonly status: string;
   readonly effective_from: Date;

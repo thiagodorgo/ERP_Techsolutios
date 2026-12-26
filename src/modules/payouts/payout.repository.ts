@@ -14,6 +14,7 @@ export type CreatePayoutRecipientRecord = {
   readonly tenantId: string;
   readonly yardId: string;
   readonly displayName: string;
+  readonly effectiveFrom: Date;
   readonly paymentAccountRef?: string;
   readonly actorId: string;
   readonly occurredAt: Date;
@@ -59,6 +60,7 @@ export type ActivatePayoutDraftRecord = {
 };
 
 export interface PayoutRepository {
+  recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean>;
   createRecipient(input: CreatePayoutRecipientRecord): Promise<PayoutRecipient>;
   confirmRecipientAccount(
     tenantId: string,
@@ -83,6 +85,9 @@ const scopeKey = (scope: PayoutScope): string =>
 
 export class InMemoryPayoutRepository implements PayoutRepository {
   private readonly recipients = new Map<string, PayoutRecipient>();
+  async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
+    return [...this.recipients.values()].some((recipient) => recipient.tenantId === tenantId && recipient.yardId === yardId && recipient.displayName === name && recipient.status !== "INACTIVE" && recipient.id !== exceptId);
+  }
   private readonly rules = new Map<string, PayoutRule>();
   private readonly profiles = new Map<string, YardPayoutProfile>();
 
@@ -92,6 +97,7 @@ export class InMemoryPayoutRepository implements PayoutRepository {
       tenantId: input.tenantId,
       yardId: input.yardId,
       displayName: input.displayName,
+      effectiveFrom: input.effectiveFrom,
       status: "PENDING_ACCOUNT",
       paymentAccountRef: input.paymentAccountRef,
       createdBy: input.actorId,
