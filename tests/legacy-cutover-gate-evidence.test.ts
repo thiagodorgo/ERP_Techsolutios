@@ -79,3 +79,66 @@ test("T-10A-01/06/07/08: relê e recalcula a reconciliação do lote na origem",
   assert.equal(reads, 2);
   assert.equal(second.status, "blocked");
 });
+
+const sourceIdentity = {
+  batch_ref: "batch-1", snapshot_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64), approved_head: "b".repeat(40),
+  contract_version: "1", transformer_version: "v1",
+};
+const fromOrigin = <T,>(content: T) => ({ identity: sourceIdentity, content });
+
+test("T-10A-09: exige os 89 fluxos do elenco nominal lido na origem", async () => {
+  const inventory = Array.from({ length: 89 }, (_, i) => `flow-${i + 1}`);
+  const passed = inventory.map((flow_id) => ({ flow_id, outcome: "passed" as const }));
+  let results = passed.slice(0, 88);
+  const verify = createCutoverReadinessVerifier(async () => ({
+    identity: sourceIdentity, flowInventory: fromOrigin(inventory), flowResults: fromOrigin(results),
+  }));
+  const request = { stage: "T-7", approved_flow_count: 89, flowResults: passed };
+  assert.deepEqual((await verify(request)).gates.gate_09, { passed: false, reason: "active_flow_inventory_and_results_invalid" });
+  results = passed;
+  assert.equal((await verify(request)).gates.gate_09.passed, true);
+  for (const wrong of [passed[0]!, { flow_id: "different-flow", outcome: "passed" as const }]) {
+    results = [...passed.slice(0, 88), wrong];
+    assert.equal((await verify(request)).gates.gate_09.passed, false);
+  }
+});
+
+test("T-10A-10: T5, T7, restore e os dois recibos M14-11 têm origens independentes", async () => {
+  const request = { stage: "T-7", t5_accepted: true, t7_accepted: true, restore_passed: true, rollback_proofs: validReadiness.rollback_proofs };
+  const t5 = { screen: "T5" as const, response_status: 200, accepted_at_utc: "2026-12-22T03:00:00.000Z" };
+  const t7 = { ...t5, screen: "T7" as const };
+  const archive = new Uint8Array([3, 5]);
+  const drill = { restore_exit_code: 0, backup_bytes: archive, restored_from_bytes: archive.slice(), expected_counts: { tables: "3" }, restored_counts: { tables: "3" } };
+  const pre = makeRollbackProof("pre_open");
+  const post = makeRollbackProof("post_open");
+  const verify = (screens?: (typeof t5 | typeof t7)[], restore?: typeof drill, proofs?: unknown[]) => createCutoverReadinessVerifier(async () => ({
+    identity: sourceIdentity,
+    screenAcceptance: screens && fromOrigin(screens), restoreDrill: restore && fromOrigin(restore), rollbackReceipts: proofs && fromOrigin(proofs),
+  }))(request);
+  const complete = await verify([t5, t7], drill, [pre, post]);
+  for (const id of ["gate_10", "gate_11", "gate_12"] as const) {
+    assert.equal(complete.gates[id].passed, true, id);
+    assert.equal((await verify()).gates[id].passed, false, id);
+  }
+  assert.equal((await verify([t5], drill, [pre, post])).gates.gate_10.passed, false);
+  assert.equal((await verify([t7], drill, [pre, post])).gates.gate_10.passed, false);
+  assert.equal((await verify([t5, t7], { ...drill, restored_from_bytes: new Uint8Array([5, 3]) }, [pre, post])).gates.gate_11.passed, false);
+  for (const proofs of [[pre], [post], [pre, pre], [pre, makeRollbackProof("post_open", { batch_ref: "other-lot" })]]) {
+    assert.equal((await verify([t5, t7], drill, proofs)).gates.gate_12.passed, false);
+  }
+});
+
+test("T-10A-11: confere a escala real de áreas e o consolidado posterior aos aceites", async () => {
+  const request = { stage: "T-7", expected_areas: ["ops"], area_approvals_complete: true };
+  const roster = [{ area: "ops", responsible_ref: "ops-1" }, { area: "finance", responsible_ref: "finance-1" }];
+  const accepted = { accepted: true, at_utc: "2026-12-22T04:00:00.000Z" };
+  const register = {
+    evaluated_at_utc: "2026-12-22T05:00:00.000Z", area_approvals: roster.map((area) => ({ ...area, ...accepted })), administrator_ref: "admin-1",
+    administrative_record: { ...accepted, responsible_ref: "admin-1" },
+  };
+  const verify = (approvals: typeof register) => createCutoverReadinessVerifier(async () => ({ identity: sourceIdentity, areaRoster: fromOrigin(roster), approvalRegister: fromOrigin(approvals) }))(request);
+  assert.equal((await verify(register)).gates.gate_15.passed, true);
+  assert.equal((await verify({ ...register, area_approvals: register.area_approvals.slice(0, 1) })).gates.gate_15.passed, false);
+  assert.equal((await verify({ ...register, administrative_record: { ...register.administrative_record, at_utc: "2026-12-22T03:00:00.000Z" } })).gates.gate_15.passed, false);
+  assert.equal((await verify({ ...register, administrative_record: { ...register.administrative_record, responsible_ref: "ops-1" } })).gates.gate_15.passed, false);
+});
