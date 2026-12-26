@@ -906,4 +906,16 @@ if (!connectionString) {
       assert.deepEqual([resposta.status, motivo(resposta)], [409, "last_org_wide_admin"], resposta.texto);
     });
   });
+
+  test("troca de e-mail respeita o alcance do gestor de pátio", async () => {
+    const dentro = await conta(`email-dentro-${tag}`, ["legacy_yard_operator"], emA());
+    const fora = await conta(`email-fora-${tag}`, ["legacy_yard_operator"], emB());
+    const email = `troca-${tag}@example.test`;
+    const recusada = await chamar(autores.gestorA, "POST", `/users/${fora.userId}/email-change`, { email });
+    assert.equal(recusada.status, 404, recusada.texto);
+    const linhas = await admin.$queryRawUnsafe("SELECT count(*)::int AS total FROM user_email_changes WHERE tenant_id = $1::uuid AND user_id = $2::uuid", org, fora.userId) as Array<{ total: number }>;
+    assert.equal(linhas[0]!.total, 0);
+    const aceita = await chamar(autores.gestorA, "POST", `/users/${dentro.userId}/email-change`, { email });
+    assert.equal(aceita.status, 202, aceita.texto);
+  });
 }
