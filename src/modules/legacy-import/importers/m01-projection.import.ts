@@ -274,7 +274,8 @@ async function applySlice(
       await legacyM01ProjectionFailpoint?.(record.sourceKey);
       continue;
     }
-    if (!Array.isArray(profile.release_requirements)) {
+    const releaseRequirements = profile.release_requirements;
+    if (!Array.isArray(releaseRequirements)) {
       await hold(record.sourceKey, "ORPHAN_PARENT", "perfil_regime_invalido");
       await legacyM01ProjectionFailpoint?.(record.sourceKey);
       continue;
@@ -286,6 +287,7 @@ async function applySlice(
       continue;
     }
     await ensureBranchClaim(step.branchId);
+    const checkedProfile = { ...profile, release_requirements: releaseRequirements };
     let processId: string;
     if (step.status === "AUCTION_CLOSED") {
       if (!input.actorUserId) throw new Error("legacy_sale_actor_required");
@@ -295,10 +297,10 @@ async function applySlice(
         sourceSystem: input.sourceSystem,
         cutoverDate: input.cutoverDate,
         draft: buildLegacySaleDraft(record, input.cutoverDate),
-      }, (frozenAt, recordSale) => createM01ProcessTx(tx, tenantId, input, step, profile, { frozenAt, recordSale }),
+      }, (frozenAt, recordSale) => createM01ProcessTx(tx, tenantId, input, step, checkedProfile, { frozenAt, recordSale }),
       (reason) => notice(record.sourceKey, reason));
     } else {
-      processId = await createM01ProcessTx(tx, tenantId, input, step, profile);
+      processId = await createM01ProcessTx(tx, tenantId, input, step, checkedProfile);
     }
     const restrictionPlan = restrictionsByVehicle.get(record.sourceKey);
     for (const restriction of restrictionPlan?.restrictions ?? []) {
@@ -328,7 +330,7 @@ export async function createM01ProcessTx(
   step: Extract<M01ProjectionStep, { kind: "process" }>,
   profile: Prisma.JurisdictionProfileGetPayload<{
     include: { daily_service_catalog: { select: { free_allowance: true; quantity_cap: true } } };
-  }>,
+  }> & { release_requirements: Prisma.InputJsonArray },
   sale?: { frozenAt: Date; recordSale: (processId: string) => Promise<void> },
 ): Promise<string> {
   const process = await tx.impoundProcess.create({
