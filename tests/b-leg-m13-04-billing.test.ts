@@ -78,3 +78,18 @@ test("F1: exportação XLSX produz arquivo com aviso e totais", async () => {
   assert.equal(file.rowCount, 1);
   assert.equal(file.body.subarray(0, 2).toString(), "PK");
 });
+
+test("F1: exportação XLSX rejeita página incompleta", async () => {
+  const { buildBillingReport, exportBillingXlsx } = await import("../src/modules/reports/billing/billing.report.js");
+  const rows = [{ amount: "1.00", currency: "BRL", processId: "p1" }, { amount: "2.00", currency: "BRL", processId: "p2" }];
+  assert.throws(() => exportBillingXlsx(buildBillingReport(rows, { limit: 1, offset: 0 })), /INCOMPLETE_BILLING_EXPORT/);
+});
+
+test("F1: serviço restringe totais aos pátios autorizados", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const repository = { async list() { return [{ amount: "1.00", currency: "BRL", processId: "a", yardId: "allowed" }, { amount: "9.00", currency: "BRL", processId: "b", yardId: "other" }]; } };
+  const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "allowed" }]; } };
+  const report = await new BillingReportService(repository, scopes).list({ tenantId: "tenant", userId: "user" });
+  assert.equal(report.totals.total, "1.00");
+  assert.equal(report.total, 1);
+});
