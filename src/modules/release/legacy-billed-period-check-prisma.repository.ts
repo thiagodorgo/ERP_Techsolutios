@@ -10,6 +10,12 @@ import { confirmLegacyPaidStop } from "../charging/charge.repository.js";
 import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { PrismaServiceCatalogRepository } from "../service-catalog/service-catalog-prisma.repository.js";
+import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
+import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
+import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { resolveTariff } from "../tariffs/tariff-resolution.js";
+import { resolveCheckedItem } from "./legacy-billed-period-check-item.js";
 import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import {
@@ -131,7 +137,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
     const stopDay = await paidStopDayTx(tx, input, lines, context.timezone);
     const toReverse = stopDay === null ? dailiesCoveredByLegacy(lines, through) : standingDailies(lines); // LEGACY_PAID_STOP_REVERSES_ALL
     reversedDailies = await reverseCoveredDailies(charges, input, toReverse);
-    otherChargeIds = await settleOtherCharges(tx, charges, input, lines);
+    otherChargeIds = await settleOtherCharges(tx, charges, input, lines, context, { ...locked, enteredAt: locked.enteredAt });
   }
 
   const check = await tx.legacyBilledPeriodCheck.create({
@@ -205,6 +211,8 @@ async function settleOtherCharges(
   charges: PrismaChargeRepository,
   input: RegisterLegacyCheckInput,
   lines: readonly ProcessCharge[],
+  context: AccrualContext,
+  locked: ProcessForCheck & { readonly enteredAt: Date },
 ): Promise<readonly string[]> {
   const standing = standingOtherCharges(lines);
   const previous = await tx.legacyBilledPeriodCheck.findMany({
@@ -220,9 +228,22 @@ async function settleOtherCharges(
   }
   assertOtherChargesAreNew(answer, standing);
   const postedIds: string[] = [];
+  const catalog = new PrismaServiceCatalogRepository(tx);
+  const priceTables = new PrismaPriceTableRepository(tx);
+  const tariffs = new PrismaTariffRepository(tx);
   for (const item of answer.newItems) {
-    if ("serviceCatalogId" in item) throw invalid("catalog_item_unavailable", "O lançamento por tabela ainda não está disponível.");
-    postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+    if (!("serviceCatalogId" in item)) {
+      postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+      continue;
+    }
+    const resolved = await resolveCheckedItem(item, {
+      tenantId: input.tenantId, processId: input.processId, profileId: locked.profile_id, context,
+      enteredAt: locked.enteredAt, actorId: input.actor.userId, now: input.now,
+    }, {
+      findService: (tenantId, serviceId) => catalog.findById(tenantId, serviceId),
+      resolveTariff: (query) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query),
+    });
+    postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);
   }
   return [...new Set([...stillOpen, ...answer.existingChargeIds, ...postedIds])];
 }

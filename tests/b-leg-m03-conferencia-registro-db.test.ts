@@ -400,6 +400,39 @@ if (!url) {
     assert.deepEqual([await answered(processId), await answered(await seed())], [true, false]);
   });
 
+  test("registro db: catalogo usa preço da entrada e rollback de todos os itens", async () => {
+    const org = await createOrg();
+    const foreignService = await admin.serviceCatalog.create({ data: { tenant_id: other.tenantId, name: "Serviço externo" } });
+    const serviceItem = await admin.serviceCatalog.create({ data: {
+      tenant_id: org.tenantId, name: "Distância", free_allowance: 1, quantity_cap: 3,
+    } });
+    const oldTable = await admin.priceTable.create({ data: {
+      tenant_id: org.tenantId, name: "Tabela na entrada", status: "published", valid_from: new Date("2026-06-01T00:00:00Z"), valid_to: new Date("2026-06-15T00:00:00Z"),
+    } });
+    const newTable = await admin.priceTable.create({ data: {
+      tenant_id: org.tenantId, name: "Tabela posterior", status: "published", valid_from: new Date("2026-06-16T00:00:00Z"),
+    } });
+    const oldTariff = await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: oldTable.id, service_catalog_id: serviceItem.id, unit_price: "45.00", billing_mode: "DISTANCE", origin: "test" } });
+    await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: newTable.id, service_catalog_id: serviceItem.id, unit_price: "90.00", billing_mode: "DISTANCE", origin: "test" } });
+    const yardUser = await createUser(org.tenantId, { scope_type: "YARD", yard_id: org.yards[0] });
+    const actor = { ...actorOf(org.tenantId, yardUser), permissions: ["charging:settle", "release:process"] } as ChargeActorContext;
+    const api = buildService({ accrueProcess: async () => ({ examined: true, accrued: 0, errors: 0 }) });
+    const processId = await seedUnpaid(org);
+    const item = { service_catalog_id: serviceItem.id, quantity: "5", seen_unit_price_cents: 4500 };
+    const before = await snapshot(processId);
+    await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", posted([item, { ...item, service_catalog_id: foreignService.id }]))), (error: Refusal) => error.statusCode === 404 && error.reason === "service_not_found");
+    assert.equal(await snapshot(processId), before, "o primeiro lançamento também é desfeito");
+    await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", posted([{ ...item, seen_unit_price_cents: 9000 }]))), (error: Refusal & { currentUnitPriceCents?: number }) => error.statusCode === 409 && error.currentUnitPriceCents === 4500);
+    assert.equal(await snapshot(processId), before);
+    const registered = await api.register(actor, processId, confirmed("2026-06-14", posted([item])));
+    const line = (await lines(processId)).find((row) => row.service_catalog_id === serviceItem.id)!;
+    assert.ok(line);
+    assert.deepEqual([line.kind, line.tariff_id, line.billing_mode, line.informed_quantity?.toString(), line.quantity.toString(), line.unit_amount.toString(), line.total_amount.toString(), line.created_by],
+      ["ADDITIONAL", oldTariff.id, "DISTANCE", "5", "3", "45", "135", yardUser]);
+    assert.deepEqual((await checks(processId))[0]!.other_charge_ids, [line.id]);
+    assert.equal(registered.status, "confirmed");
+  });
+
   test("registro db: corrige estorna quita e sai", async () => {
     const processId = await seedUnpaid();
     const first = await service.register(own.actor, processId, confirmed("2026-06-14"));

@@ -19,6 +19,7 @@ import {
   type RegisterLegacyCheckInput,
 } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
 import { parseLegacyPaidOn, type LegacyCheckReviewSource } from "../src/modules/release/legacy-billed-period-check.dto.js";
+import { CheckedItemPriceChangedError } from "../src/modules/release/legacy-billed-period-check-item.js";
 import { LegacyBilledPeriodCheckService } from "../src/modules/release/legacy-billed-period-check.service.js";
 import { assertLegacyThroughDay, legacyCheckDays, parseLegacyCheckBody } from "../src/modules/release/legacy-billed-period-check.validators.js";
 import { createReleaseRouter } from "../src/modules/release/release.routes.js";
@@ -130,6 +131,21 @@ test("catalogo: preco visto deve ser inteiro em centavos", () => {
   assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [
     { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 45.5 },
   ] } })), (error: unknown) => (error as { statusCode?: number }).statusCode === 422);
+});
+
+test("catalogo: resposta HTTP de preço alterado informa centavos atuais", async () => {
+  const { service } = fakeService({ scope: "YARD", refuse: new CheckedItemPriceChangedError(4500) });
+  await withApi(service, async (call) => {
+    const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "1", seen_unit_price_cents: 4000 }] } });
+    const response = await call("POST", `/impound-processes/${PROCESS}/release/legacy-billed-period`, headers("manager", "charging:settle,release:process"), body);
+    assert.deepEqual([response.status, response.body.error.reason, response.body.error.current_unit_price_cents], [409, "catalog_price_changed", 4500]);
+  });
+});
+
+test("catalogo: quantidade e preço precisam ter formato válido", () => {
+  const check = (quantity: unknown, price: unknown) => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity, seen_unit_price_cents: price }] } }));
+  for (const value of [undefined, "0", "-1", "1.234", "x"]) assert.throws(() => check(value, 4500), reasonIs("invalid_quantity", 422));
+  for (const value of [undefined, -1, 45.5, "4500", Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => check("1", value), reasonIs("invalid_seen_price", 422));
 });
 
 test("registro: duas chaves e organizacao inteira", async () => {
