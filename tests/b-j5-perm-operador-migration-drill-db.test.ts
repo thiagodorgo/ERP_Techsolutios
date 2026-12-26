@@ -28,6 +28,9 @@ test("B-J5-PERM CA-7: migração e provisionamento idempotentes preservam conces
     assert.match(sql, /^BEGIN;$/m); assert.match(sql, /^COMMIT;$/m);
     assert.match(sql, /^SET LOCAL row_security = off;$/m);
     assert.doesNotMatch(sql.replace(/^--.*$/gm, ""), /\b(DELETE|UPDATE)\b/i);
+    // Só no banco descartável do drill: platform_admin é pseudo-papel e o provisionador não o cria.
+    // A linha sintética mede o predicado da migração para uma eventual cópia global preexistente.
+    await client.query("INSERT INTO roles (id,tenant_id,key,name,scope) VALUES ($1,NULL,'platform_admin','platform_admin','platform')", [randomUUID()]);
     const tenant = randomUUID();
     await client.query("INSERT INTO tenants (id,name,slug) VALUES ($1,$2,$2)", [tenant, `bj5-${tenant}`]);
     for (const role of [...roles, "operator"]) {
