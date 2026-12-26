@@ -490,11 +490,11 @@ if (!url) {
 
     const page = await service.queue(org.actor, {});
     assert.deepEqual(page.meta, {
-      total: 5, limit: 50, offset: 0, counts: { pending: 2, divergent: 1, confirmed: 1, promoted: 1 },
-      pendingByYard: [{ yardId: org.yards[0], yardName: "Pátio A", count: 1 }, { yardId: org.yards[1], yardName: "Pátio B", count: 1 }],
+      total: 5, limit: 50, offset: 0, counts: { pending: 3, divergent: 1, confirmed: 1, promoted: 0 },
+      pendingByYard: [{ yardId: org.yards[0], yardName: "Pátio A", count: 2 }, { yardId: org.yards[1], yardName: "Pátio B", count: 1 }],
     });
     assert.deepEqual(Object.fromEntries(page.data.map((row) => [row.processId, row.status])), {
-      [pending]: "pending", [unanswered]: "pending", [done]: "confirmed", [divergent]: "divergent", [promoted]: "promoted",
+      [pending]: "pending", [unanswered]: "pending", [done]: "confirmed", [divergent]: "divergent", [promoted]: "pending",
     });
     assert.deepEqual([...new Set(page.data.map((row) => row.legacyPaidOn))], ["2026-06-15"], "a data vem do mapa e do vínculo do arquivo");
     assert.equal(/98765|tenant|source_key/.test(JSON.stringify(page)), false, "nem o valor do leilão nem chave interna");
@@ -511,8 +511,9 @@ if (!url) {
     assert.deepEqual([review.effect?.firstErpDay, review.effect?.dailyCount, review.effect?.total, review.effect?.reversedDailies], ["2026-06-17", 3, "135.00", 0], "pagou no antigo: nenhuma diária foi lançada");
     assert.equal(JSON.stringify(review).includes("98765"), false);
     const archived = await service.review(org.actor, promoted, undefined);
-    assert.deepEqual([archived.blockedReason, archived.effect, archived.legacy.paidOn], ["legacy_billed_period_promoted_undecided", null, "2026-06-15"]);
-    await assert.rejects(service.register(org.actor, promoted, confirmed("2026-06-14")), reasonIs("legacy_billed_period_promoted_undecided"));
-    assert.equal((await checks(promoted)).length, 0);
+    assert.equal(archived.blockedReason, null);
+    assert.equal(archived.legacy.paidOn, "2026-06-15");
+    await service.register(org.actor, promoted, confirmed("2026-06-14"));
+    assert.equal((await checks(promoted)).length, 1);
   });
 }

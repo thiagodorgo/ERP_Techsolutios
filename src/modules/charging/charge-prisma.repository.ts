@@ -9,6 +9,7 @@ import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-t
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
 import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
@@ -140,14 +141,18 @@ function toTermNumber(value: unknown): number | null {
 }
 
 // B-LEG-M03-CONFERENCIA-PERIODO — a MESMA regra de decideLegacyChargeBasis, em SQL, para a varredura: processo mapeado do
-// sistema antigo cujo último registro não é "conferido" COM resposta. Comum e só promovido do arquivo ficam de fora. A
+// sistema antigo cujo último registro não é "conferido" COM resposta. Processos comuns ficam de fora. A
 // varredura lê uma página dos mais antigos; sem isto os parados ocupariam as vagas dela.
 const legacyHoldPredicate = Prisma.sql`
-  EXISTS (
+  (EXISTS (
     SELECT 1 FROM legacy_record_maps lrm
     WHERE lrm.tenant_id = impound_processes.tenant_id AND lrm.source_system = 'patio_legacy'
       AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = impound_processes.id
-  )
+  ) OR EXISTS (
+    SELECT 1 FROM historical_links hl WHERE hl.tenant_id = impound_processes.tenant_id
+      AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE} AND hl.relation = ${PROMOTION_LINK_RELATION}
+      AND hl.target_entity_id = impound_processes.id
+  ))
   AND NOT COALESCE((
     SELECT lbc.status = 'confirmed' AND lbc.other_charges IS NOT NULL
     FROM legacy_billed_period_checks lbc

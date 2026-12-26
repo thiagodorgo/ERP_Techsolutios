@@ -106,7 +106,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   if (postsTypedItems) await assertOrganizationWideTx(tx, input.actor);
 
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
-  if (!origin.legacyMapped) throw notMappedError(origin); // LEGACY_CHECK_P2
+  if (!origin.legacyMapped) throw notMappedError(origin);
   if (await isReleaseActive(tx, input.tenantId, input.processId, locked.status)) throw releaseActiveError();
   if (locked.enteredAt === null) throw entryMissingError(); // LEGACY_CHECK_ENTRY
 
@@ -350,7 +350,6 @@ function queueBaseSql(tenantId: string, scope: EffectiveUserAccessScope): Prisma
     SELECT ip.id, ip.tenant_id, ip.vehicle_plate, NULLIF(concat_ws(' ', ip.vehicle_brand, ip.vehicle_model), '') AS vehicle,
            ip.yard_id, y.name AS yard_name, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
            CASE
-             WHEN map.hit IS NULL THEN 'promoted'
              WHEN chk.status = 'divergent' THEN 'divergent'
              WHEN chk.status = 'confirmed' AND chk.other_charges IS NOT NULL THEN 'confirmed'
              ELSE 'pending'

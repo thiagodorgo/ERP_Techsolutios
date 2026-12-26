@@ -321,12 +321,13 @@ test("registro: segunda pessoa recebe 409", async () => {
   assert.equal(JSON.stringify(db.audits).includes("recibo conferido"), false, "o motivo não vai para a auditoria");
 });
 
-test("registro: promovido fica fechado ate a P2", async () => {
+test("registro: promovido pode ser conferido e comum e recusado", async () => {
   const promoted = fakeTx({ mapped: false, promoted: true });
-  await assert.rejects(promoted.register(confirmed()), reasonIs("legacy_billed_period_promoted_undecided", 409));
+  assert.equal((await promoted.register(confirmed())).status, "confirmed");
   const common = fakeTx({ mapped: false });
   await assert.rejects(common.register(confirmed()), reasonIs("legacy_billed_period_not_applicable", 409));
-  for (const db of [promoted, common]) assert.deepEqual([db.checks.length, db.audits.length], [0, 0]);
+  assert.deepEqual([promoted.checks.length, promoted.audits.length], [1, 1]);
+  assert.deepEqual([common.checks.length, common.audits.length], [0, 0]);
 });
 
 test("registro: sem data de entrada recusa", async () => {
