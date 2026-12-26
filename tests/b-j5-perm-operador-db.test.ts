@@ -1,0 +1,180 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+// B-LEG-M03-03e-a — T-E05: as opções de lançamento pela ROTA real, em Prisma, com autenticação real (JWT) e o RBAC
+// provisionado no banco (papéis de sistema semeados, atribuídos a usuários persistidos). O app roda sob um papel
+// efêmero NOSUPERUSER NOBYPASSRLS; a semeadura e a limpeza usam a conexão privilegiada do teste. O modo de
+// persistência é ligado ANTES de qualquer import de src (todo src entra por import dinâmico).
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("B-J5-PERM exige DATABASE_URL", () => assert.ok(process.env.DATABASE_URL, "Defina DATABASE_URL para a suíte -db."));
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET ??= "dev-only-change-me";
+  process.env.JWT_EXPIRES_IN ??= "15m";
+
+  test("B-J5-PERM T-PO-01/02/04/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString);
+    const role = await createEphemeralRole(admin, connectionString);
+    const tenants: string[] = [];
+    let server: Server | undefined;
+    try {
+      const posture = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+      (globalThis as { prisma?: unknown }).prisma = role.client;
+
+      const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, catalogModule, tariffModule, priceModule, impoundRepoModule, { ImpoundService }] = await Promise.all([
+        import("../src/app.js"),
+        import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+        import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+        import("../src/modules/core-saas/repositories/index.js"),
+        import("../src/modules/auth/index.js"),
+        import("../src/modules/service-catalog/service-catalog-prisma.repository.js"),
+        import("../src/modules/tariffs/tariff-prisma.repository.js"),
+        import("../src/modules/price-tables/price-table-prisma.repository.js"),
+        import("../src/modules/impound/impound-prisma.repository.js"),
+        import("../src/modules/impound/impound.service.js"),
+      ]);
+
+      const marca = randomUUID().slice(0, 8);
+      const seedTenant = async (label: string) => {
+        const tenant = await admin.tenant.create({ data: { name: `E05 ${label} ${marca}`, slug: `e05-${label}-${marca}`, modules: ["patios"] } });
+        tenants.push(tenant.id);
+        const owner = await admin.user.create({ data: { tenant_id: tenant.id, name: `E05 ${label}`, email: `e05-${label}-${marca}@example.com` } });
+        const profile = await admin.jurisdictionProfile.create({
+          data: { tenant_id: tenant.id, name: `Perfil ${label} ${marca}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
+        });
+        const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${label} ${marca}`, address: "Rua Sintética, 1" } });
+        const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio alheio ${label} ${marca}`, address: "Rua Sintética, 2" } });
+        const actor = { tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] };
+        const impound = new ImpoundService(new impoundRepoModule.RlsPrismaImpoundRepository(admin));
+        const processo = await impound.create(actor as never, {
+          profile_id: profile.id,
+          origin_authority: "Autoridade solicitante",
+          vehicle_unidentified: true,
+          unidentified_reason: "Aguardando vistoria de recepção",
+          vehicle_brand: "Fiat",
+          vehicle_model: "Uno",
+          vehicle_color: "Prata",
+          removal_document_number: `REM-E05-${label}`,
+          yard_id: yard.id,
+        });
+        const catalog = new catalogModule.RlsPrismaServiceCatalogRepository(admin);
+        const item = await catalog.create({ tenantId: tenant.id, name: `Remoção ${label}`, requiresDestination: false, status: "active" });
+        const table = await new priceModule.RlsPrismaPriceTableRepository(admin).create({ tenantId: tenant.id, name: `Tabela ${label} ${marca}`, currency: "BRL", version: 1, status: "published" });
+        await new tariffModule.RlsPrismaTariffRepository(admin).create({ tenantId: tenant.id, priceTableId: table.id, serviceCatalogId: item.id, name: `Tarifa ${label}`, billingMode: "UNIT", unitPrice: 10, currency: "BRL", origin: "test", status: "active" });
+        return { id: tenant.id, owner, processId: processo.id, itemId: item.id, otherYardId: otherYard.id };
+      };
+      const a = await seedTenant("a");
+      const b = await seedTenant("b");
+
+      // O job `backend` não tem seed: a suíte provisiona os papéis do banco (idempotente, sob a trava do próprio
+      // script), em vez de contar com o que outro arquivo da fatia tenha deixado.
+      execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: process.env, stdio: "pipe" });
+
+      const systemRoles = await admin.$queryRawUnsafe<Array<{ id: string; key: string }>>("SELECT id, key FROM roles WHERE tenant_id IS NULL ORDER BY key");
+      // Recorte fail-closed: sem linha de escopo o usuário não vê nada; o padrão aqui é a organização inteira.
+      const owners = new Map([[a.id, a.owner.id], [b.id, b.owner.id]]);
+      const userWith = async (tenantId: string, roleRow: { id: string; key: string }, yardId?: string) => {
+        const user = await admin.user.create({ data: { tenant_id: tenantId, name: `E05 ${roleRow.key}`, email: `e05-${roleRow.key}-${randomUUID().slice(0, 8)}@example.com` } });
+        await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: roleRow.id } });
+        const owner = owners.get(tenantId)!;
+        await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: yardId ? "YARD" : "ORGANIZATION", yard_id: yardId ?? null, created_by: owner, updated_by: owner } });
+        const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: [roleRow.key] });
+        return { user, token };
+      };
+
+      const service = new PrismaCoreSaasService(
+        new PrismaCoreSaasStore(
+          admin,
+          new repositories.TenantRepository(admin),
+          new repositories.UserRepository(admin),
+          new repositories.RoleRepository(admin),
+          new repositories.UserRoleRepository(admin),
+          new repositories.AuditLogRepository(admin),
+        ),
+      );
+      server = createApp(service).listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server!.once("listening", resolve));
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const options = async (token: string, processId: string) => {
+        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charge-options`, { headers: { authorization: `Bearer ${token}` } });
+        return { status: response.status, body: (await response.json()) as { data?: { items: Array<{ serviceCatalogId: string; serviceCatalogName: string }> }; error?: { reason?: string } } };
+      };
+      const invoke = async (token: string, processId: string, method: string, body?: unknown) => {
+        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charges`, {
+          method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        return { status: response.status, body: await response.json() as any };
+      };
+      for (const [key, fixture] of [["legacy_yard_operator", a], ["legacy_release_operator", b]] as const) {
+        const roleRow = systemRoles.find((r) => r.key === key);
+        assert.ok(roleRow, `papel ausente: ${key}`);
+        const { token } = await userWith(fixture.id, roleRow);
+        const available = await options(token, fixture.processId);
+        assert.equal(available.status, 200, JSON.stringify(available.body));
+        const before = await admin.$queryRawUnsafe<Array<{ count: bigint }>>("SELECT count(*)::bigint AS count FROM process_charges WHERE tenant_id=$1::uuid AND process_id=$2::uuid", fixture.id, fixture.processId);
+        if (key === "legacy_yard_operator") {
+          for (const endpoint of ["charges", "charges/removal", "charge-comments", "charges/settle"]) {
+            const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/${endpoint}`, {
+              method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({}),
+            });
+            assert.equal(response.status, 403, `${endpoint}: ${await response.text()}`);
+          }
+          const statement = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/charges/statement`, { headers: { authorization: `Bearer ${token}` } });
+          assert.equal(statement.status, 200, await statement.text());
+        }
+        const exempt = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), exemptionReason: "Motivo administrativo válido" });
+        assert.equal(exempt.status, 403, JSON.stringify(exempt.body));
+        assert.equal(exempt.body.error.reason, "entry_exemption_forbidden");
+        const empty = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [] });
+        assert.equal(empty.status, 422, JSON.stringify(empty.body));
+        assert.equal(empty.body.error.reason, "no_charge_items");
+        const after = await admin.$queryRawUnsafe<Array<{ count: bigint }>>("SELECT count(*)::bigint AS count FROM process_charges WHERE tenant_id=$1::uuid AND process_id=$2::uuid", fixture.id, fixture.processId);
+        assert.deepEqual(after, before);
+        const created = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
+        assert.equal(created.status, 201, JSON.stringify(created.body));
+        const receipt = await invoke(token, fixture.processId, "GET");
+        assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+      }
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
+      await drainCloudUsageBestEffortForTests();
+      const tables = await admin.$queryRawUnsafe<Array<{ table_name: string }>>(
+        "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND t.table_type = 'BASE TABLE'",
+      );
+      for (const tenantId of tenants) {
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          for (const { table_name } of tables) {
+            if (table_name === "roles") continue;
+            await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
+          }
+          await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
+        });
+      }
+      delete (globalThis as { prisma?: unknown }).prisma;
+      await role.drop();
+      await admin.$disconnect();
+    }
+  });
+}
