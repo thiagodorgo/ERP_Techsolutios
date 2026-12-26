@@ -406,13 +406,17 @@ if (!url) {
     const serviceItem = await admin.serviceCatalog.create({ data: {
       tenant_id: org.tenantId, name: "Distância", free_allowance: 1, quantity_cap: 3,
     } });
+    const tow = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Remoção", custody_profile_id: org.profileId } });
+    const branch = await admin.branch.create({ data: { tenant_id: org.tenantId, name: "Filial de entrada", code: "entrada" } });
+    await admin.yard.update({ where: { id: org.yards[0] }, data: { branch_id: branch.id } });
     const oldTable = await admin.priceTable.create({ data: {
-      tenant_id: org.tenantId, name: "Tabela na entrada", status: "published", valid_from: new Date("2026-06-01T00:00:00Z"), valid_to: new Date("2026-06-15T00:00:00Z"),
+      tenant_id: org.tenantId, name: "Tabela na entrada", branch_id: branch.id, status: "published", valid_from: new Date("2026-06-01T00:00:00Z"), valid_to: new Date("2026-06-15T00:00:00Z"),
     } });
     const newTable = await admin.priceTable.create({ data: {
-      tenant_id: org.tenantId, name: "Tabela posterior", status: "published", valid_from: new Date("2026-06-16T00:00:00Z"),
+      tenant_id: org.tenantId, name: "Tabela posterior", branch_id: branch.id, status: "published", valid_from: new Date("2026-06-16T00:00:00Z"),
     } });
     const oldTariff = await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: oldTable.id, service_catalog_id: serviceItem.id, unit_price: "45.00", billing_mode: "DISTANCE", origin: "test" } });
+    const towTariff = await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: oldTable.id, service_catalog_id: tow.id, unit_price: "20.00", billing_mode: "UNIT", origin: "test" } });
     await admin.tariff.create({ data: { tenant_id: org.tenantId, price_table_id: newTable.id, service_catalog_id: serviceItem.id, unit_price: "90.00", billing_mode: "DISTANCE", origin: "test" } });
     const yardUser = await createUser(org.tenantId, { scope_type: "YARD", yard_id: org.yards[0] });
     const actor = { ...actorOf(org.tenantId, yardUser), permissions: ["charging:settle", "release:process"] } as ChargeActorContext;
@@ -431,6 +435,10 @@ if (!url) {
       ["ADDITIONAL", oldTariff.id, "DISTANCE", "5", "3", "45", "135", yardUser]);
     assert.deepEqual((await checks(processId))[0]!.other_charge_ids, [line.id]);
     assert.equal(registered.status, "confirmed");
+    const towProcess = await seedUnpaid(org);
+    await api.register(actor, towProcess, confirmed("2026-06-14", posted([{ service_catalog_id: tow.id, quantity: "1", seen_unit_price_cents: 2000 }])));
+    const towLine = (await lines(towProcess)).find((row) => row.service_catalog_id === tow.id)!;
+    assert.deepEqual([towLine.kind, towLine.tariff_id, towLine.total_amount.toString()], ["REMOVAL", towTariff.id, "20"]);
   });
 
   test("registro db: corrige estorna quita e sai", async () => {
