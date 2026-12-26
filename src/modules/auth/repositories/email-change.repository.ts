@@ -42,7 +42,7 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId.toLowerCase() + ":" + input.userId.toLowerCase() + ":email-change"}, 0))`;
       await this.authorize(tx, input.tenantId, input.userId, input.actorUserId);
       const existing = await tx.user.findFirst({ where: { tenant_id: input.tenantId, email: input.newEmail }, select: { id: true } });
-      if (existing) throw new Error("email_already_used");
+      if (existing) throw new CoreSaasError(409, "CONFLICT", "email_already_used", "email_already_used");
       const target = await tx.user.findFirst({ where: { tenant_id: input.tenantId, id: input.userId }, select: { email: true } });
       if (!target) throw new Error("email_change_user_not_found");
       await tx.$executeRaw`UPDATE user_email_changes SET revoked_at = now() WHERE tenant_id = ${input.tenantId}::uuid AND user_id = ${input.userId}::uuid AND used_at IS NULL AND revoked_at IS NULL`;

@@ -1,4 +1,5 @@
 import { hashOpaqueValue, openActionToken, sealActionToken } from "./account-security.crypto.js";
+import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 
 const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -24,7 +25,7 @@ export class EmailChangeService {
   async request(input: { tenantId: string; userId: string; actorUserId: string; newEmail: string }): Promise<{ delivery: "sent" | "not_sent" }> {
     if (input.userId.toLowerCase() === input.actorUserId.toLowerCase()) throw new Error("self_change_forbidden");
     const newEmail = input.newEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) throw new Error("invalid_email");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) throw new CoreSaasError(400, "BAD_REQUEST", "invalid_email", "invalid_email");
     const now = this.clock();
     const expiresAt = new Date(now.getTime() + EMAIL_CHANGE_TTL_MS);
     const token = sealActionToken(input.tenantId, newEmail, this.secret, now.getTime());

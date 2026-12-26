@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PrismaEmailChangeRepository } from "../src/modules/auth/repositories/email-change.repository.js";
 
+test("endereço já usado é recusado com conflito sem identificar titular", async () => {
+  const tx = { $executeRaw: async () => 1, user: { findFirst: async () => ({ id: "other-user" }) } };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
+  await assert.rejects(repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "person", actorUserId: "admin", newEmail: "used@example.test", tokenHash: "x".repeat(64), expiresAt: new Date() }), (error: any) => error.statusCode === 409 && error.reason === "email_already_used" && !error.message.includes("other-user"));
+});
+
 test("confirmação inválida não altera usuário nem revoga sessões", async () => {
   const operations: string[] = [];
   const tx = {

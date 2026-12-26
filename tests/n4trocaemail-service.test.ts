@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EmailChangeService } from "../src/modules/auth/services/email-change.service.js";
 
+test("endereço inválido produz erro de entrada com status 400", async () => {
+  const service = new EmailChangeService({ replace: async () => {}, cancel: async () => {}, confirm: async () => false }, { sendConfirmation: async () => true }, "test-secret-with-at-least-32-characters");
+  await assert.rejects(service.request({ tenantId: "org", userId: "other", actorUserId: "admin", newEmail: "inválido" }), (error: any) => error.statusCode === 400 && error.reason === "invalid_email");
+});
+
+// O contrato devolve erro de entrada antes de tentar gravar o pedido.
+
 test("pedido próprio é recusado antes de gravar ou enviar", async () => {
   let writes = 0;
   const service = new EmailChangeService({
