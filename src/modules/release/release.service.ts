@@ -482,6 +482,20 @@ export class ReleaseService {
     resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
     await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
+    const resolved = await this.resolveRecipientFields(actor, normalizedId, body);
+    const contacts = await this.resolveRecipientContacts(actor.tenantId, parseRecipientContacts(body), resolved.recipientPartyId, false);
+    const required = {
+      recipient_name: resolved.recipientName,
+      recipient_phone: contacts.recipientPhone,
+      recipient_street: contacts.recipientStreet,
+      recipient_number: contacts.recipientNumber,
+      recipient_city: contacts.recipientCity,
+      recipient_state: contacts.recipientState,
+    };
+    const missing = Object.entries(required).filter(([, value]) => !value?.trim()).map(([name]) => name);
+    if (missing.length) {
+      throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${missing.join(", ")}.`);
+    }
     const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
     if (startClosing.errors > 0) {
       throw new ReleaseError(
@@ -505,7 +519,6 @@ export class ReleaseService {
 
     const startFrozenAt = process.frozenAt ?? occurredAt;
     const requirements = (await this.repository.loadReleaseRequirements(actor.tenantId, normalizedId)) ?? [];
-    const resolved = await this.resolveRecipientFields(actor, normalizedId, body);
     // A abertura registra o terceiro logo depois de resolver, como hoje (o 409 da abertura desfaz tudo na mesma tx).
     await this.registerNow(actor, resolved.recipientRegistration);
     const { recipientRegistration: _registration, ...startFields } = resolved;
@@ -516,6 +529,7 @@ export class ReleaseService {
       kind: "STANDARD", // PR-10a: caminho padrão. FOR_REPAIR = PR-10b.
       requirements,
       ...startFields,
+      ...contacts,
       actorId: actor.userId,
       occurredAt,
       chargeBasis: {
