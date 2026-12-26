@@ -236,6 +236,7 @@ export class FuelLogService {
       odometer,
       station: parseOptionalStation(body.station),
       stationType: resolved.stationType,
+      paymentMode: (body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,
       ...key,
