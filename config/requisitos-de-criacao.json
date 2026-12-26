@@ -15,6 +15,7 @@
     "authority_unit_id": "Unidade da autoridade",
     "authority_unit_name": "Unidade",
     "authorization_document_id": "Documento da autorização",
+    "authorized_from": "Início da autorização",
     "authorized_until": "Validade da autorização",
     "bank": "Banco",
     "base_yard_id": "Pátio de base",
@@ -54,6 +55,14 @@
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
+    "period_start": "Início do período",
+    "period_end": "Fim do período",
+    "origin": "Origem",
+    "policy_terms": "Regras, limites ou Sem limites",
+    "title": "Título",
+    "message": "Mensagem",
+    "notify_at": "Data e hora do aviso",
+    "visibility": "Visibilidade",
     "role_title": "Papel/função do selo",
     "roles": "Perfis de acesso",
     "scope": "Abrangência",
@@ -518,26 +527,79 @@
         "authority_unit_id"
       ]
     },
+    "expensePolicy": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name",
+        "policy_terms"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.validators.ts",
+        "funcao": "parseExpensePolicy"
+      },
+      "tela": "frontend/src/modules/finance/expenses/ExpenseManagementModal.tsx",
+      "teste": "tests/b-cadsem-politica-despesa-db.test.ts",
+      "rotas": [
+        "POST /api/v1/expense-policies"
+      ],
+      "falta": null
+    },
+    "expenseReport": {
+      "classe": "FILHO",
+      "exige": [
+        "period_start",
+        "period_end",
+        "origin",
+        "cost_center"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-sync.ts",
+        "funcao": "parseCreateReportCommand"
+      },
+      "tela": "frontend/src/modules/finance/expenses/ExpenseManagementModal.tsx",
+      "teste": "tests/b-cadsem-relatorio-despesa-db.test.ts",
+      "rotas": [
+        "POST /api/v1/expense-reports"
+      ],
+      "falta": null
+    },
+    "scheduledNotification": {
+      "classe": "CADASTRO",
+      "exige": [
+        "title",
+        "message",
+        "notify_at",
+        "visibility"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/notifications/scheduled-notification.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/notifications/components/CreateNotificationDialog.tsx",
+      "teste": "tests/b-cadsem-aviso-agendado-db.test.ts",
+      "rotas": [
+        "POST /api/v1/notifications/scheduled"
+      ],
+      "falta": null
+    },
     "officialAuthoritySeal": {
       "classe": "FILHO",
       "exige": [
         "branch_id",
         "authority_unit_id",
-        "role_title"
+        "role_title",
+        "authorized_from"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/letter-cadastros/letter-cadastros.service.ts",
         "funcao": "createSeal"
       },
-      "tela": null,
-      "teste": null,
+      "tela": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx",
+      "teste": "tests/b-cadsem-selo-papel-db.test.ts",
       "rotas": [
         "POST /api/v1/letter-cadastros/authority-seals"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "selo (linha 23)"
-      }
+      "falta": null
     },
     "vehicleType": {
       "classe": "CADASTRO",
@@ -1961,7 +2023,6 @@
     "MODELO expenseEvent",
     "MODELO expenseItem",
     "MODELO expenseReceipt",
-    "MODELO expenseReport",
     "MODELO externalLookupCall",
     "MODELO fieldDispatch",
     "MODELO fieldDispatchEvent",
@@ -2026,7 +2087,6 @@
     "MODELO purchaseQuoteItem",
     "MODELO releaseInternalApprovalUndo",
     "MODELO releaseRequirementCheck",
-    "MODELO scheduledNotification",
     "MODELO serviceQuote",
     "MODELO serviceQuoteItem",
     "MODELO settlement",
@@ -2098,7 +2158,6 @@
     "ROTA POST /api/v1/cycle-counts/:cycleCountId/close",
     "ROTA POST /api/v1/damages/:damageId/attachments",
     "ROTA POST /api/v1/damages/:damageId/discount-decision",
-    "ROTA POST /api/v1/expense-reports",
     "ROTA POST /api/v1/expense-reports/:reportId/items",
     "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt",
     "ROTA POST /api/v1/expense-reports/:reportId/submit",
@@ -2231,7 +2290,6 @@
     "ROTA POST /api/v1/notifications/:notificationId/read",
     "ROTA POST /api/v1/notifications/fleet-alerts/run",
     "ROTA POST /api/v1/notifications/read-all",
-    "ROTA POST /api/v1/notifications/scheduled",
     "ROTA POST /api/v1/operations/dispatches",
     "ROTA POST /api/v1/operations/map/routes",
     "ROTA POST /api/v1/parties/:partyId/unmerge",

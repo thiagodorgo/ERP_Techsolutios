@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { decodeImageInBrowser } from "../../../../lib/imagem-decodificada";
+import { downloadAttachment, revokeAttachmentUrl } from "../../../attachments/attachments.service";
 import { BranchLetterhead, branchDisplayName } from "../../../registry/branches/components/BranchLetterhead";
 import { formatBranchAddress, formatCnpj } from "../../../registry/branches/branches.adapter";
 import {
@@ -406,11 +408,9 @@ export function NotificacaoProprietarioPrint({
 
 export const CARTA_RESTRITA_AVISO = "Seu perfil não abre o nome e o endereço completos. A carta sai sem o bloco de destinatário.";
 
-import { downloadAttachment, revokeAttachmentUrl } from "../../../attachments/attachments.service";
-
 type LetterLoad =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly letter: NotificationLetter; readonly sealUrl?: string }
+  | { readonly status: "ready"; readonly letter: NotificationLetter; readonly sealUrl?: string; readonly context: NotificationsApiContext; readonly dispatchId: string; readonly role?: string; readonly attempt: number }
   | { readonly status: "error"; readonly message: string; readonly needsSeal?: boolean };
 
 function letterFailure(error: unknown): string {
@@ -477,11 +477,14 @@ export function CartaEnvioPrint({
         }
         if (result.marks.authoritySeal) {
           sealUrl = (await downloadAttachment(context, result.marks.authoritySeal.attachmentId)).objectUrl;
+          await decodeImageInBrowser(sealUrl);
         }
         if (cancelled) revokeAttachmentUrl(sealUrl);
-        else setLetterLoad({ status: "ready", letter: result, sealUrl });
+        else setLetterLoad({ status: "ready", letter: result, sealUrl, context, dispatchId, role: requestedSealRole, attempt });
       })
       .catch((error: unknown) => {
+        revokeAttachmentUrl(sealUrl);
+        sealUrl = undefined;
         if (!cancelled) setLetterLoad({
           status: "error",
           message: letterFailure(error),
@@ -494,7 +497,9 @@ export function CartaEnvioPrint({
     };
   }, [context, dispatchId, notificationId, processId, requestedSealRole, attempt]);
 
-  const letter = letterLoad.status === "ready" && processLoad.status === "ready" ? letterLoad.letter : null;
+  const letter = letterLoad.status === "ready" && processLoad.status === "ready"
+    && letterLoad.context === context && letterLoad.dispatchId === dispatchId
+    && letterLoad.role === requestedSealRole && letterLoad.attempt === attempt ? letterLoad.letter : null;
   const loading = letterLoad.status === "loading" || processLoad.status === "loading";
   const failed = letterLoad.status === "error" || processLoad.status === "error" || processLoad.status === "forbidden";
   const restricted = letter?.restricted === true;

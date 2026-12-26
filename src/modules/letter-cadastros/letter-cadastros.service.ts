@@ -41,10 +41,18 @@ export class LetterCadastrosService {
     const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
     const authorityUnitId = parseUuid(b.authority_unit_id ?? b.authorityUnitId, "authority_unit_id");
     await this.requireSealReach(actor, branchId);
-    assertCreationRequirements("officialAuthoritySeal", { branch_id: branchId, authority_unit_id: authorityUnitId, role_title: roleTitle });
+    const authorizedFrom = parseDate(b.authorized_from ?? b.authorizedFrom, "authorized_from");
+    const rawUntil = b.authorized_until ?? b.authorizedUntil;
+    const authorizedUntil = rawUntil === undefined ? null : parseDate(rawUntil, "authorized_until");
+    if (authorizedUntil && authorizedUntil < authorizedFrom) {
+      throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "invalid_seal_validity", "O fim da autorização deve ser igual ou posterior ao início.");
+    }
+    assertCreationRequirements("officialAuthoritySeal", {
+      branch_id: branchId, authority_unit_id: authorityUnitId, role_title: roleTitle, authorized_from: authorizedFrom,
+    });
     await this.assertSealRoleAvailable(actor.tenantId, branchId, authorityUnitId, roleTitle);
     try {
-      return await this.repository.createSeal({tenantId:actor.tenantId,branchId,authorityUnitId,roleTitle,attachmentId:null,status:"ACTIVE",authorizedFrom:parseDate(b.authorized_from??b.authorizedFrom,"authorized_from"),authorizedUntil:b.authorized_until===undefined&&b.authorizedUntil===undefined?null:parseDate(b.authorized_until??b.authorizedUntil,"authorized_until"),actorUserId:actor.userId});
+      return await this.repository.createSeal({tenantId:actor.tenantId,branchId,authorityUnitId,roleTitle,attachmentId:null,status:"ACTIVE",authorizedFrom,authorizedUntil,actorUserId:actor.userId});
     } catch (error) { this.mapSealConflict(error); }
   }
   async updateSeal(actor: LetterActor, idRaw: string, b: Raw) {
@@ -56,7 +64,12 @@ export class LetterCadastrosService {
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) await this.assertArtifactBelongsToRecord(actor.tenantId, parseUuid(b.attachment_id ?? b.attachmentId,"attachment_id"), OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,id);
     const patch: Record<string, unknown> = {roleTitle};
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) patch.attachmentId = b.attachment_id ?? b.attachmentId;
-    if (b.status !== undefined) patch.status = b.status;
+    if (b.status !== undefined) {
+      if (b.status !== "ACTIVE" && b.status !== "REVOKED") {
+        throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "invalid_seal_status", "A situação do selo deve ser Ativo ou Revogado.");
+      }
+      patch.status = b.status;
+    }
     if ((b.status ?? current.status) === "ACTIVE") await this.assertSealRoleAvailable(actor.tenantId,current.branchId,current.authorityUnitId,roleTitle,id);
     try {
       const updated = await this.repository.updateSeal(actor.tenantId,id,patch,actor.userId);

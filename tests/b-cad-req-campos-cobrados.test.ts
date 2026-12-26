@@ -229,9 +229,21 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/letter-cadastros/signatories", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), signatory_role: "AUTHORITY", full_name: "Nome", position: "Cargo", valid_from: "2027-01-01", valid_until: "2027-12-31" } }),
     campos: { authority_unit_id: ["authority_unit_id"] },
   },
+  expensePolicy: {
+    monta: async () => ({ rota: "/expense-policies", corpo: { name: "Política", limits: { fuel: 100 } } }),
+    campos: { name: ["name"], policy_terms: ["limits"] },
+  },
+  expenseReport: {
+    monta: async () => ({ rota: "/expense-reports", corpo: { period_start: "2026-06-01", period_end: "2026-06-30", origin: "campo", cost_center: "Operação" } }),
+    campos: { period_start: ["period_start"], period_end: ["period_end"], origin: ["origin"], cost_center: ["cost_center"] },
+  },
+  scheduledNotification: {
+    monta: async () => ({ rota: "/notifications/scheduled", corpo: { title: "Prazo", message: "Verificar", notify_at: "2999-01-01T09:00", visibility: "private" } }),
+    campos: { title: ["title"], message: ["message"], notify_at: ["notify_at"], visibility: ["visibility"] },
+  },
   officialAuthoritySeal: {
     monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), role_title: "Autoridade", authorized_from: "2027-01-01" } }),
-    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"], role_title: ["role_title"] },
+    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"], role_title: ["role_title"], authorized_from: ["authorized_from"] },
   },
   vehicleType: {
     monta: async () => ({ rota: "/vehicle-types", corpo: { name: `Tipo ${n()}`, category: "CAR" } }),
