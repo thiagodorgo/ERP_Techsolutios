@@ -81,8 +81,16 @@ test('corrida entre saída e estorno de entrada não deixa gaveta negativa', { t
   const both = new Promise<void>((resolve) => { release = resolve; });
   const barrier = async () => { if (++arrived === 2) release(); await both; };
   const cashUow = new PrismaCashOutPaymentUow(db);
-  const cash = new CashOutPaymentService({ run: async (tenant, work) => { await barrier(); return cashUow.run(tenant, work); } });
-  const financial = makeFinancial(async () => ({ run: async (tenant: string, work: any) => { await barrier(); return finUow.run(tenant, work); } }));
+  const cash = new CashOutPaymentService({ run: (tenant, work) => cashUow.run(tenant, (tx) => work({
+    ...tx, findOpenForUpdate: async (...args) => { await barrier(); return tx.findOpenForUpdate(...args); },
+  })) });
+  const financial = makeFinancial(async () => ({ run: (tenant: string, work: any) => finUow.run(tenant, (tx) => work({
+    ...tx, entries: new Proxy(tx.entries, { get(target, key, receiver) {
+      if (key === 'create') return async (...args: Parameters<typeof target.create>) => { await barrier(); return target.create(...args); };
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    } }),
+  })) }));
   const results = await Promise.allSettled([
     cash.register(actor, session.id, { kind: 'withdrawal', amount: '50.00', destination: 'Banco', responsible_name: 'Pessoa', client_action_id: randomUUID() }),
     financial.reverse(actor, incoming.id, { reason: 'Correção' }),
