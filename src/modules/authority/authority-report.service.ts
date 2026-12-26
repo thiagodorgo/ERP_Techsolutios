@@ -1,4 +1,4 @@
-import { createDefaultNoticeEdictRepository, loadNoticeEdictPreview } from "../impound/impound.notification-edict.service.js";
+import { createDefaultNoticeEdictRepository, loadNoticeEdictPreview, type NoticeEdictRepository } from "../impound/impound.notification-edict.service.js";
 import {
   AntiAbuse,
   type PortalAccessLogRepository,
@@ -41,6 +41,7 @@ export type AuthorityReportDeps = {
   readonly sessionSecret: string;
   readonly minLatencyMs: number;
   readonly edicts: NotificationEdictService;
+  readonly noticeEdicts?: NoticeEdictRepository;
   readonly now?: () => number;
 };
 
@@ -81,7 +82,7 @@ export class AuthorityReportService {
     const startMs = this.clock();
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
-    const repository = await createDefaultNoticeEdictRepository();
+    const repository = this.deps.noticeEdicts ?? await createDefaultNoticeEdictRepository();
     const value = await loadNoticeEdictPreview(repository, ctx.month, { tenantId: this.deps.tenantId, unitIds: authorized.unitIds }, true);
     await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok" as const, value });
