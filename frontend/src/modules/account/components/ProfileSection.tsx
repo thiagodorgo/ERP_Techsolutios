@@ -141,6 +141,7 @@ export function ProfileSection({ account, photoUrl, context, roleLabel, showYard
 
       {source ? (
         <PhotoCropModal
+          key={source}
           source={source}
           onCancel={closeCrop}
           onUnreadable={() => {
