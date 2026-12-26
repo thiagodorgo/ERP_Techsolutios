@@ -239,6 +239,9 @@ export class FuelLogService {
     const fuelLogId = randomUUID();
     const fueledAt = parseFueledAt(body.fueled_at ?? body.fueledAt);
     const effectivePaymentMode = (internalPaymentMode ?? body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode;
+    if (!internalPaymentMode && ((resolved.stationType === "external" && effectivePaymentMode === "internal") || (resolved.stationType === "internal" && effectivePaymentMode !== "internal"))) {
+      throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
+    }
     const input: CreateFuelLogInput = {
       id: fuelLogId,
       tenantId: actor.tenantId,
@@ -379,6 +382,18 @@ export class FuelLogService {
     if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
       throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
     }
+    if (existing.paymentMode === "expense_report" && paymentMode !== undefined) {
+      throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_payment_mode_reserved", "A forma de pagamento pertence ao relatório de despesas.");
+    }
+    const stationChanged = stationType !== undefined && stationType !== existing.stationType;
+    const inferredMode = stationChanged && existing.paymentMode !== "expense_report" && existing.paymentMode !== "not_informed"
+      ? (stationType === "internal" ? "internal" : "on_account") : undefined;
+    const effectiveMode = (paymentMode ?? inferredMode ?? existing.paymentMode) as import("./fuel-log.types.js").FuelPaymentMode | undefined;
+    const effectiveStation = stationType ?? existing.stationType;
+    if ((paymentMode !== undefined || stationType !== undefined) && effectiveMode !== "expense_report" && effectiveMode !== "not_informed" &&
+        ((effectiveStation === "external" && effectiveMode === "internal") || (effectiveStation === "internal" && effectiveMode !== "internal"))) {
+      throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
+    }
     const input: UpdateFuelLogInput = {
       tenantId: actor.tenantId,
       fuelLogId: parseRequiredUuid(fuelLogId, "fuelLogId"),
@@ -391,8 +406,8 @@ export class FuelLogService {
       station: parseOptionalStation(body.station),
       stationType,
       supplierId,
-      paymentMode: paymentMode as import("./fuel-log.types.js").FuelPaymentMode | undefined,
-      paymentDueDate: (paymentMode ?? existing.paymentMode) === "paid_now" && (due !== undefined || paymentMode !== undefined)
+      paymentMode: (paymentMode ?? inferredMode) as import("./fuel-log.types.js").FuelPaymentMode | undefined,
+      paymentDueDate: effectiveMode === "paid_now" && (due !== undefined || paymentMode !== undefined)
         ? deriveBusinessDate(existing.fueledAt) : due as string | undefined,
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),

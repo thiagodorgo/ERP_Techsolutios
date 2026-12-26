@@ -171,3 +171,20 @@ test("[FI-05] pagamento, abatimento ou cheque pendente recusam alteração do cu
     assert.equal((await titles.findById(actor.tenantId, title.id))?.amount, 123.45);
   }
 });
+
+test("[FI-01] modo interno não pode esconder gasto de posto externo", async () => {
+  const { service } = fixture();
+  await assert.rejects(() => service.create(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    payment_mode: "internal",
+  }), (error: any) => error.statusCode === 422 && error.reason === "payment_mode_station_conflict");
+});
+
+test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const created = await service.createFromExpenseReport(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  await assert.rejects(() => service.update(actor, created.fuelLog.id, { payment_mode: "on_account" }),
+    (error: any) => error.statusCode === 409 && error.reason === "fuel_payment_mode_reserved");
+});
