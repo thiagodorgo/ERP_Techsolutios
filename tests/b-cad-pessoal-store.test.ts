@@ -51,3 +51,22 @@ test("conclusão devolve sessão preparada na mesma operação", async () => {
   assert.equal(result.completed, true);
   assert.equal(result.session?.accessToken, "nova-sessao");
 });
+
+test('violação concorrente do índice de CPF é distinguida da de email', async () => {
+  const { isCpfUniqueViolation } = await import('../src/modules/account/personal-data.store.js');
+  assert.equal(isCpfUniqueViolation({ code: 'P2002', meta: { modelName: 'User', target: ['tenant_id', 'document_key'] } }), true);
+  assert.equal(isCpfUniqueViolation({ code: 'P2002', meta: { modelName: 'User', target: ['tenant_id', 'email'] } }), false);
+  assert.equal(isCpfUniqueViolation({ code: 'P2002', meta: { modelName: 'User', driverAdapterError: { cause: { originalMessage: 'duplicate key users_tenant_id_document_key_key' } } } }), true);
+});
+
+test('primeiro bloqueio grava auditoria sem dados pessoais', async () => {
+  const { personalDataStatusInTransaction } = await import('../src/modules/account/personal-data.store.js');
+  const audits: unknown[] = [];
+  let queries = 0;
+  const tx = { $queryRaw: async () => (++queries === 1 ? [{ origin: 'legacy', cpf: null, phone: null, started_at: new Date('2026-12-01T00:00:00Z'), completed_at: null, name_at: null, email_at: null, blocked_at: null }] : [{ id: '1' }]), auditLog: { create: async (row: unknown) => { audits.push(row); } } };
+  const result = await personalDataStatusInTransaction(tx as never, { tenantId: 'a', userId: '1' }, new Date('2026-12-03T00:00:00Z'), false);
+  assert.equal(result?.bloqueado, true);
+  assert.equal(audits.length, 1);
+  assert.equal((audits[0] as { data: { action: string } }).data.action, 'account.personal_data_restricted');
+  assert.deepEqual((audits[0] as { data: { metadata: unknown } }).data.metadata, {});
+});

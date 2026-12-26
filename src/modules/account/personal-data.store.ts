@@ -49,7 +49,7 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
           return "duplicate" as const;
         }
       }
-      const confirmations = await tx.$queryRaw<Array<{ name_at: Date | null; email_at: Date | null }>>`SELECT personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
+      const confirmations = await tx.$queryRaw<Array<{ name_at: Date | null; email_at: Date | null; blocked_at: Date | null }>>`SELECT personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
       const nameConfirmedAt = patch.name ? new Date() : confirmations[0]?.name_at ?? null;
       const emailConfirmedAt = patch.email ? new Date() : confirmations[0]?.email_at ?? null;
       const cpf = patch.cpf ?? row.document_key;
@@ -64,10 +64,24 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
       const record: PersonalRecord = { tenantId: saved.tenant_id, userId: saved.id, name: saved.name, email: saved.email, origin: saved.personal_data_origin, cpf: saved.document_key, phone: saved.phone, clockStartedAt: saved.personal_data_clock_started_at, completedAt: saved.personal_data_completed_at, nameConfirmedAt, emailConfirmedAt };
       const session = completedAt && finalize ? await finalize(record, tx) : undefined;
       return { ...record, ...(session ? { session } : {}) };
+    }).catch(async (error: unknown) => {
+      if (!isCpfUniqueViolation(error)) throw error;
+      await withTenantRls(this.prisma, scope.tenantId, tx => tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_duplicate_cpf", entity: "user", entity_id: scope.userId, metadata: {} } }));
+      return "duplicate" as const;
     });
     if (result === "duplicate") throw new Error("cpf_already_used");
     return result;
   }
+}
+
+export function isCpfUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: unknown; meta?: { modelName?: unknown; target?: unknown; driverAdapterError?: { cause?: { originalMessage?: unknown; constraint?: { fields?: unknown } } } } };
+  if (e.code !== "P2002" || e.meta?.modelName !== "User") return false;
+  const cause = e.meta.driverAdapterError?.cause;
+  const fields = cause?.constraint?.fields ?? e.meta.target;
+  if (Array.isArray(fields)) return fields.includes("document_key");
+  return typeof cause?.originalMessage === "string" && cause.originalMessage.includes("users_tenant_id_document_key_key");
 }
 
 export type PersonalDataStatus = { falta: string[]; prazoEm: string | null; bloqueado: boolean };
@@ -76,11 +90,16 @@ export async function personalDataStatusInTransaction(tx: Prisma.TransactionClie
     const updated = await tx.user.updateMany({ where: { id: scope.userId, tenant_id: scope.tenantId, personal_data_origin: "legacy", personal_data_completed_at: null, personal_data_clock_started_at: null }, data: { personal_data_clock_started_at: now } });
     if (updated.count) await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_clock_started", entity: "user", entity_id: scope.userId, metadata: {} } });
   }
-  const rows = await tx.$queryRaw<Array<{ origin: string | null; cpf: string | null; phone: string | null; started_at: Date | null; completed_at: Date | null; name_at: Date | null; email_at: Date | null }>>`
-    SELECT personal_data_origin AS origin, document_key AS cpf, phone, personal_data_clock_started_at AS started_at, personal_data_completed_at AS completed_at, personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at
+  const rows = await tx.$queryRaw<Array<{ origin: string | null; cpf: string | null; phone: string | null; started_at: Date | null; completed_at: Date | null; name_at: Date | null; email_at: Date | null; blocked_at: Date | null }>>`
+    SELECT personal_data_origin AS origin, document_key AS cpf, phone, personal_data_clock_started_at AS started_at, personal_data_completed_at AS completed_at, personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at, personal_data_blocked_at AS blocked_at
     FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
   const row = rows[0];
   if (!row || row.origin !== "legacy" || row.completed_at) return null;
   const falta = [!row.cpf && "cpf", !row.phone && "phone", !row.name_at && "name", !row.email_at && "email"].filter((v): v is string => typeof v === "string");
-  return { falta, ...personalDataDeadline(row.started_at, now) };
+  const deadline = personalDataDeadline(row.started_at, now);
+  if (deadline.bloqueado && !row.blocked_at) {
+    const blocked = await tx.$queryRaw<Array<{ id: string }>>`UPDATE users SET personal_data_blocked_at = ${now} WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid AND personal_data_origin = 'legacy' AND personal_data_completed_at IS NULL AND personal_data_blocked_at IS NULL RETURNING id`;
+    if (blocked.length) await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_restricted", entity: "user", entity_id: scope.userId, metadata: {} } });
+  }
+  return { falta, ...deadline };
 }
