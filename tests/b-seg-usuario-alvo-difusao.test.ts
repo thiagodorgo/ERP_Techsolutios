@@ -91,6 +91,8 @@ test("T-USR-82 falha da conferência descarta só aquele evento, e a ordem de ch
   }));
   const server = app.listen(0, "127.0.0.1");
   const controle = new AbortController();
+  // Fila parada não entrega o 4º evento: sem prazo, a leitura esperaria para sempre em vez de reprovar.
+  const prazo = setTimeout(() => controle.abort(new Error("o 4º evento não chegou: a fila parou")), 15_000);
   try {
     await new Promise<void>((resolve) => server.once("listening", resolve));
     const resposta = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/operations/field-events/stream`, {
@@ -114,6 +116,7 @@ test("T-USR-82 falha da conferência descarta só aquele evento, e a ordem de ch
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(rejeicoes, []);
   } finally {
+    clearTimeout(prazo);
     controle.abort();
     process.off("unhandledRejection", anotar);
     server.closeAllConnections();
