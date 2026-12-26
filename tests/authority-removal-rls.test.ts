@@ -299,6 +299,8 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${tenantId}::uuid`;
+    await tx.$executeRaw`DELETE FROM users WHERE tenant_id = ${tenantId}::uuid`;
   });
   await client.tenant.deleteMany({ where: { id: tenantId } });
 }

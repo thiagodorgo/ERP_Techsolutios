@@ -73,6 +73,7 @@ async function count(admin: PrismaClient, tenantId: string): Promise<number> {
 async function cleanTenant(admin: PrismaClient, tenantId: string): Promise<void> {
   await withTenantRls(admin, tenantId, async (tx) => {
     await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.workOrderEvent.deleteMany({ where: { tenant_id: tenantId } });
     await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
     await tx.serviceCatalog.deleteMany({ where: { tenant_id: tenantId } });
