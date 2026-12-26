@@ -7,3 +7,10 @@ test("F1: aceita janela civil válida e rejeita período invertido", () => {
   assert.throws(() => parseBillingReportQuery({view: "vehicles", from: "2026-02-01", to: "2026-01-31"}));
   assert.throws(() => parseBillingReportQuery({view: "vehicles", from: "2026-02-30", to: "2026-03-01"}));
 });
+
+test("F1: valida agrupamento e fonte temporal", () => {
+  const result = parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", group_by: "yard", order_by: "exit" });
+  assert.equal(result.groupBy, "yard");
+  assert.equal(result.orderBy, "exit");
+  assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", group_by: "unknown" }));
+});

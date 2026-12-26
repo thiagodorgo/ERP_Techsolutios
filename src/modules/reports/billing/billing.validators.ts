@@ -2,6 +2,8 @@ export interface BillingVehiclesQuery {
   view: "vehicles";
   from: string;
   to: string;
+  groupBy?: "vehicle" | "item" | "yard" | "branch";
+  orderBy?: "payment" | "exit" | "entry";
 }
 
 function isCivilDate(value: unknown): value is string {
@@ -14,5 +16,9 @@ export function parseBillingReportQuery(input: Record<string, unknown>): Billing
   if (input.view !== "vehicles" || !isCivilDate(input.from) || !isCivilDate(input.to) || input.from > input.to) {
     throw new Error("INVALID_BILLING_QUERY");
   }
-  return { view: "vehicles", from: input.from, to: input.to };
+  const groups = ["vehicle", "item", "yard", "branch"] as const;
+  const orders = ["payment", "exit", "entry"] as const;
+  if (input.group_by !== undefined && !groups.includes(input.group_by as typeof groups[number])) throw new Error("INVALID_BILLING_QUERY");
+  if (input.order_by !== undefined && !orders.includes(input.order_by as typeof orders[number])) throw new Error("INVALID_BILLING_QUERY");
+  return { view: "vehicles", from: input.from, to: input.to, groupBy: input.group_by as BillingVehiclesQuery["groupBy"], orderBy: input.order_by as BillingVehiclesQuery["orderBy"] };
 }
