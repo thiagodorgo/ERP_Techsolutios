@@ -35,3 +35,18 @@ test("T-10A-04: comparação ignora ordem das chaves e rejeita ausência de dado
   assert.equal(compareIntegralRehearsals(first, {}).consistent, false);
 });
 
+test("T-10A-12: evidência pública rejeita campos privados mesmo aninhados", async () => {
+  const { sanitizeCutoverEvidence } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(typeof sanitizeCutoverEvidence, "function");
+  for (const key of ["tenant_id", "token", "path", "bucket", "storage_key", "base64"]) {
+    assert.throws(() => sanitizeCutoverEvidence({ counts: { [key]: "sensitive" } }));
+  }
+});
+
+test("T-10A-13: evidência pública conserva somente os agregados permitidos", async () => {
+  const { sanitizeCutoverEvidence } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const evidence = { snapshot_sha256: "a".repeat(64), source_count: "100", target_count: "95", held_count: "5", structure_only_count: "0", status: "blocked" };
+  assert.deepEqual(sanitizeCutoverEvidence(evidence), evidence);
+  assert.throws(() => sanitizeCutoverEvidence({ ...evidence, unexpected: "private" }));
+});
+

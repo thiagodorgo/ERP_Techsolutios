@@ -48,3 +48,22 @@ function isAggregate(value: unknown): value is Record<string, string> {
 function aggregateKey(value: Record<string, string>): string {
   return JSON.stringify(Object.keys(value).sort().map((key) => [key, value[key]]));
 }
+
+export type PublicCutoverEvidence = Readonly<Record<string, string>>;
+
+/** Accept only individually validated, public aggregate fields. */
+export function sanitizeCutoverEvidence(input: unknown): PublicCutoverEvidence {
+  if (!isRecord(input)) throw new Error("legacy_cutover_invalid_public_evidence");
+  const countFields = new Set(["source_count", "target_count", "held_count", "structure_only_count"]);
+  const forbiddenPublicKeys = new Set(["tenant_id", "token", "path", "bucket", "storage_key", "base64"]);
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input)) {
+    const normalizedKey = key.toLowerCase();
+    if (forbiddenPublicKeys.has(normalizedKey) || typeof value !== "string") throw new Error("legacy_cutover_invalid_public_evidence");
+    if (key === "snapshot_sha256" && /^[a-f0-9]{64}$/.test(value)) result[key] = value;
+    else if (countFields.has(key) && /^(0|[1-9][0-9]*)$/.test(value)) result[key] = value;
+    else if (key === "status" && (value === "blocked" || value === "ready")) result[key] = value;
+    else throw new Error("legacy_cutover_invalid_public_evidence");
+  }
+  return result;
+}
