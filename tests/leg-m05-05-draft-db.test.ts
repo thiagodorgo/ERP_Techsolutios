@@ -42,7 +42,8 @@ after(async () => {
   await admin?.$disconnect();
 });
 
-const payouts = () => new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock);
+const organizationScope = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
+const payouts = () => new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock, organizationScope);
 const importer = () => new PrismaLegacyImportRepository(role.client as PrismaClient, clock, legacyM05TaxReader);
 
 // Organização com grupo (o ICMS é regra de grupo: `fiscal_tax_rules_owner_chk`), um pátio mapeado do legado,
@@ -173,9 +174,9 @@ test("T-21 (e) -db: republicação persiste data de entrada e ordem herdadas; ve
   const firstAt = new Date("2026-03-01T10:00:00.000Z");
   const secondAt = new Date("2026-04-01T10:00:00.000Z");
   const second = await payouts().createRecipient(org.actor, { yardId: org.yard, displayName: "Sócia sintética" });
-  const v1 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => firstAt)
+  const v1 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => firstAt, organizationScope)
     .publishYardPayoutProfile(org.actor, { yardId: org.yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: org.recipient.id, percentage: "100" }] });
-  const v2 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => secondAt)
+  const v2 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => secondAt, organizationScope)
     .publishYardPayoutProfile(org.actor, { yardId: org.yard, receiptMode: "PLATFORM_ACCOUNT", shares: [
       { recipientId: org.recipient.id, percentage: "60" }, { recipientId: second.id, percentage: "40" },
     ] });

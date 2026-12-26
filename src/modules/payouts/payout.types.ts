@@ -60,6 +60,8 @@ export type PayoutScope = {
 };
 
 export class PayoutError extends Error {
+  readonly code: string;
+
   constructor(
     readonly statusCode: number,
     readonly reason: string,
@@ -67,6 +69,11 @@ export class PayoutError extends Error {
   ) {
     super(message);
     this.name = "PayoutError";
+    this.code = statusCode === 404 ? "NOT_FOUND"
+      : statusCode === 422 ? "UNPROCESSABLE_ENTITY"
+      : statusCode === 409 ? "CONFLICT"
+      : statusCode >= 500 ? "INTERNAL_SERVER_ERROR"
+      : "BAD_REQUEST";
   }
 }
 

@@ -757,6 +757,12 @@
   "GET /api/v1/patios/dashboard/summary": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/payouts/yards/:yardId/recipients": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/payouts/yards/:yardId/rules": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/billing/credits": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1255,6 +1261,18 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/payouts/yards/:yardId · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/payouts/yards/:yardId · rejectPlatformIdentities": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/payouts/yards/:yardId · tenantContextMiddleware": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

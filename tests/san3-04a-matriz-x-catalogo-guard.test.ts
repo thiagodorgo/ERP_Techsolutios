@@ -314,6 +314,7 @@ const ROWS: Record<string, RowSpec> = {
     FULL: ["billing:read"],
     FULLREAD: ["billing:read"],
   },
+  "Payout rules (yard)": { family: ["payouts:read", "payouts:manage_rules"], act: { read: ["payouts:read"] }, FULL: ["payouts:read", "payouts:manage_rules"], FULLREAD: ["payouts:read"] },
   "Commissions engine (rates, reconcile, settlement, overviews)": {
     family: [
       "commissions:read",
@@ -411,7 +412,7 @@ function evaluate(rows: readonly Row[], cat: Catalog): Evaluation {
         }
         continue;
       }
-      if (role === "platform_admin") continue; // catálogo integral por construção (catalog.ts, `platform_admin: PERMISSION_CATALOG`)
+      if (role === "platform_admin" && row.label !== "Payout rules (yard)") continue; // Repasse tem bloqueio administrativo explícito.
       if (v.none) {
         const has = spec.family.filter((p) => cat[role].has(p));
         if (has.length) findings.push({ line: row.line, row: row.label, role, cell, kind: "C", perms: has });
@@ -566,9 +567,9 @@ const CAT_REAL = catalogFromRolePermissions(ROLE_PERMISSIONS as Record<string, r
 const REAL = evaluate(ROWS_REAL, CAT_REAL);
 const byKind = (kind: Kind) => REAL.findings.filter((f) => f.kind === kind);
 
-test("[CE-G1a] a fonte é a tabela real: 29 linhas × 9 papéis canônicos = 261 células, todas no dicionário e todas mapeadas", () => {
-  assert.equal(ROWS_REAL.length, 29);
-  assert.equal(ROWS_REAL.length * CANON.length, 261);
+test("[CE-G1a] a fonte é a tabela real: 30 linhas × 9 papéis canônicos = 270 células, todas no dicionário e todas mapeadas", () => {
+  assert.equal(ROWS_REAL.length, 30);
+  assert.equal(ROWS_REAL.length * CANON.length, 270);
   for (const row of ROWS_REAL) {
     assert.ok(ROWS[row.label], `linha sem mapeamento: l.${row.line} "${row.label}"`);
     for (const role of CANON) assert.ok(VOCAB[row.cells[role]], `valor fora do dicionário: l.${row.line} ${role} = "${row.cells[role]}"`);
@@ -783,4 +784,15 @@ test("[M5] dar checklist_runs:update ao inventory → célula B em l.44 fora da 
   const B = evaluate(ROWS_REAL, cat).findings.filter((f) => f.kind === "B");
   const { foraDaAllowlist } = diffSets(B, ALLOWLIST_QUALIFICADAS);
   assert.ok(foraDaAllowlist.some((d) => d.startsWith("l.44 × inventory") && d.includes("checklist_runs:update")), JSON.stringify(foraDaAllowlist));
+});
+
+test("T-07: matriz publica as permissões tenant de repasse e não concede à plataforma", () => {
+  const row = ROWS_REAL.find((entry) => entry.label === "Payout rules (yard)");
+  assert.ok(row, "a linha de repasse deve existir na matriz");
+  assert.deepEqual(row.cells, {
+    platform_admin: "none", tenant_admin: "full", manager: "read", operator: "none", finance: "full",
+    inventory: "none", field_technician: "none", auditor: "read", support: "none",
+  });
+  assert.equal(CAT_REAL.platform_admin.has("payouts:read"), false);
+  assert.equal(CAT_REAL.platform_admin.has("payouts:manage_rules"), false);
 });

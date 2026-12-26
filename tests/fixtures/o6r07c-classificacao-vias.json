@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 185
+  "n": 186
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -98,6 +98,18 @@
  "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
   "classe": "MIDDLEWARE",
   "n": 2
+ },
+ "MIDDLEWARE /api/v1/payouts/yards/:yardId · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 2
+ },
+ "MIDDLEWARE /api/v1/payouts/yards/:yardId · rejectPlatformIdentities": {
+  "classe": "MIDDLEWARE",
+  "n": 2
+ },
+ "MIDDLEWARE /api/v1/payouts/yards/:yardId · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
  },
  "MIDDLEWARE /api/v1/platform · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -1228,6 +1240,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/patios/dashboard/summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/yards/:yardId/recipients": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/yards/:yardId/rules": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3047,6 +3067,22 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/payouts/yards/:yardId/recipients": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/yards/:yardId/rules": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/credits/:creditId/apply": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3465,7 +3501,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 97
+  "n": 98
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
