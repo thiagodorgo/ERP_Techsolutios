@@ -225,7 +225,10 @@ test("T-18 reenviar convite mostra a mensagem fixa de cada resposta", async () =
 
 // ---- console da plataforma -------------------------------------------------------------------------------------------
 const ORGANIZATION = { id: "org-nova", name: "Organização Nova" };
-const ADMIN_FAILED = "Administrador criado, mas o convite não foi enviado. Peça a ele que use Esqueci minha senha no login.";
+// Decisão do dono (Q1 = A): e-mail que falha → avisa e orienta "Reenviar convite", sem senha. A plataforma não
+// alcança a rota de reenvio da organização nova (404), então aqui o aviso diz onde o botão existe, sem oferecê-lo.
+const ADMIN_FAILED =
+  'Administrador criado, mas o convite não foi enviado. Use "Reenviar convite": fica em Usuários, ao editar essa pessoa, para quem administra a organização. Por aqui ainda não é possível reenviar.';
 
 test("T-19 console avisa quando o convite do administrador nao saiu", async () => {
   serve({});
@@ -246,6 +249,7 @@ test("T-19 console avisa quando o convite do administrador nao saiu", async () =
     assert.equal(done, 0, `${status}: a janela não fecha calada`);
     assert.ok(text(dialog(view.container)).includes(status === "sent" ? `Convite enviado para ${EMAIL}.` : ADMIN_FAILED), status);
     assert.equal(buttons(view.container, "Reenviar convite").length, 0);
+    assert.ok(!text(view.container).includes("Esqueci minha senha"), status);
     await click(buttons(dialog(view.container), "Fechar").at(-1));
     assert.equal(done, 1, status);
     await view.unmount();
@@ -260,6 +264,8 @@ test("T-19 console avisa quando o convite do administrador nao saiu", async () =
       h(NewOrganizationResultView, { result: { organization: ORGANIZATION as never, provisioning, invitation: { status } }, onClose: () => {}, adminEmail: EMAIL }),
     );
     assert.ok(text(view.container).includes(message), status);
+    assert.ok(!text(view.container).includes("Esqueci minha senha"), status);
+    assert.equal(buttons(view.container, "Reenviar convite").length, 0);
     await view.unmount();
   }
 });

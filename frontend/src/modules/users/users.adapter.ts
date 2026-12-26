@@ -458,12 +458,12 @@ export function interpretCreationInvitation(status: Exclude<InvitationStatus, "d
   }
 }
 
-/** Console da plataforma: o administrador não está na lista de Usuários dali, então o caminho é o do login. */
+/** Console da plataforma: a rota de reenvio só alcança a própria organização de quem pede, então não há botão aqui. */
 export function interpretAdminInvitation(status: Exclude<InvitationStatus, "disabled">, email: string): InvitationOutcome {
   if (status === "sent") return { title: "Convite enviado", message: `Convite enviado para ${email}.`, resend: false };
   return {
     title: "Administrador criado, convite não enviado",
-    message: "Administrador criado, mas o convite não foi enviado. Peça a ele que use Esqueci minha senha no login.",
+    message: 'Administrador criado, mas o convite não foi enviado. Use "Reenviar convite": fica em Usuários, ao editar essa pessoa, para quem administra a organização. Por aqui ainda não é possível reenviar.',
     resend: false,
   };
 }
