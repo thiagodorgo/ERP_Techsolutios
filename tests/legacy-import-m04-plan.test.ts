@@ -19,3 +19,17 @@ test("M04 preserva centavos exatos e não inventa valor vazio", () => {
   assert.equal(legacyM04MoneyToCents(""), null);
   assert.throws(() => legacyM04MoneyToCents("1,234"));
 });
+
+test("M04 leitura preserva valores e não inventa valores vazios", async () => {
+  const { readLegacyM04Columns } = await import("../src/modules/legacy-import/importers/m04.js");
+  const plan = compileLegacyM04ColumnPlan(rows);
+  const result = readLegacyM04Columns(plan, "contas", { ct_id: "42", ct_valor: "12,34", ct_obs: "" });
+  assert.equal(result.kind, "ready");
+  if (result.kind === "ready") {
+    assert.equal(result.values.ct_valor, "12,34");
+    assert.equal(result.values.ct_obs, "");
+    assert.equal(result.values.ct_valorpago, undefined);
+  }
+  assert.equal(readLegacyM04Columns(plan, "contas", { ct_valor: { nested: true } }).kind, "hold");
+  assert.equal(readLegacyM04Columns(plan, "contas", { coluna_desconhecida: "x" }).kind, "hold");
+});

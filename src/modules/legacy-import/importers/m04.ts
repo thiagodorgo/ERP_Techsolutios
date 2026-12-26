@@ -49,3 +49,24 @@ export function legacyM04MoneyToCents(value: string | null | undefined): bigint 
   const cents = BigInt(match[2]!) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
   return match[1] === "-" ? -cents : cents;
 }
+
+export type LegacyM04ReadResult =
+  | { readonly kind: "ready"; readonly values: Readonly<Record<string, string | null>> }
+  | { readonly kind: "hold"; readonly reason: "unknown_table" | "unknown_column" | "invalid_value" | "unexpected_structural_value" };
+
+/** Lê apenas o inventário selecionado; não grava, converte nem preenche ausências. */
+export function readLegacyM04Columns(
+  plan: readonly LegacyColumnPlan[], table: string, input: Readonly<Record<string, unknown>>,
+): LegacyM04ReadResult {
+  const columns = new Map(plan.filter((item) => item.table === table).map((item) => [item.column, item]));
+  if (columns.size === 0) return { kind: "hold", reason: "unknown_table" };
+  const values: Record<string, string | null> = Object.create(null) as Record<string, string | null>;
+  for (const [column, value] of Object.entries(input)) {
+    const spec = columns.get(column);
+    if (!spec) return { kind: "hold", reason: "unknown_column" };
+    if (value !== null && typeof value !== "string") return { kind: "hold", reason: "invalid_value" };
+    if (spec.destination === "structure_only" && value !== null && value.trim() !== "") return { kind: "hold", reason: "unexpected_structural_value" };
+    values[column] = value;
+  }
+  return { kind: "ready", values: Object.freeze(values) };
+}
