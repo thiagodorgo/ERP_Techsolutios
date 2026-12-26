@@ -123,7 +123,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
   }
 
   async listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {
-    const duplicateNames = input.duplicatesOnly ? (await this.client.commissionPolicy.groupBy({ by: ["name"], where: { AND: [buildPolicyWhere({ ...input, status: undefined, vertical: undefined }), { status: { not: "archived" } }] }, _count: { name: true }, having: { name: { _count: { gt: 1 } } } })).map((row) => row.name) : undefined;
+    const duplicateNames = input.duplicatesOnly ? (await this.client.commissionPolicy.groupBy({ by: ["name"], where: { AND: [buildPolicyWhere({ ...input, status: undefined, vertical: undefined, incompleteOnly: false }), { status: { not: "archived" } }] }, _count: { name: true }, having: { name: { _count: { gt: 1 } } } })).map((row) => row.name) : undefined;
     const where: Prisma.CommissionPolicyWhereInput = { AND: [buildPolicyWhere(input), ...(duplicateNames ? [{ name: { in: duplicateNames }, status: { not: "archived" } }] : [])] };
     const [items, total] = await Promise.all([
       this.client.commissionPolicy.findMany({
@@ -1377,6 +1377,7 @@ function buildPolicyWhere(input: ListCommissionPoliciesInput): Prisma.Commission
     ...(input.allowedYardIds ? { OR: [{ scope: { not: "yard" } }, { scope: "yard", ...{ yard_id: { in: [...input.allowedYardIds] } } }] } : {}),
     ...(input.status ? { status: input.status } : {}),
     ...(input.vertical ? { vertical: input.vertical } : {}),
+    ...(input.incompleteOnly ? { AND: [{ OR: [{ name: "" }, { vertical: "" }, { scope: { notIn: ["tenant", "yard", "engine"] } }, { scope: "yard", ...{ yard_id: null } }] }] } : {}),
   };
 }
 

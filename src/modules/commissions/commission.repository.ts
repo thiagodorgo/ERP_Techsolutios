@@ -207,6 +207,7 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     const items = this.sortedPolicies()
       .filter((policy) => policy.tenantId === input.tenantId)
       .filter((policy) => !input.duplicatesOnly || (policy.status !== "archived" && (counts.get(policy.name) ?? 0) > 1))
+      .filter((policy) => !input.incompleteOnly || !policy.name || !policy.vertical || !["tenant", "yard", "engine"].includes(policy.scope) || (policy.scope === "yard" && !policy.yardId))
       .filter((policy) => !input.allowedYardIds || policy.scope !== "yard" || (!!policy.yardId && input.allowedYardIds.includes(policy.yardId)))
       .filter((policy) => !input.status || policy.status === input.status)
       .filter((policy) => !input.vertical || policy.vertical === input.vertical);

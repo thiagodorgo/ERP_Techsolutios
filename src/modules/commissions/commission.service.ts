@@ -99,6 +99,7 @@ export class CommissionService {
       tenantId: actor.tenantId,
       allowedYardIds: reach.organizationWide ? undefined : [...reach.yardIds],
       duplicatesOnly: parseBoolean(query.duplicates, false),
+      incompleteOnly: parseBoolean(query.incomplete, false),
       status: query.status ? parsePolicyStatus(query.status) : undefined,
       vertical: optionalString(query.vertical, 80),
       limit: parseLimit(query.limit),
