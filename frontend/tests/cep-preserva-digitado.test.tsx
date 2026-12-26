@@ -275,3 +275,37 @@ test("troca de CEP atualiza somente campos ainda preenchidos pela busca", async 
     assert.equal(valueOf(page.labelled("Cidade")), "Cidade corrigida");
   } finally { await page.unmount(); }
 });
+
+// O endereço recebido pelo formulário é preservado ao abrir e ao enviar.
+test("edição e envio preservam endereço existente", async () => {
+  const { CepAddressFields } = await import("../src/components/patterns/CepAddressFields");
+  const saved = { cep: "01001-000", logradouro: "Rua salva", numero: "10", complemento: "Sala", bairro: "Centro", cidade: "Cidade salva", uf: "SP", ibge: "3550308" };
+  let sent: typeof saved | undefined;
+  function Edit() {
+    const [address, setAddress] = React.useState(saved);
+    return h("form", { onSubmit: (event: { preventDefault: () => void }) => { event.preventDefault(); sent = address; } }, h(CepAddressFields, { context: {}, value: address, onChange: setAddress }), h("button", { type: "submit" }, "Salvar"));
+  }
+  const page = await mount(h(Edit));
+  try {
+    assert.deepEqual(calls, []);
+    assert.equal(valueOf(page.byId("address-cidade")), "Cidade salva");
+    const form = elements(page.host, (el) => el.localName === "form")[0]!;
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    assert.deepEqual(sent, saved);
+  } finally { await page.unmount(); }
+});
+
+test("retirador envia os campos preservados depois da busca", async () => {
+  let sent: Record<string, unknown> | undefined;
+  const page = await mount(h(RetiradorModal, { ...RETIRADOR, release: null, onSubmit: async (input: Record<string, unknown>) => { sent = input; return null; } } as never));
+  try {
+    for (const [key, value] of [["recipientName", "Pessoa Um"], ["recipientPhone", "81900000000"], ["recipientStreet", "Rua digitada"], ["recipientNumber", "10"], ["recipientPostalCode", "01001000"]]) await type(page.byId(`retirador-${key}`), value);
+    const form = elements(page.host, (el) => el.localName === "form")[0]!;
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    await settle();
+    assert.ok(sent);
+    assert.equal(sent.recipientStreet, "Rua digitada");
+    assert.equal(sent.recipientCity, "São Paulo");
+    assert.equal(sent.recipientState, "SP");
+  } finally { await page.unmount(); }
+});
