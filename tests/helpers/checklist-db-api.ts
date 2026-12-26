@@ -118,6 +118,11 @@ export async function withPostgresChecklistApi(
       ],
     });
 
+    // F21: regra sem pátio vale para a organização inteira, e só a declara quem alcança a organização inteira.
+    await client.userAccessScope.create({
+      data: { tenant_id: tenant.id, user_id: gestor.id, scope_type: "ORGANIZATION", created_by: gestor.id, updated_by: gestor.id },
+    });
+
     const app = createApp(service);
     server = app.listen(0);
     const baseUrl = await getBaseUrl(server);
@@ -174,6 +179,7 @@ export async function withPostgresChecklistApi(
         "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",
         tenantId,
       );
+      await client.$executeRawUnsafe("delete from user_access_scopes where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from user_role_assignments where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from roles where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from users where tenant_id = $1::uuid", tenantId);

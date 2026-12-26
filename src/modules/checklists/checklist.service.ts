@@ -915,8 +915,7 @@ export class ChecklistService {
   }
 
   async createMarker(actor: ActorContext, runId: string, input: CreateChecklistMarkerInput): Promise<ChecklistMarker> {
-    const existing = await this.assertRunMutationScope(actor, runId);
-    assertChecklistRunFieldWritable(existing.run);
+    await this.assertRunComponent(actor, runId, input.componentId);
 
     const marker = await this.repository.createMarker(actor.tenantId, runId, actor.userId, input);
 

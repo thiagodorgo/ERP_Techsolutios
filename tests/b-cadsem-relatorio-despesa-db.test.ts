@@ -58,7 +58,7 @@ test("T-86: relatório novo exige centro de custo ou declaração e relatório a
 
   const old = await h.admin.expenseReport.create({ data: {
     tenant_id: tenantId, employee_user_id: userId, period_start: new Date("2026-06-01"),
-    period_end: new Date("2026-06-30"), origin: "legado",
+    period_end: new Date("2026-06-30"), origin: "legado", created_by: userId,
   } });
   const response = await request(`${path}?missing_cost_center=true`);
   assert.equal(response.status, 200);

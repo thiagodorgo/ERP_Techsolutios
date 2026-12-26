@@ -18,7 +18,7 @@ if (!connectionString) {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
   type Corpo = Record<string, unknown>;
-  type Mundo = MundoOsPatio & { doPatio: Pessoa; daEmpresa: Pessoa; semAlcance: Pessoa; campo: Pessoa };
+  type Mundo = MundoOsPatio & { doPatio: Pessoa; daEmpresa: Pessoa; semAlcance: Pessoa; campo: Pessoa; operador: Pessoa };
   let mundoPromise: Promise<Mundo> | undefined;
   const mundo = () => (mundoPromise ??= montar());
   let aberto: MundoOsPatio | undefined;
@@ -35,6 +35,7 @@ if (!connectionString) {
       daEmpresa: await novaPessoa(m, ["tenant_admin"], "empresa"),
       semAlcance: await novaPessoa(m, ["tenant_admin"], "nenhum"),
       campo: await novaPessoa(m, ["field_technician"], { patios: [m.p1] }),
+      operador: await novaPessoa(m, ["operator"], { patios: [m.p1] }),
     };
   }
 
@@ -92,8 +93,11 @@ if (!connectionString) {
     const m = await mundo();
     const modelo = await rascunho(m);
     const regra = { ...entrada("TRUCK"), templateId: modelo.id };
-    for (const [metodo, caminho, corpo] of [["GET", REGRAS, undefined], ["POST", REGRAS, regra], ["PATCH", `${REGRAS}/${randomUUID()}`, { isActive: false }]] as const) {
-      assert.equal((await chamar(m, m.campo, caminho, metodo, corpo)).status, 403, `${metodo} ${caminho}`);
+    const portas = [["GET", REGRAS, undefined], ["POST", REGRAS, regra], ["PATCH", `${REGRAS}/${randomUUID()}`, { isActive: false }]] as const;
+    // O operador não tem permissão nenhuma do modelo; o técnico de campo tem só a de leitura (RBAC_MATRIX).
+    for (const [metodo, caminho, corpo] of portas) {
+      assert.equal((await chamar(m, m.operador, caminho, metodo, corpo)).status, 403, `sem o modelo: ${metodo} ${caminho}`);
+      assert.equal((await chamar(m, m.campo, caminho, metodo, corpo)).status, metodo === "GET" ? 200 : 403, `só leitura: ${metodo} ${caminho}`);
     }
     await recusa(m, () => chamar(m, m.daEmpresa, REGRAS, "POST", regra), 422, "template_not_published");
     await recusa(m, () => chamar(m, m.daEmpresa, REGRAS, "POST", entrada("TRUCK")), 422, "applicability_incomplete");
