@@ -9,25 +9,24 @@ import { NotificationEdictController, type NotificationEdictServiceResolver } fr
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import { ReportError, type ReportExportFile } from "./report.types.js";
-import { parseBillingReportQuery } from "./billing/billing.validators.js";
+import { BillingReportController, type BillingReportServiceResolver } from "./billing/billing.controller.js";
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
-export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver, resolveEdictService?: NotificationEdictServiceResolver): Router {
+export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver, resolveEdictService?: NotificationEdictServiceResolver, resolveBillingService?: BillingReportServiceResolver): Router {
   const router = Router();
   const controller = new ProcessReportController(resolveProcessService);
   const reportController = new ReportController(resolveService);
   const edictController = new NotificationEdictController(resolveEdictService);
+  const billingController = new BillingReportController(resolveBillingService);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
-  // The source is kept closed until historical and payment-event coverage is complete.
-  const billingUnavailable = async (request: import("express").Request) => {
-    try { parseBillingReportQuery(request.query as Record<string, unknown>); }
-    catch { throw new ReportError(400, "INVALID_REPORT_QUERY", "billing_query_invalid", "Filtros inválidos."); }
-    throw new ReportError(503, "REPORT_UNAVAILABLE", "billing_source_incomplete", "Relatório temporariamente indisponível.");
-  };
-  router.get("/reports/billing", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await billingUnavailable(request))));
-  router.get("/reports/billing/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendJson(response, await billingUnavailable(request))));
+  router.get("/reports/billing", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendJson(response, await billingController.list(request));
+  }));
+  router.get("/reports/billing/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await billingController.export(request))));
+  router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
   router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
   router.get("/reports/financial-titles", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listFinancialTitles(request))));
   // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor (dinheiro: read + money).

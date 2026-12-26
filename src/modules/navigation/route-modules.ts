@@ -183,6 +183,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/exports", modules: ["finance"] },
   // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
   { pattern: "/reports/stock", modules: ["finance"] },
+  { pattern: "/reports/billing", modules: ["finance"] },
   // B-LEG-M13-05a — edital mensal (leitura pura, sem money): operação de Pátios, como os relatórios de
   // movimentação/remoção acima. O /print é o mesmo conjunto-fonte, então o mesmo padrão cobre as duas rotas.
   { pattern: "/reports/notification-edicts", modules: ["patios"] },
