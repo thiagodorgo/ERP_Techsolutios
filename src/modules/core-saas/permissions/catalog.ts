@@ -1087,6 +1087,11 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // (leitura declarada no plano). Esta chave estava na herança do marco; a retirada nominal vence a baseline.
   { permission: "charging:reverse_settlement", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "charging:reverse_settlement", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  // B-LEG-M05-01 — repasse do pátio é da organização: as duas chaves param no tenant_admin (ADMIN_EXPLICIT_GRANTS).
+  { permission: "payouts:read", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:read", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
   { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
 ] as const;
