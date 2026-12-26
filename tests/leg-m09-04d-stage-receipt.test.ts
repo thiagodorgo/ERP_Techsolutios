@@ -153,3 +153,33 @@ test("km inconsistente não impede entrega nem substitui valores existentes", as
   assert.equal(result.kind, "accepted");
   assert.equal(writes, 0);
 });
+
+test("falha no evento de km reverte etapa, recibo e valores da OS", async () => {
+  const { RlsPrismaFieldDispatchRepository } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+  let state: any = { status: "in_service", start: null, end: null, receipt: false, events: 0 };
+  const client = { $transaction: async (work: any) => {
+    const draft = structuredClone(state);
+    const tx = {
+      $executeRaw: async () => 1, $queryRaw: async () => [],
+      mobileActionReceipt: { createMany: async () => { draft.receipt = true; return { count: 1 }; }, update: async () => ({}) },
+      authorityRemovalRequest: { findFirst: async () => null },
+      fieldDispatch: {
+        findFirst: async () => ({ id: "despacho", work_order_id: "os", status: draft.status, operator_user_id: "ator" }),
+        updateManyAndReturn: async () => { draft.status = "completed"; return [{ id: "despacho", tenant_id: "org", work_order_id: "os", operator_user_id: "ator", status: draft.status, metadata: {}, created_at: new Date(), updated_at: new Date() }]; },
+      },
+      fieldDispatchEvent: { create: async ({ data }: any) => { draft.events++; return { id: "evento", ...data, created_at: new Date() }; } },
+      workOrder: {
+        findFirst: async () => ({ mileage_start: draft.start, mileage_end: draft.end }),
+        updateManyAndReturn: async ({ data }: any) => { draft.start = data.mileage_start; draft.end = data.mileage_end; return [{ mileage_start: draft.start, mileage_end: draft.end }]; },
+      },
+      workOrderEvent: { create: async () => { throw new Error("falha_evento_km"); } },
+    };
+    const result = await work(tx);
+    state = draft;
+    return result;
+  } };
+  const input: any = { tenantId: "org", dispatchId: "despacho", expected: { status: "in_service", operatorUserId: "ator" }, patch: { kind: "status", status: "completed", actorUserId: "ator" }, event: { eventType: "field_dispatch_status_changed", message: "entregue" }, mileage: { start: 10, end: 52 } };
+  const receipt = { tenantId: "org", actorUserId: "ator", clientActionId: "acao", fingerprint: "pedido", dispatchId: "despacho" };
+  await assert.rejects(new RlsPrismaFieldDispatchRepository(client as never).transitionMobileStage(input, receipt, "os"), /falha_evento_km/);
+  assert.deepEqual(state, { status: "in_service", start: null, end: null, receipt: false, events: 0 });
+});
