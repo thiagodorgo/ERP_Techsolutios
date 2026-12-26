@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 181
+  "n": 183
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 86
+  "n": 87
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -292,6 +292,22 @@
   "n": 1
  },
  "ROTA GET /api/v1/authority-credentials": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/:callId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/:callId/options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/preferences": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1767,6 +1783,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/authority-removals/:callId/triage": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/authority-units/:unitId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2220,6 +2240,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/authority-credentials/:credentialId/suspend": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-removals/:callId/merge": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-removals/:callId/receive": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3311,6 +3339,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/authority-removals/preferences": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PUT /api/v1/commissions/rates/payees/:userId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3385,7 +3417,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 95
+  "n": 96
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
