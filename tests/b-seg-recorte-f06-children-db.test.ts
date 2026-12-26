@@ -41,7 +41,8 @@ if (!connectionString) {
     const branch = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F06',$2) RETURNING id::text", tenant, `B${tag}`);
     const yardA = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A') RETURNING id::text", tenant, branch);
     const yardB = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio B','Rua B') RETURNING id::text", tenant, branch);
-    const yardOther = await one("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant);
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, otherTenant);
+    const yardOther = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant, otherBranch);
     const profile = await one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F06','PUBLIC_AGREEMENT') RETURNING id::text", tenant);
     const profileOther = await one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F06','PUBLIC_AGREEMENT') RETURNING id::text", otherTenant);
     async function process(tenantId: string, profileId: string, yardId: string, suffix: string) {

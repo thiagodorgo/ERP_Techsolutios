@@ -52,7 +52,8 @@ if (!connectionString) {
       await admin.$executeRawUnsafe("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, $3, 'PUBLIC_AGREEMENT')", profileId, tenantId, `Perfil ${suffix}`);
     };
     const seedYard = async (tenantId: string, yardId: string, suffix: string) => {
-      await admin.$executeRawUnsafe("INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, $3, $4)", yardId, tenantId, `Pátio ${suffix}`, `Endereço ${suffix}`);
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
+      await admin.$executeRawUnsafe("INSERT INTO yards (id, tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $5::uuid, $3, $4)", yardId, tenantId, `Pátio ${suffix}`, `Endereço ${suffix}`, branchId);
     };
     const seedPresentation = async (tenantId: string, userId: string, profileId: string, yardId: string, processId: string, releaseId: string, presentationId: string, plate: string) => {
       await admin.$executeRawUnsafe(
@@ -232,7 +233,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const tenantId of [tenantA, tenantB]) {
-          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
+          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "branches", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
