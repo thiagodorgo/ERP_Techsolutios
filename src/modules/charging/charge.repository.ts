@@ -47,11 +47,11 @@ import {
   type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
-import { decideLegacyChargeBasis } from "../release/release-legacy-billed-period.js";
+import { checkLegacyPaidOn, decideLegacyChargeBasis, type LegacyChargeBasis, type LegacyPaidStopCandidate } from "../release/release-legacy-billed-period.js";
 
 // B-GRV-VARREDURA-DIARIA-500 — a volta de diárias de UMA organização. A reserva (`token`, `leaseMs`) diz quem está com
 // a volta; quem a perdeu para de gravar.
@@ -364,6 +364,41 @@ export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
   return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
 
+// B-PAGOU-PARA-DIARIA (F2) — o que o processo deve FORA as diárias, em centavos. Cada linha exigível é avaliada sozinha, com a
+// própria quitação: o reajuste da remoção na saída nunca se soma ao reboque (P-03c). `checkedAt` é a hora da conferência
+// (régua do `settledAt`): paga depois dela ainda estava em aberto. `recordedAt` é o `created_at` da conferência (régua do
+// `createdAt` das linhas): o que nasceu depois não conta. Assim a resposta fica congelada no instante da conferência.
+export function openNonDailyCents(lines: readonly ProcessCharge[], at: { readonly checkedAt: Date; readonly recordedAt?: Date }): number {
+  const { recordedAt } = at;
+  const known = recordedAt ? lines.filter((line) => line.createdAt.getTime() <= recordedAt.getTime()) : lines; // LEGACY_STOP_KNOWN_LINES
+  let cents = 0;
+  for (const line of known) {
+    if (line.kind === "DAILY" || (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line))) continue;
+    const paidByThen = line.settledAt !== undefined && line.settledAt.getTime() <= at.checkedAt.getTime(); // LEGACY_STOP_PAID_BY_THEN
+    if (!paidByThen) cents += Math.max(0, dailyNetCents(line.id, known));
+  }
+  return cents;
+}
+
+/** O livro confirma a parada de quem pagou tudo no antigo? Regra ÚNICA do motor, da revisão e do registro. */
+export function confirmLegacyPaidStop(candidate: LegacyPaidStopCandidate, lines: readonly ProcessCharge[], timezone: string): string | null {
+  // Compara com o dia da CONFERÊNCIA, nunca com hoje: uma data futura não passa a valer sozinha quando o dia chega.
+  if (checkLegacyPaidOn(candidate.paidOn, localDateStr(candidate.checkedAt, timezone)).day === null) return null; // LEGACY_PAID_ON_NOT_FUTURE
+  return openNonDailyCents(lines, candidate) === 0 ? candidate.day : null; // LEGACY_STOP_NO_ERP_DEBT
+}
+
+/** Os campos do antigo no contexto do motor. Com a parada confirmada, os dias até ela contam como cobrados no antigo. */
+export function legacyAccrualFields(
+  basis: LegacyChargeBasis | null,
+  lines: readonly ProcessCharge[],
+  timezone: string,
+): Pick<AccrualContext, "legacyHold" | "legacyBilledThrough" | "legacyPaidStopAt"> {
+  if (basis === null) return {};
+  const stopDay = basis.paidStopCandidate && confirmLegacyPaidStop(basis.paidStopCandidate, lines, timezone);
+  if (!stopDay) return { legacyHold: basis.hold, legacyBilledThrough: basis.through };
+  return { legacyHold: basis.hold, legacyBilledThrough: stopDay, legacyPaidStopAt: endOfLocalDay(stopDay, timezone) };
+}
+
 // A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
 // LÍQUIDO POSITIVO. DAILY zerada por estorno do SISTEMA não cobre (o período volta a ser devido); a DISPENSADA por pessoa
 // cobre o dia dela para sempre; líquido NEGATIVO é estado
@@ -418,6 +453,7 @@ export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], period
 type LegacyConferenceForTests = {
   readonly legacyMapped: boolean;
   readonly latest: Parameters<typeof decideLegacyChargeBasis>[1];
+  readonly paidOn?: string | null; // data de pagamento no antigo, como texto
 };
 
 type StoredProfile = {
@@ -995,17 +1031,18 @@ export class InMemoryChargeRepository implements ChargeRepository {
       : undefined;
     // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
     const conference = this.legacyConference.get(`${tenantId}:${processId}`);
-    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null);
+    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null, conference?.paidOn ?? null);
+    const timezone = this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo";
     return {
       tenantId,
       processId,
-      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      ...legacyAccrualFields(legacyBasis, await this.listCharges({ tenantId, processId }), timezone),
       processStatus: process.status,
       enteredAt: process.billingEntryLockedAt ? process.billingEnteredAt : process.enteredAt,
       // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
       frozenAt: process.frozenAt ?? process.voidedAt,
       dailyPaidStopAt: this.paidStops.get(`${tenantId}:${processId}`)?.stoppedAt,
-      timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
+      timezone,
       scope: regime.scope,
       model: regime.model,
       cap: regime.cap,

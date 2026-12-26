@@ -1592,7 +1592,7 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
     // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
     // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
     // B-PAGOU-PARA-DIARIA — sem a parada do pagamento: esta conta só recusa abrir a liberação com data para trás.
-    const summaryNow = summarizeAccrual(buildAccrualParams({ ...ctx, dailyPaidStopAt: undefined }, now)); // FREEZE_GUARD_IGNORES_PAID_STOP
+    const summaryNow = summarizeAccrual(buildAccrualParams({ ...ctx, dailyPaidStopAt: undefined, legacyPaidStopAt: undefined }, now)); // FREEZE_GUARD_IGNORES_PAID_STOP
     nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
     const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
     const nAccrueAtFreeze = freezeSummary.nAccrue;

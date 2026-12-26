@@ -8,6 +8,7 @@ import {
   EMPTY_LEGACY_QUEUE,
   type LegacyBillingApiContext,
   type LegacyGate,
+  type LegacyOtherChargesAnswer,
   type LegacyQueueData,
   type LegacyQueueQuery,
   type LegacyReview,
@@ -96,17 +97,23 @@ export function useLegacyQueue(query: LegacyQueueQuery, enabled: boolean) {
 
 export type ReviewState = { readonly status: "loading" } | { readonly status: "ready"; readonly review: LegacyReview } | { readonly status: "error"; readonly message: string };
 
-/** Revisão de um veículo para um dia. `processId` nulo não lê nada. */
-export function useLegacyReview(context: LegacyBillingApiContext, processId: string | null, through: string | null, version = 0) {
+/** Revisão de um veículo para um dia e uma resposta sobre as outras cobranças. `processId` nulo não lê nada. */
+export function useLegacyReview(
+  context: LegacyBillingApiContext,
+  processId: string | null,
+  through: string | null,
+  version = 0,
+  otherCharges: LegacyOtherChargesAnswer | null = null,
+) {
   const [entry, setEntry] = useState<{ readonly key: string; readonly state: ReviewState } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const gate = useRef(createLatestRequestGate()).current;
-  const key = `${context.tenantId ?? ""}|${processId ?? ""}|${through ?? ""}|${version}|${attempt}`;
+  const key = `${context.tenantId ?? ""}|${processId ?? ""}|${through ?? ""}|${otherCharges ?? ""}|${version}|${attempt}`;
 
   useEffect(() => {
     const ticket = gate.begin();
     if (!processId) return;
-    getLegacyReview(context, processId, through).then(
+    getLegacyReview(context, processId, through, otherCharges).then(
       (review) => {
         if (gate.isLatest(ticket)) setEntry({ key, state: { status: "ready", review } });
       },
@@ -115,7 +122,7 @@ export function useLegacyReview(context: LegacyBillingApiContext, processId: str
       },
     );
     return () => gate.invalidate();
-  }, [context, gate, key, processId, through]);
+  }, [context, gate, key, otherCharges, processId, through]);
 
   const state: ReviewState = entry?.key === key ? entry.state : { status: "loading" };
   return { state, retry: useCallback(() => setAttempt((value) => value + 1), []) };

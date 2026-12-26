@@ -34,7 +34,8 @@ export class LegacyBilledPeriodCheckController {
 
   async review(request: Request) {
     const service = await this.resolveService();
-    return { body: { data: await service.review(requireTenantContext(request), readRouteParam(request.params.processId), request.query.through) } };
+    const { through, other_charges: otherCharges } = request.query;
+    return { body: { data: await service.review(requireTenantContext(request), readRouteParam(request.params.processId), through, otherCharges) } };
   }
 
   async queue(request: Request) {

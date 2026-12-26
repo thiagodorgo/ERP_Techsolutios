@@ -236,6 +236,8 @@ export type AccrualContext = {
   readonly legacyBilledThrough?: string | null;
   // B-PAGOU-PARA-DIARIA — instante em que a quitação parou a diária; ausente = a conta corre.
   readonly dailyPaidStopAt?: Date;
+  // F2 — pagou tudo no sistema antigo: fim do dia da parada, no fuso do pátio; `legacyBilledThrough` é esse mesmo dia.
+  readonly legacyPaidStopAt?: Date;
 };
 
 export type AccrueProcessResult = {

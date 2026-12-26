@@ -10,6 +10,8 @@ import {
   type LegacyEffect,
   type LegacyErpCharge,
   type LegacyGate,
+  type LegacyOtherChargesAnswer,
+  type LegacyPaidStop,
   type LegacyQueueData,
   type LegacyQueueQuery,
   type LegacyQueueRow,
@@ -149,9 +151,14 @@ function adaptRecord(value: unknown): LegacyCheckRecord | null {
   };
 }
 
+function adaptPaidStop(value: Json): LegacyPaidStop {
+  return { paidStopDay: day(value.paidStopDay), stopBlockedByOpenCharges: value.paidStopBlockedBy === "erp_charges_open", openAmount: money(value.openAmount) };
+}
+
 function adaptEffect(value: unknown): LegacyEffect | null {
   if (!isRecord(value)) return null;
   return {
+    ...adaptPaidStop(value),
     firstErpDay: day(value.firstErpDay),
     dailies: count(value.dailyCount),
     reversedDailies: count(value.reversedDailies),
@@ -190,8 +197,10 @@ export function adaptReview(response: unknown): LegacyReview {
     entryDay: day(data.entryDay),
     today: day(data.today),
     paidOn: day(data.legacy.paidOn),
+    paidOnIssue: data.legacy.paidOnIssue === "invalid" || data.legacy.paidOnIssue === "future" ? data.legacy.paidOnIssue : null,
     charges: (Array.isArray(data.otherCharges) ? data.otherCharges : []).map(adaptCharge).filter((charge): charge is LegacyErpCharge => charge !== null),
     effect: adaptEffect(data.effect),
+    currentPaidStop: isRecord(data.currentPaidStop) ? adaptPaidStop(data.currentPaidStop) : null,
     canPostNewItems: data.canPostNewItems === true,
   };
 }
@@ -219,10 +228,21 @@ export async function listLegacyQueue(context: LegacyBillingApiContext, query: L
   }
 }
 
-/** `through` = o último dia cobrado que a pessoa está avaliando; `null` = "o antigo não cobrou nada". */
-export async function getLegacyReview(context: LegacyBillingApiContext, processId: string, through: string | null): Promise<LegacyReview> {
+/**
+ * `through` = o último dia cobrado que a pessoa está avaliando; `null` = "o antigo não cobrou nada". `otherCharges` = a
+ * resposta dela sobre as outras cobranças; `null` = ainda não respondeu.
+ */
+export async function getLegacyReview(
+  context: LegacyBillingApiContext,
+  processId: string,
+  through: string | null,
+  otherCharges: LegacyOtherChargesAnswer | null = null,
+): Promise<LegacyReview> {
   try {
-    const query = through ? `?through=${encodeURIComponent(through)}` : "";
+    const params = new URLSearchParams();
+    if (through) params.set("through", through);
+    if (otherCharges) params.set("other_charges", otherCharges);
+    const query = params.size > 0 ? `?${params.toString()}` : "";
     return adaptReview(await apiRequest<unknown>(`${checkPath(processId)}/review${query}`, context));
   } catch (error) {
     rethrow(error);
