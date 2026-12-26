@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
 import type { ExternalLookupApplication, ExternalLookupCallPage, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupPage, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
-import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
+import { buildOwnerSuggestion, compareOwnerIdentity, hasNewOwnerRequirements } from "./external-lookup.identity.js";
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailureReason } from "./external-lookup.types.js";
 import type { ExternalVehicleLookupRepository, RecordVehicleLookupInput, AccountedVehicleCall, AccountedVehicleCallPage } from "./external-vehicle-lookup.types.js";
@@ -199,7 +199,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           });
           if (candidate && compareOwnerIdentity({ documentType: candidate.document_type, documentKey: candidate.document_key, documentCountry: candidate.document_country }, owner) === "MATCH") { partyId = candidate.id; application = "OWNER_LINKED"; }
         }
-        if (!partyId) {
+        if (!partyId && hasNewOwnerRequirements(owner)) {
           const party = await tx.party.create({
             data: {
               tenant_id: input.tenantId,
@@ -218,6 +218,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           partyCreated = true;
           application = "OWNER_CREATED";
         }
+        if (partyId) {
         contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
         await tx.processPartyRole.create({
           data: {
@@ -231,6 +232,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
             created_by: input.userId,
           },
         });
+        } else { application = "NOT_APPLIED"; }
         }
       }
       const call = await tx.externalLookupCall.create({
