@@ -47,7 +47,10 @@ test("agrega bloqueadores geográficos sem repetição", () => {
       { sourceTable: "cidades", sourceKey: "2", field: "cid_nome", sourceValue: "C", targetValue: "D" },
     ],
   } as never);
-  assert.deepEqual(report.blockers, [{ code: "GEOGRAPHY_FIELD_MISMATCH", dimension: "geography.cidades.cid_nome", differenceCount: 2 }]);
+  assert.equal(report.blockers.length, 1);
+  const { sourceRef, ...aggregate } = report.blockers[0]!;
+  assert.deepEqual(aggregate, { code: "GEOGRAPHY_FIELD_MISMATCH", dimension: "geography.cidades.cid_nome", differenceCount: 2 });
+  assert.match(sourceRef!, /^[a-f0-9]{64}$/);
 });
 
 test("relatório geográfico mantém integridade determinística", () => {
@@ -103,3 +106,14 @@ test("geografia vazia produz relatório da versão 2 sem bloqueios", () => {
 test("geografia rejeita nome de tabela inválido", () => {
   assert.throws(() => reconcileLegacySnapshot({ batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [], geography: [{ sourceTable: "inválida espaço", sourceKey: "1", field: "cid_nome", sourceValue: 1, targetValue: 2 }] }));
 });
+
+test("reconciliação geográfica exige referência opaca por divergência", () => {
+  const report = reconcileLegacySnapshot({ batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [], geography: [
+    { sourceTable: "cidades", sourceKey: "chave-privada", field: "cid_nome", sourceValue: "origem", targetValue: "destino" },
+  ] });
+  const blocker = report.blockers.find((item) => item.code === "GEOGRAPHY_FIELD_MISMATCH");
+  assert.ok(blocker && "sourceRef" in blocker && typeof blocker.sourceRef === "string");
+  assert.notEqual(blocker.sourceRef, "chave-privada");
+});
+
+// A referência deve continuar opaca ao agregar divergências.

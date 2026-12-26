@@ -62,6 +62,7 @@ export type LegacyReconciliationBlocker = {
   readonly dimension: string;
   readonly differenceCents?: string;
   readonly differenceCount?: number;
+  readonly sourceRef?: string;
 };
 
 export type LegacyReconciliationReport = {
