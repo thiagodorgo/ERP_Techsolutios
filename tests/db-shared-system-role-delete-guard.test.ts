@@ -96,6 +96,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["leg-m01-01b-grants-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["leg-m04-02a-permission-keys-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m03-01-migration-drill-db.test.ts", { count: 1, reason: "drill em esquema descartável próprio (id fixo), fora do banco compartilhado" }],
+  ["leg-m05-01-permissions-migration-drill-db.test.ts", { count: 2, reason: "drill da migração real em esquema próprio (roles criada nele, search_path local), numa transação sempre desfeita; nunca escreve no roles compartilhado" }],
   ["b-leg-m05-08a-migration-drill-db.test.ts", { count: 2, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-leg-m07-02-nfse-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["ass-02-plans-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],

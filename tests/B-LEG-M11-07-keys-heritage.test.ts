@@ -95,6 +95,8 @@ const ORGANIZATION_VIEW_TENANT_ONLY: readonly string[] = ["users:grant_organizat
 const STOCK_SCREEN_TENANT_ONLY: readonly string[] = ["screen:reports.stock"];
 // Triagem: as duas chaves são apenas do administrador da organização.
 const AUTHORITY_REMOVALS_TENANT_ONLY: readonly string[] = ["authority_removals:read", "authority_removals:receive"];
+// B-LEG-M05-01 (decisoes-dono.md:1186, RBAC_MATRIX.md) — repasse do pátio: dos três administradores, só tenant_admin.
+const PAYOUTS_TENANT_ONLY: readonly string[] = ["payouts:read", "payouts:manage_rules"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
@@ -113,6 +115,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...ORGANIZATION_VIEW_TENANT_ONLY,
         ...STOCK_SCREEN_TENANT_ONLY,
         ...AUTHORITY_REMOVALS_TENANT_ONLY,
+        ...PAYOUTS_TENANT_ONLY,
       ].includes(key),
   ),
 );
@@ -232,6 +235,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ORGANIZATION_VIEW_TENANT_ONLY,
     ...STOCK_SCREEN_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
+    ...PAYOUTS_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -248,6 +252,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ORGANIZATION_VIEW_TENANT_ONLY,
     ...STOCK_SCREEN_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
+    ...PAYOUTS_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });
