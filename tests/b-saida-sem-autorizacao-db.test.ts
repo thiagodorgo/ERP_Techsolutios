@@ -714,6 +714,20 @@ if (!connectionString) {
     assert.deepEqual(rows.map((row) => row.period_seq), [1, 2, 3]);
     assert.equal(rows[2]!.ref_date, localDate(third, entryZone));
     assert.notEqual(rows[2]!.ref_date, localDate(third, destinationZone));
+    // Controles complementares das mesmas fontes usadas pelo relatório e pelo recibo.
+    const [{ PrismaReportRepository }, { loadSettlementReceiptSourcesInTx }, { withTenantRls }] = await Promise.all([
+      import("../src/modules/reports/report.repository.js"), import("../src/modules/charging/charge-prisma.repository.js"),
+      import("../src/database/rls.js"),
+    ]);
+    const report = await new PrismaReportRepository(role!.client as never).listStock({ tenantId: a.tenantId, recorte: "estoque", now: new Date() });
+    const row = report.processes.find((item) => item.processId === processId);
+    assert.ok(row);
+    assert.equal(row.timezone, entryZone);
+    assert.equal(row.yardId, toYard, "o relatório ainda descreve o pátio atual");
+    const receiptSources = await withTenantRls(role!.client as never, a.tenantId,
+      (tx) => loadSettlementReceiptSourcesInTx(tx, a.tenantId, processId, []));
+    assert.equal(receiptSources.yardTimezone, entryZone);
+    assert.equal(receiptSources.branch?.branchId, branchId);
   });
 
   // T-DIARIA-ENTRADA DB complementar: tabela da filial de entrada continua valendo depois da chegada.
