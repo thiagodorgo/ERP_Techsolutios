@@ -159,6 +159,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
   const registry = new CoreSaasRegistry(store);
   store.saveTenant({ id: tenantId, name: "Organização de teste", status: "active", modules: ["dashboard", "patios"], createdAt: new Date("2026-01-01T00:00:00.000Z") });
   const user = registry.createUser({ tenantId, name: "Operador de teste", email: `${randomUUID()}@example.test`, roles: ["manager"] });
+  const other = registry.createUser({ tenantId, name: "Outro operador", email: `${randomUUID()}@example.test`, roles: ["manager"] });
   const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
   const impound = impounds.getMemoryImpoundRepositoryForTests();
   const processId = (await impound.createProcess({
@@ -175,8 +176,8 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Servidor de teste sem porta");
     const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/release`;
-    const post = async (suffix: string, body: Record<string, unknown>) => {
-      const response = await fetch(`${base}${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager" }, body: JSON.stringify(body) });
+    const post = async (suffix: string, body: Record<string, unknown>, userId = user.id) => {
+      const response = await fetch(`${base}${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() as any };
     };
     const mounted = await post("/for-repair/start", { recipient_name: "Pessoa de teste", repair_deadline: new Date(Date.now() + 20 * 86_400_000).toISOString() });
@@ -186,13 +187,37 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     const missing = await post("/for-repair/start", {});
     assert.deepEqual([missing.status, missing.body.error.reason], [422, "release_version_required"]);
+    // A forma malformada é recusada igualmente nas quatro rotas, sem alcançar a gravação.
+    const invalidBodies = [
+      await post("/recipient", { expected_version: "invalida", recipient_phone: "11888880000" }),
+      await post("/transport", { expected_version: "invalida", transport_mode: "CONVENIADO" }),
+      await post("/consume", { expected_version: "invalida" }),
+      await post("/for-repair/start", { expected_version: "invalida" }),
+    ];
+    for (const invalid of invalidBodies) {
+      assert.equal(invalid.status, 422);
+      assert.deepEqual(invalid.body, invalidBodies[0]!.body);
+    }
+    assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
     const changed = await post("/recipient", { expected_version: initialVersion, recipient_phone: "11999990000" });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    // Mesma pessoa, mesmo valor e leitura pessoal: reenvio não grava; outro ator não ganha essa exceção.
+    const repeated = await post("/recipient", { expected_version: initialVersion, recipient_phone: "11999990000" });
+    assert.equal(repeated.status, 200, JSON.stringify(repeated.body));
+    assert.equal(repeated.body.data.version, changed.body.data.version);
+    const otherRepeat = await post("/recipient", { expected_version: initialVersion, recipient_phone: "11999990000" }, other.id);
+    assert.deepEqual([otherRepeat.status, otherRepeat.body.error.reason], [409, "release_version_stale"]);
+    assert.deepEqual(Object.keys(otherRepeat.body.error.details).sort(), ["changedFields", "currentVersion"]);
+    assert.deepEqual(otherRepeat.body.error.details.changedFields, ["recipientPhone"]);
+    assert.equal(JSON.stringify(otherRepeat.body).includes("11999990000"), false);
     const stale = await post("/for-repair/start", { expected_version: initialVersion });
     assert.deepEqual([stale.status, stale.body.error.reason], [409, "release_version_stale"]);
     assert.deepEqual(stale.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
-    const accepted = await post("/for-repair/start", { expected_version: changed.body.data.version });
+    // Um cartão não conflita com a mudança do outro cartão.
+    const transport = await post("/transport", { expected_version: initialVersion, transport_mode: "CONVENIADO" });
+    assert.equal(transport.status, 200, JSON.stringify(transport.body));
+    const accepted = await post("/for-repair/start", { expected_version: transport.body.data.version });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "RELEASED_FOR_REPAIR");
   } finally {
