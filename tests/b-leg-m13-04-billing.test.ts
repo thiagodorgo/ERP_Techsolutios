@@ -229,3 +229,10 @@ test("F1: situação limita os processos pelo estado de custódia", async () => 
   const where = billingChargeWhere("org", scope, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", situation: "released" });
   assert.deepEqual(where.process?.status, { in: ["RELEASED", "RELEASED_FOR_REPAIR"] });
 });
+
+test("F1: situação de custódia usa a lista canônica de estados", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const where = billingChargeWhere("org", scope, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", situation: "in_custody" });
+  assert.deepEqual(where.process?.status, { in: ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"] });
+});
