@@ -12,3 +12,15 @@ test("publicar modelo inativo não admite nome ativo repetido", async () => {
   await service.createTemplate(actor, { ...input, name: "Mesmo" });
   await assert.rejects(service.publishTemplate(actor, first.id, inactive.updatedAt), { reason: "template_name_exists" });
 });
+
+test("publicação recusada por falta de componentes preserva o modelo", async () => {
+  const repository = new InMemoryChecklistRepository();
+  const service = new ChecklistService(repository);
+  const actor = { tenantId: "tenant", userId: "actor" };
+  const template = await service.createTemplate(actor, { name: "Vazio", type: "custom", schema: {}, components: [] });
+  await assert.rejects(service.publishTemplate(actor, template.id, template.updatedAt), { reason: "components_required" });
+  const after = await repository.getTemplate(actor.tenantId, template.id);
+  assert.equal(after?.status, template.status);
+  assert.equal(after?.version, template.version);
+  assert.equal(after?.publishedAt, template.publishedAt);
+});

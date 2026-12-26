@@ -424,6 +424,10 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       return null;
     }
 
+    if (existing.components.length === 0) {
+      throw new ChecklistError(422, "CHECKLIST_INVALID", "components_required", "Published checklist requires at least one component.");
+    }
+
     const record = await this.client.checklistTemplate.update({
       where: {
         tenant_id_id: {

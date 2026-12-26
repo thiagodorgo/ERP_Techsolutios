@@ -478,6 +478,10 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
 
     assertExpectedUpdatedAt(template, expectedUpdatedAt);
 
+    if (template.components.length === 0) {
+      throw new ChecklistError(422, "CHECKLIST_INVALID", "components_required", "Published checklist requires at least one component.");
+    }
+
     const now = nextTimestamp(template.updatedAt);
     const updated: ChecklistTemplate = {
       ...template,
