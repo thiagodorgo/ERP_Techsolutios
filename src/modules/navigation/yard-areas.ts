@@ -389,7 +389,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ...area({
     area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
     reach: [
-      "charging:create", "charging:read", "charging:reverse_settlement", "charging:settle", "impound:read",
+      "charging:create", "charging:entry_items", "charging:read", "charging:reverse_settlement", "charging:settle", "impound:read",
       "screen:financial_receipt_detail",
       "screen:impound_charges", "screen:impound_settlement",
     ],
@@ -657,6 +657,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-leg-m13-03-stock.test.ts",
   }, [
     "GET /reports/stock",
+  ]),
+  // Projeção de caixa (B-LEG-M04-06): soma só os pátios e as contas que a pessoa alcança.
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/b-leg-m04-06-cash-flow-projection.test.ts",
+  }, [
+    "GET /reports/cash-flow-projection",
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,

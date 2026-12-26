@@ -212,7 +212,7 @@ test("T-03b a lista da impressão digital é a mesma que a abertura lê do pedid
     validOn: (await import("../src/config/business-time.js")).deriveBusinessDate(new Date()),
   });
   await service().create(actor, spy);
-  const control = new Set(["client_action_id", "warn_open_process", "confirm_open_process"]);
+  const control = new Set(["client_action_id", "warn_open_process", "confirm_open_process", "entry_mode"]);
   assert.deepEqual([...read].filter((field) => !/[A-Z]/.test(field) && !control.has(field)).sort(), Object.keys(OPEN_REQUEST_FIELDS).sort());
 });
 

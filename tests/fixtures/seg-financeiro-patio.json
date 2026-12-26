@@ -62,6 +62,7 @@
     "GET /api/v1/maintenance-orders/:id/payable": {"classe": "PATIO"},
     "GET /api/v1/professional-statements": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},
     "GET /api/v1/professional-statements/:groupId": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},
+    "GET /api/v1/reports/cash-flow-projection": {"classe": "PATIO"},
     "GET /api/v1/reports/exports/:exportJobId": {"classe": "PATIO"},
     "GET /api/v1/reports/financial-titles": {"classe": "PATIO"},
     "GET /api/v1/reports/financial-titles/export": {"classe": "PATIO"},
@@ -158,6 +159,7 @@
     "src/modules/group-panel/group-panel.prisma.ts": {"alcance": "organizacao", "motivo": "painel do grupo: soma a organização inteira de quem gere o grupo, por decisão do bloco dele"},
     "src/modules/registry/financial-classifications/financial-classifications-prisma.repository.ts": {"alcance": "recebe", "motivo": "uso, origem e sugestão recebem os yardIds do serviço e recortam pelo pátio do título"},
     "src/modules/registry/financial-classifications/financial-classifications.service.ts": {"alcance": "recorta", "motivo": "uso e sugestão de classificação: resolve o alcance e passa yardIds à consulta"},
+    "src/modules/reports/report.cash-flow.repository.ts": {"alcance": "recebe", "motivo": "a projeção de caixa recebe o alcance do serviço; conta com lançamento de pátio fora do alcance não entra no saldo"},
     "src/modules/reports/report.repository.ts": {"alcance": "recebe", "motivo": "o relatório de títulos recebe o alcance do serviço e recorta pelo pátio do título, não da conta"}
   }
 }

@@ -153,6 +153,30 @@ if (!databaseUrl) {
     assert.ok(!ordem!.texto.includes(COMPLETO.ownerName));
   });
 
+  test("TRI alcance: informação nova de outro pátio, ou sem pátio, avisa sem dizer de quem nem de onde veio", async () => {
+    const m = await mundo();
+    const plate = novaPlaca();
+    const doP1 = await pessoa(m, "operator", { patios: [m.p1] });
+    const doP2 = await pessoa(m, "operator", { patios: [m.p2] });
+    const a = await novaCredencial(m, m.unidade, "ORGAO-A");
+    const b = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2), "ORGAO-B");
+    const c = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, null), "ORGAO-C");
+    await pedir(m, a, { ...COMPLETO, plate, location: "RUA-A, 1" });
+    await pedir(m, b, { ...COMPLETO, plate, location: "RUA-B, 99" });
+    await pedir(m, c, { ...COMPLETO, plate, location: "RUA-C, 77" });
+    const [pedido] = await linhasDa(m, a);
+    const avisos = await m.h.admin.$queryRaw<Array<{ quem: string; message: string }>>`
+      SELECT recipient_user_id::text AS quem, message FROM notifications
+      WHERE tenant_id = ${m.org}::uuid AND source_id::text = ${pedido!.id} AND type = 'authority.removal_new_info'`;
+    const de = (quem: Pessoa) => avisos.filter((aviso) => aviso.quem === quem.userId).map((aviso) => aviso.message).join("\n");
+    assert.equal(avisos.filter((aviso) => aviso.quem === doP1.userId).length, 2, "quem alcança o pedido é avisado das duas chegadas");
+    assert.ok(de(doP1).includes(plate));
+    assert.doesNotMatch(de(doP1), /ORGAO-B|RUA-B|ORGAO-C|RUA-C/);
+    assert.match(de(doP2), /ORGAO-B[\s\S]*RUA-B/, "quem alcança o pátio do que chegou lê o que chegou");
+    assert.doesNotMatch(de(doP2), /ORGAO-C|RUA-C/);
+    assert.match(de(m.gestor), /ORGAO-B[\s\S]*ORGAO-C|ORGAO-C[\s\S]*ORGAO-B/, "quem vê a empresa inteira lê tudo");
+  });
+
   const EM_ANALISE = "under_review";
   const acompanhar = (m: MundoTriagem, credencial: string, id: string) => noPortal(m, credencial, "GET", `/removals/${id}/tracking`);
 

@@ -198,8 +198,8 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     // T-01/G1: trocar quem retira nunca devolve a nota antiga por cima da escolha de outra pessoa.
     const parties = (await import("../src/modules/parties/process-party.service.js")).createMemoryProcessPartyService();
     const partyActor = { tenantId, userId: user.id, roles: ["tenant_admin"], permissions: ["parties:read", "parties:create", "parties:update", "parties:read_personal", "impound:read", "impound:update"] } as never;
-    const owner = await parties.register(partyActor, processId, { role: "OWNER", display_name: "Proprietário sintético", document_type: "CPF", document: "52998224725" });
-    const driver = await parties.register(partyActor, processId, { role: "DRIVER", display_name: "Condutor sintético", document_type: "CPF", document: "11144477735" });
+    const owner = await parties.register(partyActor, processId, { role: "OWNER", display_name: "Proprietário sintético", document_type: "CPF", document: "52998224725", contacts: [{ kind: "PHONE", source: "operator", phone: "62999990000" }, { kind: "ADDRESS", source: "operator", street: "Rua Um", number: "1", neighborhood: "Centro", city: "Goiânia", state: "GO", postal_code: "74000000", ibge_code: "5208707" }] });
+    const driver = await parties.register(partyActor, processId, { role: "DRIVER", display_name: "Condutor sintético", document_type: "CPF", document: "11144477735", contacts: [{ kind: "PHONE", source: "operator", phone: "62988880000" }] });
     const selected = await post("/recipient", { expected_version: version, recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
     assert.equal(selected.status, 200, JSON.stringify(selected.body));
     const note = await post("/recipient", { expected_version: selected.body.data.version, invoice_recipient: "DRIVER" }, other.id);

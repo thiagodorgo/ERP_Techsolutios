@@ -22,6 +22,7 @@ export type RemovalTriageEvent = {
   readonly plate?: string;
   readonly address?: string;
   readonly yardIds: readonly string[]; // do pedido e do conteúdo que chegou; vazio = só quem vê a empresa inteira
+  readonly contentYardId: string | null; // do conteúdo que chegou agora; nulo = só quem vê a empresa inteira o lê
   readonly occurredAt: Date;
 };
 
@@ -31,11 +32,13 @@ type NoticeAudience = {
   readonly authorityName: string | null;
   readonly unitName: string | null;
   readonly recipientUserIds: readonly string[];
+  readonly contentReaderIds: ReadonlySet<string>; // quem alcança o pátio do conteúdo que chegou
 };
 
 /**
  * Avisa quem completa e aceita os pedidos que um chegou, ou que chegou informação nova. Leva a placa e o endereço, para a
- * empresa socorrer; nunca o proprietário nem o fundamento legal. Nunca lança: falhando, a resposta ao órgão é a mesma.
+ * empresa socorrer; nunca o proprietário nem o fundamento legal. Quem recebe pelo pátio do pedido, mas não alcança o do conteúdo
+ * que chegou, sabe só que há informação nova: o órgão, a unidade e o endereço do outro pátio não vão no texto. Nunca lança: falhando, a resposta ao órgão é a mesma.
  */
 export function createRemovalTriageNotice(deps: {
   readonly readAudience: (event: RemovalTriageEvent) => Promise<NoticeAudience>;
@@ -43,7 +46,7 @@ export function createRemovalTriageNotice(deps: {
 }): RemovalTriageNotice {
   return async (event) => {
     try {
-      const { authorityName, unitName, recipientUserIds } = await deps.readAudience(event);
+      const { authorityName, unitName, recipientUserIds, contentReaderIds } = await deps.readAudience(event);
       if (recipientUserIds.length === 0) {
         logger.warn({ tenantId: event.tenantId, kind: event.kind }, "Pedido de remoção sem ninguém na empresa que possa receber o aviso.");
         return;
@@ -56,7 +59,9 @@ export function createRemovalTriageNotice(deps: {
           recipientUserId,
           type: text.type,
           title: text.title,
-          message: `${authorityName ?? "Um órgão"}, ${unitName ?? "sem unidade"}, pediu a remoção do veículo ${event.plate ?? "sem placa informada"}. Endereço informado: ${event.address ?? "não informado"}. ${text.next}`, // TRI:m-09
+          message: !contentReaderIds.has(recipientUserId) // TRI:m-13
+            ? `Chegou informação nova no pedido do veículo ${event.plate ?? "sem placa informada"}. ${text.next}`
+            : `${authorityName ?? "Um órgão"}, ${unitName ?? "sem unidade"}, pediu a remoção do veículo ${event.plate ?? "sem placa informada"}. Endereço informado: ${event.address ?? "não informado"}. ${text.next}`, // TRI:m-09
           severity: "critical" as const,
           sourceType: "authority_removal_request",
           sourceId: event.callId,
@@ -73,7 +78,7 @@ export function createRemovalTriageNotice(deps: {
 
 /** Quem pode agir: a chave de aceite, pelo perfil ou por concessão vigente e sem negação, e alcance do pátio (sem pátio, a empresa inteira). */
 export function readRemovalTriageAudience(client: PrismaClient): (event: RemovalTriageEvent) => Promise<NoticeAudience> {
-  return ({ tenantId, credentialId, yardIds, occurredAt }) =>
+  return ({ tenantId, credentialId, yardIds, contentYardId, occurredAt }) =>
     withTenantRls(client, tenantId, async (tx) => {
       const credential = await tx.authorityCredential.findFirst({
         where: { tenant_id: tenantId, id: credentialId },
@@ -82,18 +87,22 @@ export function readRemovalTriageAudience(client: PrismaClient): (event: Removal
       const readHolders = (key: string) =>
         tx.user.findMany({ where: holdersOf(tenantId, key, occurredAt), orderBy: { created_at: "asc" }, select: { id: true } });
       const recipientUserIds: string[] = [];
+      const contentReaderIds = new Set<string>();
       for (const { id: userId } of await readHolders(RECEIVE)) {
         const reach = await readEffectiveReachInTx(tx, { tenantId, userId });
         if (reach.organizationWide || yardIds.some((yardId) => reach.yardIds.has(yardId))) recipientUserIds.push(userId);
+        if (reach.organizationWide || (contentYardId !== null && reach.yardIds.has(contentYardId))) contentReaderIds.add(userId);
       }
       // Ninguém que possa aceitar: avisa quem cuida das credenciais e vê a empresa inteira.
       if (recipientUserIds.length === 0) {
         for (const { id: userId } of await readHolders(MANAGE_CREDENTIALS)) {
           const reach = await readEffectiveReachInTx(tx, { tenantId, userId });
-          if (reach.organizationWide) recipientUserIds.push(userId); // CHAMADO-PATIO:empresa-inteira
+          if (!reach.organizationWide) continue; // CHAMADO-PATIO:empresa-inteira
+          recipientUserIds.push(userId);
+          contentReaderIds.add(userId);
         }
       }
-      return { authorityName: credential?.authority_name ?? null, unitName: credential?.authority_unit?.name ?? null, recipientUserIds };
+      return { authorityName: credential?.authority_name ?? null, unitName: credential?.authority_unit?.name ?? null, recipientUserIds, contentReaderIds };
     });
 }
 

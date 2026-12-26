@@ -1081,6 +1081,10 @@ if (!connectionString) {
       return title;
     }),
     "GET /api/v1/financial-summary": listProbe("/financial-summary", (w) => w.title(w.y2, 100)),
+    "GET /api/v1/reports/cash-flow-projection": (w) => {
+      const day = (offset: number) => new Date(Date.now() - 3 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
+      return listProbe(`/reports/cash-flow-projection?from=${day(0)}&to=${day(1)}`, (world) => world.title(world.y2, 100))(w);
+    },
     "GET /api/v1/reports/financial-titles": listProbe("/reports/financial-titles?view=receivable_open", (w) => w.title(w.y2, 100)),
     "GET /api/v1/reports/financial-titles/export": listProbe("/reports/financial-titles/export?view=receivable_open&format=csv", (w) => w.title(w.y2, 100)),
     "GET /api/v1/reports/exports/:exportJobId": byId("GET", (id) => `/reports/exports/${id}`, (w) => w.title(w.y2)),

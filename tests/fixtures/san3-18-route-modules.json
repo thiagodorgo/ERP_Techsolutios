@@ -337,6 +337,7 @@
  "GET /api/v1/purchase-quotes/:quoteId": "{vehicles}",
  "GET /api/v1/reference-documents": "NUCLEO",
  "GET /api/v1/reference-documents/:documentId": "NUCLEO",
+ "GET /api/v1/reports/cash-flow-projection": "{finance}",
  "GET /api/v1/reports/exports/:exportJobId": "{finance}",
  "GET /api/v1/reports/financial-titles": "{finance}",
  "GET /api/v1/reports/financial-titles/export": "{finance}",
