@@ -4,7 +4,7 @@ import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { sendCreationInvitation, withCreationInvitation, type CreationInvitationStatus } from "../auth/services/creation-invitation.js";
 import { InMemoryBillingProfileRepository, missingFields, type BillingProfileRepository } from "../subscription-billing/billing-profile/billing-profile.js";
 import { InMemoryEconomicGroupsRepository } from "../subscription-billing/economic-groups/economic-groups.repository.js";
-import { EconomicGroupsService, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
+import { EconomicGroupsService, PLATFORM_ORGANIZATION_SLUG, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
 import type { SubscriptionsService } from "../subscription-billing/plans/subscriptions.service.js";
 import { createDefaultSubscriptionsService, getMemoryTenantLookupForTests } from "../subscription-billing/subscription-billing.service.js";
 import { getMemoryOverviewTenantListForTests } from "../subscription-billing/overview/overview.factory.js";
@@ -26,6 +26,20 @@ import { provisionDefaultCostCenterForTenant } from "../registry/financial-class
 
 export type PlatformOrganizationsServiceResolver = () => Promise<PlatformOrganizationsService>;
 
+/**
+ * F20 (CA-F20-2, item 5 do orquestrador de 26/12) — nomeia o admin criado com a organização gestor do grupo que
+ * NASCEU JUNTO com ela. Organização que entra em grupo JÁ EXISTENTE nunca chama este porto. O caminho Prisma usa a
+ * concessão existente (`EconomicGroupManagersService.grant`): marca + as duas trilhas na mesma transação, com os
+ * contextos de RLS da concessão. Em memória o porto fica ausente (o dublê não tem identidades); a prova real é o
+ * teste -db.
+ */
+export type GroupManagerNominator = (input: {
+  readonly groupId: string;
+  readonly organizationId: string;
+  readonly userId: string;
+  readonly actorUserId: string;
+}) => Promise<void>;
+
 export class PlatformOrganizationsService {
   constructor(
     private readonly organizations: PlatformOrganizationsRepository,
@@ -36,6 +50,7 @@ export class PlatformOrganizationsService {
     private readonly registerTenant: (row: PlatformOrganizationRecord) => void = () => undefined,
     private readonly modules = new PlatformModulesService(),
     private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterForTenant,
+    private readonly nominateGroupManager?: GroupManagerNominator,
   ) {}
 
   async listTenants(): Promise<PlatformOrganization[]> {
@@ -74,7 +89,9 @@ export class PlatformOrganizationsService {
       if (created.group) group = { status: "done" };
       else {
         if (!resolvedGroup) {
-          const memoryGroup = await this.groups.createGroup({ name: newGroupName!, actorId: actorUserId });
+          // F20 (CA-F20-2): o grupo que nasce com a organização usa a porta do nascimento (sem `managerIdentityId`);
+          // o gestor dele é o admin criado logo abaixo, nomeado na mesma movimentação (item 5 do orquestrador).
+          const memoryGroup = await this.groups.createGroupAtBirth({ name: newGroupName!, actorId: actorUserId });
           resolvedGroup = await this.groups.getGroup(memoryGroup.id);
         }
         resolvedGroup = await this.groups.addMember(resolvedGroup.id, { tenantId: row.id, actorId: actorUserId });
@@ -98,6 +115,14 @@ export class PlatformOrganizationsService {
         if (created.temporaryPassword !== undefined) {
           const invited = withCreationInvitation(created, await sendCreationInvitation({ tenantId: row.id, userId: created.id, actorUserId, active: true }));
           temporaryPassword = invited.temporaryPassword; invitation = invited.invitation.status;
+        }
+        // F20 (CA-F20-2, item 5 do orquestrador de 26/12) — o admin criado com a organização vira gestor do grupo SÓ
+        // quando o grupo nasceu junto (na mesma transação do provisionamento); organização que entra em grupo JÁ
+        // EXISTENTE não nomeia ninguém. A nomeação vai pela concessão existente: a marca e as duas trilhas saem de uma
+        // transação só, com os contextos de RLS da concessão. Falha aqui marca o passo `admin` como falho (o mesmo
+        // tratamento do convite): a recusa é clara e o grupo fica "Em formação" até a nomeação pela porta de gestores.
+        if (newGroupName !== null && resolvedGroup && this.nominateGroupManager) {
+          await this.nominateGroupManager({ groupId: resolvedGroup.id, organizationId: row.id, userId: created.id, actorUserId });
         }
         admin = { status: "done" };
       } catch (error) { admin = failed(error); }
@@ -231,12 +256,33 @@ async function createPrismaService(core: ICoreSaasService | undefined, client: t
     new tenantLookupModule.PrismaTenantLookup(client),
     new modulesWriterModule.PrismaTenantModulesWriter(client),
   );
+  // F20 (CA-F20-2, item 5) — a nomeação do admin criador como gestor do grupo que nasce junto vai pela concessão
+  // existente (`EconomicGroupManagersService.grant` sobre o repositório Prisma): conferências, marca e as duas
+  // trilhas numa transação só, com os contextos de RLS da concessão.
+  const [managersServiceModule, managersPrismaModule] = await Promise.all([
+    import("../subscription-billing/economic-groups/economic-group-managers.service.js"),
+    import("../subscription-billing/economic-groups/economic-group-managers.prisma.js"),
+  ]);
+  const managers = new managersServiceModule.EconomicGroupManagersService(new managersPrismaModule.PrismaEconomicGroupManagersRepository(client));
+  const nominateGroupManager: GroupManagerNominator = async (input) => {
+    await managers.grant({
+      groupId: input.groupId,
+      organizationId: input.organizationId,
+      userId: input.userId,
+      actorTenantId: PLATFORM_ORGANIZATION_SLUG,
+      actorUserId: input.actorUserId,
+    });
+  };
   return new PlatformOrganizationsService(
     new repositoryModule.PrismaPlatformOrganizationsRepository(client),
     groups,
     subscriptions,
     new profileModule.PrismaBillingProfileRepository(client),
     core,
+    undefined,
+    undefined,
+    undefined,
+    nominateGroupManager,
   );
 }
 function failed(error: unknown): ProvisioningStep { return { status: "failed", reason: reasonOf(error) }; }
