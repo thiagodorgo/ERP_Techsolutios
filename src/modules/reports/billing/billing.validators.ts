@@ -10,15 +10,16 @@ export interface BillingVehiclesQuery {
   withAdjustment?: boolean;
 }
 
-export type BillingReportQuery = BillingVehiclesQuery | {
-  view: "monthly_dailies" | "services";
+type BillingPeriodQuery = {
   from: string;
   to: string;
   yardId?: string;
   branchId?: string;
-  competence?: string;
-  serviceCatalogId?: string;
 };
+export type BillingReportQuery = BillingVehiclesQuery | (BillingPeriodQuery & (
+  | { view: "monthly_dailies"; competence: string }
+  | { view: "services"; serviceCatalogId: string }
+));
 
 function isCivilDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -43,7 +44,8 @@ export function parseBillingReportQuery(input: Record<string, unknown>): Billing
     const common = parseBillingReportQuery({ view: "vehicles", from, to, yard_id: input.yard_id, yardId: input.yardId, branch_id: input.branch_id, branchId: input.branchId });
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (input.view === "services" && (typeof input.service_catalog_id !== "string" || !uuid.test(input.service_catalog_id))) throw new Error("INVALID_BILLING_QUERY");
-    return { view: input.view, from: common.from, to: common.to, ...(common.yardId ? { yardId: common.yardId } : {}), ...(common.branchId ? { branchId: common.branchId } : {}), ...(input.view === "monthly_dailies" ? { competence: input.competence as string } : { serviceCatalogId: input.service_catalog_id as string }) };
+    const period = { from: common.from, to: common.to, ...(common.yardId ? { yardId: common.yardId } : {}), ...(common.branchId ? { branchId: common.branchId } : {}) };
+    return input.view === "monthly_dailies" ? { ...period, view: "monthly_dailies", competence: input.competence as string } : { ...period, view: "services", serviceCatalogId: input.service_catalog_id as string };
   }
   if (input.view !== "vehicles" || !isCivilDate(input.from) || !isCivilDate(input.to) || input.from > input.to) {
     throw new Error("INVALID_BILLING_QUERY");

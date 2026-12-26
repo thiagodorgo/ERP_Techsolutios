@@ -1,7 +1,7 @@
 import { BUSINESS_TIMEZONE } from "../../../config/business-time.js";
 import { resolveLegacyWallClock } from "../../legacy-import/legacy-wall-clock.js";
 import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user-access-scope.js";
-import type { BillingVehiclesQuery } from "./billing.validators.js";
+import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
 import { projectBillingPaymentEvents } from "./billing-payment.js";
 
 // Os limites do perÃƒÂ­odo sÃƒÂ£o dias civis de SÃƒÂ£o Paulo, inclusive em horÃƒÂ¡rios de verÃƒÂ£o histÃƒÂ³ricos.
@@ -28,11 +28,24 @@ export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessS
 export class PrismaBillingSource {
   constructor(private readonly client: import("@prisma/client").PrismaClient) {}
 
-  async list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery) {
-    if (query.groupBy || (query.situation && query.situation !== "released" && query.situation !== "in_custody" && query.situation !== "auctioned")) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
+  async list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery) {
+    if (query.view === "monthly_dailies") throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
+    if (query.view === "vehicles" && (query.groupBy || (query.situation && query.situation !== "released" && query.situation !== "in_custody" && query.situation !== "auctioned"))) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
+    if (query.view === "services" && !query.serviceCatalogId) throw new Error("INVALID_BILLING_QUERY");
     const { withTenantRls } = await import("../../../database/rls.js");
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const where = billingChargeWhere(tenantId, scope, query);
+      const vehicleQuery: BillingVehiclesQuery = query.view === "vehicles" ? query : { view: "vehicles", from: query.from, to: query.to, yardId: query.yardId, branchId: query.branchId };
+      const where = billingChargeWhere(tenantId, scope, vehicleQuery);
+      if (query.view === "services") {
+        const window = where.settled_at!;
+        const settlements = await tx.impoundManualSettlement.findMany({
+          where: { tenant_id: tenantId, ...(where.process ? { process: where.process } : {}), OR: [{ paid_at: window }, { reversal: { is: { occurred_at: window } } }] },
+          select: { process_id: true, paid_at: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } }, process: { select: { yard_id: true } }, lines: { where: { charge: { service_catalog_id: query.serviceCatalogId } }, select: { amount: true } } },
+        });
+        return projectBillingPaymentEvents(settlements.flatMap((row) => row.lines.map((line) => ({
+          processId: row.process_id, yardId: row.process.yard_id, amount: line.amount.toFixed(2), currency: receiptCurrency(row.receipt_snapshot), paidAt: row.paid_at, reversalAt: row.reversal?.occurred_at ?? null,
+        }))), window.gte, window.lt);
+      }
       if (query.orderBy === undefined || query.orderBy === "payment") {
         const window = where.settled_at!;
         const settlements = await tx.impoundManualSettlement.findMany({
