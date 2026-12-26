@@ -68,3 +68,8 @@ test("labeled security code is not preserved in neutral text", () => {
   const result = sanitizeLegacyCardRow({ note: "security code: 123" }, "contas");
   assert.equal(result.note, "[REDACTED]");
 });
+
+test("card security code in serialized neutral JSON never reaches output", () => {
+  const result = sanitizeLegacyCardRow({ payload: '{"verification_value":"123","message":"safe"}' }, "contas");
+  assert.equal(JSON.stringify(result).includes("123"), false);
+});
