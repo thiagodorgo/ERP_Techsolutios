@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deriveBusinessDate } from "../../config/business-time.js";
 
 import { env } from "../../config/env.js";
 import { stockBaixaReversedError } from "../inventory/inventory.types.js";
@@ -241,7 +242,7 @@ export class FuelLogService {
       station: parseOptionalStation(body.station),
       stationType: resolved.stationType,
       paymentMode: (body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode,
-      paymentDueDate: (body.payment_due_date ?? body.paymentDueDate) as string | undefined,
+      paymentDueDate: (body.payment_due_date ?? body.paymentDueDate ?? deriveBusinessDate(parseFueledAt(body.fueled_at ?? body.fueledAt))) as string,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,
       ...key,

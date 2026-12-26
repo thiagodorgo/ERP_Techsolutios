@@ -87,6 +87,12 @@ test("[F1] vencimento inválido é rejeitado", async () => {
   await assert.rejects(() => service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", payment_due_date: "2026-02-30" }), (error: any) => error.reason === "invalid_payment_due_date");
 });
 
+test("[F1] vencimento omitido usa a data do abastecimento", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T12:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account" });
+  assert.equal(result.fuelLog.paymentDueDate, "2026-07-01");
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,
