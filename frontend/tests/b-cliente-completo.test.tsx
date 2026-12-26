@@ -134,3 +134,24 @@ test("T-44 edição: documento pontuado na tela e não reenviado quando não mud
   assert.deepEqual(sent.map((call) => [call.method, call.body.name, "document" in call.body]), [["PATCH", "Novo nome", false]]);
   await unmount();
 });
+
+test("T-44 edição de cliente antigo sem documento nem contato: mudar o nome salva", async () => {
+  const customer = adaptCustomerResponse({ data: { id: "c-8", name: "Cliente Antigo" } });
+  const unmount = await mount(<CustomerFormModal customer={customer} context={{ tenantId: "org-a", permissions: PERMISSIONS }} onClose={() => undefined} onSaved={() => undefined} />);
+  await change("name", "Cliente Antigo 2");
+  await submit();
+  assert.deepEqual(sent.map((call) => [call.method, call.body.name]), [["PATCH", "Cliente Antigo 2"]]);
+  await unmount();
+});
+
+test("T-44 edição: apagar o documento ou o último contato é recusado", async () => {
+  const customer = adaptCustomerResponse({ data: { id: "c-9", name: "Cliente Fictício", document: "12345678000195", phone: "11999990000" } });
+  const unmount = await mount(<CustomerFormModal customer={customer} context={{ tenantId: "org-a", permissions: PERMISSIONS }} onClose={() => undefined} onSaved={() => undefined} />);
+  await change("document", "");
+  await change("phone", "");
+  await submit();
+  assert.equal(sent.length, 0);
+  says("Informe o CPF ou o CNPJ.");
+  says("Informe um contato (telefone ou e-mail).");
+  await unmount();
+});

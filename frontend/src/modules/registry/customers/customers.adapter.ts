@@ -52,8 +52,10 @@ export function filterCustomers(items: readonly Customer[], filters: CustomersFi
   });
 }
 
-export function validateCustomer(input: CustomerCreatePayload): CustomerFieldError[] {
+/** Sem `current` é cadastro novo. Na edição só se valida o que mudou, e apagar um valor existente é recusado. */
+export function validateCustomer(input: CustomerCreatePayload, current?: Customer): CustomerFieldError[] {
   const errors: CustomerFieldError[] = [];
+  const changed = (value: string, before: string | null | undefined) => !current || value !== (before ?? "").trim();
 
   const name = (input.name ?? "").trim();
   if (!name) errors.push({ field: "name", message: "Nome é obrigatório." });
@@ -61,22 +63,22 @@ export function validateCustomer(input: CustomerCreatePayload): CustomerFieldErr
 
   const document = (input.document ?? "").trim();
   if (!document) {
-    errors.push({ field: "document", message: "Informe o CPF ou o CNPJ." });
-  } else if (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX) {
+    if (!current || current.document) errors.push({ field: "document", message: "Informe o CPF ou o CNPJ." });
+  } else if (changed(document, current?.document) && (document.length < DOCUMENT_MIN || document.length > DOCUMENT_MAX)) {
     errors.push({ field: "document", message: `Documento deve ter entre ${DOCUMENT_MIN} e ${DOCUMENT_MAX} caracteres.` });
   }
 
   const phone = (input.phone ?? "").trim();
-  if (phone && (phone.length < PHONE_MIN || phone.length > PHONE_MAX)) {
+  if (changed(phone, current?.phone) && phone && (phone.length < PHONE_MIN || phone.length > PHONE_MAX)) {
     errors.push({ field: "phone", message: `Telefone deve ter entre ${PHONE_MIN} e ${PHONE_MAX} caracteres.` });
   }
 
   const email = (input.email ?? "").trim();
-  if (email && !EMAIL_PATTERN.test(email)) errors.push({ field: "email", message: "E-mail inválido." });
-  if (!phone && !email) errors.push({ field: "phone", message: "Informe um contato (telefone ou e-mail)." });
+  if (changed(email, current?.email) && email && !EMAIL_PATTERN.test(email)) errors.push({ field: "email", message: "E-mail inválido." });
+  if (!phone && !email && (!current || current.phone || current.email)) errors.push({ field: "phone", message: "Informe um contato (telefone ou e-mail)." });
 
   const state = (input.state ?? "").trim();
-  if (state && state.length !== STATE_LEN) errors.push({ field: "state", message: "UF deve ter 2 letras." });
+  if (changed(state, current?.state) && state && state.length !== STATE_LEN) errors.push({ field: "state", message: "UF deve ter 2 letras." });
 
   const notes = input.notes ?? "";
   if (notes.length > NOTES_MAX) errors.push({ field: "notes", message: `Observações devem ter no máximo ${NOTES_MAX} caracteres.` });

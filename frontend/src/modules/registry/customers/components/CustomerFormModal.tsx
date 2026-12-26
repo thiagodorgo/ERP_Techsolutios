@@ -75,7 +75,7 @@ export function CustomerFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateCustomer(payload);
+    const errors = validateCustomer(payload, customer ?? undefined);
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<CustomerField, string>>);
       focusField(errors[0].field);
