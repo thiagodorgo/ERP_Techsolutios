@@ -42,13 +42,15 @@ if (!connectionString) {
     const [branch] = await q<{ id: string }>("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F07a',$2) RETURNING id::text", tenant!.id, `F${tag}`);
 
     const [rbacRole] = await q<{ id: string }>("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F07a','TENANT') RETURNING id::text", tenant!.id);
+    // Administrador sem alcance gravado vê a empresa inteira: quem é restrito sem linha gravada usa o gestor.
+    const [managerRole] = await q<{ id: string }>("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'manager','Gestor F07a','TENANT') RETURNING id::text", tenant!.id);
     for (const permission of ["impound:read", "impound:notify"]) {
       await q("INSERT INTO permissions (key,description) VALUES ($1,$1) ON CONFLICT (key) DO NOTHING", permission);
-      await q("INSERT INTO role_permissions (role_id,permission_id) SELECT $1::uuid,id FROM permissions WHERE key=$2", rbacRole!.id, permission);
+      for (const role of [rbacRole!, managerRole!]) await q("INSERT INTO role_permissions (role_id,permission_id) SELECT $1::uuid,id FROM permissions WHERE key=$2", role.id, permission);
     }
-    async function user(tenantId: string, name: string, branchId?: string) {
+    async function user(tenantId: string, name: string, branchId?: string, roleId = rbacRole!.id) {
       const [row] = await q<{ id: string }>("INSERT INTO users (tenant_id,branch_id,name,email,status) VALUES ($1::uuid,$2::uuid,$3,$4,'ACTIVE') RETURNING id::text", tenantId, branchId ?? null, name, `f07a-${name}-${tag}@example.com`);
-      if (tenantId === tenant!.id) await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenantId, row!.id, rbacRole!.id);
+      if (tenantId === tenant!.id) await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenantId, row!.id, roleId);
       return row!.id;
     }
 
@@ -97,8 +99,8 @@ if (!connectionString) {
 
     const userA = await user(tenant!.id, "a");
     const userOrg = await user(tenant!.id, "org");
-    const userNone = await user(tenant!.id, "none");
-    const userBranch = await user(tenant!.id, "branch", branch!.id);
+    const userNone = await user(tenant!.id, "none", undefined, managerRole!.id);
+    const userBranch = await user(tenant!.id, "branch", branch!.id, managerRole!.id);
     const userAuthority = await user(tenant!.id, "authority");
     const userOther = await user(otherTenant!.id, "other");
     // Canais: no pátio A só POSTAL; no B só EDICT. No empate da organização vence EDICT (ordem alfabética).
