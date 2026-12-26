@@ -31,3 +31,7 @@ test("F1: valida situação e seleção de ajuste", () => {
 test("F1: rejeita filtro de organização no pedido", () => {
   assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", tenant_id: "other" }), /INVALID_BILLING_QUERY/);
 });
+
+test("F1: rejeita filtro camelCase de organização no pedido", () => {
+  assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", tenantId: "other" }), /INVALID_BILLING_QUERY/);
+});
