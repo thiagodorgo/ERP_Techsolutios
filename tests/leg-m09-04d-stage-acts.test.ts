@@ -53,3 +53,22 @@ test("etapas sem despacho correspondente não procuram chamado", async () => {
   assert.deepEqual(resultado, { kind: "not_found" });
   assert.equal(procurou, false);
 });
+
+test("cancelamento do chamado impede também conclusão do despacho", async () => {
+  let escreveu = false;
+  const tx = {
+    $queryRaw: async () => [],
+    authorityRemovalRequest: { findFirst: async () => ({ id: "chamado" }) },
+    fieldDispatch: {
+      findFirst: async () => ({ id: "despacho", work_order_id: "os" }),
+      updateManyAndReturn: async () => { escreveu = true; return []; },
+    },
+  };
+  const repo = new PrismaFieldDispatchRepository(tx as never);
+  await assert.rejects(repo.transitionWithEvent({
+    tenantId: "org", dispatchId: "despacho", expected: { status: "in_service", operatorUserId: "ator" },
+    patch: { kind: "status", status: "completed", actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "entrega" },
+  } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
+  assert.equal(escreveu, false);
+});
