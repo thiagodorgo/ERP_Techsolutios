@@ -1842,6 +1842,18 @@
       "rotas": [],
       "falta": null,
       "motivo": "linha do lote de marcação de pátio: aponta um título, cheque ou lançamento que já existe, com o pátio proposto e a prova; não é cadastro de negócio"
+    },
+    "reenvioConviteAdministrador": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": "tests/convite-plataforma-db.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite"
+      ],
+      "falta": null,
+      "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
     }
   },
   "semCriterio": [
