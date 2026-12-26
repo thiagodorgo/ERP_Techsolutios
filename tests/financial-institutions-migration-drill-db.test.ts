@@ -72,7 +72,7 @@ test("B-LEG-M12-07 M2: catálogo PostgreSQL aplicado preserva a matriz de grants
     await db.$transaction(grantStatements(MIGRATION_NAME).map((statement) => db.$executeRawUnsafe(statement)));
 
     const rows = await db.$queryRawUnsafe<Array<{ role: string; permission: string }>>(
-      `SELECT r.key AS role, p.key AS permission FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = ANY($1::text[]) ORDER BY 1,2`,
+      `SELECT r.key AS role, p.key AS permission FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = ANY($1::text[]) AND r.tenant_id IS NULL ORDER BY 1,2`,
       [...READ_KEYS],
     );
     const actual = new Set(rows.map((row) => `${row.role}:${row.permission}`));

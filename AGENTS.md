@@ -119,6 +119,17 @@ e pendências em `controle/` · **não esconder conflitos** · separar **fato de
 escalar para documentação/skill especializada em vez de improvisar.
 
 
+## A6-bis. Registro novo já nasce com os critérios: proibido o "e se faltar" (decisão do dono, 2026-12-25, `D-NAO-EXISTE-E-SE-FALTAR`)
+
+Nas palavras do dono: *"nao existe uma OS concluida sem patio. cade os criterios?"*. Todo cadastro e toda OS só gravam
+com os critérios preenchidos, em toda porta (tela, rota, importação, semente, console); a trava é na criação.
+
+- Plano, crítica, código, tela e teste **não** tratam a falta de um critério como caso de negócio: nada de aviso, fila,
+  estado, espera ou pergunta ao dono para "e se faltar".
+- Porta que cria sem o critério é **defeito da porta**: conserta-se nela.
+- Exceções decididas pelo dono: o que já existe vindo do sistema antigo e o pedido do policial, que nunca é recusado e é
+  completado na triagem, antes de virar chamado.
+
 ## A7. Onde se MEDE — a ref alvo, nunca a árvore da sessão (decisão do dono, 2026-09-08, `D-MEDIR-NA-REF-ALVO`)
 
 Toda afirmação sobre **contrato, elenco de agentes, skills ou configuração do repositório** é medida na

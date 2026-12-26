@@ -794,7 +794,7 @@ void main() {
         expect(avatar, findsOneWidget);
         expect(
           tester.widget<CircleAvatar>(avatar).backgroundColor,
-          mode.cores.informacaoFundo,
+          mode.cores.superficie2,
         );
       }
     },

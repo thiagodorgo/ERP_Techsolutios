@@ -24,6 +24,7 @@ class BootstrapSessionCodec {
     'expenseCategories': s.expenseCategories.map(_categoryToJson).toList(),
     'expensePolicy': _expensePolicyToJson(s.expensePolicy),
     'ownerKey': s.ownerKey,
+    'mobileAppAllowed': s.mobileAppAllowed,
   };
 
   static Map<String, Object?> _tenantToJson(TenantContext t) => {
@@ -34,6 +35,7 @@ class BootstrapSessionCodec {
   static Map<String, Object?> _userToJson(AuthenticatedUser u) => {
     'userId': u.userId,
     'email': u.email,
+    if (u.name != null) 'name': u.name,
     'tenantRole': u.tenantRole,
     'tenantRoles': u.tenantRoles,
     'scope': u.scope,
@@ -90,6 +92,7 @@ class BootstrapSessionCodec {
       j['expensePolicy'] as Map<String, dynamic>,
     ),
     ownerKey: j['ownerKey'] as String?,
+    mobileAppAllowed: j['mobileAppAllowed'] as bool?,
   );
 
   static TenantContext _tenantFromJson(Map<String, dynamic> j) => TenantContext(
@@ -101,6 +104,7 @@ class BootstrapSessionCodec {
       AuthenticatedUser(
         userId: j['userId'] as String,
         email: j['email'] as String,
+        name: j['name'] as String?,
         tenantRole: j['tenantRole'] as String,
         tenantRoles: (j['tenantRoles'] as List<dynamic>).cast<String>(),
         scope: j['scope'] as String,

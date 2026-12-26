@@ -12,6 +12,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_codec.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_expanded_session.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
@@ -196,6 +197,30 @@ Map<String, dynamic> _expandedBody({
 // ── Group 1 — CapabilityStatus parsing ───────────────────────────────────────
 
 void main() {
+  test('nome do bootstrap e cache antigo sem nome', () {
+    final body = _expandedBody();
+    final session = bootstrapSessionFromJson(body);
+    expect(session.user.name, 'Admin User');
+    expect(
+      BootstrapSessionCodec.decode(
+        BootstrapSessionCodec.encode(session),
+      ).user.name,
+      'Admin User',
+    );
+    final data = body['data'] as Map<String, dynamic>;
+    (data['user'] as Map<String, dynamic>).remove('name');
+    final antigo = bootstrapSessionFromJson(body);
+    expect(antigo.user.name, isNull);
+    expect(
+      BootstrapSessionCodec.decode(
+        BootstrapSessionCodec.encode(antigo),
+      ).user.name,
+      isNull,
+    );
+    final minimal = _minimalBody();
+    (minimal['user'] as Map<String, dynamic>)['name'] = 'Pessoa Teste';
+    expect(bootstrapSessionFromJson(minimal).user.name, 'Pessoa Teste');
+  });
   group('Group 1 — CapabilityStatus', () {
     test('1.1 "implemented" → CapabilityStatus.implemented', () {
       expect(

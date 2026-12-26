@@ -509,7 +509,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                             children: [
                               Icon(
                                 Icons.history_outlined,
-                                color: context.psCores.atencao,
+                                color: context.psCores.textoSobreEstado(
+                                  context.psCores.atencao,
+                                ),
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -519,7 +521,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                   'Toque Assumir para que sejam enviados com '
                                   'o seu usuário quando o envio estiver ativo.',
                                   style: TextStyle(
-                                    color: context.psCores.atencao,
+                                    color: context.psCores.textoSobreEstado(
+                                      context.psCores.atencao,
+                                    ),
                                     fontSize: 12,
                                   ),
                                 ),
@@ -887,7 +891,11 @@ class _BackendPendingNotice extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.info_outline, color: context.psCores.atencao, size: 18),
+          Icon(
+            Icons.info_outline,
+            color: context.psCores.textoSobreEstado(context.psCores.atencao),
+            size: 18,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -897,7 +905,9 @@ class _BackendPendingNotice extends StatelessWidget {
                   'Envio de despesas ainda não ativado',
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    color: context.psCores.atencao,
+                    color: context.psCores.textoSobreEstado(
+                      context.psCores.atencao,
+                    ),
                     fontSize: 13,
                   ),
                 ),
@@ -908,7 +918,9 @@ class _BackendPendingNotice extends StatelessWidget {
                   'serviço, checklists e evidências não dependem disso e '
                   'seguem sincronizando.',
                   style: TextStyle(
-                    color: context.psCores.atencao,
+                    color: context.psCores.textoSobreEstado(
+                      context.psCores.atencao,
+                    ),
                     fontSize: 12,
                   ),
                 ),
@@ -1168,7 +1180,7 @@ class _StatusPill extends StatelessWidget {
         label,
         style: TextStyle(
           fontSize: 10,
-          color: color,
+          color: context.psCores.textoSobreFundoDe(color),
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -1196,6 +1208,12 @@ class _ActionRow extends StatelessWidget {
       color: hasError ? context.psCores.erroFundo : null,
       child: ListTile(
         dense: true,
+        textColor: hasError && context.psCores.altoContraste
+            ? context.psCores.sobreAcao
+            : null,
+        iconColor: hasError && context.psCores.altoContraste
+            ? context.psCores.sobreAcao
+            : null,
         visualDensity: VisualDensity.compact,
         leading: Icon(_statusIcon(presentation), size: 18),
         title: Text(
@@ -1229,9 +1247,11 @@ class _ActionRow extends StatelessWidget {
                     : action.lastSafeError!,
                 style: TextStyle(
                   fontSize: 11,
-                  color: discarded
-                      ? context.psCores.textoMudo
-                      : context.psCores.erro,
+                  color: hasError
+                      ? context.psCores.textoSobreEstado(context.psCores.erro)
+                      : (discarded
+                            ? context.psCores.textoMudo
+                            : context.psCores.erro),
                 ),
               ),
             // B-SAN3-16 (C3-02): o não enviável nunca foi enviado; a linha mostra a causa acima, não "Tentativa N".
@@ -1243,7 +1263,9 @@ class _ActionRow extends StatelessWidget {
                 'Tentativa ${action.retryCount}',
                 style: TextStyle(
                   fontSize: 11,
-                  color: context.psCores.textoMudo,
+                  color: hasError
+                      ? context.psCores.textoSobreEstado(context.psCores.erro)
+                      : context.psCores.textoMudo,
                 ),
               ),
           ],
