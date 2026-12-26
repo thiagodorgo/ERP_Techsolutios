@@ -360,6 +360,7 @@ export class ChecklistService {
       readonly afterRunInserted?: AfterRunInserted;
     },
   ): Promise<ChecklistRun> {
+    this.assertCustodyScopeConfigured();
     // B-O6R-07c-b1 (plano 07c-b.4: `createRun` também passa pelo escopo) — hoje o papel de campo não tem
     // `checklist_runs:create` (a entrada do lote é `OS·SEM-ALCANCE`); se vier a ter, a vistoria que ele abre numa OS
     // passa pela mesma porta da OS. Criar vistoria avulsa (sem OS) não é escrita em OS e fica fora da P-07c.
@@ -456,7 +457,8 @@ export class ChecklistService {
   // P0a — resolve a run pela chave durável do mobile (local_run_id → client_run_key). Usado pelo sync para
   // (a) pré-checar idempotência de `checklist.run_create` e (b) resolver o `local_run_id` que as demais ações
   // do lote (answer/marker/divergence/ack/attachment) usam para referenciar a run recém-criada. tenant-scoped.
-  findRunByClientKey(actor: ActorContext, clientRunKey: string): Promise<ChecklistRun | null> {
+  async findRunByClientKey(actor: ActorContext, clientRunKey: string): Promise<ChecklistRun | null> {
+    this.assertCustodyScopeConfigured();
     return this.repository.getRunByClientKey(actor.tenantId, clientRunKey);
   }
 

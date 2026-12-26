@@ -144,6 +144,8 @@ test("T-F12-SVC/wire — sem leitor, a porta falha antes de consultar a vistoria
   const repository = new InMemoryChecklistRepository();
   const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"] as const };
   const read = test.mock.method(repository, "getRun");
+  const readByKey = test.mock.method(repository, "getRunByClientKey");
+  const readTemplate = test.mock.method(repository, "getTemplate");
   const processes = new InMemoryImpoundRepository();
   const service = new ChecklistService(repository, undefined, undefined, undefined, new ImpoundService(processes));
   const unavailable = { statusCode: 503, reason: "scope_reader_unavailable" };
@@ -151,6 +153,12 @@ test("T-F12-SVC/wire — sem leitor, a porta falha antes de consultar a vistoria
   await assert.rejects(service.getRunWithinReach(actor, runId), unavailable);
   await assert.rejects(service.getRunForReplay(actor, runId), unavailable);
   await assert.rejects(service.updateRun(actor, runId, { answers: [] }), unavailable);
+  await assert.rejects(service.findRunByClientKey(actor, runId), unavailable);
+  await assert.rejects(service.createRun(actor, { checklistId: randomUUID(), answers: [] }), unavailable);
   assert.equal(read.mock.callCount(), 0);
+  assert.equal(readByKey.mock.callCount(), 0);
+  assert.equal(readTemplate.mock.callCount(), 0);
   read.mock.restore();
+  readByKey.mock.restore();
+  readTemplate.mock.restore();
 });
