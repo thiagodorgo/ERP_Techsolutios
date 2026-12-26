@@ -31,6 +31,8 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
     }
     const now = new Date();
     const profile: JurisdictionProfile = {
+      appliesToAllYards: input.appliesToAllYards ?? true,
+      yardIds: input.yardIds ?? [],
       id: randomUUID(),
       tenantId: input.tenantId,
       name: input.name,
@@ -89,6 +91,8 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
 
     const updated: JurisdictionProfile = {
       ...current,
+      appliesToAllYards: input.appliesToAllYards ?? current.appliesToAllYards,
+      yardIds: input.yardIds ?? current.yardIds,
       name: input.name ?? current.name,
       scope: input.scope ?? current.scope,
       ownerNotifDays: input.ownerNotifDays ?? current.ownerNotifDays,

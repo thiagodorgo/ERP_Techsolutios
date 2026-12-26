@@ -45,7 +45,8 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
           updated_by: input.updatedBy ?? null,
         },
       });
-      return mapProfile(created);
+      await this.writeApplication(input.tenantId, created.id, input.appliesToAllYards ?? true, input.yardIds ?? []);
+      return this.withApplication(mapProfile(created));
     } catch (error) {
       throw translateJurisdictionError(error);
     }
@@ -57,12 +58,12 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
       this.client.jurisdictionProfile.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.jurisdictionProfile.count({ where }),
     ]);
-    return { items: items.map(mapProfile), total, limit: input.limit, offset: input.offset };
+    return { items: await Promise.all(items.map((item) => this.withApplication(mapProfile(item)))), total, limit: input.limit, offset: input.offset };
   }
 
   async findProfileById(tenantId: string, profileId: string): Promise<JurisdictionProfile | undefined> {
     const profile = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: tenantId, id: profileId } });
-    return profile ? mapProfile(profile) : undefined;
+    return profile ? this.withApplication(mapProfile(profile)) : undefined;
   }
 
   async updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined> {
@@ -75,7 +76,10 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
       if (!locked[0]) return undefined;
       const beforeRecord = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId } });
       if (!beforeRecord) return undefined;
-      const before = mapProfile(beforeRecord);
+      const before = await this.withApplication(mapProfile(beforeRecord));
+      const all = input.appliesToAllYards ?? before.appliesToAllYards;
+      const yards = input.yardIds ?? before.yardIds;
+      if (!all && yards.length === 0) throw new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
       const updated = await this.client.jurisdictionProfile.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.profileId },
         data: compact({
@@ -100,10 +104,29 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
         }),
       });
       if (!updated[0]) return undefined;
-      const profile = mapProfile(updated[0]);
+      if (input.appliesToAllYards !== undefined || input.yardIds !== undefined) await this.writeApplication(input.tenantId, input.profileId, all, yards);
+      const profile = await this.withApplication(mapProfile(updated[0]));
       return { profile, ...computeProfileChanges(before, profile) };
     } catch (error) {
       throw translateJurisdictionError(error);
+    }
+  }
+
+  private async withApplication(profile: JurisdictionProfile): Promise<JurisdictionProfile> {
+    const rows = await this.client.$queryRaw<Array<{ applies_to_all_yards: boolean; yard_ids: string[] }>>`
+      SELECT p.applies_to_all_yards, ARRAY(SELECT y.yard_id::text FROM jurisdiction_profile_yards y
+        WHERE y.tenant_id = p.tenant_id AND y.profile_id = p.id ORDER BY y.yard_id) AS yard_ids
+      FROM jurisdiction_profiles p WHERE p.tenant_id = ${profile.tenantId}::uuid AND p.id = ${profile.id}::uuid
+    `;
+    if (!rows[0]) throw new Error("jurisdiction_profile_not_found");
+    return { ...profile, appliesToAllYards: rows[0].applies_to_all_yards, yardIds: rows[0].yard_ids };
+  }
+
+  private async writeApplication(tenantId: string, profileId: string, all: boolean, yardIds: readonly string[]): Promise<void> {
+    await this.client.$executeRaw`UPDATE jurisdiction_profiles SET applies_to_all_yards = ${all} WHERE tenant_id = ${tenantId}::uuid AND id = ${profileId}::uuid`;
+    await this.client.$executeRaw`DELETE FROM jurisdiction_profile_yards WHERE tenant_id = ${tenantId}::uuid AND profile_id = ${profileId}::uuid`;
+    if (!all) for (const yardId of yardIds) {
+      await this.client.$executeRaw`INSERT INTO jurisdiction_profile_yards (tenant_id, profile_id, yard_id) VALUES (${tenantId}::uuid, ${profileId}::uuid, ${yardId}::uuid)`;
     }
   }
 }
@@ -172,6 +195,8 @@ function mapProfile(record: {
   readonly updated_at: Date;
 }): JurisdictionProfile {
   return {
+    appliesToAllYards: true,
+    yardIds: [],
     id: record.id,
     tenantId: record.tenant_id,
     name: record.name,

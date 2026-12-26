@@ -215,7 +215,7 @@ async function withProfileApi(callback: (context: ProfileApiContext) => Promise<
 
 function profileBody(extra: Record<string, unknown>): Record<string, unknown> {
   // O nome do perfil é único por organização (409 duplicate_name): cada criação recebe um nome próprio.
-  return { name: `Perfil diária por data ${randomUUID()}`, scope: "PUBLIC_AGREEMENT", ...extra };
+  return { name: `Perfil diária por data ${randomUUID()}`, appliesToAllYards: true, scope: "PUBLIC_AGREEMENT", ...extra };
 }
 
 function headers(tenant: Tenant, permissions: readonly string[]): Record<string, string> {

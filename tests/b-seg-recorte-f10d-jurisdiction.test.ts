@@ -62,7 +62,7 @@ test("T-F10d-SVC: sem ORGANIZATION, create e update param no portão, antes do p
   };
   for (const rows of Object.values(restricted)) {
     const { service, calls } = setup(reader(rows));
-    await assert.rejects(service.create(actor, { name: "Perfil", scope: "PUBLIC_AGREEMENT" }), forbidden);
+    await assert.rejects(service.create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" }), forbidden);
     await assert.rejects(service.create(actor, {}), forbidden);
     await assert.rejects(service.updateWithChanges(actor, profileId, { active: false }), forbidden);
     await assert.rejects(service.updateWithChanges(actor, "nao-e-uuid", { owner_notif_days: -1 }), forbidden);
@@ -73,17 +73,17 @@ test("T-F10d-SVC: sem ORGANIZATION, create e update param no portão, antes do p
 
 test("T-F10d-SVC: a leitura não recorta — o ator só de pátio lista e abre todo perfil da organização", async () => {
   const { memory, service } = setup(reader([{ scope_type: "YARD", yard_id: randomUUID() }]));
-  const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", scope: "PUBLIC_AGREEMENT" });
+  const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   assert.deepEqual((await service.list(actor, {})).items.map((item) => item.id), [created.id]);
   assert.equal((await service.get(actor, created.id)).id, created.id);
 });
 
 test("T-F10d-SVC/no-reader: sem leitor só a escrita para (503), antes do repositório; leitura e portal seguem", async () => {
   const { memory, service, calls } = setup();
-  await assert.rejects(service.create(actor, { name: "Perfil", scope: "PUBLIC_AGREEMENT" }), unavailable);
+  await assert.rejects(service.create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" }), unavailable);
   await assert.rejects(service.updateWithChanges(actor, randomUUID(), {}), unavailable);
   assert.deepEqual(calls, []);
-  const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", scope: "PUBLIC_AGREEMENT" });
+  const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   assert.equal((await service.list(actor, {})).total, 1);
   assert.equal((await service.get(actor, created.id)).id, created.id);
   assert.equal((await service.getPortalProfile(actor.tenantId, created.id))?.ownerNotifDays, created.ownerNotifDays);
@@ -92,7 +92,7 @@ test("T-F10d-SVC/no-reader: sem leitor só a escrita para (503), antes do reposi
 test("T-F10d-SVC/memory: o default em memória escreve por leitor ORGANIZATION explícito", async () => {
   resetJurisdictionRuntimeForTests();
   for (const service of [createMemoryJurisdictionService(), await createDefaultJurisdictionService()]) {
-    const created = await service.create(actor, { name: `Perfil ${randomUUID()}`, scope: "PUBLIC_AGREEMENT" });
+    const created = await service.create(actor, { name: `Perfil ${randomUUID()}`, appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
     assert.equal((await service.update(actor, created.id, { owner_notif_days: 9 })).ownerNotifDays, 9);
   }
   resetJurisdictionRuntimeForTests();

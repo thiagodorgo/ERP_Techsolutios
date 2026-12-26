@@ -28,6 +28,8 @@ export type ReleaseRequirement = {
 
 // Perfil normativo — parametrização nacional (prazos legais, diária, teto, exigências) por natureza.
 export type JurisdictionProfile = {
+  readonly appliesToAllYards: boolean;
+  readonly yardIds: readonly string[];
   readonly id: string;
   readonly tenantId: string;
   readonly name: string;
@@ -52,6 +54,8 @@ export type JurisdictionProfile = {
 };
 
 export type CreateJurisdictionProfileInput = {
+  readonly appliesToAllYards?: boolean;
+  readonly yardIds?: readonly string[];
   readonly tenantId: string;
   readonly name: string;
   readonly scope: ProfileScope;
@@ -72,6 +76,8 @@ export type CreateJurisdictionProfileInput = {
 };
 
 export type UpdateJurisdictionProfileInput = {
+  readonly appliesToAllYards?: boolean;
+  readonly yardIds?: readonly string[];
   readonly tenantId: string;
   readonly profileId: string;
   readonly name?: string;

@@ -22,6 +22,7 @@ const REGISTRO = JSON.parse(readFileSync(new URL("../config/requisitos-de-criaca
 
 /** `cadastro` (inteiro) ou `cadastro.campo` que a rota não permite medir aqui. Nunca se presume o resultado. */
 const NAO_MEDIDOS: Record<string, string> = {
+  jurisdiction_profile_yards: "vínculo criado dentro da transação do perfil, sem rota própria; medido no teste de convênio com banco",
   checklistTemplateComponent: "não há rota que crie o componente isolado; ele nasce dentro do POST do modelo de checklist",
   vehicleTrackingBinding: "não há POST na API; o vínculo é gravado por script de operação",
   yardTransfer: "não há rota que crie a troca isolada; ela nasce dentro da saída para outro pátio, medida em tests/b-troca-patio.test.ts",
@@ -273,8 +274,8 @@ const CASOS: Record<string, Caso> = {
   costCenter: { monta: async () => ({ rota: "/cost-centers", corpo: { name: `Centro ${n()}` } }), campos: { name: ["name"] } },
   financialCategory: { monta: async () => ({ rota: "/financial-categories", corpo: { name: `Categoria ${n()}`, kind: "ORIGEM" } }), campos: { name: ["name"] } },
   jurisdictionProfile: {
-    monta: async () => ({ rota: "/jurisdiction-profiles", corpo: { scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}` } }),
-    campos: { yard_id: [] },
+    monta: async () => ({ rota: "/jurisdiction-profiles", corpo: { scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}`, appliesToAllYards: true } }),
+    campos: { aplicacao: ["appliesToAllYards"] },
   },
   insurancePolicy: {
     monta: async () => ({ rota: "/insurance-policies", corpo: { seguradora: "Seguradora", valor: 10, numeroApolice: `P-${n()}`, coverage: "Total", vigenciaInicio: "2027-01-01", vigenciaFim: "2027-12-31", vehicleId: await veiculo() } }),

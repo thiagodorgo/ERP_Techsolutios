@@ -10,6 +10,7 @@
     "agent_email": "E-mail do agente",
     "agent_phone": "Telefone do agente",
     "area_id": "Área",
+    "aplicacao": "Todos os pátios ou pátios específicos",
     "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
     "authority_unit_name": "Unidade",
@@ -43,6 +44,7 @@
     "number": "Número",
     "operator": "Operador",
     "party_id": "Pessoa",
+    "profile_id": "Perfil",
     "phone": "Telefone",
     "plate": "Placa",
     "price": "Preço",
@@ -845,27 +847,31 @@
         "nota": "exigido no título"
       }
     },
+    "jurisdiction_profile_yards": {
+      "classe": "FILHO",
+      "exige": ["profile_id", "yard_id"],
+      "conferidoEm": { "arquivo": "src/modules/jurisdiction/jurisdiction-prisma.repository.ts", "funcao": "writeApplication" },
+      "tela": null,
+      "teste": "tests/b-cadsem-convenio-aplicacao-db.test.ts",
+      "rotas": [],
+      "falta": null
+    },
     "jurisdictionProfile": {
       "classe": "CADASTRO",
       "exige": [
-        "yard_id"
+        "aplicacao"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/jurisdiction/jurisdiction.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-convenio-aplicacao.test.ts",
       "rotas": [
         "POST /api/v1/jurisdiction-profiles"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "vínculo com pátio (linha 38); ainda não cobrados pelo servidor: yard_id"
-      },
-      "naoCobrados": [
-        "yard_id"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "insurancePolicy": {
       "classe": "CADASTRO",

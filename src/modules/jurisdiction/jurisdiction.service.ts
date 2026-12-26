@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 
 import { env } from "../../config/env.js";
 import {
@@ -22,6 +23,7 @@ import { JurisdictionError } from "./jurisdiction.types.js";
 import {
   assertDailyDateRules,
   parseLimit,
+  parseApplication,
   parseName,
   parseOffset,
   parseOptionalDailyCap,
@@ -90,6 +92,8 @@ export class JurisdictionService {
     if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:create predicate
     // Scope resolve os defaults federais que preenchem os campos omitidos (resolveDefaults, foundation I4/I6).
     const scope = parseScope(body.scope);
+    const application = parseApplication(body.applies_to_all_yards ?? body.appliesToAllYards, body.yard_ids ?? body.yardIds);
+    assertCreationRequirements("jurisdictionProfile", { aplicacao: application.appliesToAllYards ? true : application.yardIds });
     const defaults = resolveDefaults(scope);
     // B-LEG-M03-03a (R-6) — as regras de data valem só com DATE_BASED e nunca as duas juntas (422).
     const dailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel) ?? defaults.dailyModel;
@@ -97,6 +101,7 @@ export class JurisdictionService {
     const dailyDateOvernightRule = readOptionalBoolean(body.daily_date_overnight_rule ?? body.dailyDateOvernightRule) ?? false;
     assertDailyDateRules(dailyModel, dailyDateMidnightRule, dailyDateOvernightRule);
     return this.repository.createProfile({
+      ...application,
       tenantId: actor.tenantId,
       name: parseName(body.name),
       scope,
@@ -135,6 +140,11 @@ export class JurisdictionService {
   async updateWithChanges(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<ProfileUpdateResult> {
     if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:update predicate
     const current = await this.get(actor, profileId);
+    const hasApplication = body.applies_to_all_yards !== undefined || body.appliesToAllYards !== undefined || body.yard_ids !== undefined || body.yardIds !== undefined;
+    const application = hasApplication ? parseApplication(
+      body.applies_to_all_yards ?? body.appliesToAllYards ?? current.appliesToAllYards,
+      body.yard_ids ?? body.yardIds ?? current.yardIds,
+    ) : undefined;
     // B-LEG-M03-03a (R-6) — valida a combinação RESULTANTE (entrada explícita ?? valor atual): as regras de
     // data só com DATE_BASED e nunca as duas juntas. Trocar o modelo sem desligar a regra também cai aqui.
     const nextDailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel);
@@ -146,6 +156,7 @@ export class JurisdictionService {
       nextOvernightRule ?? current.dailyDateOvernightRule,
     );
     const updated = await this.repository.updateProfile({
+      ...application,
       tenantId: actor.tenantId,
       profileId: parseRequiredUuid(profileId, "profileId"),
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
