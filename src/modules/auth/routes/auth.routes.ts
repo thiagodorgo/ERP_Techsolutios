@@ -252,7 +252,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     if (!input.session) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
     const { pair, login: loginSession } = input.session;
     const roleKeys = pair.roles.map((role) => role.key);
-    const tokenScope = resolveAccessTokenScope(pair.mustChangePassword, roleKeys);
+    const tokenScope = resolveAccessTokenScope(pair.mustChangePassword, roleKeys, !!loginSession.personalData?.bloqueado);
     let identityId: string | null = null;
     if (resolveCoreSaasService) {
       try {
@@ -277,6 +277,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     input.response.status(200).json({
       data: {
         authenticated: true,
+        personalData: loginSession.personalData ?? null,
         access_token: accessToken,
         accessToken,
         token_type: "Bearer",
@@ -293,7 +294,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         sessionId: loginSession.sessionId,
         user: pair.user,
         tenant: pair.tenant,
-        must_change_password: tokenScope.restricted,
+        must_change_password: tokenScope.scope === "password_change",
         roles: tokenScope.restricted ? [] : pair.roles,
         permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         second_factor: {
@@ -567,7 +568,6 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           return;
         }
       }
-      const tokenScope = resolveAccessTokenScope(loginResult.mustChangePassword, roleKeys);
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — a sessão nasce ANTES do token, para o token carregá-la (`sid`).
       // Se a assinatura falhar depois, sobra uma sessão sem token entregue, que vence sozinha (R4 do plano).
       const loginSession = await (
@@ -578,6 +578,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         user_agent: readHeader(request.headers["user-agent"]),
         ip_address: request.ip,
       });
+      const tokenScope = resolveAccessTokenScope(loginResult.mustChangePassword, roleKeys, !!loginSession.personalData?.bloqueado);
       const accessToken = await issueAccessToken({
         user_id: loginResult.user.id,
         tenant_id: loginResult.user.tenant_id,
@@ -594,6 +595,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       response.status(200).json({
         data: {
           authenticated: true,
+          personalData: loginSession.personalData ?? null,
           access_token: accessToken,
           accessToken,
           token_type: "Bearer",
@@ -611,7 +613,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           user: loginResult.user,
           tenant: loginResult.tenant,
           // P-SESSAO-RESTRITA — o corpo segue o token (mesma decisão do helper, falha fechada).
-          must_change_password: tokenScope.restricted,
+          must_change_password: tokenScope.scope === "password_change",
           roles: tokenScope.restricted ? [] : loginResult.roles,
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         },
@@ -771,7 +773,6 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       // P-SESSAO-RESTRITA — a marca do par de DESTINO; ausente (adaptador que não a leu) = restrita.
-      const tokenScope = resolveAccessTokenScope(match.mustChangePassword ?? true, match.user.roles);
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — mesma inversão do login: a sessão do par de destino nasce antes
       // do token, que a carrega (`sid`).
       const tenantSwitchSession = await (
@@ -782,6 +783,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         user_agent: readHeader(request.headers["user-agent"]),
         ip_address: request.ip,
       });
+      const tokenScope = resolveAccessTokenScope(match.mustChangePassword ?? true, match.user.roles, !!tenantSwitchSession.personalData?.bloqueado);
       const accessToken = await issueAccessToken({
         user_id: match.user.id,
         tenant_id: match.tenant.id,
@@ -811,9 +813,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           refreshExpiresIn: tenantSwitchSession.refreshTokenExpiresIn,
           session_id: tenantSwitchSessionId,
           sessionId: tenantSwitchSessionId,
+          personalData: tenantSwitchSession.personalData ?? null,
           tenant: { id: match.tenant.id, name: match.tenant.name },
           user: { id: match.user.id, name: match.user.name, email: match.user.email },
-          must_change_password: tokenScope.restricted,
+          must_change_password: tokenScope.scope === "password_change",
           roles: [...tokenScope.roles],
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         },

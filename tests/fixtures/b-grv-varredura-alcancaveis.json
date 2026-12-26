@@ -165,6 +165,7 @@
     "PATCH /api/v1/letter-cadastros/authority-seals/:id",
     "PATCH /api/v1/me/preferences",
     "PATCH /api/v1/mobile/checklist-runs/:runId",
+    "PATCH /api/v1/users/me/personal-data",
     "PATCH /api/v1/vehicle-identities/:identityId",
     "POST /api/v1/attachments",
     "POST /api/v1/auction-events",

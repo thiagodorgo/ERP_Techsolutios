@@ -194,6 +194,7 @@
   "PATCH /service-catalog/:serviceId",
   "PATCH /tags/:tagId",
   "PATCH /tenant/checklists/:checklistId",
+  "PATCH /users/me/personal-data",
   "PATCH /vehicle-identities/:identityId",
   "PATCH /vehicle-types/:vehicleTypeId",
   "PATCH /yard-groups/:groupId",

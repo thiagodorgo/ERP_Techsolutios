@@ -22,6 +22,7 @@ export function createMeRouter(
   service: ICoreSaasService,
   resolveTowDriver?: TowDriverMeResolver,
   resolveAccessScope?: AccessScopeMeResolver,
+  resolvePersonalData: (tenantId: string, userId: string) => Promise<import("../../account/personal-data.store.js").PersonalDataStatus | null> = readPersonalDataStatus,
 ): Router {
   const router = Router();
 
@@ -60,6 +61,7 @@ export function createMeRouter(
 
         const towDriver = await resolveTowDriverActor(resolveTowDriver, actor.tenantId, actor.userId);
         const scope = await resolveAccessScopeActor(resolveAccessScope, actor.tenantId, actor.userId);
+        const personalData = await resolvePersonalData(actor.tenantId, actor.userId);
 
         response.json({
           data: {
@@ -76,6 +78,7 @@ export function createMeRouter(
             },
             roles: [...actor.roles],
             permissions: [...actor.permissions],
+            personalData,
             towDriver: towDriver ?? null,
             ...meAccessScopeField(scope),
           },
@@ -171,4 +174,13 @@ export function meAccessScopeField(
   scope: { readonly organizationWide: boolean } | undefined,
 ): { readonly accessScope: { readonly organizationWide: boolean } | null } {
   return { accessScope: scope ?? null };
+}
+
+async function readPersonalDataStatus(tenantId: string, userId: string) {
+  const { env } = await import("../../../config/env.js");
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return null;
+  const [{ prisma }, { withTenantRls }, { personalDataStatusInTransaction }] = await Promise.all([
+    import("../../../database/prisma.js"), import("../../../database/rls.js"), import("../../account/personal-data.store.js"),
+  ]);
+  return withTenantRls(prisma, tenantId, tx => personalDataStatusInTransaction(tx, { tenantId, userId }, new Date(), false));
 }

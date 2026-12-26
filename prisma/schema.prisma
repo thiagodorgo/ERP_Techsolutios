@@ -496,6 +496,13 @@ model User {
   // cadastros antigos e o primeiro administrador do console (provisionamento) nascem sem CPF. Nunca é lido nas
   // projeções (lista/opções/detalhe/auditoria): só o store grava.
   document_key                     String?
+  phone                            String?
+  personal_data_origin             String?
+  personal_data_clock_started_at   DateTime?                  @db.Timestamptz(6)
+  personal_data_completed_at       DateTime?                  @db.Timestamptz(6)
+  personal_data_name_confirmed_at  DateTime?                  @db.Timestamptz(6)
+  personal_data_email_confirmed_at DateTime?                  @db.Timestamptz(6)
+  personal_data_blocked_at         DateTime?                  @db.Timestamptz(6)
   status                           String                     @default("active")
   created_at                       DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at                       DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
@@ -588,6 +595,7 @@ model User {
   @@unique([tenant_id, id])
   @@unique([tenant_id, email])
   @@index([tenant_id])
+  @@unique([tenant_id, document_key], map: "users_tenant_id_document_key_key")
   @@map("users")
 }
 

@@ -463,6 +463,8 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   // ui_preferences), alcança só o perfil do ator e não toca OS, vistoria, despacho nem evidência — mesmo critério
   // do POST /api/v1/mobile/location-consent. A permissão segue impound:read (operator lembra o filtro).
   N.add("ROTA PUT /api/v1/parties/process-filters/preferences");
+  // Dados pessoais do próprio ator; identidade vem exclusivamente da sessão.
+  N.add("ROTA PATCH /api/v1/users/me/personal-data");
   // B-APP-AUTORIDADE R1 opção B: as rotas móveis saíram do app ERP e passaram ao portal público; portanto não
   // pertencem mais ao censo desta aplicação.
   const lotes = new Set(s3.lotes);

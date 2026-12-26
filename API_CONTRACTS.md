@@ -2581,6 +2581,12 @@ no corpo é recusado. Sem credencial a base responde 403 `tenant_required`; toke
   cada envio declarado é da mesma organização e do mesmo lote, está `ready` e bate em tamanho e SHA-256 (409
   `transfer_not_ready` / `transfer_mismatch`, sem escrita).
 
+# Dados pessoais da própria pessoa — B-CADASTROS-COMPLETOS F11a
+
+`PATCH /api/v1/users/me/personal-data` usa a pessoa e a organização do token; identificadores no corpo não escolhem o alvo. Recebe qualquer combinação não vazia de `cpf`, `phone`, `name` e `email`; o nome e o e-mail enviados confirmam ou corrigem esses dados. CPF é normalizado e validado; duplicado na organização responde 409 `cpf_already_used`, inválido 422 `cpf_invalido`. Entrada inválida responde 422 `invalid_personal_data`. A resposta 200 traz `{ data: { completed, personalData: { falta, prazoEm, bloqueado }, session? } }`. Os campos faltantes podem ser enviados aos poucos. Quando todos estão completos, `session` contém `accessToken`, `access_token`, `expiresIn`, `roles`, `permissions` e `must_change_password`; use o novo token. A alteração e a preparação do token ocorrem na mesma transação. A auditoria registra o evento e a conclusão, sem valores pessoais.
+
+Para origem `legacy`, o primeiro login inicia prazo de 48 horas. O login e `GET /api/v1/me` devolvem `personalData` com a lista, prazo e bloqueio; vencido e incompleto, o token só acessa o PATCH próprio. A renovação e o portão de autenticação conferem o prazo no servidor. A senha provisória mantém prioridade quando também houver essa exigência.
+
 # Minha conta: preferências e apelido — B-CONFIGURACOES-USUARIO (F1)
 
 Rotas da PRÓPRIA pessoa, sob `/api/v1`. **Nenhuma aceita id de pessoa ou de organização**: os dois vêm do token (o que vier no corpo, no endereço ou em cabeçalho é ignorado; corpo de `PATCH` com chave fora da lista é 422). Sem token (ou só com cabeçalho de desenvolvimento), 401. Não pedem permissão: cada pessoa só enxerga e muda o que é dela. Respostas com `Cache-Control: no-store`, sem organização, caminho, chave de armazenamento nem endereço de internet. Sem migração: as preferências ficam em `User.ui_preferences`, chave `account`.
