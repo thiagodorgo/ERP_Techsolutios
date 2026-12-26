@@ -304,10 +304,12 @@ if (!connectionString) {
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0004", dueAt, status: "FAILED" });
     const outside = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0005", dueAt: new Date("2026-12-15T12:00:00.000Z") });
     await db.$executeRaw`UPDATE process_notifications SET status = 'ISSUED', issued_at = '2026-11-15'::timestamptz, channel = 'EDICT' WHERE id = ${outside.notificationId}::uuid`;
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0006", dueAt: new Date("2026-11-01T02:59:59Z") });
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0007", dueAt: new Date("2026-12-01T02:59:59Z") });
     await seedVivo(db, { tenantId: other, profileId: otherProfile, plate: "BBB0001", dueAt });
     const repository = new PrismaNoticeEdictRepository(role!.client);
     const rows = await repository.list({ tenantId: tenant, month: "2026-11" });
-    assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002"]);
+    assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002", "AAA0007"]);
   });
 
   test("T-06 T-08 T-09 edital mensal respeita pátio e unidade", async () => {
