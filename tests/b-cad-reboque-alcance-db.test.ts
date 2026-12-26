@@ -243,4 +243,40 @@ if (!connectionString) {
     const reuso = await titulo({ name: "outro nome", document: "99888777000190" });
     assert.equal(reuso.status, 201, JSON.stringify(reuso.body));
   });
+
+  // P-VOTOS-2512-41 (P1 do voto j1182f-2512, sonda P4) — CORRIDA: outra transação trava a linha do reboque e
+  // troca o pátio enquanto o editor restrito ao pátio A faz o PATCH. O editor espera a trava, o serviço
+  // RECONFERE o alcance dentro da transação (FOR UPDATE) e responde 404 sem gravar nada. Sem a reconferência
+  // dentro da trava (mutação M1 do voto, que sobrevivia à suíte) este teste fica vermelho.
+  test("P4-01 corrida: pátio muda enquanto o restrito edita (linha travada) => 404 e nada gravado", async () => {
+    const r = await reboque(sAB, w.a.y);
+    let pending: Promise<{ status: number; body: unknown }> | undefined;
+    let waiting = 0;
+    await admin.$transaction(
+      async (tx: any) => {
+        await tx.$queryRawUnsafe(`SELECT id FROM provider_vehicles WHERE id = $1::uuid FOR UPDATE`, r.id);
+        pending = call(soA, "PATCH", `/provider-vehicles/${r.id}`, { kind: "MUNK" });
+        // Janela de 25 s para o PATCH CHEGAR à trava: sob carga (CI com 4 arquivos simultâneos) a latência
+        // do request varia segundos; com a janela curta da sonda (4 s) a corrida podia não ser exercitada
+        // (medido: rodada B5 de n5erro500d-2512, waiting=0 com o servidor saturado). Observou o espera →
+        // troca o pátio na hora; a trava fica segurada só o intervalo de uma sondagem (~100 ms).
+        for (let i = 0; i < 250 && waiting === 0; i++) {
+          await new Promise((res) => setTimeout(res, 100));
+          const rows: any[] = await admin.$queryRawUnsafe(
+            `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          waiting = rows[0].n;
+        }
+        await tx.providerVehicle.update({
+          where: { tenant_id_id: { tenant_id: w.org, id: r.id } },
+          data: { yard_id: w.b.y, branch_id: w.b.br },
+        });
+      },
+      { timeout: 60000 },
+    );
+    const got = await pending!;
+    assert.ok(waiting > 0, "o PATCH do restrito precisa esperar a trava da linha (corrida não exercitada)");
+    assert.equal(got.status, 404, JSON.stringify(got.body));
+    assert.equal((await linha(r.id)).kind, "RAMPA");
+  });
 }
