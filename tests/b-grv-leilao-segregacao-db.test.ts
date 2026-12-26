@@ -26,6 +26,8 @@ if (!connectionString) {
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+  const { ensurePermission } = await import("./helpers/db-permissions.js");
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
 
   const client = createPrismaClient(connectionString);
 
@@ -621,7 +623,7 @@ if (!connectionString) {
     f4Managers.push(managerId);
     await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id) VALUES (${managerId}::uuid, ${platform.id}::uuid, ${group.id}::uuid, ${mark.identityId}::uuid)`;
     await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
-    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    const role = await orgRole(ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
     await toLotted(ctx);
     const auction = await createDefaultAuctionService();
@@ -689,9 +691,21 @@ if (!connectionString) {
   });
 
 
+  // Papel da própria organização: o banco só migrado do CI não traz as permissões do papel global.
+  async function orgRole(tenantId: string, key: "manager" | "tenant_admin"): Promise<{ id: string }> {
+    const known = await client.role.findFirst({ where: { tenant_id: tenantId, key }, select: { id: true } });
+    if (known) return known;
+    const role = await client.role.create({ data: { tenant_id: tenantId, key, name: `Papel ${key}`, scope: "tenant" }, select: { id: true } });
+    for (const permissionKey of ROLE_PERMISSIONS[key]) {
+      const permission = await ensurePermission(client, permissionKey);
+      await client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
+    return role;
+  }
+
   async function adminRecipient(ctx: Ctx): Promise<string> {
     const userId = await secondUser(ctx);
-    const role = await client.role.findFirstOrThrow({ where: { tenant_id: null, key: "tenant_admin" } });
+    const role = await orgRole(ctx.tenantId, "tenant_admin");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: userId, role_id: role.id } });
     return userId;
   }
@@ -761,7 +775,7 @@ if (!connectionString) {
     const before = await pickupState(f.ctx, f.spotId);
     const counts = await f4Counts(f.ctx);
     await client.tenant.update({ where: { id: f.ctx.tenantId }, data: { modules: ["patios"] } });
-    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    const role = await orgRole(f.ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: f.ctx.tenantId, user_id: f.ctx.userId, role_id: role.id } });
     const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }] = await Promise.all([
       import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/auth/services/jwt.service.js"),
@@ -927,7 +941,7 @@ if (!connectionString) {
     await markGroupManager(ctx);
     await adminRecipient(ctx);
     await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
-    const role = await client.role.findFirstOrThrow({ where: { key: "manager", tenant_id: null } });
+    const role = await orgRole(ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
     const winner = await createPickupParty(ctx);
     const spotId = await assignPickupSpot(ctx);
@@ -992,8 +1006,8 @@ if (!connectionString) {
     const ctx = await seed("f4-21", "AUCTION_ELIGIBLE");
     const foreign = await seed("f4-21-fora", "AUCTION_ELIGIBLE");
     await markGroupManager(ctx);
-    const adminRole = await client.role.findFirstOrThrow({ where: { tenant_id: null, key: "tenant_admin" } });
-    const managerRole = await client.role.findFirstOrThrow({ where: { tenant_id: null, key: "manager" } });
+    const adminRole = await orgRole(ctx.tenantId, "tenant_admin");
+    const managerRole = await orgRole(ctx.tenantId, "manager");
     await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: adminRole.id } });
     const first = await adminRecipient(ctx);
     const second = await adminRecipient(ctx);
