@@ -14,3 +14,7 @@ test("F1: valida agrupamento e fonte temporal", () => {
   assert.equal(result.orderBy, "exit");
   assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", group_by: "unknown" }));
 });
+
+test("F1: rejeita fonte temporal desconhecida", () => {
+  assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", order_by: "updated_at" }));
+});
