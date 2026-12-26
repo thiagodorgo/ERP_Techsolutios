@@ -237,6 +237,7 @@ export class FuelLogService {
       station: parseOptionalStation(body.station),
       stationType: resolved.stationType,
       paymentMode: (body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode,
+      paymentDueDate: (body.payment_due_date ?? body.paymentDueDate) as string | undefined,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,
       ...key,

@@ -53,6 +53,7 @@ export type FuelLog = {
   readonly station?: string;
   readonly stationType: StationType;
   readonly paymentMode?: FuelPaymentMode;
+  readonly paymentDueDate?: string;
   readonly supplierId?: string;
   /**
    * Ω4C PR-08b — item de estoque baixado no abastecimento INTERNO (nullable; externo/legado ficam NULL). A baixa
