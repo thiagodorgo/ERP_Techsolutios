@@ -2013,13 +2013,18 @@ export class ImpoundService {
     const visible = exit.kind === "JUDICIAL" ? canJudicial || can("impound:read_judicial_removals") : canOther;
     if (!visible) return {};
     const documentId = exit.orderDocumentId ?? exit.authorizationDocumentId;
-    const document = documentId ? (await this.listExitDocuments(actor.tenantId, process.id)).find((item) => item.id === documentId) : undefined;
+    const document = documentId ? await this.resolveExitDocument(actor.tenantId, process.id, documentId) : undefined;
     return { exitAct: { ...exit, document } };
   }
 
   private async listExitDocuments(tenantId: string, processId: string): Promise<readonly ExitDocumentEntry[]> {
     const { createDefaultAttachmentService } = await import("../attachments/attachment.service.js");
     return (await createDefaultAttachmentService()).listExitDocuments(tenantId, processId);
+  }
+
+  private async resolveExitDocument(tenantId: string, processId: string, documentId: string): Promise<ExitDocumentEntry | undefined> {
+    const { createDefaultAttachmentService } = await import("../attachments/attachment.service.js");
+    return (await createDefaultAttachmentService()).resolveExitDocument(tenantId, processId, documentId);
   }
 
   async listLegalRestrictions(actor: ImpoundActorContext, processId: string): Promise<readonly ProcessLegalRestriction[]> {

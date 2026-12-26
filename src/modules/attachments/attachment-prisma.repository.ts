@@ -10,6 +10,12 @@ import {
   type CustodyDocumentType,
 } from "./attachment.types.js";
 import { attachmentSupportsRelease, type AttachmentRepository } from "./attachment.repository.js";
+import {
+  acceptedCustodyDocumentsWithName,
+  custodyDocumentListSelect,
+  storedCustodyDocumentWhere,
+  type StoredCustodyDocument,
+} from "../release/custody-document-proof.js";
 import { syncCustodyDocumentReleaseRequirements } from "../release/release-document-requirements.prisma.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -66,6 +72,14 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       orderBy: [{ created_at: "desc" }],
     });
     return items.map(mapRecord);
+  }
+
+  async listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {
+    const rows = await this.client.attachment.findMany({
+      where: storedCustodyDocumentWhere({ tenantId, processId, types }), // MESMA régua da gravação
+      select: custodyDocumentListSelect,
+    });
+    return acceptedCustodyDocumentsWithName(rows, { types });
   }
 
   async findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
@@ -159,6 +173,9 @@ export class RlsPrismaAttachmentRepository implements AttachmentRepository {
   }
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<Attachment[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).listAttachments(tenantId, entityType, entityId));
+  }
+  listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).listStoredCustodyDocuments(tenantId, processId, types));
   }
   findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).findById(tenantId, attachmentId));
