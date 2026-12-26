@@ -96,6 +96,8 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
         odometer: input.odometer,
         station: nullable(input.station),
         station_type: input.stationType,
+        payment_mode: input.paymentMode,
+        payment_due_date: input.paymentDueDate === undefined ? undefined : new Date(`${input.paymentDueDate}T00:00:00Z`),
         supplier_id: nullable(input.supplierId),
         stock_item_id: nullable(input.stockItemId),
         notes: nullable(input.notes),

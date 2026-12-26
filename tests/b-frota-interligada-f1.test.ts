@@ -111,3 +111,15 @@ test("[FI-08] título gerido pela frota não muda valor nem é excluído no Fina
   await assert.rejects(() => svc.delete(finActor, title.id), denied);
   assert.equal((await svc.get(finActor, title.id)).amount, 123.45);
 });
+
+test("[FI-03] corrigir o vencimento atualiza gasto e conta", async () => {
+  const { service, titles } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000, payment_due_date: "2026-07-20",
+  });
+  const updated = await service.update(actor, first.fuelLog.id, { payment_due_date: "2026-07-25" });
+  assert.equal(updated.fuelLog.paymentDueDate, "2026-07-25");
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.equal(title?.dueDate.toISOString().slice(0, 10), "2026-07-25");
+});

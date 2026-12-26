@@ -146,6 +146,8 @@ export type UpdateFuelLogInput = Partial<
     | "odometer"
     | "station"
     | "stationType"
+    | "paymentMode"
+    | "paymentDueDate"
     | "notes"
     | "isActive"
     | "updatedBy"

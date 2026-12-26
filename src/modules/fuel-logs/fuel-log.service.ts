@@ -330,6 +330,14 @@ export class FuelLogService {
     if (odometer !== undefined) {
       await this.assertOdometerMonotonic(actor, existing.vehicleId, odometer, false);
     }
+    const due = body.payment_due_date ?? body.paymentDueDate;
+    if (due !== undefined && (typeof due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(`${due}T00:00:00Z`)) || new Date(`${due}T00:00:00Z`).toISOString().slice(0, 10) !== due)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_due_date", "Vencimento inválido.");
+    }
+    const paymentMode = body.payment_mode ?? body.paymentMode;
+    if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
+    }
     const input: UpdateFuelLogInput = {
       tenantId: actor.tenantId,
       fuelLogId: parseRequiredUuid(fuelLogId, "fuelLogId"),
@@ -342,6 +350,8 @@ export class FuelLogService {
       station: parseOptionalStation(body.station),
       stationType,
       supplierId,
+      paymentMode: paymentMode as import("./fuel-log.types.js").FuelPaymentMode | undefined,
+      paymentDueDate: due as string | undefined,
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
@@ -349,7 +359,7 @@ export class FuelLogService {
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
     const updated = await unitOfWork.run(actor, async (unit) => {
       // O período precede a linha do gasto nas alterações que podem afetar a conta.
-      if (unit.finance && (input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.isActive !== undefined)) {
+      if (unit.finance && (input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined)) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         if (activeTitle || (input.isActive === true && existing.paymentMode !== "not_informed" && existing.stationType === "external")) {
           const { deriveCompetencia } = await import("../../config/business-time.js");
