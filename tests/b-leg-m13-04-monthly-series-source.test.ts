@@ -23,3 +23,20 @@ test("série consulta doze meses em lote com organização e pátio restrito", a
   assert.deepEqual(series[10], { competence: "2026-01", total: "0.00" });
   assert.deepEqual(series[11], { competence: "2026-02", total: "8.00" });
 });
+
+test("ajuste usa diária original fora da janela sem somar a diária novamente", async () => {
+  let calls = 0;
+  const money = (s: string) => ({ toFixed: () => s });
+  const tx = { $executeRaw: async () => 1, processCharge: { findMany: async () => {
+    calls++;
+    return calls === 1
+      ? [{ id: "a", process_id: "p", kind: "ADJUSTMENT", ref_date: new Date("2026-02-01T00:00:00Z"), total_amount: money("-2.00"), currency: "BRL", adjustment_of_charge_id: "original" }]
+      : [{ id: "original", process_id: "p", kind: "DAILY", ref_date: new Date("2025-01-01T00:00:00Z"), total_amount: money("10.00"), currency: "BRL", adjustment_of_charge_id: null }];
+  } } };
+  const client = { $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) };
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const series = await new PrismaBillingSource(client as never).listMonthlySeries("org", scope, { view: "monthly_dailies", competence: "2026-02", from: "2026-02-01", to: "2026-02-28" });
+  assert.equal(calls, 2);
+  assert.equal(series[11].total, "-2.00");
+  assert.equal(series[0].total, "0.00");
+});
