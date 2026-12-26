@@ -32,3 +32,21 @@ test("T-10A-01: indicadores sem provas hasheadas não concedem prontidão", () =
   assert.equal(result.status, "blocked");
   assert.ok(result.blockers.includes("gate_evidence"));
 });
+
+
+test("T-10A-01: exige prova íntegra e vinculada para cada gate", () => {
+  const proofs = Object.fromEntries(Array.from({ length: 18 }, (_, i) => {
+    const gate = `gate_${String(i + 1).padStart(2, "0")}`;
+    const payload = { gate, status: "passed", snapshot_sha256: validReadiness.snapshot_sha256, approved_head: validReadiness.approved_head, evidence_ref: `proof-${gate}` };
+    return [gate, { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") }];
+  }));
+  assert.equal(validateCutoverReadiness({ ...validReadiness, gate_evidence: proofs }).status, "ready");
+  for (const key of Object.keys(proofs)) {
+    const missing = { ...proofs }; delete missing[key];
+    assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: missing }).blockers.includes("gate_evidence"), key);
+    const changed = { ...proofs, [key]: { ...proofs[key], evidence_ref: "changed" } };
+    assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: changed }).blockers.includes("gate_evidence"), key);
+    const swapped = { ...proofs, [key]: proofs[key === "gate_01" ? "gate_02" : "gate_01"] };
+    assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: swapped }).blockers.includes("gate_evidence"), key);
+  }
+});
