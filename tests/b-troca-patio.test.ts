@@ -81,3 +81,49 @@ test("T-TP-17 M: troca e recusa por valor confirmado não lançam guincho", asyn
     resetYardRuntimeForTests();
   }
 });
+
+// Preparação da recusa: a troca não inclui guincho, mas as outras saídas continuam incluindo.
+// Controle unitário complementar; não substitui o T-TP-17 pela rota.
+test("recusa em memória: guincho somente quando explicitamente solicitado", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetPriceTableRuntimeForTests();
+  resetTariffRuntimeForTests();
+  resetYardRuntimeForTests();
+  try {
+    const tenantId = randomUUID();
+    const actorId = randomUUID();
+    const yard = await getMemoryYardRepositoryForTests().createYard({
+      tenantId, name: "Origem", address: "Rua", timezone: "America/Sao_Paulo",
+    });
+    const ledger = getMemoryChargeRepositoryForTests();
+    const repo = getMemoryImpoundRepositoryForTests();
+    const serviceCatalogId = randomUUID();
+    const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela", currency: "BRL", version: 1, status: "published" });
+    await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: table.id, serviceCatalogId, name: "Guincho", unitPrice: 260, currency: "BRL", origin: "test", status: "active" });
+    const outcomes = [];
+    for (const includeRemoval of [false, true]) {
+      const now = new Date();
+      const processId = randomUUID();
+      repo.seedProcessForTests({
+        id: processId, tenantId, yardId: yard.id, vehicleUnidentified: false, profileId: randomUUID(),
+        status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt: new Date(now.getTime() - 60_000),
+        custodySeqHead: 0, createdAt: now, updatedAt: now,
+      });
+      await ledger.createRemovalCharge({ tenantId, processId, clientActionId: randomUUID(), serviceCatalogId,
+        description: "Guincho", quantity: "1.00", unitAmount: "200.00", totalAmount: "200.00", currency: "BRL", occurredAt: now } as never);
+      await ledger.settleProcess({ tenantId, processId, estornos: [], occurredAt: now });
+      await repo.postRefusedExitDebt({ tenantId, processId, actorId, occurredAt: now, includeRemoval });
+      const lines = await ledger.listCharges({ tenantId, processId });
+      outcomes.push({ adjustments: lines.filter((line) => line.kind === "ADJUSTMENT").length,
+        due: (await (await createDefaultChargeService()).getPublicSummary(tenantId, processId)).totalDueCents });
+    }
+    assert.deepEqual(outcomes, [{ adjustments: 0, due: 0 }, { adjustments: 1, due: 6000 }]);
+  } finally {
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    resetPriceTableRuntimeForTests();
+    resetTariffRuntimeForTests();
+    resetYardRuntimeForTests();
+  }
+});

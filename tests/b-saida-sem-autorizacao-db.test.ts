@@ -640,7 +640,7 @@ if (!connectionString) {
     const late = await vehicle({ tow: risen });
     await run(`UPDATE impound_processes SET status = 'TRANSFERRED_OUT' WHERE id = $1::uuid`, late);
     await new RlsPrismaImpoundRepository(role!.client as never).postRefusedExitDebt({
-      tenantId: a.tenantId, processId: late, actorId: people.supervisor.userId, occurredAt: new Date(),
+      tenantId: a.tenantId, processId: late, actorId: people.supervisor.userId, occurredAt: new Date(), includeRemoval: true,
     });
     assert.equal(await dueCents(late), 0);
   });

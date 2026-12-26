@@ -1551,7 +1551,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const charges = await createDefaultChargeService();
     await charges.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId);
-    await charges.reconcileRemovalToExit({ ...input, releaseId: randomUUID() });
+    if (input.includeRemoval) await charges.reconcileRemovalToExit({ ...input, releaseId: randomUUID() });
   }
 
   private createLinkedProcessInMemory(input: OtherDestinationExitInput, source: ImpoundProcess): ImpoundProcess {

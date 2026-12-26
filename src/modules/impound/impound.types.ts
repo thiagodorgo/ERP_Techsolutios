@@ -429,6 +429,7 @@ export type ExitAuthorization = {
 };
 
 export type RefusedExitDebtInput = {
+  readonly includeRemoval: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly actorId: string;

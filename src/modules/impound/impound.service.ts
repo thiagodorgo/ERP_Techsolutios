@@ -1912,7 +1912,7 @@ export class ImpoundService {
     const closing = await this.closeLegacyDailies(actor.tenantId, process.id, now, actor.userId);
     if (closing.hold) throw legacyConferencePendingError();
     if (closing.errors > 0) throw legacyDailiesUnpostableError(); // LEGACY_EXIT_CLOSE_DAILIES
-    const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now };
+    const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now, includeRemoval: draft.destinationType !== "SAME_TENANT_YARD" };
     try {
       return await this.repository.performOtherDestinationExit({
         tenantId: actor.tenantId,

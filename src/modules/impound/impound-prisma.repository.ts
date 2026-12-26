@@ -2651,7 +2651,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked || !(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(locked.status)) return; // REFUSED_DEBT_ONLY_IN_YARD
     const { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
     await closeDailiesInReleaseTransaction(input, this.client);
-    await reconcileRemovalToExitInReleaseTransaction({ ...input, releaseId: randomUUID() }, this.client);
+    if (input.includeRemoval) await reconcileRemovalToExitInReleaseTransaction({ ...input, releaseId: randomUUID() }, this.client);
   }
 
   // B-LEG-M01-01b — saída judicial numa ÚNICA tx (wrapper RLS): lock no processo (predicado tenant), revalida a
