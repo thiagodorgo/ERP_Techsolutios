@@ -326,6 +326,29 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const accepted = await post("/for-repair/start", { expected_version: transport.body.data.version });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "RELEASED_FOR_REPAIR");
+
+    // T-03 (requisito): uma alteração do checklist não incrementa o conteúdo e não torna velha a edição.
+    const profile = randomUUID();
+    const second = await impound.createProcess({
+      tenantId, profileId: profile, yardId: yard.id, vehicleUnidentified: false, vehiclePlate: "GHI1J23", vehicleChassis: `CH-${randomUUID()}`, ownerName: "Pessoa de teste", originAuthority: "Autoridade de teste",
+      openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: new Date() },
+    });
+    await impound.applyTransition({ tenantId, processId: second.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: event("IN_REMOVAL", "RECEPTION") });
+    await impound.applyTransition({ tenantId, processId: second.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: event("RECEPTION", "ACTIVE_CUSTODY") });
+    const requirements = [{ code: "MANUAL_RELEASE_CHECK", label: "Documento de teste", required: true }];
+    const standard = await releases.getMemoryReleaseRepositoryForTests().startReleaseAtomic({
+      tenantId, processId: second.id, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements, recipientName: "Pessoa de teste", occurredAt: new Date(), actorId: user.id,
+    });
+    const standardVersion = releaseVersionToken(standard.release);
+    const check = await postTo(second.id, "/checks", { code: "MANUAL_RELEASE_CHECK", satisfied: true });
+    assert.equal(check.status, 200, JSON.stringify(check.body));
+    const readStandard = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${second.id}/release`, { headers: { "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager" } });
+    const viewStandard = await readStandard.json() as any;
+    assert.equal(readStandard.status, 200);
+    assert.equal(viewStandard.data.version, standardVersion);
+    assert.equal(viewStandard.checks.find((item: any) => item.code === "MANUAL_RELEASE_CHECK").satisfied, true);
+    const independent = await postTo(second.id, "/recipient", { expected_version: standardVersion, recipient_city: "Cidade de teste" });
+    assert.equal(independent.status, 200, JSON.stringify(independent.body));
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
