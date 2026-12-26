@@ -38,7 +38,9 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
   const repository = new InMemoryPayoutRepository();
   const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"));
   const recipient = await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor A" });
-  const profile = await service.publishYardPayoutProfile(actorA, {
+  // Perfil histórico incompleto, anterior à validação de publicação.
+  const profile = await repository.publishYardPayoutProfile({
+    tenantId: tenantA, actorId: userA, occurredAt: new Date("2026-01-01T00:00:00Z"),
     yardId: yardA,
     receiptMode: "PLATFORM_ACCOUNT",
     shares: [{ recipientId: recipient.id, percentage: "100" }],
@@ -84,6 +86,7 @@ test("T-23 memória: perfil da organização B não influencia A", async () => {
   const repository = new InMemoryPayoutRepository();
   const service = new PayoutService(repository);
   const recipientB = await service.createRecipient(actorB, { yardId: yardB, displayName: "Recebedor B" });
+  await service.confirmRecipientAccount(actorB, recipientB.id, "conta-opaca-b");
   await service.publishYardPayoutProfile(actorB, {
     yardId: yardB,
     receiptMode: "PLATFORM_ACCOUNT",

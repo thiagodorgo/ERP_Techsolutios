@@ -84,6 +84,11 @@ async function organization(label: string, options: { readonly profile: "platfor
   if (options.confirmed) await payouts().confirmRecipientAccount(actor, recipient.id);
   const profile = options.profile === "none"
     ? null
+    : options.profile === "platform" && !options.confirmed
+    ? await new RlsPrismaPayoutRepository(role.client as PrismaClient).publishYardPayoutProfile({
+        tenantId: tenant, yardId: yard, actorId: user, occurredAt: new Date(), receiptMode: "PLATFORM_ACCOUNT",
+        shares: [{ recipientId: recipient.id, percentage: "100" }],
+      }) // Perfil histórico anterior à validação de publicação.
     : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
       ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
       : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
@@ -173,6 +178,7 @@ test("T-21 (e) -db: republicação persiste data de entrada e ordem herdadas; ve
   const firstAt = new Date("2026-03-01T10:00:00.000Z");
   const secondAt = new Date("2026-04-01T10:00:00.000Z");
   const second = await payouts().createRecipient(org.actor, { yardId: org.yard, displayName: "Sócia sintética" });
+  await payouts().confirmRecipientAccount(org.actor, second.id, "conta-opaca");
   const v1 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => firstAt)
     .publishYardPayoutProfile(org.actor, { yardId: org.yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: org.recipient.id, percentage: "100" }] });
   const v2 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => secondAt)

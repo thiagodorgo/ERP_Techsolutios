@@ -77,6 +77,7 @@ async function organization() {
       target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: batch,
     } });
     const recipient = await payouts.createRecipient(actor, { yardId: yard, displayName: `Recebedor atômico ${index + 1}` });
+    await payouts.confirmRecipientAccount(actor, recipient.id, "conta-opaca");
     profiles.push((await payouts.publishYardPayoutProfile(actor, {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],
     })).id);

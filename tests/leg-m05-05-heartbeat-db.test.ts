@@ -76,6 +76,7 @@ async function organization() {
       target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: mapBatch,
     } });
     const recipient = await payouts.createRecipient(actor, { yardId: yard, displayName: `Recebedor da carga ${index + 1}` });
+    await payouts.confirmRecipientAccount(actor, recipient.id, "conta-opaca");
     await payouts.publishYardPayoutProfile(actor, {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],
     });

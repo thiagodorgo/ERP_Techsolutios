@@ -306,6 +306,7 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   }
   assert.equal(repository.listRules(tenantId).length, 0);
   assert.equal(repository.listRecipients(tenantId).length, 2, "nenhum recebedor inventado");
+  await payouts.confirmRecipientAccount(actor, first.id, "conta-opaca");
   const profile = await payouts.publishYardPayoutProfile(actor, {
     yardId, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: first.id, percentage: "100" }],
   });
