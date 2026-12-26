@@ -141,6 +141,7 @@ model Tenant {
   third_party_vehicle_identity_merge_events ThirdPartyVehicleIdentityMergeEvent[]
   impound_process_checklist_links           ImpoundProcessChecklistLink[]
   authority_credentials                     AuthorityCredential[]
+  authority_credential_access_links           AuthorityCredentialAccessLink[]
   authority_mobile_sessions                 AuthorityMobileSession[]
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
@@ -5982,6 +5983,9 @@ model AuthorityCredential {
   // login, que só expõe authority_name); authority_unit_id liga a unidade da autoridade por id (FK composta).
   registration_number String?
   functional_card     String?
+  agent_phone         String?
+  agent_email         String?
+  access_status       String                     @default("AWAITING_SEND")
   agent_name          String?
   authority_unit_id   String?                   @db.Uuid
   // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A): existentes ficam true (migração); novas nascem
@@ -5996,6 +6000,7 @@ model AuthorityCredential {
   updated_at         DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   authority_unit     AuthorityUnit?             @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
+  access_links       AuthorityCredentialAccessLink[]
   removal_requests   AuthorityRemovalRequest[]
   release_approvals  ImpoundRelease[]           @relation("ReleaseAuthorityApprover") // Ω5P PR-19 — proveniência do ATO (authority_credential_id)
   release_decisions  ReleaseAuthorityDecision[] // Ω5P PR-19 — decisões APPROVED|REJECTED registradas por esta credencial
@@ -6008,6 +6013,24 @@ model AuthorityCredential {
   @@map("authority_credentials")
 }
 
+model AuthorityCredentialAccessLink {
+  id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String              @db.Uuid
+  credential_id String              @db.Uuid
+  token_hash    String
+  expires_at    DateTime            @db.Timestamptz(6)
+  sent_at       DateTime?           @db.Timestamptz(6)
+  used_at       DateTime?           @db.Timestamptz(6)
+  revoked_at    DateTime?           @db.Timestamptz(6)
+  created_by    String?             @db.Uuid
+  created_at    DateTime            @default(now()) @db.Timestamptz(6)
+  tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([token_hash])
+  @@index([tenant_id, credential_id], map: "authority_credential_access_links_tenant_credential_idx")
+  @@map("authority_credential_access_links")
+}
 // B-APP-AUTORIDADE-a (M-06/M-02) — AuthorityMobileSession: SESSÃO PERSISTENTE do PWA MÓVEL da AUTORIDADE. O jti
 // cunhado no login vive numa LINHA (revoked_at NULL) e o logout a carimba — a revogação é o ÚNICO grampo de
 // invalidação server-side (o token JWE sozinho NÃO prova vida, D-APP-AUTH). TABELA MUTÁVEL (revoke) — SEM trigger
