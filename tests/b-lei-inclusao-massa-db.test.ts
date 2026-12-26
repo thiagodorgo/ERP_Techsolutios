@@ -217,15 +217,10 @@ if (!connectionString) {
     // 3. Lotes no banco com o saldo IGUAL ao da guia na data do leilão (CA-02), lido com o usuário real.
     const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
     const charge = await createDefaultChargeService();
-    const eventRow = await admin.$queryRaw<Array<{ auction_on: Date }>>(
-      "SELECT auction_on FROM auction_events WHERE tenant_id = $1::uuid AND id = $2::uuid", t.tenantId, eventId,
-    );
+    const eventRow = await admin.$queryRaw<Array<{ auction_on: Date }>>`SELECT auction_on FROM auction_events WHERE tenant_id = ${t.tenantId}::uuid AND id = ${eventId}::uuid`;
     const auctionOnStr = eventRow[0]!.auction_on.toISOString().slice(0, 10);
 
-    const lots = await admin.$queryRaw<Array<{ process_id: string; balance_snapshot: string | null; balance_as_of: Date | null; balance_as_of_source: string | null }>>(
-      "SELECT process_id::text AS process_id, balance_snapshot::text AS balance_snapshot, balance_as_of, balance_as_of_source FROM auction_lots WHERE tenant_id = $1::uuid AND event_id = $2::uuid ORDER BY process_id",
-      t.tenantId, eventId,
-    );
+    const lots = await admin.$queryRaw<Array<{ process_id: string; balance_snapshot: string | null; balance_as_of: Date | null; balance_as_of_source: string | null }>>`SELECT process_id::text AS process_id, balance_snapshot::text AS balance_snapshot, balance_as_of, balance_as_of_source FROM auction_lots WHERE tenant_id = ${t.tenantId}::uuid AND event_id = ${eventId}::uuid ORDER BY process_id`;
     assert.equal(lots.length, 3, "3 lotes no banco");
     for (const lot of lots) {
       const stmt = await charge.getStatement(actor(t), lot.process_id, new Date(), auctionOnStr);
@@ -237,10 +232,7 @@ if (!connectionString) {
     }
 
     // 4. O inapto não tem lote.
-    const inelLots = await admin.$queryRaw<Array<{ id: string }>>(
-      "SELECT id FROM auction_lots WHERE tenant_id = $1::uuid AND process_id = $2::uuid",
-      t.tenantId, ineligible.processId,
-    );
+    const inelLots = await admin.$queryRaw<Array<{ id: string }>>`SELECT id FROM auction_lots WHERE tenant_id = ${t.tenantId}::uuid AND process_id = ${ineligible.processId}::uuid`;
     assert.equal(inelLots.length, 0, "inapto não pode ter lote");
   });
 
