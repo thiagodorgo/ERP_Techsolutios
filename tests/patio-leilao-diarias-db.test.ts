@@ -469,6 +469,7 @@ if (!connectionString) {
   // AuctionService Prisma pela API pública que o plano cria (portas 7 a 10). Na `main` o construtor tem 6 parâmetros.
   async function prismaAuctionServiceWith(ports: { closeDailies?: (t: string, p: string, now: Date, a?: string) => Promise<unknown>; chargeState?: (t: string, p: string, now: Date) => Promise<unknown> }) {
     const [repository, impound, auctionPorts, charge, notifications] = await Promise.all([createPrismaAuctionRepository(), createPrismaImpoundRepository(), createPrismaAuctionPorts(), createDefaultChargeService(), createDefaultNotificationService()]);
+    const [{ RlsUserAccessScopeRepository }, { prisma }] = await Promise.all([import("../src/modules/core-saas/repositories/user-access-scope.repository.js"), import("../src/database/prisma.js")]);
     const Ctor = AuctionService as unknown as new (...args: unknown[]) => InstanceType<typeof AuctionService>;
     return new Ctor(
       repository,
@@ -482,7 +483,7 @@ if (!connectionString) {
       async () => true,
       async () => true,
       undefined,
-      undefined,
+      new RlsUserAccessScopeRepository(prisma),
       (t: string, p: string) => notifications.dispatchService!.getOwnerArSummary(t, p),
     );
   }
@@ -554,10 +555,17 @@ if (!connectionString) {
     return charge.settle(who, ctx.processId, await settleFullBodyDb(charge, ctx.tenantId, ctx.processId, note));
   }
 
+  // Quitado que CONTINUA no leilão: a quitação do balcão já retira o veículo sozinha (B-LEI-RETIRADA-QUITADO), então este
+  // estado só existe em processo quitado antes da regra. O carimbo vai direto pelo repositório, sem a retirada.
   async function quitAll(ctx: Ctx): Promise<void> {
     const charge = await createDefaultChargeService();
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
-    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
+    await stampSettledDb(ctx);
+  }
+
+  async function stampSettledDb(ctx: Ctx): Promise<void> {
+    const repo = await createPrismaChargeRepository();
+    await repo.settleProcess({ tenantId: ctx.tenantId, processId: ctx.processId, estornos: [], note: "quitado antes da regra", actorId: ctx.userId, occurredAt: new Date() });
   }
 
   function deferred() {
@@ -1767,7 +1775,7 @@ ${thaw.out}`;
     const withdrawAt = new Date(t0 + 94 * MS_PER_DAY);
     await prepBackdated(ctx, prepAt);
     await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
+    await stampSettledDb(ctx);
     await auctionRepo.withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", actorId: ctx.userId, occurredAt: withdrawAt });
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual(

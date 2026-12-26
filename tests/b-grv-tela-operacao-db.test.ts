@@ -39,9 +39,9 @@ if (!connectionString) {
   ] as const;
   const GESTORES = ["legacy_unit_manager", "legacy_unit_authority_manager"] as const;
 
-  type Local = { filial: string; patio: string; area: string; vaga: string; perfil: string; processo: string; notificacao: string; tabela: string; tarifa: string };
+  type Local = { filial: string; grupo: string; patio: string; area: string; vaga: string; perfil: string; processo: string; notificacao: string; tabela: string; tarifa: string };
   type Pessoa = { readonly userId: string; readonly headers: Record<string, string>; readonly permissoes: ReadonlySet<string> };
-  type Mundo = { h: SessaoRealHarness; org: string; outraOrg: string; a: Local; b: Local; fora: Local; pessoas: Map<string, Pessoa> };
+  type Mundo = { h: SessaoRealHarness; org: string; outraOrg: string; a: Local; b: Local; fora: Local; pessoas: Map<string, Pessoa>; releaseVersion: string };
 
   let mundoPromise: Promise<Mundo> | undefined;
   let harness: SessaoRealHarness | undefined;
@@ -119,7 +119,8 @@ if (!connectionString) {
     const filial = await insertFilialSql(h.admin, org, { name: `Filial ${letra}` });
     // A diária do perfil tem serviço e tarifa vigentes: abrir a liberação fecha o livro do processo.
     const diaria = await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: `Diária ${letra}` } });
-    const patio = await h.admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio ${letra}`, address: `Rua ${letra}` } });
+    const grupo = await h.admin.yardGroup.create({ data: { tenant_id: org, name: `Grupo ${letra}` } });
+    const patio = await h.admin.yard.create({ data: { tenant_id: org, branch_id: filial, yard_group_id: grupo.id, name: `Pátio ${letra}`, address: `Rua ${letra}` } });
     const area = await h.admin.yardArea.create({ data: { tenant_id: org, yard_id: patio.id, kind: "BLOCK", name: `Área ${letra}` } });
     const vaga = await h.admin.yardSpot.create({ data: { tenant_id: org, area_id: area.id, code: `V-${letra}` } });
     const perfil = await h.admin.jurisdictionProfile.create({
@@ -131,7 +132,7 @@ if (!connectionString) {
     const processo = await novoProcesso(h, org, { patio: patio.id, perfil: perfil.id });
     const tabela = await h.admin.priceTable.create({ data: { tenant_id: org, branch_id: filial, name: `Tabela ${letra}`, currency: "BRL", status: "published", is_active: true } });
     const tarifa = await h.admin.tariff.create({ data: { tenant_id: org, price_table_id: tabela.id, service_catalog_id: diaria.id, unit_price: 100, currency: "BRL", origin: "manual", name: `Diária ${letra}`, status: "active", is_active: true } });
-    return { filial, patio: patio.id, area: area.id, vaga: vaga.id, perfil: perfil.id, processo, notificacao: await novaNotificacao(h, org, processo), tabela: tabela.id, tarifa: tarifa.id };
+    return { filial, grupo: grupo.id, patio: patio.id, area: area.id, vaga: vaga.id, perfil: perfil.id, processo, notificacao: await novaNotificacao(h, org, processo), tabela: tabela.id, tarifa: tarifa.id };
   }
 
   async function montar(): Promise<Mundo> {
@@ -142,11 +143,22 @@ if (!connectionString) {
     const base = { h, org, outraOrg, a: await novoLocal(h, org, "A"), b: await novoLocal(h, org, "B"), fora: await novoLocal(h, outraOrg, "C") };
     const pessoas = new Map<string, Pessoa>();
     for (const papel of PATIO) pessoas.set(papel, await pessoa(base, papel.replace("legacy_", "").replaceAll("_", "-"), [papel]));
-    return { ...base, pessoas };
+    // A matriz consulta processos sem liberação. A versão bem formada vem de uma abertura real separada,
+    // para chegar ao recorte/404 sem fabricar um token nem alterar os processos observados na matriz.
+    const fixtureProcesso = await novoProcesso(h, org, base.a);
+    const fixture = await requestJson(h.baseUrl, `/api/v1/impound-processes/${fixtureProcesso}/release/start`, {
+      method: "POST", headers: { ...pessoas.get("legacy_unit_manager")!.headers, "x-screen-path": "/patios/liberacoes" }, body: {},
+    });
+    const releaseVersion = (fixture.body.data as { version?: unknown } | undefined)?.version;
+    if (fixture.status !== 201 || typeof releaseVersion !== "string") throw new Error(`Falha abrindo liberação da fixture: ${fixture.status}`);
+    return { ...base, pessoas, releaseVersion };
   }
 
   type Resposta = { status: number; reason?: string; texto: string };
   async function chamar(m: Mundo, quem: Pessoa, metodo: string, caminho: string, corpo?: unknown, pagina?: string): Promise<Resposta> {
+    if (metodo === "POST" && /^\/impound-processes\/[^/]+\/release\/(?:recipient|transport|consume)$/.test(caminho)) {
+      corpo = { ...(corpo as Record<string, unknown>), expected_version: m.releaseVersion };
+    }
     const resposta = await requestJson(m.h.baseUrl, `/api/v1${caminho}`, {
       method: metodo,
       headers: { ...quem.headers, ...(pagina ? { "x-screen-path": pagina } : {}) },
@@ -180,7 +192,7 @@ if (!connectionString) {
     { nome: "emitir notificação", metodo: "POST", permissoes: ["impound:notify"], pagina: () => "/patios/notificacoes", caminho: (l) => `${p}/${l.processo}/notifications/${l.notificacao}/issue`, corpo: () => ({ channel: "POSTAL" }), recursoProprio: "notificacao" },
     { nome: "dispensar notificação", metodo: "POST", permissoes: ["impound:notify"], pagina: () => "/patios/notificacoes", caminho: (l) => `${p}/${l.processo}/notifications/${l.notificacao}/waive`, corpo: () => ({ reason: "Motivo sintético" }), recursoProprio: "notificacao", sucesso: 200 },
     { nome: "prévia da entrada", metodo: "GET", permissoes: ["impound:read", "charging:read"], pagina: () => "/patios/processos", caminho: (l) => `${p}/entry-charge-preview?profile_id=${l.perfil}&yard_id=${l.patio}`, sucesso: 200 },
-    { nome: "criar pátio", metodo: "POST", permissoes: ["yard:create"], pagina: () => "/patios/patios", caminho: () => "/yards", corpo: (l) => ({ name: `Pátio novo ${randomUUID().slice(0, 6)}`, address: "Rua Nova", branch_id: l.filial }), sucesso: 201 },
+    { nome: "criar pátio", metodo: "POST", permissoes: ["yard:create"], pagina: () => "/patios/patios", caminho: () => "/yards", corpo: (l) => ({ name: `Pátio novo ${randomUUID().slice(0, 6)}`, address: "Rua Nova", branch_id: l.filial, yard_group_id: l.grupo }), sucesso: 201 },
     { nome: "editar pátio", metodo: "PATCH", permissoes: ["yard:update"], pagina: () => "/patios/patios", caminho: (l) => `/yards/${l.patio}`, corpo: () => ({ capacity_hint: 40 }), sucesso: 200 },
     { nome: "criar área", metodo: "POST", permissoes: ["yard:create"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yards/${l.patio}/areas`, corpo: () => ({ kind: "BLOCK", name: `Área ${randomUUID().slice(0, 6)}` }), sucesso: 201 },
     { nome: "editar área", metodo: "PATCH", permissoes: ["yard:update"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yard-areas/${l.area}`, corpo: () => ({ covered: true }), sucesso: 200 },

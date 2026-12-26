@@ -1,6 +1,6 @@
 /**
- * Ω1b-2 — contrato de geocodificação (endereço → coordenada). Implementações: NominatimGeocoder
- * (dev, throttle + cache + timeout) e NoopGeocoder (CI/prod/desligado). O serviço de OS decide QUANDO
+ * Ω1b-2 — contrato de geocodificação (endereço → coordenada). Implementações: AmazonLocationGeocoder
+ * (AWS) e NoopGeocoder (CI/prod/desligado). O serviço de OS decide QUANDO
  * chamar (só quando falta coord) e persiste o resultado nas colunas da OS, que são o cache durável.
  */
 
@@ -19,7 +19,7 @@ export type GeocodeResult = {
 
 export interface Geocoder {
   /** Resolve a query para uma coordenada; `null` quando o provedor não encontra o endereço. */
-  geocode(query: GeocodeQuery): Promise<GeocodeResult | null>;
+  geocode(query: GeocodeQuery, tenantId?: string): Promise<GeocodeResult | null>;
   /**
    * `false` quando a geocodificação está desabilitada (NoopGeocoder). Permite ao serviço dar uma
    * razão HONESTA ("desabilitada") em vez de "endereço não localizado" — o botão nunca mente.

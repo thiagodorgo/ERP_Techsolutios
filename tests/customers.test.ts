@@ -18,13 +18,13 @@ test("customers service cria, lista, busca, atualiza, desativa e isola tenants",
   try {
     const first = await service.create(managerA, {
       name: "Cliente Exemplo",
-      document: "12345678901",
+      document: "52998224725",
       phone: "+55 41 99999-9999",
       email: "cliente@example.com",
       city: "Curitiba",
       state: "PR",
     });
-    const second = await service.create(managerA, { name: "Cliente Secundario" });
+    const second = await service.create(managerA, { name: "Cliente Secundario", document: "11144477735", phone: "11999990000" });
 
     assert.equal(first.isActive, true);
     assert.equal(first.tenantId, tenantA);
@@ -49,11 +49,11 @@ test("customers service cria, lista, busca, atualiza, desativa e isola tenants",
     assert.equal(inactive.items[0].id, second.id);
 
     await assert.rejects(
-      () => service.create(managerA, { name: "Duplicado", document: "12345678901" }),
+      () => service.create(managerA, { name: "Duplicado", document: "52998224725", phone: "11999990000" }),
       /already exists/,
     );
 
-    const sameDocOtherTenant = await service.create(managerB, { name: "Cliente B", document: "12345678901" });
+    const sameDocOtherTenant = await service.create(managerB, { name: "Cliente B", document: "52998224725", phone: "11999990000" });
     assert.equal(sameDocOtherTenant.tenantId, tenantB);
 
     await assert.rejects(() => service.get(managerB, first.id), /Customer was not found/);

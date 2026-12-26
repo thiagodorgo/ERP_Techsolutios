@@ -91,10 +91,10 @@ if (!connectionString) {
       const systemRoles = await admin.$queryRawUnsafe<Array<{ id: string; key: string }>>("SELECT id, key FROM roles WHERE tenant_id IS NULL ORDER BY key");
       const seeded = new Set(systemRoles.map((r) => r.key));
       const grants = ROLE_PERMISSIONS as Record<string, readonly string[]>;
-      const gate = (key: string) => (grants[key] ?? []).includes("charging:create") && (grants[key] ?? []).includes("screen:impound_charges");
+      const gate = (key: string) => (grants[key] ?? []).includes("charging:entry_items") && (grants[key] ?? []).includes("screen:impound_charges");
       const expected200 = DEFAULT_ROLES.filter((key) => seeded.has(key) && gate(key)).sort();
       // R1-A1: a interseção do catálogo é de 7 papéis; o banco provisiona os semeados (platform_admin não é semeado).
-      assert.deepEqual(DEFAULT_ROLES.filter(gate).sort(), ["legacy_unit_authority_manager", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "platform_admin", "super_admin", "tenant_admin"]);
+      assert.deepEqual(DEFAULT_ROLES.filter(gate).sort(), ["legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager", "legacy_yard_operator", "legacy_yard_supervisor", "manager", "platform_admin", "super_admin", "tenant_admin"]);
       assert.ok(seeded.has("legacy_release_operator"), "papel de liberação semeado");
 
       // Recorte fail-closed: sem linha de escopo o usuário não vê nada; o padrão aqui é a organização inteira.
@@ -151,7 +151,7 @@ if (!connectionString) {
         if (result.status === 200) got200.push(roleRow.key);
       }
       assert.deepEqual(got200.sort(), expected200);
-      assert.equal(got200.includes("legacy_release_operator"), false);
+      assert.equal(got200.includes("legacy_release_operator"), true);
 
       const forged = await options("token-forjado", a.processId);
       assert.equal(forged.status, 401, JSON.stringify(forged.body));

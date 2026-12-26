@@ -162,7 +162,7 @@ if (!connectionString) {
     const tables = [
       "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
       "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
-      "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
+      "user_access_scopes", "yards", "branches", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -215,15 +215,18 @@ if (!connectionString) {
     assert.ok(page.items.every((item) => item.tenantId === undefined || true), "item listado NÃO carrega tenant_id na linha do domínio");
     assert.equal(page.summary.total, 2, "o resumo conta o universo do escopo, não do tenant inteiro");
     assert.equal(page.summary.totalAmount, "160.00", "soma decimal canônica dos pátios acessíveis");
+    assert.equal(page.totalAmountCents, 16000, "T-03: total exclui outro pátio e outra organização");
     assert.equal(page.summary.byStatus.CONFIRMED, 0, "o CONFIRMED do pátio B não entra no resumo");
     assert.equal(page.summary.stuck, 1, "só a PROCESSING emitida há 3 dias está presa");
 
     const processing = await service.listFiscalDocuments(actor, { status: "PROCESSING" });
-    assert.equal(processing.pagination.totalItems, 1);
-    assert.equal(processing.items[0]!.totalAmount, "150.00");
-    assert.equal(typeof processing.items[0]!.totalAmount, "string", "totalAmount é string decimal, nunca Number");
-    assert.equal(processing.items[0]!.isStuck, true);
-    assert.equal(processing.items[0]!.number, "NFS-1");
+    assert.equal(processing.pagination.totalItems, 2, "DRAFT integra processamento conforme decisão do dono");
+    assert.equal(processing.totalAmountCents, 16000, "T-02: total inclui PROCESSING e DRAFT");
+    const stuck = processing.items.find((item) => item.number === "NFS-1")!;
+    assert.equal(stuck.totalAmount, "150.00");
+    assert.equal(typeof stuck.totalAmount, "string", "totalAmount é string decimal, nunca Number");
+    assert.equal(stuck.isStuck, true);
+    assert.ok(processing.items.every((item) => item.status === "PROCESSING"));
 
     const draftOnly = await service.listFiscalDocuments(actor, { status: "DRAFT" });
     assert.equal(draftOnly.items[0]!.isStuck, false, "DRAFT nunca é presa");
@@ -234,10 +237,29 @@ if (!connectionString) {
     assert.equal(empty.pagination.totalItems, 0);
     assert.equal(empty.summary.total, 0);
     assert.equal(empty.summary.totalAmount, "0.00");
+    assert.equal(empty.totalAmountCents, 0);
 
     // RLS sob role efêmera: o tenant alheio continua invisível na tabela crua.
     const role = await createEphemeralRole(client, connectionString);
     try {
+      const scopedService = new FiscalDocumentService(
+        new PrismaFiscalDocumentRepository(role.client),
+        new FiscalService(new RlsPrismaFiscalRepository(role.client)),
+        new RlsPrismaProcessPartyRoleRepository(role.client),
+        new PrismaFiscalYardAuthorizer(role.client),
+      );
+      const query = { q: "tomador", tenant_id: foreign.tenantId };
+      const withoutPersonal = await scopedService.listFiscalDocuments(actor, query);
+      assert.equal(withoutPersonal.pagination.totalItems, 0, "sem leitura pessoal a busca não revela nome");
+      assert.equal(withoutPersonal.totalAmountCents, 0);
+      const withPersonal = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+      const scopedList = await scopedService.listFiscalDocuments(withPersonal, query);
+      const scopedReport = await scopedService.reportFiscalDocuments(withPersonal, query);
+      assert.equal(scopedList.pagination.totalItems, 2, "pátio B e tenant forjado ficam fora");
+      assert.equal(scopedList.totalAmountCents, 16000);
+      assert.equal(scopedReport.items.length, 2);
+      assert.equal(scopedReport.totalAmountCents, 16000);
+      assert.ok(scopedReport.items.every((item) => item.yardId === ctx.yardId));
       const scoped = await withTenantRls(role.client, ctx.tenantId, async (tx: any) => {
         const own = await tx.$queryRaw<Array<{ n: number }>>`
           SELECT count(*)::int AS n FROM fiscal_documents WHERE tenant_id = ${ctx.tenantId}::uuid`;
@@ -255,6 +277,7 @@ if (!connectionString) {
   test("F1 db: paginação e total correm no banco (LIMIT/OFFSET) preservando ordem, resumo e isolamento", async () => {
     const ctx = await seed("f1-page");
     const foreign = await seed("f1-page-foreign");
+    const third = await seed("f1-page-third");
     const base = new Date("2026-12-01T12:00:00.000Z");
 
     await client.$executeRawUnsafe(
@@ -291,13 +314,14 @@ if (!connectionString) {
     for (const doc of yardDocs) {
       const { processId, chargeId } = await makeProcessCharge(doc.amount);
       await insertDoc(ctx, {
-        yardId: ctx.yardId, processId, chargeId, status: "PROCESSING",
-        totalAmount: doc.amount, number: doc.number, issuedAt: new Date(base.getTime() - DAY_MS), createdAt: doc.createdAt,
+        yardId: ctx.yardId, processId, chargeId, status: doc.number === "NFS-3" ? "UNKNOWN" : "PROCESSING",
+        totalAmount: doc.amount, number: doc.number, issuedAt: doc.createdAt, createdAt: doc.createdAt,
       });
     }
     // 1 nota fora do escopo (pátio B) e 1 no tenant alheio — não podem vazar nem para o resumo.
     await insertDoc(ctx, { yardId: ctx.secondYardId, processId: ctx.secondProcessId, chargeId: ctx.chargeIds[2]!, status: "CONFIRMED", totalAmount: "999.00" });
     await insertDoc(foreign, { yardId: foreign.yardId, processId: foreign.processId, chargeId: foreign.chargeIds[0]!, status: "CONFIRMED", totalAmount: "1234.00" });
+    await insertDoc(third, { yardId: third.yardId, processId: third.processId, chargeId: third.chargeIds[0]!, status: "CONFIRMED", totalAmount: "777.00" });
 
     const authorizer = new PrismaFiscalYardAuthorizer(client);
     const service = new FiscalDocumentService(
@@ -322,14 +346,61 @@ if (!connectionString) {
     assert.equal(page3.items.length, 1);
 
     const ordered = [...page1.items, ...page2.items, ...page3.items];
-    assert.deepEqual(ordered.map((item) => item.number), ["NFS-5", "NFS-4", "NFS-3", "NFS-2", "NFS-1"], "ordem created_at DESC, id DESC sai do banco");
+    assert.deepEqual(ordered.map((item) => item.number), ["NFS-5", "NFS-4", "NFS-3", "NFS-2", "NFS-1"], "ordem issued_at DESC, id DESC sai do banco");
     assert.equal(new Set(ordered.map((item) => item.id)).size, 5, "páginas cobrem as 5 notas sem duplicar nem perder");
+
+    // T-02: mesmos filtros e soma integral para lista e relatório no repositório PostgreSQL.
+    const filteredQuery = { status: "PROCESSING", q: "nfs-", sort: "issued_at:asc",
+      issued_from: new Date(base.getTime() + 60_000).toISOString(),
+      issued_to: new Date(base.getTime() + 180_000).toISOString(), pageSize: "2" };
+    const filtered = await service.listFiscalDocuments(actor, filteredQuery);
+    const report = await service.reportFiscalDocuments(actor, filteredQuery);
+    assert.deepEqual(filtered.items.map((item) => item.number), ["NFS-2", "NFS-3"]);
+    assert.deepEqual(report.items.map((item) => item.number), ["NFS-2", "NFS-3", "NFS-4"]);
+    assert.equal(filtered.pagination.totalItems, 3);
+    assert.equal(filtered.totalAmountCents, 8000);
+    assert.equal(report.totalAmountCents, 8000);
+    assert.equal(report.items.find((item) => item.number === "NFS-3")?.status, "PROCESSING", "T-04f: UNKNOWN aparece como processamento também no relatório");
+    assert.equal((await service.listFiscalDocuments(actor, { q: "%" })).pagination.totalItems, 0);
+    const numbers = await service.listFiscalDocuments(actor, { sort: "number:asc" });
+    const amounts = await service.reportFiscalDocuments(actor, { sort: "amount_cents:desc" });
+    assert.deepEqual(numbers.items.map((item) => item.number), ["NFS-1", "NFS-2", "NFS-3", "NFS-4", "NFS-5"]);
+    assert.deepEqual(amounts.items.map((item) => item.number), ["NFS-1", "NFS-4", "NFS-3", "NFS-2", "NFS-5"]);
+    assert.equal(amounts.totalAmountCents, 23500);
 
     const summary = page1.summary;
     assert.equal(summary.total, 5, "resumo conta o universo do escopo (5 notas do pátio A)");
     assert.equal(summary.totalAmount, "235.00", "soma decimal canônica do universo");
     assert.equal(summary.byStatus.PROCESSING, 5);
     assert.equal(summary.byStatus.CONFIRMED, 0, "o CONFIRMED do pátio B e do tenant alheio não entra no resumo");
+
+    // T-03: no banco real, o limite aceita 100 e recusa 101 sem entregar página truncada.
+    for (let i = 0; i < 95; i++) {
+      const { processId, chargeId } = await makeProcessCharge("1.00");
+      await insertDoc(ctx, { yardId: ctx.yardId, processId, chargeId, status: "CONFIRMED", totalAmount: "1.00", number: `L-${i}` });
+      if (i === 19) {
+        // T-01: 25 notas visíveis, três organizações semeadas, 12/12/1 e total integral.
+        const pages = await Promise.all([1, 2, 3].map((page) => service.listFiscalDocuments(actor, { page: String(page) })));
+        assert.deepEqual(pages.map((page) => page.items.length), [12, 12, 1]);
+        assert.ok(pages.every((page) => page.pagination.totalItems === 25 && page.totalAmountCents === 25500));
+        const ids = pages.flatMap((page) => page.items.map((item) => item.id));
+        assert.equal(new Set(ids).size, 25);
+        const orderedItems = pages.flatMap((page) => page.items);
+        assert.ok(orderedItems.every((item) => item.yardId === ctx.yardId));
+        assert.ok(orderedItems.slice(0, 5).every((item) => item.issuedAt !== null));
+        const nullDates = orderedItems.slice(5);
+        assert.equal(nullDates.length, 20);
+        assert.ok(nullDates.every((item) => item.issuedAt === null));
+        assert.deepEqual(nullDates.map((item) => item.id), nullDates.map((item) => item.id).sort((a, b) => b.localeCompare(a)));
+      }
+    }
+    const atLimit = await service.reportFiscalDocuments(actor, {});
+    assert.equal(atLimit.pagination.totalItems, 100);
+    assert.equal(atLimit.items.length, 100);
+    assert.equal(atLimit.totalAmountCents, 33000);
+    const extra = await makeProcessCharge("1.00");
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: extra.processId, chargeId: extra.chargeId, status: "CONFIRMED", totalAmount: "1.00", number: "L-extra" });
+    await assert.rejects(service.reportFiscalDocuments(actor, {}), (error: { reason?: string }) => error.reason === "report_limit_exceeded");
   });
 
   // B-NFSE-TELA · F3 — o painel da ficha pede `processId`. O processo entra no UNIVERSO (itens, contagem e resumo) sob o
@@ -354,6 +425,26 @@ if (!connectionString) {
       new PrismaFiscalYardAuthorizer(client),
     );
     const actor = actorOf(ctx);
+
+    // T-02: os filtros usam a filial e o perfil do processo, sempre dentro do escopo concedido.
+    const { branchId, profileId } = await withTenantRls(client, ctx.tenantId, async (tx: any) => {
+      const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO branches (tenant_id, name, code) VALUES (${ctx.tenantId}::uuid, 'Filial fiscal', 'FISCAL') RETURNING id`;
+      const [process] = await tx.$queryRaw<Array<{ profile_id: string }>>`
+        UPDATE impound_processes SET branch_id = ${branch.id}::uuid
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid RETURNING profile_id`;
+      return { branchId: branch.id, profileId: process.profile_id };
+    });
+    const unitQuery = { branch_id: branchId, jurisdiction_profile_id: profileId };
+    const unitList = await service.listFiscalDocuments(actor, unitQuery);
+    const unitReport = await service.reportFiscalDocuments(actor, unitQuery);
+    assert.equal(unitList.pagination.totalItems, 2);
+    assert.equal(unitList.totalAmountCents, 16000);
+    assert.equal(unitList.summary.total, 2);
+    assert.deepEqual(unitReport.items.map((item) => item.id), unitList.items.map((item) => item.id));
+    assert.equal(unitReport.totalAmountCents, 16000);
+    assert.equal((await service.listFiscalDocuments(actor, { branch_id: randomUUID() })).pagination.totalItems, 0);
+    assert.equal((await service.reportFiscalDocuments(actor, { jurisdiction_profile_id: randomUUID() })).pagination.totalItems, 0);
 
     const own = await service.listFiscalDocuments(actor, { processId: ctx.processId, pageSize: "100" });
     assert.equal(own.pagination.totalItems, 2);

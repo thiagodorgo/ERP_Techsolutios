@@ -2,6 +2,7 @@ import { env } from "../../config/env.js";
 import { haversineMeters } from "../telemetry/haversine.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 import {
+  REMOVAL_UNDER_REVIEW,
   createPrismaAuthorityRemovalTrackingRepository,
   type AuthorityRemovalTrackingRepository,
   type RemovalTrackingRecord,
@@ -45,6 +46,7 @@ export type RemovalTrackingView = {
 
 export type RemovalTrackingResult =
   | { readonly kind: "ok"; readonly value: RemovalTrackingView }
+  | { readonly kind: "under_review" }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "not_found" };
 
@@ -67,6 +69,7 @@ export class AuthorityRemovalTrackingService {
       credentialId: session.credentialId,
       requestId: input.requestId,
     });
+    if (record === REMOVAL_UNDER_REVIEW) return { kind: "under_review" };
     return record ? { kind: "ok", value: toTrackingView(record, this.deps.now?.() ?? Date.now()) } : { kind: "not_found" };
   }
 }

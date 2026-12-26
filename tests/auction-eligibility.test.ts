@@ -45,6 +45,7 @@ import {
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext, AuctionProfile } from "../src/modules/auction/auction.types.js";
 import type { ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -52,8 +53,10 @@ const TARIFF = 40;
 
 type Ctx = { tenantId: string; processId: string; profileId: string; dailyServiceCatalogId: string; enteredAt: Date };
 
-function actor(tenantId: string): AuctionActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
+async function actor(tenantId: string): Promise<AuctionActorContext> {
+  const userId = randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return { tenantId, userId, roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
 }
 
 async function reset(): Promise<string> {
@@ -211,8 +214,8 @@ async function addNotification(tenantId: string, processId: string, kind: Notifi
     });
     if (kind === "OWNER_INITIAL" && returnedAt) {
       const service = createMemoryNotificationService().dispatchService!;
-      const [dispatch] = await service.list(actor(tenantId), processId, result.notification.id);
-      await service.recordReturn(actor(tenantId), processId, result.notification.id, dispatch!.id, {
+      const [dispatch] = await service.list(await actor(tenantId), processId, result.notification.id);
+      await service.recordReturn(await actor(tenantId), processId, result.notification.id, dispatch!.id, {
         returned_at: returnedAt.toISOString(),
         result: "REFUSED",
       });
@@ -236,7 +239,7 @@ test("(1) happy path: as 6 pré-condições satisfeitas ⇒ AUCTION_ELIGIBLE, N�
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY) });
   await completeTrail(tenantId, ctx.processId);
   const auction = createMemoryAuctionService();
-  const who = actor(tenantId);
+  const who = await actor(tenantId);
 
   const view = await auction.markEligible(who, ctx.processId);
   assert.equal(view.status, "AUCTION_ELIGIBLE");
@@ -259,7 +262,7 @@ test("(2a) sem trilha ⇒ auction_notification_trail_incomplete", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY) });
   // scope público + D+60 ok + cadeia ok + sem release; falta SÓ a trilha (nenhuma notificação).
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_notification_trail_incomplete");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_notification_trail_incomplete");
 });
 
 test("(2b) OWNER_INITIAL presente mas NÃO emitido (DUE) + trilha completa ⇒ auction_owner_initial_missing (PISO)", async () => {
@@ -269,14 +272,14 @@ test("(2b) OWNER_INITIAL presente mas NÃO emitido (DUE) + trilha completa ⇒ a
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY), ownerNotifDays: 0, noticeEdictDay: 30 });
   await addNotification(tenantId, ctx.processId, "COMPLEMENTARY_EDICT", true);
   await addNotification(tenantId, ctx.processId, "OWNER_INITIAL", false); // DUE, não ISSUED
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_owner_initial_missing");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_owner_initial_missing");
 });
 
 test("(2c) antes de D+60 (auctionEligibleDay=60) ⇒ auction_deadline_not_reached", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 30 * MS_PER_DAY), auctionEligibleDay: 60 });
   await completeTrail(tenantId, ctx.processId, new Date(Date.now() - 30 * MS_PER_DAY));
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_deadline_not_reached");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_deadline_not_reached");
 });
 
 test("(2d) auctionEligibleDay=0 zerado ⇒ PISO 60 barra (auction_deadline_not_reached) — fecha o furo do prazo", async () => {
@@ -284,7 +287,7 @@ test("(2d) auctionEligibleDay=0 zerado ⇒ PISO 60 barra (auction_deadline_not_r
   // t0 = -30d. Sem PISO, auctionEligibleDay=0 ⇒ prazo=0 ⇒ elegível. COM o PISO 60d ⇒ deadline=t0+60d>now ⇒ barrado.
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 30 * MS_PER_DAY), auctionEligibleDay: 0 });
   await completeTrail(tenantId, ctx.processId, new Date(Date.now() - 30 * MS_PER_DAY));
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_deadline_not_reached");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_deadline_not_reached");
 });
 
 test("(2e) ownerNotifDays=0 zerado + OWNER_INITIAL ausente ⇒ PISO OWNER_INITIAL barra (auction_owner_initial_missing) — fecha o furo do PR-09", async () => {
@@ -293,7 +296,7 @@ test("(2e) ownerNotifDays=0 zerado + OWNER_INITIAL ausente ⇒ PISO OWNER_INITIA
   // perfil, MAS o PISO exige OWNER_INITIAL emitido INDEPENDENTE do perfil ⇒ leilão sem notificar o dono é BARRADO.
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY), ownerNotifDays: 0, noticeEdictDay: 30 });
   await addNotification(tenantId, ctx.processId, "COMPLEMENTARY_EDICT", true);
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_owner_initial_missing");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_owner_initial_missing");
 });
 
 test("(2f) cadeia quebrada ⇒ auction_chain_broken", async () => {
@@ -316,10 +319,10 @@ test("(2f) cadeia quebrada ⇒ auction_chain_broken", async () => {
     async () => true,
     async () => true,
     async () => true,
-    undefined,
+    getMemoryUserAccessScopeStoreForTests(),
     (t, p) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(t, p),
   );
-  await expectReason(broken.markEligible(actor(tenantId), ctx.processId), "auction_chain_broken");
+  await expectReason(broken.markEligible(await actor(tenantId), ctx.processId), "auction_chain_broken");
 });
 
 test("(2g) liberação em curso (dossiê FOR_REPAIR montado, processo ainda ACTIVE_CUSTODY) ⇒ auction_release_in_progress", async () => {
@@ -330,15 +333,15 @@ test("(2g) liberação em curso (dossiê FOR_REPAIR montado, processo ainda ACTI
   // ainda ACTIVE_CUSTODY. O gate re-verifica e barra (invariante: não elegível com liberação em curso).
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, ctx.profileId, []);
   const release = createMemoryReleaseService();
-  await release.startForRepair(actor(tenantId), ctx.processId, { repair_deadline: new Date(Date.now() + 30 * MS_PER_DAY).toISOString() });
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_release_in_progress");
+  await release.startForRepair(await actor(tenantId), ctx.processId, { repair_deadline: new Date(Date.now() + 30 * MS_PER_DAY).toISOString() });
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_release_in_progress");
 });
 
 test("(2h) scope PRIVATE ⇒ auction_scope_not_public (pátio privado não roda o leilão do art. 328)", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY), scope: "PRIVATE_CONTRACT" });
   await completeTrail(tenantId, ctx.processId);
-  await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_scope_not_public");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_scope_not_public");
 });
 
 // ── cross-tenant / not found ──────────────────────────────────────────────────────────────────────────────────
@@ -346,5 +349,5 @@ test("cross-tenant: eligibility em processo de outro tenant ⇒ 404 process_not_
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY) });
   await completeTrail(tenantId, ctx.processId);
-  await expectReason(createMemoryAuctionService().markEligible(actor(randomUUID()), ctx.processId), "process_not_found");
+  await expectReason(createMemoryAuctionService().markEligible(await actor(randomUUID()), ctx.processId), "process_not_found");
 });

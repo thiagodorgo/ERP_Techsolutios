@@ -293,6 +293,14 @@ export function createImpoundRouter(
       sendResult(response, await controller.invalidateInspectionPhoto(request));
     }),
   );
+  // Trocas de pátio em trajeto. Antes de `/:processId`, que casaria com o nome fixo.
+  router.get(
+    "/impound-processes/yard-transfers",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listYardTransfers(request));
+    }),
+  );
   router.get(
     "/impound-processes/:processId/issuing-letterhead",
     requirePermission(IMPOUND_PERMISSIONS.read),
@@ -344,6 +352,20 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.exitToOtherDestination(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/yard-transfers/:transferId/receive",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.receiveYardTransfer(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/yard-transfers/:transferId/cancel",
+    requirePermission("release:approve"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.cancelYardTransfer(request));
     }),
   );
 

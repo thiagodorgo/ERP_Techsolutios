@@ -343,6 +343,41 @@ test("[T-01c-L-04] com acesso à tela, a página abre sem ação de envio inexis
   }
 });
 
+test("[T-10] a lista mostra o retirado com a data e conta só os ativos no lote", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(row(container, "evt-draft"));
+    const html = serialize(container);
+    assert.match(html, /2 no lote · 1 retirado/, "o cabeçalho conta só os ativos e avisa o retirado");
+    assert.doesNotMatch(html, /3 no lote/, "o retirado não infla a contagem do lote");
+    assert.match(html, /Retirado do leilão: débitos quitados em 24\/02\/2026/, "o retirado mostra o motivo e a data");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-10b] retirado por outro motivo mostra a frase genérica com a data", async () => {
+  const { container, unmount } = await mount();
+  const installed = globalThis.fetch;
+  // Troca só a resposta de /lots do evt-draft (instalada pela montagem) para exercitar o motivo genérico.
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (/^.*\/api\/v1\/auction-events\/evt-draft\/lots(\?|$)/.test(url)) {
+      const lots = eventLots("evt-draft");
+      const item = (lots as { items: Record<string, unknown>[] }).items[2] as Record<string, unknown>;
+      return json(200, { items: [...(lots as { items: unknown[] }).items.slice(0, 2), { ...item, id: "lot-3x", withdraw_reason: "manual_removal" }], total: 3 });
+    }
+    return (installed as typeof fetch)(input, init);
+  }) as typeof fetch;
+  try {
+    await press(row(container, "evt-draft"));
+    assert.match(serialize(container), /Retirado do leilão em 24\/02\/2026/, "outro motivo usa a frase genérica com a data");
+  } finally {
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
 test("[LL7] 403 no resumo vira 'acesso não permitido' (sem derrubar a tela)", async () => {
   const { container, unmount } = await mount("/patios/leiloes", 403);
   try {

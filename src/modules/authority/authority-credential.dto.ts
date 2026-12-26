@@ -26,11 +26,21 @@ export type AuthorityCredentialDto = {
   readonly authorityUnitYard: AuthorityUnitYard | null;
   // B-LEG-M10-01p — superfície do CONSOLE (gestão): o admin vê/liga/desliga a flag. NUNCA no login do portal.
   readonly canUploadPhotos: boolean;
+  // B-CRED-AUTORIDADE-LINK — contato, situação do acesso e validade do link em aberto. NUNCA senha nem token.
+  readonly agentPhone: string | null;
+  readonly agentEmail: string | null;
+  readonly accessStatus: string;
+  readonly accessLinkExpiresAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
 
-export function toAuthorityCredentialDto(credential: AuthorityCredential, unitName?: string | null, unitYard?: AuthorityUnitYard | null): AuthorityCredentialDto {
+export function toAuthorityCredentialDto(
+  credential: AuthorityCredential,
+  unitName?: string | null,
+  unitYard?: AuthorityUnitYard | null,
+  accessLinkExpiresAt?: Date | null,
+): AuthorityCredentialDto {
   return {
     id: credential.id,
     authorityName: credential.authorityName,
@@ -46,6 +56,10 @@ export function toAuthorityCredentialDto(credential: AuthorityCredential, unitNa
     authorityUnitName: credential.authorityUnitId ? unitName ?? null : null,
     authorityUnitYard: credential.authorityUnitId ? unitYard ?? null : null,
     canUploadPhotos: credential.canUploadPhotos,
+    agentPhone: credential.agentPhone,
+    agentEmail: credential.agentEmail,
+    accessStatus: credential.accessStatus,
+    accessLinkExpiresAt: accessLinkExpiresAt ? accessLinkExpiresAt.toISOString() : null,
     createdAt: credential.createdAt.toISOString(),
     updatedAt: credential.updatedAt.toISOString(),
   };
@@ -55,6 +69,7 @@ export function toAuthorityCredentialListDto(
   credentials: readonly AuthorityCredential[],
   unitNames?: ReadonlyMap<string, string>,
   unitYards?: ReadonlyMap<string, AuthorityUnitYard>,
+  accessLinkExpiries?: ReadonlyMap<string, Date>,
 ): {
   readonly data: readonly AuthorityCredentialDto[];
 } {
@@ -64,6 +79,7 @@ export function toAuthorityCredentialListDto(
         credential,
         credential.authorityUnitId ? unitNames?.get(credential.authorityUnitId) ?? null : null,
         credential.authorityUnitId ? unitYards?.get(credential.authorityUnitId) ?? null : null,
+        accessLinkExpiries?.get(credential.id) ?? null,
       ),
     ),
   };

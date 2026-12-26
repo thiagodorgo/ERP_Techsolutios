@@ -44,10 +44,24 @@ export type ListFinancialAccountInput = {
   readonly search?: string;
   readonly limit: number;
   readonly offset: number;
+  // B-SEG-FINANCEIRO-PATIO (§4.5-1) — ids das contas que servem a um pátio do ator. Ausente = organização inteira;
+  // conjunto vazio falha fechado (nenhuma conta).
+  readonly reachableIds?: readonly string[];
 };
 
 export type ListFinancialAccountResult = {
   readonly items: readonly FinancialAccount[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+// B-SEG-FINANCEIRO-PATIO (§4.5-1) — leitura pública de conta: o saldo de abertura só sai quando o ator vê a conta
+// inteira; senão é null. Escritas (create/update/delete) seguem devolvendo `FinancialAccount` (openingBalance número).
+export type FinancialAccountView = Omit<FinancialAccount, "openingBalance"> & { readonly openingBalance: number | null };
+
+export type ListFinancialAccountView = {
+  readonly items: readonly FinancialAccountView[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;

@@ -93,6 +93,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
   "financial-title-settlement-batches": ["finance"], // B-J4
+  "financial-yard-stamps": ["finance"], // B-SEG-FINANCEIRO-CARIMBO
   "financial-cash-sessions": ["finance"], // B-J4
   "financial-settlements": ["finance"],
   "financial-periods": ["finance"],
@@ -118,6 +119,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "damages": ["vehicles"],
   "yards": ["patios"],
   "yard-areas": ["patios"],
+  // B-CADASTROS-COMPLETOS (F3) — grupo de pátios: mesmo módulo Pátios da família `yard` (censo de rota).
+  "yard-groups": ["patios"],
   "yard-spots": ["patios"],
   "yard-cash-sessions": ["patios"],
   "jurisdiction-profiles": ["patios"],
@@ -136,6 +139,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
   "authority-units": ["patios"],
+  "authority-removals": ["patios"],
   "price-tables": ["master_data", "patios"],
   "telemetry": ["telemetry"],
   "branches": ["master_data"],
@@ -178,6 +182,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // do módulo Financeiro. Padrões específicos evitam classificar futuros relatórios operacionais como financeiros.
   { pattern: "/reports/scopes", nucleo: true },
   { pattern: "/reports/financial-titles", modules: ["finance"] },
+  { pattern: "/reports/cash-flow-projection", modules: ["finance"] },
   { pattern: "/reports/process-movements", modules: ["patios"] },
   { pattern: "/reports/removals", modules: ["patios"] },
   { pattern: "/reports/exports", modules: ["finance"] },

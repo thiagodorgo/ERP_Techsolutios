@@ -153,7 +153,7 @@ export class AuctionController {
 
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
-    const view = await service.get(actor, readRouteParam(request.params.processId));
+    const view = await service.get(actor, readRouteParam(request.params.processId), request.actor?.authType === "jwt");
     return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_INTERNAL_CONDUCT_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
   }
 
@@ -161,7 +161,7 @@ export class AuctionController {
   async authorizePickup(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const processId = readRouteParam(request.params.processId);
-    const result = await service.authorizePickup(actor, processId, request.body ?? {});
+    const result = await service.authorizePickup(actor, processId, request.body ?? {}, request.actor?.authType === "jwt");
     await recordRequestAuditBestEffort(request, {
       action: "auction.pickup_authorized",
       resourceType: "impound_process",
@@ -177,7 +177,7 @@ export class AuctionController {
   async recordPickup(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const processId = readRouteParam(request.params.processId);
-    const result = await service.recordPickup(actor, processId);
+    const result = await service.recordPickup(actor, processId, request.body ?? {}, request.actor?.authType === "jwt");
     await recordRequestAuditBestEffort(request, {
       action: "auction.pickup",
       resourceType: "impound_process",
@@ -193,7 +193,7 @@ export class AuctionController {
   async replacePickupAuthorization(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const processId = readRouteParam(request.params.processId);
-    const result = await service.replacePickupAuthorization(actor, processId, readRouteParam(request.params.authorizationId), request.body ?? {});
+    const result = await service.replacePickupAuthorization(actor, processId, readRouteParam(request.params.authorizationId), request.body ?? {}, request.actor?.authType === "jwt");
     await recordRequestAuditBestEffort(request, {
       action: "auction.pickup_authorization_replaced",
       resourceType: "impound_process",
@@ -369,7 +369,7 @@ export class AuctionController {
   // Ω5P PR-13b — CONSUMAÇÃO (impound:transition). AUCTIONED→AUCTION_CLOSED.
   async closeAuction(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
-    const view = await service.closeAuction(actor, readRouteParam(request.params.processId), request.body ?? {});
+    const view = await service.closeAuction(actor, readRouteParam(request.params.processId), request.body ?? {}, request.actor?.authType === "jwt");
     await recordRequestAuditBestEffort(request, {
       action: "auction.closed",
       resourceType: "impound_process",

@@ -160,7 +160,7 @@ test("T-01 ato válido de autoridade no escopo C libera apenas processo elegíve
     removalServiceCatalogId: randomUUID(),
     requestedAt: new Date(),
   });
-  const workOrderId = result.workOrderId as string;
+  const workOrderId = await removals.acceptForTests(tenantId, result.requestId); // a OS nasce no aceite (decisoes-dono.md:3034)
   approvals.linkServiceOrderToUnit(workOrderId, unitFilha);
   const process = await impound.openFromRemovalAtomic({
     tenantId,
@@ -335,7 +335,7 @@ test("T-07 reimpressão do documento sem novo ato, conservando autoria e referê
   const token = await signAuthoritySession({ credentialId: cred.id }, { secret: "m09-05-t07-session-secret" });
 
   const removal = await removals.createRemoval({ tenantId, credentialId: cred.id, plate: "ABC2D34", removalServiceCatalogId: randomUUID(), requestedAt: new Date() });
-  const workOrderId = removal.workOrderId as string;
+  const workOrderId = await removals.acceptForTests(tenantId, removal.requestId); // a OS nasce no aceite (decisoes-dono.md:3034)
   approvals.linkServiceOrderToUnit(workOrderId, unit);
   const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: workOrderId, profileId: randomUUID(), originAuthority: "Autoridade solicitante", unidentifiedReason: "Aguardando", completedAt: new Date(), actorId: undefined });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(), actorId: undefined } });
@@ -416,6 +416,10 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
 
   await withReleaseRouter(release, async (baseUrl) => {
     const revokerId = randomUUID();
+    const read = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release`, {
+      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:read" },
+    });
+    const expectedVersion = (await read.json() as { data: { version: string } }).data.version;
     const reverted = await postRevert(baseUrl, tenantId, revokerId, processId, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" });
     assert.equal(reverted.status, 200);
 
@@ -424,7 +428,8 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
 
     const consume = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/consume`, {
       method: "POST",
-      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:transition" },
+      headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:transition" },
+      body: JSON.stringify({ expected_version: expectedVersion }),
     });
     assert.equal(consume.status, 404, "consume recusa depois da revogação (sem release ativa)");
     const body = JSON.parse(await consume.text()) as { error: { reason?: string } };

@@ -3,7 +3,7 @@
 
 import { isNicknameAllowed, normalizeNickname } from "./nickname.rules.js";
 
-export const ACCOUNT_COLOR_SCHEMES = ["grafite", "branca", "preta"] as const;
+export const ACCOUNT_COLOR_SCHEMES = ["grafite", "branca", "preta", "azul"] as const;
 export const ACCOUNT_SIDEBAR_STARTS = ["open", "collapsed"] as const;
 export const ACCOUNT_PAGE_SIZES = [20, 50, 100] as const;
 export const ACCOUNT_LANGUAGES = ["pt-BR", "es", "en"] as const;

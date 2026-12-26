@@ -70,7 +70,15 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
       }
       // O processo nasce pelo MESMO criador do domínio vivo (regime do perfil, evento de abertura e
       // cadeia de custódia na mesma tx) — a promoção não reimplementa o lançamento de processo.
-      const process = await new PrismaImpoundRepository(tx).createProcess(input.processInput);
+      // B-CADASTROS-COMPLETOS F2 — a filial é a do PÁTIO (yards.branch_id), lida aqui dentro da MESMA tx;
+      // o processo da promoção nasce com pátio E filial, como a criação manual.
+      const yard = input.processInput.yardId
+        ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: input.processInput.yardId }, select: { branch_id: true } })
+        : undefined;
+      const process = await new PrismaImpoundRepository(tx).createProcess({
+        ...input.processInput,
+        branchId: yard?.branch_id ?? undefined,
+      });
       await tx.historicalLink.create({
         data: {
           tenant_id: tenantId,

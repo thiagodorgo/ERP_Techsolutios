@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { ImpoundError, type ImpoundStatus, type ProcessLegalRestriction } from "./impound.types.js";
+import type { YardTransferReader } from "./impound-yard-transfer.js";
 
 // B-FECHA-PATIO-RENAJUD — com Renajud ativo o veículo não sai do pátio, salvo por ordem judicial ou já leiloado.
 // Quem garante a regra é o banco (gatilhos de 20261222210000_renajud_guarda_saida). As chamadas daqui recusam antes, com
@@ -52,8 +53,13 @@ export async function hasActiveRenajudTx(client: Prisma.TransactionClient, tenan
 }
 
 /** Chame com a linha do processo travada e antes de escrever. Mudança que não é saída não custa consulta. */
-export async function assertPhysicalExitAllowedTx(client: Prisma.TransactionClient, change: MudancaDoProcesso): Promise<void> {
+export async function assertPhysicalExitAllowedTx(
+  client: Prisma.TransactionClient,
+  change: MudancaDoProcesso,
+  transfers: Pick<YardTransferReader, "assertNoOpen">,
+): Promise<void> {
   if (!isPhysicalExit(change)) return;
+  await transfers.assertNoOpen(change.tenantId, change.processId); // em trajeto entre pátios
   const rows = await client.$queryRaw<Array<{ blocked: boolean }>>`
     SELECT public.renajud_bloqueia(${change.tenantId}::uuid, ${change.processId}::uuid, ${change.from.status}, ${change.to.status ?? change.from.status}) AS blocked`;
   if (rows[0]?.blocked !== false) throw physicalExitBlockedError(change.to.status);

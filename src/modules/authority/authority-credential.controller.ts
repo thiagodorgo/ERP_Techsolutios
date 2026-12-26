@@ -6,13 +6,13 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuthorityCredentialDto, toAuthorityCredentialListDto } from "./authority-credential.dto.js";
 import { parseCredentialListQuery, parseRequiredCanUploadPhotos } from "./authority-credential.validators.js";
 import type { AuthorityCredentialService } from "./authority-credential.service.js";
-import type { AuthorityActorContext, AuthorityCredential } from "./authority-credential.types.js";
+import { AuthorityCredentialError, type AuthorityActorContext, type AuthorityCredential } from "./authority-credential.types.js";
 
 export type AuthorityCredentialServiceResolver = () => Promise<AuthorityCredentialService>;
 
 // Ω5P PR-18a — controller do PROVISIONAMENTO (console /api/v1). Toda ESCRITA é auditada pela auditoria global do
-// ERP (Ω4C) com allowlist §2.8: NUNCA a senha/hash, NUNCA contadores; só `{status}` + o id do recurso. A senha
-// gerada volta UMA vez no corpo da resposta (nunca na auditoria/log).
+// ERP (Ω4C) com allowlist §2.8: NUNCA a senha/hash, NUNCA contadores; só estados + o id do recurso. Nenhuma
+// resposta traz senha, token ou link (B-CRED-AUTORIDADE-LINK).
 export class AuthorityCredentialController {
   constructor(private readonly resolveService: AuthorityCredentialServiceResolver) {}
 
@@ -26,13 +26,37 @@ export class AuthorityCredentialController {
       ...(query.authorityUnitId ? { authorityUnitId: query.authorityUnitId } : {}),
     });
     const unitIds = [...new Set(credentials.map((c) => c.authorityUnitId).filter((id): id is string => id !== null))];
-    const [unitNames, unitYards] = await Promise.all([service.unitNames(actor, unitIds), service.unitYards(actor, unitIds)]);
-    return { body: toAuthorityCredentialListDto(credentials, unitNames, unitYards) };
+    const [unitNames, unitYards, linkExpiries] = await Promise.all([
+      service.unitNames(actor, unitIds),
+      service.unitYards(actor, unitIds),
+      service.accessLinkExpiries(actor, credentials.map((c) => c.id)),
+    ]);
+    return { body: toAuthorityCredentialListDto(credentials, unitNames, unitYards, linkExpiries) };
   }
 
   async create(request: Request) {
     const [service, actor] = await this.resolve(request);
-    const { credential, generatedPassword } = await service.create(actor, (request.body ?? {}) as Record<string, unknown>);
+    const { credential, delivery, createdUnits, yardFilledUnitId } = await service.create(actor, (request.body ?? {}) as Record<string, unknown>);
+    for (const unit of createdUnits) {
+      await recordRequestAuditBestEffort(request, {
+        action: "authority_unit.created",
+        resourceType: "authority_unit",
+        resourceId: unit.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { kind: unit.kind, isActive: unit.isActive },
+      });
+    }
+    if (yardFilledUnitId) {
+      await recordRequestAuditBestEffort(request, {
+        action: "authority_unit.default_yard_filled",
+        resourceType: "authority_unit",
+        resourceId: yardFilledUnitId,
+        outcome: "success",
+        severity: "info",
+        metadata: {},
+      });
+    }
     await recordRequestAuditBestEffort(request, {
       action: "authority_credential.created",
       resourceType: "authority_credential",
@@ -43,25 +67,36 @@ export class AuthorityCredentialController {
         status: credential.status,
         // B-LEG-M10-01p — valor EFETIVO da flag na auditoria (allowlisted; nunca senha/hash/username).
         canUploadPhotos: credential.canUploadPhotos,
-        passwordGenerated: generatedPassword !== undefined,
+        accessStatus: credential.accessStatus,
+        delivery,
       },
     });
-    return { status: 201, body: { data: { ...(await this.toDto(service, actor, credential)), generatedPassword: generatedPassword ?? null } } };
+    return { status: 201, body: { data: await this.toDto(service, actor, credential) } };
   }
 
-  async rotatePassword(request: Request) {
+  // B-CRED-AUTORIDADE-LINK — envia (ou reenvia) o link de criar senha. A auditoria leva só { accessStatus, delivery }:
+  // nunca e-mail, telefone, token ou link.
+  async sendAccessLink(request: Request) {
     const [service, actor] = await this.resolve(request);
-    const id = readRouteParam(request.params.credentialId);
-    const { credential, generatedPassword } = await service.rotatePassword(actor, id, (request.body ?? {}) as Record<string, unknown>);
+    const result = await service.sendAccessLink(actor, readRouteParam(request.params.credentialId));
+    const credential = result.delivery === "sent" ? result.credential : result.current;
     await recordRequestAuditBestEffort(request, {
-      action: "authority_credential.password_rotated",
+      action: "authority_credential.access_link_requested",
       resourceType: "authority_credential",
       resourceId: credential.id,
-      outcome: "success",
+      outcome: result.delivery === "sent" ? "success" : "failure",
       severity: "info",
-      metadata: { status: credential.status, passwordGenerated: generatedPassword !== undefined },
+      metadata: { accessStatus: credential.accessStatus, delivery: result.delivery },
     });
-    return { body: { data: { ...(await this.toDto(service, actor, credential)), generatedPassword: generatedPassword ?? null } } };
+    if (result.delivery !== "sent") {
+      throw new AuthorityCredentialError(503, "ACCESS_LINK_DELIVERY_UNAVAILABLE", "delivery_unavailable", "The access link could not be sent.");
+    }
+    return { body: { data: await this.toDto(service, actor, credential) } };
+  }
+
+  async rotatePassword(request: Request): Promise<never> {
+    const [service, actor] = await this.resolve(request);
+    return service.rotatePassword(actor, readRouteParam(request.params.credentialId));
   }
 
   async suspend(request: Request) {
@@ -134,13 +169,14 @@ export class AuthorityCredentialController {
     credential: AuthorityCredential,
   ): Promise<ReturnType<typeof toAuthorityCredentialDto>> {
     const unitId = credential.authorityUnitId;
-    if (!unitId) return toAuthorityCredentialDto(credential, null);
+    const linkExpiresAt = (await service.accessLinkExpiries(actor, [credential.id])).get(credential.id) ?? null;
+    if (!unitId) return toAuthorityCredentialDto(credential, null, null, linkExpiresAt);
     const [unitNames, unitYards] = await Promise.all([service.unitNames(actor, [unitId]), service.unitYards(actor, [unitId])]);
-    return toAuthorityCredentialDto(credential, unitNames.get(unitId) ?? null, unitYards.get(unitId) ?? null);
+    return toAuthorityCredentialDto(credential, unitNames.get(unitId) ?? null, unitYards.get(unitId) ?? null, linkExpiresAt);
   }
 
   private async resolve(request: Request): Promise<readonly [AuthorityCredentialService, AuthorityActorContext]> {
     const context = requireTenantContext(request);
-    return [await this.resolveService(), { tenantId: context.tenantId, userId: context.userId }] as const;
+    return [await this.resolveService(), { tenantId: context.tenantId, userId: context.userId, permissions: context.permissions }] as const;
   }
 }

@@ -235,9 +235,14 @@ if (!connectionString) {
       const service = await buildService();
       const beforeSnap = await orderedSnapshot(admin, ctx);
       await withRouter(service, async (baseUrl) => {
+        const read = await fetch(`${baseUrl}/api/v1/impound-processes/${ctx.processId}/release`, {
+          headers: { "x-tenant-id": ctx.tenantId, "x-user-id": ctx.revokerId, "x-role": "tenant_admin", "x-permissions": "impound:read" },
+        });
+        const expectedVersion = (await read.json() as { data: { version: string } }).data.version;
         const consume = await fetch(`${baseUrl}/api/v1/impound-processes/${ctx.processId}/release/consume`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": ctx.revokerId, "x-role": "tenant_admin", "x-permissions": "impound:transition" },
+          body: JSON.stringify({ expected_version: expectedVersion }),
         });
         assert.equal(consume.status, 409, "consume recusa sem ato vigente");
         const body = JSON.parse(await consume.text()) as { error?: { reason?: string } };

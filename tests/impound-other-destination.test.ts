@@ -142,12 +142,12 @@ test("T-04: data informada anterior a entrada e recusada com 400", async () => {
   );
 });
 
-test("T-04: saida para patio da mesma organizacao esta fechada", async () => {
+test("T-04: troca de patio sem documento e recusada", async () => {
   const ctx = seeded();
 
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ destination_type: "SAME_TENANT_YARD" })),
-    isImpoundError(409, "yard_transfer_unavailable"),
+    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ destination_type: "SAME_TENANT_YARD", document_kind: "RELEASE_DOCUMENT", authority_reference: "OF-1" })),
+    isImpoundError(422, "release_document_required"),
   );
 });
 
@@ -161,7 +161,7 @@ test("T-04: sem permissao de transicao a saida e recusada com 403", async () => 
   );
 });
 
-test("T-05: saida SAME_TENANT_YARD recusa e deixa o veiculo na vaga", async () => {
+test("T-05: troca de patio move a vaga sem ato de saida nem passagem nova", async () => {
   const ctx = seeded();
   const yardRepository = getMemoryYardRepositoryForTests();
   const sourceYard = await yardRepository.createYard({
@@ -184,18 +184,17 @@ test("T-05: saida SAME_TENANT_YARD recusa e deixa o veiculo na vaga", async () =
   });
   const destArea = await yardRepository.createArea({ tenantId: ctx.tenantId, yardId: destYard.id, kind: "BLOCK", name: "Q2" });
   const destSpot = await yardRepository.createSpot({ tenantId: ctx.tenantId, areaId: destArea.id, code: "B-01" });
-  // A troca de pátio volta na 2ª entrega, no mesmo processo; até lá, nem quem autoriza passa por aqui.
-  await assert.rejects(
-    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, {
-      destination_type: "SAME_TENANT_YARD",
-      destination_yard_id: destYard.id,
-      destination_spot_id: destSpot.id,
-    })),
-    isImpoundError(409, "yard_transfer_unavailable"),
-  );
-  const kept = await yardRepository.findSpotById(ctx.tenantId, sourceSpot.id);
-  assert.deepEqual([kept?.status, kept?.currentProcessId], ["OCCUPIED", ctx.processId], "a vaga de origem continua com o veiculo");
-  assert.equal((await yardRepository.findSpotById(ctx.tenantId, destSpot.id))?.status, "FREE");
+  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, {
+    destination_type: "SAME_TENANT_YARD",
+    destination_yard_id: destYard.id,
+    destination_spot_id: destSpot.id,
+  }));
+  assert.deepEqual([result.exit, result.yardTransfer.status], [undefined, "IN_TRANSIT"], "troca não é saída");
+  assert.equal((await yardRepository.findSpotById(ctx.tenantId, sourceSpot.id))?.status, "FREE");
+  const reserved = await yardRepository.findSpotById(ctx.tenantId, destSpot.id);
+  assert.deepEqual([reserved?.status, reserved?.currentProcessId], ["OCCUPIED", ctx.processId], "a vaga de destino espera o veiculo");
+  const kept = getMemoryImpoundRepositoryForTests().processes.get(ctx.processId);
+  assert.deepEqual([kept?.status, kept?.yardId], ["ACTIVE_CUSTODY", sourceYard.id], "a custodia segue no patio de saida");
   assert.equal(getMemoryImpoundRepositoryForTests().processes.size, 1, "nenhuma passagem nova nasce");
 });
 
@@ -224,7 +223,7 @@ test("T-27: saida preserva frozenAt anterior e congela processo ainda aberto", a
   assert.equal(openResult.process.frozenAt?.getTime(), openResult.exit.recordedAt.getTime(), "processo sem congelamento congela na hora do registro");
 });
 
-test("T-28: memoria recusa a troca de patio sem gravar o ato", async () => {
+test("T-28: memoria recusa vaga de outro patio sem gravar a troca", async () => {
   const ctx = seeded();
   const repo = getMemoryImpoundRepositoryForTests();
   const yardRepository = getMemoryYardRepositoryForTests();
@@ -238,12 +237,12 @@ test("T-28: memoria recusa a troca de patio sem gravar o ato", async () => {
   assert.ok(before);
 
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, {
       destination_type: "SAME_TENANT_YARD",
       destination_yard_id: destinationYard.id,
       destination_spot_id: wrongSpot.id,
     })),
-    isImpoundError(409, "yard_transfer_unavailable"),
+    isImpoundError(400, "destination_spot_yard_mismatch"),
   );
 
   const after = repo.processes.get(ctx.processId);

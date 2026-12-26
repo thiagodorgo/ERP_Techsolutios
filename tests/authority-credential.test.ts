@@ -10,80 +10,81 @@ process.env.LOG_LEVEL = "silent";
 import { app } from "../src/app.js";
 import {
   AuthorityCredentialService,
-  createMemoryAuthorityCredentialService,
   resetAuthorityCredentialRuntimeForTests,
 } from "../src/modules/authority/authority-credential.service.js";
 import { InMemoryAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
 import { InMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { verifyPassword, type ScryptParams } from "../src/modules/authority/authority-password.js";
-import type { AuthorityActorContext } from "../src/modules/authority/authority-credential.types.js";
+import { AuthorityCredentialError, type AuthorityActorContext } from "../src/modules/authority/authority-credential.types.js";
 
 const FAST_PARAMS: ScryptParams = { N: 2 ** 10, r: 8, p: 1, keylen: 32 };
 
+const YARD_ID = randomUUID();
+
 function actor(): AuthorityActorContext {
-  return { tenantId: randomUUID(), userId: randomUUID() };
+  return { tenantId: randomUUID(), userId: randomUUID(), permissions: ["authority_units:create"] };
 }
 
-async function credentialHarness() {
-  const repository = new InMemoryAuthorityCredentialRepository();
+function credentialHarness() {
   const units = new InMemoryAuthorityUnitRepository();
-  const context = actor();
-  const unit = await units.create({
-    tenantId: context.tenantId,
-    kind: "ORGAO",
-    name: "Unidade com pátio",
-    parentUnitId: null,
-    defaultYardId: randomUUID(),
-    createdBy: context.userId,
-  });
+  const repository = new InMemoryAuthorityCredentialRepository({ units });
   return {
     repository,
-    context,
-    unit,
-    service: new AuthorityCredentialService(repository, FAST_PARAMS, units),
+    context: actor(),
+    service: new AuthorityCredentialService(repository, FAST_PARAMS, units, {
+      scopeReader: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    }),
+  };
+}
+
+// B-CRED-AUTORIDADE-LINK: os cinco critérios do cadastro; a senha não é um deles.
+function criteria(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    authority_name: "Órgão XPTO",
+    authority_unit_name: "Unidade Central",
+    yard_id: YARD_ID,
+    agent_phone: "11988887777",
+    agent_email: "agente@example.com",
+    ...overrides,
   };
 }
 
 // ── serviço de provisionamento (unit) ───────────────────────────────────────────────────────────────────────────
-test("provisionamento: create GERA senha aleatória (devolvida UMA vez), o hash verifica, o DTO nunca traz o hash", async () => {
-  const { repository: repo, service, context: a, unit } = await credentialHarness();
-  const { credential, generatedPassword } = await service.create(a, { authority_name: "Órgão XPTO", username: "Orgao.XPTO", authority_unit_id: unit.id });
+test("provisionamento: create nasce SEM senha conhecida (Aguardando envio) e só o hash fica guardado", async () => {
+  const { repository: repo, service, context: a } = credentialHarness();
+  const result = await service.create(a, criteria({ username: "Orgao.XPTO" }));
 
-  assert.ok(generatedPassword && generatedPassword.length >= 20, "senha inicial gerada e devolvida uma vez");
-  assert.equal(credential.username, "orgao.xpto", "username normalizado (minúsculas)");
-  assert.equal(credential.status, "ACTIVE");
-  // A senha NUNCA fica em claro no banco — só o hash, que VERIFICA a senha devolvida.
+  assert.equal("generatedPassword" in result, false, "nenhuma senha volta para quem cadastra");
+  assert.equal(result.credential.username, "orgao.xpto", "username normalizado (minúsculas)");
+  assert.equal(result.credential.status, "ACTIVE");
+  assert.equal(result.credential.accessStatus, "AWAITING_SEND");
+  // Nada em claro no banco: o hash é de um segredo que ninguém recebe, e nenhum valor do cadastro o verifica.
   const stored = await repo.findByUsername(a.tenantId, "orgao.xpto");
   assert.ok(stored && stored.passwordHash.startsWith("scrypt$"));
-  assert.equal(await verifyPassword(generatedPassword!, stored!.passwordHash), true);
-  // O objeto de domínio tem o hash, mas o "credential" retornado nunca é servido cru — o controller usa o DTO.
-  // (o DTO é testado no fluxo HTTP abaixo).
+  for (const guess of ["", "Orgao.XPTO", "orgao.xpto", "agente@example.com"]) {
+    assert.equal(await verifyPassword(guess, stored!.passwordHash), false);
+  }
 });
 
-test("provisionamento: create com senha DEFINIDA pelo admin → generatedPassword ausente; hash verifica a definida", async () => {
-  const { repository: repo, service, context: a, unit } = await credentialHarness();
-  const { credential, generatedPassword } = await service.create(a, {
-    authority_name: "Órgão YWZ",
-    username: "orgao.ywz",
-    authority_unit_id: unit.id,
-    password: "senha-definida-pelo-admin",
-  });
-  assert.equal(generatedPassword, undefined, "admin definiu a senha → nada é devolvido");
-  const stored = await repo.findByUsername(a.tenantId, "orgao.ywz");
-  assert.equal(await verifyPassword("senha-definida-pelo-admin", stored!.passwordHash), true);
-  assert.equal(credential.status, "ACTIVE");
+test("provisionamento: create com senha DEFINIDA pelo admin → 400 e nada é gravado", async () => {
+  const { repository: repo, service, context: a } = credentialHarness();
+  for (const password of ["senha-definida-pelo-admin", "123"]) {
+    await assert.rejects(
+      () => service.create(a, criteria({ username: "orgao.ywz", password })),
+      (error: unknown) => error instanceof AuthorityCredentialError && error.statusCode === 400 && error.reason === "password_not_allowed",
+    );
+  }
+  assert.equal(await repo.findByUsername(a.tenantId, "orgao.ywz"), undefined);
 });
 
-test("provisionamento: rotate troca o hash e ZERA o lockout; suspend/revoke mudam o status; username duplicado → 409", async () => {
-  const { repository: repo, service, context: a, unit } = await credentialHarness();
-  const { credential } = await service.create(a, { authority_name: "Órgão Z", username: "orgao.z", password: "senha-inicial-000", authority_unit_id: unit.id });
-  // trava artificialmente e rotaciona → destrava + hash novo.
-  await repo.applyFailedLogin(a.tenantId, credential.id, 9, new Date(Date.now() + 3_600_000));
-  const rotated = await service.rotatePassword(a, credential.id, { password: "senha-rotacionada-111" });
-  assert.equal(rotated.credential.failedLoginCount, 0);
-  assert.equal(rotated.credential.lockedUntil, null);
-  const stored = await repo.findByUsername(a.tenantId, "orgao.z");
-  assert.equal(await verifyPassword("senha-rotacionada-111", stored!.passwordHash), true);
+test("provisionamento: rotate responde 409 e não troca o hash; suspend/revoke mudam o status; username duplicado → 409", async () => {
+  const { repository: repo, service, context: a } = credentialHarness();
+  const { credential } = await service.create(a, criteria({ username: "orgao.z" }));
+  await assert.rejects(
+    () => service.rotatePassword(a, credential.id),
+    (error: unknown) => error instanceof AuthorityCredentialError && error.statusCode === 409 && error.reason === "password_by_link_only",
+  );
+  assert.equal((await repo.findByUsername(a.tenantId, "orgao.z"))?.passwordHash, credential.passwordHash);
 
   const suspended = await service.suspend(a, credential.id);
   assert.equal(suspended.status, "SUSPENDED");
@@ -91,18 +92,9 @@ test("provisionamento: rotate troca o hash e ZERA o lockout; suspend/revoke muda
   assert.equal(revoked.status, "REVOKED");
 
   await assert.rejects(
-    () => service.create(a, { authority_name: "Órgão Z2", username: "ORGAO.Z", password: "outra-senha-222", authority_unit_id: unit.id }),
+    () => service.create(a, criteria({ username: "ORGAO.Z" })),
     /already exists/i,
     "username duplicado (mesma chave normalizada) → 409",
-  );
-});
-
-test("provisionamento: create com senha curta (<10) → 400 password_invalid", async () => {
-  const service = createMemoryAuthorityCredentialService(FAST_PARAMS);
-  resetAuthorityCredentialRuntimeForTests();
-  await assert.rejects(
-    () => service.create(actor(), { authority_name: "Órgão", username: "curta.org", password: "123" }),
-    /between 10 and 200/i,
   );
 });
 
@@ -131,8 +123,7 @@ function headers(roles: string): Record<string, string> {
 test("SoD: POST /api/v1/authority-credentials — manager e operator → 403; tenant_admin → 201; sem auth → 403", async () => {
   resetAuthorityCredentialRuntimeForTests();
   await withServer(async (baseUrl) => {
-    // Sem senha no corpo → o serviço GERA uma e a devolve UMA vez (prova do fluxo de provisionamento).
-    const body = JSON.stringify({ authority_name: "Órgão HTTP", username: `org.${Date.now()}` });
+    const body = JSON.stringify(criteria({ authority_name: "Órgão HTTP", username: `org.${Date.now()}` }));
 
     for (const role of ["manager", "operator", "finance", "auditor"]) {
       const res = await fetch(`${baseUrl}/api/v1/authority-credentials`, { method: "POST", headers: headers(role), body });
@@ -157,7 +148,7 @@ test("SoD: POST /api/v1/authority-credentials — manager e operator → 403; te
     if (ok.status === 201) {
       const created = (await ok.json()).data as Record<string, unknown>;
       assert.ok(typeof created.id === "string");
-      assert.ok(typeof created.generatedPassword === "string", "a senha gerada volta UMA vez");
+      assert.equal("generatedPassword" in created, false, "nenhuma senha volta na resposta");
       assert.equal("passwordHash" in created, false, "o DTO NUNCA expõe o hash (§2.8)");
       assert.equal("tenantId" in created, false, "o DTO NUNCA ecoa o tenant_id");
     }

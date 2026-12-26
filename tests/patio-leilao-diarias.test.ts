@@ -28,6 +28,7 @@ import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from ".
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
@@ -231,6 +232,7 @@ async function scenario(options: ScenarioOptions = {}): Promise<Ctx> {
     event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined },
   });
   const ctx: Ctx = { tenantId, processId: opened.id, profileId, dailyServiceCatalogId: randomUUID(), userId: randomUUID(), enteredAt };
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: ctx.userId, actorUserId: ctx.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   setDailyService(ctx, options.tariff !== false, options.cap ?? "SIX_MONTHS");
   if (options.tariff !== false) await seedTariff(tenantId, ctx.dailyServiceCatalogId);
   getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
@@ -369,7 +371,7 @@ function auctionServiceWith(ports: AuctionPorts): AuctionService {
     ports.inspectionComplete ?? (async () => true),
     ports.removalPosted ?? (async () => true),
     undefined,
-    undefined,
+    getMemoryUserAccessScopeStoreForTests(),
     (tenantId: string, processId: string) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
 }
@@ -389,10 +391,16 @@ function settlementServiceWith(ports: Pick<AuctionPorts, "closeDailies" | "charg
 
 const NO_OP_CLOSING: ClosingPort = async () => ({ examined: true, accrued: 0, errors: 0 });
 
+// Quitado que CONTINUA no leilão: a quitação do balcão já retira o veículo sozinha (B-LEI-RETIRADA-QUITADO), então este
+// estado só existe em processo quitado antes da regra. O carimbo vai direto pelo repositório, sem a retirada.
 async function quitAll(ctx: Ctx): Promise<void> {
   const charge = createMemoryChargeService();
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
-  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
+  await stampSettled(ctx);
+}
+
+async function stampSettled(ctx: Ctx): Promise<void> {
+  await getMemoryChargeRepositoryForTests().settleProcess({ tenantId: ctx.tenantId, processId: ctx.processId, estornos: [], note: "quitado antes da regra", actorId: ctx.userId, occurredAt: new Date() });
 }
 
 async function twoDesertedRounds(ctx: Ctx): Promise<void> {
@@ -1073,7 +1081,7 @@ test("S8 · (E11.1-E) retirada do quitado a partir da preparação fecha o perí
   const charge = createMemoryChargeService();
   const withdrawAt = new Date(Date.now() - 2 * MS_PER_DAY);
   await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
+  await stampSettled(ctx);
   await getMemoryAuctionRepositoryForTests().withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", actorId: ctx.userId, occurredAt: withdrawAt });
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
   const periodos = (await suspensionsOf(ctx)).map((suspensao) => ({ from: suspensao.from.getTime(), to: suspensao.to?.getTime() }));

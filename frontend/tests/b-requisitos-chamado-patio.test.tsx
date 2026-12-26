@@ -47,6 +47,7 @@ const NORTE = "22222222-2222-4222-8222-222222222221";
 const credential = (id: string, agentName: string, extra: Json = {}) => ({
   id, authorityName: "Órgão sintético", username: `usuario-${id}`, agentName, status: "ACTIVE", canUploadPhotos: false,
   authorityUnitId: "unidade-1", authorityUnitName: "Unidade 1", authorityUnitYard: { name: "Pátio Norte", active: true },
+  agentPhone: "+5511988887777", agentEmail: "agente@exemplo.invalid", accessStatus: "PASSWORD_SET", accessLinkExpiresAt: null,
   createdAt: "2026-12-23T12:00:00.000Z", updatedAt: "2026-12-23T12:00:00.000Z", ...extra,
 });
 const yard = (index: number) => ({ id: index === 1 ? NORTE : `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`, name: index === 1 ? "Pátio Norte" : `Pátio ${index}`, address: "Rua Sintética", active: true });

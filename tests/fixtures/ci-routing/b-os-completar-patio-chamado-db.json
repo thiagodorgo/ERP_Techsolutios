@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-os-completar-patio-chamado-db.test.ts",
+  "destination": "postgres",
+  "reason": "O chamado aberto vai junto na troca do pátio dentro da mesma transação; corrida de troca x atendimento e rollback na falha da gravação provados com sessão real, alcance gravado e papel efêmero sem bypass de RLS."
+}

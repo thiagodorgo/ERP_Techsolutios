@@ -65,7 +65,7 @@ test("T-E03 dois portões: create e tela são ambos necessários", async () => {
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     const withoutCreate = await api.options(api.a, processId, ["screen:impound_charges"]);
     assert.equal(withoutCreate.status, 403, JSON.stringify(withoutCreate.body));
-    const withoutScreen = await api.options(api.a, processId, ["charging:create"]);
+    const withoutScreen = await api.options(api.a, processId, ["charging:entry_items"]);
     assert.equal(withoutScreen.status, 403, JSON.stringify(withoutScreen.body));
   });
 });
@@ -77,12 +77,12 @@ test("T-E03 catálogo de papéis: cada papel recebe o portão real da rota", asy
     let allowed = 0;
     for (const role of DEFAULT_ROLES) {
       const grants = new Set<string>((ROLE_PERMISSIONS as Record<string, readonly string[]>)[role] ?? []);
-      const expected = grants.has("charging:create") && grants.has("screen:impound_charges") ? 200 : 403;
+      const expected = grants.has("charging:entry_items") && grants.has("screen:impound_charges") ? 200 : 403;
       const result = await api.options(api.a, processId, undefined, role);
       assert.equal(result.status, expected, `${role}: ${JSON.stringify(result.body)}`);
       if (expected === 200) allowed += 1;
     }
-    assert.equal(allowed, 7);
+    assert.equal(allowed, 9);
   });
 });
 
@@ -190,7 +190,7 @@ test("T-E03 sem JWT válido: 401; sem credencial nenhuma: recusa fechada; e os p
     assert.equal(anonymous.status, 403, JSON.stringify(anonymousBody));
     assert.equal(anonymousBody.error?.reason, "tenant_required");
     assert.equal(anonymousBody.data, undefined);
-    for (const [role, expected] of [["legacy_yard_supervisor", 200], ["legacy_release_operator", 403], ["operator", 403], ["auditor", 403], ["finance", 403]] as const) {
+    for (const [role, expected] of [["legacy_yard_supervisor", 200], ["legacy_release_operator", 200], ["operator", 403], ["auditor", 403], ["finance", 403]] as const) {
       const result = await api.options(api.a, processId, undefined, role);
       assert.equal(result.status, expected, `${role}: ${JSON.stringify(result.body)}`);
     }
@@ -309,7 +309,7 @@ async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
         }
         return JSON.stringify(parts);
       },
-      async options(tenant, processId, permissions = ["charging:create", "screen:impound_charges"], role = "tenant_admin", query = "") {
+      async options(tenant, processId, permissions = ["charging:entry_items", "screen:impound_charges"], role = "tenant_admin", query = "") {
         const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charge-options${query}`, { headers: { "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role, "x-permissions": permissions.join(",") } });
         return { status: response.status, body: await response.json() as Reply["body"] };
       },

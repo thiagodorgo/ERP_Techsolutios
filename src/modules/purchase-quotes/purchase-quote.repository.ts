@@ -121,7 +121,7 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
       ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.notes !== undefined ? { notes: input.notes } : {}),
-      items: input.items !== undefined ? toItems(input.items) : quote.items,
+      items: input.items !== undefined ? toItems(typeof input.items === "function" ? input.items(clone(quote).items) : input.items) : quote.items,
       updated_at: at,
     };
     this.quotes.set(quote.id, next);

@@ -79,7 +79,7 @@ export class FiscalDocumentController {
     const page = await service.listFiscalDocuments(actor, request.query ?? {});
     return {
       status: 200,
-      data: { items: page.items.map(toFiscalDocumentPageItemDto), summary: page.summary, pagination: page.pagination },
+      data: { items: page.items.map(toFiscalDocumentPageItemDto), summary: page.summary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
     };
   }
 

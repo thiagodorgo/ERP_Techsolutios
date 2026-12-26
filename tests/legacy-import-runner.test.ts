@@ -72,6 +72,53 @@ test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depoi
   assert.deepEqual(repository.departmentProjectionCalls[0]?.userRows, [{ us_id: "41", us_id_depto: "7" }]);
 });
 
+test("F12: runner conta vínculos aplicados e retidos sem duplicar na retomada", async () => {
+  const repository = new MemoryRepository();
+  repository.departmentResult = { total: 2, created: 0, existing: 1, held: 1 };
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = {
+    ...syntheticInput(),
+    departmentProjection: {
+      departmentRows: [{ dt_id: "1", dt_descricao: "Equipe 1" }, { dt_id: "2", dt_descricao: "Equipe 2" }],
+      userRows: [{ us_id: "10", us_id_depto: "1" }, { us_id: "10", us_id_depto: "2" }],
+    },
+  };
+  const first = await runner.run(input);
+  assert.equal(first.rows_read, 23n);
+  assert.equal(first.rows_written, 22n);
+  assert.equal(first.rows_held, 1n);
+  assert.deepEqual((first.checkpoint as Record<string, unknown>).departments, repository.departmentResult);
+  const replay = await runner.run({ ...input, existingBatchId: first.id });
+  assert.equal(replay.rows_read, 23n);
+  assert.equal(replay.rows_written, 22n);
+  assert.equal(replay.rows_held, 1n);
+});
+
+test("F12: retomada desconta vínculo que deixou de esperar e preserva o checkpoint", async () => {
+  const repository = new MemoryRepository();
+  repository.departmentResult = { total: 2, created: 0, existing: 1, held: 1 };
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = {
+    ...syntheticInput(),
+    departmentProjection: {
+      departmentRows: [{ dt_id: "1", dt_descricao: "Equipe 1" }, { dt_id: "2", dt_descricao: "Equipe 2" }],
+      userRows: [{ us_id: "10", us_id_depto: "1" }, { us_id: "10", us_id_depto: "2" }],
+    },
+  };
+  const first = await runner.run(input);
+  repository.departmentResult = { total: 2, created: 0, existing: 2, held: 0 };
+  const resumed = await runner.run({ ...input, existingBatchId: first.id });
+  assert.equal(resumed.rows_read, 23n);
+  assert.equal(resumed.rows_written, 23n);
+  assert.equal(resumed.rows_held, 0n);
+  assert.deepEqual((resumed.checkpoint as Record<string, unknown>).departments, repository.departmentResult);
+  const withoutProjection = await runner.run({ ...syntheticInput(), existingBatchId: first.id });
+  assert.equal(withoutProjection.rows_read, 23n);
+  assert.equal(withoutProjection.rows_written, 23n);
+  assert.equal(withoutProjection.rows_held, 0n);
+  assert.deepEqual((withoutProjection.checkpoint as Record<string, unknown>).departments, repository.departmentResult);
+});
+
 test("B-LEG-M12-04: runner projeta setores e UOPs depois de preservar as tabelas", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
@@ -372,6 +419,7 @@ function has403(error: unknown): boolean {
 }
 
 class MemoryRepository implements LegacyImportRepository {
+  departmentResult = { total: 0, created: 0, existing: 0, held: 0 };
   batch?: LegacyImportBatch;
   failOnTable?: string;
   readonly records = new Map<string, HistoricalRecord>();
@@ -394,10 +442,11 @@ class MemoryRepository implements LegacyImportRepository {
   addBranch(tenant: string, branchId: string): void {
     this.branches.set(tenant, new Set([...(this.branches.get(tenant) ?? []), branchId]));
   }
-  async listTenantBranchIds(tenant: string, branchIds: readonly string[]): Promise<readonly string[]> {
+  async listTenantBranches(tenant: string, branchIds: readonly string[]) {
     const own = this.branches.get(tenant) ?? new Set<string>();
-    return branchIds.filter((id) => own.has(id));
+    return branchIds.filter((id) => own.has(id)).map((id) => ({ id, kind: "FILIAL", status: "active" }));
   }
+  async readLegacyImportBranchBinding(): Promise<string | null> { return null; }
   async persistDictionaryEntry(): Promise<void> { throw new Error("not_used"); }
   async listRecordMapsByNormalizedSource(): Promise<readonly LegacyRecordMap[]> { return []; }
   openBlockingIssues = 0;
@@ -436,8 +485,9 @@ class MemoryRepository implements LegacyImportRepository {
   async projectDepartmentTeams(
     _tenantId: string,
     input: { departmentRows: readonly Record<string, unknown>[]; userRows: readonly Record<string, unknown>[] },
-  ): Promise<void> {
+  ) {
     this.departmentProjectionCalls.push(input);
+    return this.departmentResult;
   }
   async projectBranches(
     _tenantId: string,
@@ -468,3 +518,19 @@ function batch(input: CreateLegacyImportBatchInput): LegacyImportBatch {
   const now = new Date();
   return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
 }
+
+test("M03 F6: runner encaminha as quatro fontes e o lote ao projetor", async () => {
+  const seen: unknown[] = [];
+  class EvidenceRepository extends MemoryRepository {
+    async projectM03ConferenceEvidence(tenant: string, input: unknown): Promise<void> { seen.push({ tenant, input }); }
+  }
+  const repository = new EvidenceRepository();
+  const sources = [{ source: "veiculos_itens", rows: [], completeness: { source: "veiculos_itens", packageSha256: "a".repeat(64), fileSha256: "b".repeat(64), declaredRows: 0 } }];
+  await new LegacyImportBatchRunner(repository).run({ ...syntheticInput(), m03ConferenceProjection: { sources } } as never);
+  assert.equal(seen.length, 1);
+  const value = seen[0] as { tenant: string; input: { sources: unknown; importBatchId: string; sourceSystem: string } };
+  assert.equal(value.tenant, tenantId);
+  assert.equal(value.input.importBatchId, repository.batch!.id);
+  assert.deepEqual(value.input.sources, sources);
+  assert.equal(value.input.sourceSystem, syntheticInput().sourceSystem);
+});
