@@ -16,6 +16,9 @@ type RemovalCandidate = {
   readonly code: string;
   readonly completed_at: Date | null;
   readonly custody_profile_id: string;
+  // B-CADASTROS-COMPLETOS F2 — pátio obrigatório da OS (filtrado por AND wo.yard_id IS NOT NULL): o processo
+  // que a varredura abre nasce com esse pátio e a filial dele (lida no openFromRemovalAtomic).
+  readonly yard_id: string;
   // Ω-VID PR-05 — payload livre da OS (JSON): fonte dos hints do veículo {plate, vehicle, color} p/ semear a
   // identidade AGREGADORA na abertura. Pode ser null/qualquer forma (validado por extractVehicleHints).
   readonly service_details: unknown;
@@ -92,13 +95,14 @@ export async function reconcileTenantRemovals(
   const { withTenantRls } = await import("../../database/rls.js");
   const candidates = await withTenantRls(prismaClient, tenantId, (tx) =>
     tx.$queryRaw<RemovalCandidate[]>`
-      SELECT wo.id, wo.code, wo.completed_at, wo.service_details, sc.custody_profile_id, ip.id AS process_id, ip.status AS process_status
+      SELECT wo.id, wo.code, wo.completed_at, wo.service_details, sc.custody_profile_id, wo.yard_id, ip.id AS process_id, ip.status AS process_status
       FROM work_orders wo
       JOIN service_catalog sc ON sc.tenant_id = wo.tenant_id AND sc.id = wo.service_catalog_id
       LEFT JOIN impound_processes ip ON ip.tenant_id = wo.tenant_id AND ip.service_order_id = wo.id
       WHERE wo.tenant_id = ${tenantId}::uuid
         AND wo.status = 'completed'
         AND sc.custody_profile_id IS NOT NULL
+        AND wo.yard_id IS NOT NULL
         AND ip.id IS NULL
       ORDER BY wo.completed_at ASC NULLS LAST
       LIMIT 500
@@ -120,6 +124,7 @@ export async function reconcileTenantRemovals(
           profileId: candidate.custody_profile_id,
           originAuthority,
           completedAt,
+          yardId: candidate.yard_id,
           vehiclePlate: hints.plate,
           vehicleModel: hints.vehicle,
           vehicleColor: hints.color,

@@ -1546,6 +1546,9 @@ export class ImpoundService {
     readonly profileId: string;
     readonly originAuthority: string;
     readonly completedAt: Date;
+    // B-CADASTROS-COMPLETOS F2 — pátio da OS de origem (opcional na assinatura: ~60 callers antigos não passam;
+    // o repositório Prisma recusa a ausência com 422 removal_yard_required antes de gravar).
+    readonly yardId?: string;
     // Ω-VID PR-05 — hints do veículo (WorkOrder.service_details) encaminhados ao repositório p/ semear a
     // identidade agregadora na MESMA tx. Opcionais: o sweep os extrai; os demais callers não precisam passá-los.
     readonly vehiclePlate?: string;
@@ -1567,6 +1570,7 @@ export class ImpoundService {
         unidentifiedReason: "Aguardando vistoria de recepção",
         completedAt: input.completedAt,
         actorId: undefined,
+        yardId: input.yardId,
         vehiclePlate: parsePlate(input.vehiclePlate),
         vehicleBrand: input.vehicleBrand,
         vehicleModel: input.vehicleModel,

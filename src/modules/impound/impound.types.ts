@@ -934,6 +934,9 @@ export type OpenFromRemovalInput = {
   readonly unidentifiedReason: string;
   readonly completedAt: Date;
   readonly actorId?: string;
+  // B-CADASTROS-COMPLETOS F2 — pátio da OS de origem (a varredura o traz; a abertura direta exige). A filial
+  // (branch) NÃO é campo de entrada: é lida de yards.branch_id dentro da abertura atômica no Postgres.
+  readonly yardId?: string;
   // Ω-VID PR-05 — hints do veículo vindos de WorkOrder.service_details (todos OPCIONAIS — não quebram os ~15
   // test-callers). SEMEIAM a identidade AGREGADORA (ThirdPartyVehicleIdentity) na MESMA tx da abertura; o
   // PROCESSO segue vehicle_unidentified=true (a identidade dele é confirmada pela vistoria — D-Ω5P-REC-10).
