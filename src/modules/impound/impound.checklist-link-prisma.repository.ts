@@ -17,7 +17,8 @@ import {
   type YardProcessQuery,
   type YardProcessSummary,
 } from "./impound.checklist-link.repository.js";
-import type { ChecklistLinkSource, ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
+import { ChecklistError } from "../checklists/checklist.types.js";
+import { ImpoundChecklistLinkError, type ChecklistLinkSource, type ChecklistRunSummary, type CreateChecklistLinkInput, type ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -585,7 +586,23 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).findChecklistRun(tenantId, checklistRunId));
   }
 
-  createLink(input: CreateChecklistLinkInput): Promise<ImpoundProcessChecklistLink> {
+  async createLink(input: CreateChecklistLinkInput): Promise<ImpoundProcessChecklistLink> {
+    if (input.linkSource === "MANUAL") {
+      const run = await this.findChecklistRun(input.tenantId, input.checklistRunId);
+      if (run?.relatedEntityType === "impound_process") {
+        const { buildPrismaChecklistService } = await import("../checklists/checklist.service.js");
+        const checklists = await buildPrismaChecklistService(this.prismaClient);
+        try {
+          if (!input.createdBy) throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+          await checklists.assertCustodyRunScope({ tenantId: input.tenantId, userId: input.createdBy }, run); // segrecorte:F12:manual-link predicate
+        } catch (error) {
+          if (error instanceof ChecklistError && error.reason === "checklist_run_not_found") {
+            throw new ImpoundChecklistLinkError(404, "IMPOUND_CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run was not found for this tenant.");
+          }
+          throw error;
+        }
+      }
+    }
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).createLink(input));
   }
 

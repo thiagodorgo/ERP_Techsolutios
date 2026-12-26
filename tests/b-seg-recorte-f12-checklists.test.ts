@@ -75,6 +75,7 @@ for (const role of ["custody_yard", "custody_exit"] as const) {
       await assert.rejects(service.getComparison(actor, b.id), missingRun);
       await assert.rejects(service.getAttachmentDownload(actor, b.id, randomUUID()), missingRun);
       assert.equal((await service.getRunWithinReach(actor, a.id)).run.id, a.id);
+      assert.equal((await service.getComparison(actor, a.id)).run.id, a.id);
       assert.equal((await service.getRunWithinReach(organization, b.id)).run.id, b.id);
     });
 

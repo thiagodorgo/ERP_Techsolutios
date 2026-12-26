@@ -549,11 +549,15 @@ export class ChecklistService {
    * OS) é o 404 do `getRun` para o inexistente.
    */
   async assertRunReadScope(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
+    this.assertCustodyScopeConfigured();
     const woActor = toWorkOrderActor(actor);
     // 503 nasce aqui, antes do getRun.
     const readScope = await (await this.resolveWorkOrderService()).readScopeFor(woActor, "vistoria"); // B-USERS-CONCESSAO:vistoria-escopo
     const details = await this.getRunWithinReach(actor, runId); // OS-PATIO:vistoria-leitura
-    if (readScope && details.run.relatedEntityType !== "work_order") throw checklistRunNotFoundError(); // B-WO-LEITURA:vistoria-porta
+    const relatedEntityType = details.run.relatedEntityType;
+    if (readScope && relatedEntityType !== "work_order" && relatedEntityType !== "impound_process") {
+      throw checklistRunNotFoundError(); // B-WO-LEITURA:vistoria-porta
+    }
     return details;
   }
 
