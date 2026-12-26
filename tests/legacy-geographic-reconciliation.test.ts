@@ -144,7 +144,7 @@ test("comparações identificam histórico divergente", async () => {
 
 test("reconciliação compara geografia entregue pelo repositório", async () => {
   const { LegacyReconciliationService } = await import("../src/modules/legacy-import/reconciliation.service.js");
-  const snapshot = { batchId: "00000000-0000-4000-8000-000000000001", tables: [], money: [], fiscal: [], media: [], parity: [] };
+  const snapshot = { batchId: "00000000-0000-4000-8000-000000000001", geographicProjection: { codes: [], historicalRecords: [], mapIntents: [], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] }, tables: [], money: [], fiscal: [], media: [], parity: [] };
   const comparisons = [{ sourceTable: "cidades", sourceKey: "1", field: "cid_nome", sourceValue: "Origem", targetValue: "Alterado" }];
   let saved: unknown;
   const service = new LegacyReconciliationService({ save: async (_tenant: string, _actor: string | null, report: unknown) => { saved = report; }, list: async () => [], geographicComparisons: async () => comparisons } as never);
