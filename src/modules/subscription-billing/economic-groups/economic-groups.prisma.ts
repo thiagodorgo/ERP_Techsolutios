@@ -279,7 +279,9 @@ async function findManagerOrigin(tx: Prisma.TransactionClient, identityId: strin
   for (const tenant of tenants) {
     await setTenantRlsContext(tx, tenant.id);
     const link = await tx.authIdentityLink.findFirst({
-      where: { identity_id: identityId },
+      // O vínculo é filtrado EXPLICITAMENTE pelo tenant da varredura: o pareamento identidade↔organização nunca
+      // depende só do RLS (defesa em profundidade — e correto mesmo onde o RLS não vigora, como superusuário).
+      where: { identity_id: identityId, tenant_id: tenant.id },
       select: { user_id: true, user: { select: { status: true } } },
     });
     if (link && link.user.status === "active") return { organizationId: tenant.id, userId: link.user_id };

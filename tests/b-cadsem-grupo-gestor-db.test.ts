@@ -28,6 +28,18 @@ async function seedEligibleIdentity(db: any, tag: string, overrides: { userStatu
   return { identityId, tenantId, userId };
 }
 
+/**
+ * A concessão de gestor grava a marca sob RLS da organização da plataforma (`PLATFORM_ORGANIZATION_SLUG`); o seed do
+ * banco descartável não a provisiona, então o teste garante o tenant antes dos casos que chegam até lá — exatamente
+ * como a produção o provisiona. Idempotente (slug é único).
+ */
+async function ensurePlatformTenant(db: any) {
+  const existing = (await db.$queryRaw`SELECT id::text FROM tenants WHERE slug = 'platform'`) as Array<{ id: string }>;
+  if (existing.length === 0) {
+    await db.$executeRaw`INSERT INTO tenants (name, slug, status) VALUES ('Plataforma', 'platform', 'active')`;
+  }
+}
+
 async function managerRows(db: any, groupId: string) {
   return db.$queryRaw`SELECT identity_id::text, tenant_id::text, revoked_at FROM economic_group_managers WHERE group_id = ${groupId}::uuid`;
 }
@@ -52,6 +64,7 @@ test("T-65: grupo nasce com gestor elegível — grupo, marca e as duas trilhas 
     const tag = randomUUID();
     const name = randomUUID();
     const { identityId, tenantId } = await seedEligibleIdentity(db as any, tag);
+    await ensurePlatformTenant(db);
     const service = new EconomicGroupsService(new PrismaEconomicGroupsRepository(db), NO_TENANTS);
     const group = await service.createGroup({ name, actorId: null, managerIdentityId: identityId });
 
@@ -134,7 +147,11 @@ test("T-65 (item 5): organização que nasce COM o grupo — o admin criado com 
       new PrismaCoreSaasStore(db, new TenantRepository(db), new UserRepository(db), new RoleRepository(db), new UserRoleRepository(db), new AuditLogRepository(db)),
     );
     const platform = await createDefaultPlatformOrganizationsService(core);
-    const actorUserId = randomUUID();
+    // O ator precisa EXISTIR: a trilha de filiação do provisionamento grava `audit_logs.actor_user_id`, que tem FK
+    // para `users` (um UUID aleatório qualquer estoura `audit_logs_actor_user_id_fkey`).
+    const actor = await seedEligibleIdentity(db as any, randomUUID());
+    const actorUserId = actor.userId;
+    await ensurePlatformTenant(db);
     const suffix = randomUUID();
 
     // Caso 1: o grupo nasce junto com a organização, na mesma transação do provisionamento.
