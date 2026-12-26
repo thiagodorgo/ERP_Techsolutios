@@ -118,7 +118,7 @@ if (!connectionString) {
   const plate = () => `R${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`;
   const entry = (org: Org, overrides: Json = {}): Json => ({
     profile_id: org.profileId, yard_id: org.yards[0], vehicle_type_id: org.typeId, origin_authority: "Autoridade Municipal", vehicle_plate: plate(),
-    vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0001",
+    owner_name: "Proprietario de teste", vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0001",
     charge_items: [{ kind: "REMOVAL", tariff_id: org.tariffId, service_catalog_id: org.catalogId, quantity: "1" }], ...overrides,
   });
   const keyed = (org: Org, overrides: Json = {}): Json => entry(org, { client_action_id: randomUUID(), ...overrides });

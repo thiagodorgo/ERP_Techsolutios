@@ -149,6 +149,7 @@ if (!connectionString) {
         origin_authority: "Autoridade de teste",
         vehicle_plate: placa,
         vehicle_brand: "Marca",
+        owner_name: "Proprietario de teste",
         vehicle_model: "Modelo",
         vehicle_color: "Prata",
         removal_document_number: `REM-${placa}`,

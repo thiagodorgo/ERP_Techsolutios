@@ -418,7 +418,7 @@ if (!connectionString) {
       const [item] = (await passo(quem, "GET", `/impound-processes/entry-charge-suggestion?${consulta}`)).items as Json[];
       const aberto = await passo(quem, "POST", "/impound-processes", {
         profile_id: opcoes.profiles[0].id, yard_id: a.patio, vehicle_type_id: opcoes.vehicleTypes[0].id, origin_authority: "Autoridade de teste",
-        vehicle_plate: placa, vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata", removal_document_number: `REM-${placa}`,
+        vehicle_plate: placa, owner_name: "Proprietario de teste", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata", removal_document_number: `REM-${placa}`,
         charge_items: [{ tariff_id: item!.tariffId, service_catalog_id: item!.serviceCatalogId, kind: item!.kind, quantity: item!.quantity }],
       });
       const processo = `/impound-processes/${((aberto.process ?? aberto) as Json).id as string}`;
