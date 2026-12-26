@@ -219,11 +219,20 @@ test("B-LEG-M02-07A: repositório memory exige a cadeia credencial -> remoção 
   const removals = {
     readForTests: () => [{ tenantId, credentialId, workOrderId }],
   } as never;
+  // Usa os repositórios reais; a linha anterior fornece apenas os dados da pessoa de teste.
+  const { InMemoryAuthorityRemovalRepository } = await import("../src/modules/authority/authority-removal.repository.js");
+  const { InMemoryWorkOrderRepository } = await import("../src/modules/work-orders/work-order.repository.js");
+  const real = new InMemoryAuthorityRemovalRepository(new InMemoryWorkOrderRepository());
+  const dados = (removals as unknown as { readForTests(): Array<Record<string, string>> }).readForTests()[0]!;
+  const pedido = await real.createRemoval({
+    ...dados, tenantId, plate: "ABC1D23", removalServiceCatalogId: randomUUID(), requestedAt: new Date(),
+  } as Parameters<typeof real.createRemoval>[0]);
+  const ordem = await real.acceptForTests(tenantId, pedido.requestId);
   const impound = {
     findProcessById: async (requestedTenant: string, requestedProcess: string) =>
-      requestedTenant === tenantId && requestedProcess === processId ? { serviceOrderId: workOrderId } : undefined,
+      requestedTenant === tenantId && requestedProcess === processId ? { serviceOrderId: ordem } : undefined,
   } as never;
-  const repository = new InMemoryAuthorityCustodyDocumentScopeRepository(removals, impound);
+  const repository = new InMemoryAuthorityCustodyDocumentScopeRepository(real, impound);
   assert.equal(await repository.hasProcessAccess(tenantId, credentialId, processId), true);
   assert.equal(await repository.hasProcessAccess(tenantId, otherCredential, processId), false);
   assert.equal(await repository.hasProcessAccess(tenantId, credentialId, randomUUID()), false);
