@@ -273,3 +273,10 @@ test("[FI-08] unidade financeira de memória não importa o serviço da Frota", 
   const source = await readFile(new URL("../src/modules/financial-uow/financial-uow.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /import\(["'][^"']*fuel-logs\/fuel-log\.service\.js["']\)/);
 });
+
+test("[FI-03] reconciliação recebe contrato genérico sem importar modelo da Frota", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/modules/fleet-finance/fleet-cost-link.ts", import.meta.url), "utf8");
+  assert.match(source, /cost:\s*FleetCost/);
+  assert.doesNotMatch(source, /from\s+["'][^"']*fuel-logs\//);
+});

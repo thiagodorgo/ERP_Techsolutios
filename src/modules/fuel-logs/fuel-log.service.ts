@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
+import { parseBusinessDate } from "../../config/business-time.js";
 import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
@@ -112,6 +114,17 @@ export type FuelLogReferenceResolvers = {
   /** Maior amostra Traccar válida, já limitada ao tenant e à viatura. */
   readonly maxTraccarOdometer?: (actor: FuelLogActorContext, vehicleId: string) => Promise<number | undefined>;
 };
+
+function toFuelCost(log: FuelLog, supplierName?: string, options?: { readonly launchLegacy?: boolean; readonly yardId?: string }): FleetCost {
+  return {
+    sourceType: "fuel_log", sourceId: log.id, active: log.isActive, amount: log.totalValue,
+    eligible: log.stationType !== "internal" && log.paymentMode !== "internal" && log.paymentMode !== "expense_report",
+    legacy: log.paymentMode === undefined || log.paymentMode === "not_informed",
+    partyId: log.supplierId, partyName: supplierName ?? "Posto não informado",
+    incurredAt: log.fueledAt, dueDate: parseBusinessDate(log.paymentDueDate ?? log.fueledAt),
+    description: "Abastecimento da frota", launchLegacy: options?.launchLegacy, yardId: options?.yardId,
+  };
+}
 
 export class FuelLogService {
   constructor(
@@ -330,7 +343,7 @@ export class FuelLogService {
 
           const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
-          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, created, supplier?.name);
+          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name));
           return created;
         })
       : this.createWithCompensation(actor, input, exit));
@@ -387,7 +400,7 @@ export class FuelLogService {
       const saved = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId, paymentDueDate: locked.paymentMode === "paid_now" ? deriveBusinessDate(locked.fueledAt) : dueDate, updatedBy: actor.userId });
       if (!saved) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
       const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-      await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name, { launchLegacy: true, yardId });
+      await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name, { launchLegacy: true, yardId }));
       const title = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable");
       if (!title) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "source_not_launched", "Conta não criada.");
       return title;
@@ -505,7 +518,7 @@ export class FuelLogService {
       if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
       if (saved && unit.finance && financialChange) {
         const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name);
+        await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name));
       }
       return saved;
     });
