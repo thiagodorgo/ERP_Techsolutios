@@ -3,16 +3,17 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before, mock } from "node:test";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { PrismaSettlementUnitRunner, RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { setTenantRlsContext } from "../src/database/rls.js";
+import { PrismaChargeRepository, PrismaSettlementUnitRunner, RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
-import { RlsPrismaLegacyCheckRepository } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
+import { registerLegacyCheckInTx, RlsPrismaLegacyCheckRepository } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
 import { LegacyBilledPeriodCheckService } from "../src/modules/release/legacy-billed-period-check.service.js";
 import { readLegacyPaidOnTx } from "../src/modules/release/release-legacy-billed-period.js";
 import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
@@ -352,5 +353,64 @@ if (!url) {
       const afterwards = await serviceAt(new Date("2031-01-10T15:00:00.000Z")).queue(org.actor, {});
       assert.equal(afterwards.data.find((row) => row.processId === processId)!.legacyPaidOn, null, `${paidOn}: fila depois da conferência`);
     }
+  });
+
+  // ── corrida conferência × cobrança ────────────────────────────────────────────────────────────────────────────
+  type Act = (tx: Prisma.TransactionClient) => Promise<unknown>;
+  const checkAct = (processId: string): Act => (tx) => registerLegacyCheckInTx(tx, {
+    tenantId: own.tenantId, processId, actor: own.actor, now: NOW, status: "confirmed", legacyBilledThrough: THROUGH, prepaid: false,
+    otherCharges: { answer: "none", newItems: [], existingChargeIds: [] }, note: null, expectedCheckId: null,
+  });
+  const chargeAct = (processId: string): Act => (tx) => new PrismaChargeRepository(tx).createManualCharge({
+    tenantId: own.tenantId, processId, kind: "ADDITIONAL", quantity: "1.00", unitAmount: "80.00", totalAmount: "80.00", currency: "BRL", actorId: own.userId, occurredAt: NOW,
+  });
+
+  /** `loser` abre a transação ANTES, mas pega a trava do processo DEPOIS: só é solto com `winner` já dono dela, e espera de fato. */
+  async function raceAgainstStartOrder(winner: Act, loser: Act): Promise<void> {
+    const gate = () => { let open!: () => void; const opened = new Promise<void>((resolve) => { open = resolve; }); return { open, opened }; };
+    const [loserStarted, winnerLocked] = [gate(), gate()];
+    const start: { loser?: Date; winner?: Date; loserPid?: number } = {};
+    const begin = async (tx: Prisma.TransactionClient) => {
+      await setTenantRlsContext(tx, own.tenantId);
+      return (await tx.$queryRaw<Array<{ pid: number; started: Date }>>`SELECT pg_backend_pid() AS pid, now() AS started`)[0]!;
+    };
+    const waitsForLock = async (): Promise<boolean> => (await admin.$queryRaw<Array<{ waits: boolean }>>`
+      SELECT cardinality(pg_blocking_pids(${start.loserPid!}::int)) > 0 AS waits`)[0]!.waits;
+    const options = { maxWait: 10_000, timeout: 30_000 };
+    const late = role.client.$transaction(async (tx) => {
+      const mine = await begin(tx);
+      [start.loser, start.loserPid] = [mine.started, mine.pid];
+      loserStarted.open();
+      await winnerLocked.opened;
+      await loser(tx);
+    }, options);
+    const early = loserStarted.opened.then(() => new Promise((resolve) => setTimeout(resolve, 20))).then(() => role.client.$transaction(async (tx) => {
+      start.winner = (await begin(tx)).started;
+      await winner(tx);
+      winnerLocked.open();
+      const deadline = Date.now() + 15_000;
+      while (!(await waitsForLock())) {
+        assert.ok(Date.now() < deadline, "a segunda transação tem de esperar pela trava da primeira");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }, options));
+    await Promise.all([late, early]);
+    assert.ok(start.loser!.getTime() < start.winner!.getTime(), "quem perdeu a trava começou antes");
+  }
+
+  test("T-13 a conferência que esperou a trava conhece a cobrança que viu, mesmo tendo começado antes dela", async () => {
+    const processId = await seed();
+    await raceAgainstStartOrder(chargeAct(processId), checkAct(processId));
+    assert.equal(await engineStop(own, processId), null, "havia dívida na hora da conferência");
+    assert.equal(await sweep(own, processId), 5, "a diária corre");
+    assert.equal((await review(own, processId)).currentPaidStop?.paidStopDay, null, "aba");
+  });
+
+  test("T-14 a cobrança que esperou a trava da conferência é posterior a ela, mesmo tendo começado antes", async () => {
+    const processId = await seed();
+    await raceAgainstStartOrder(checkAct(processId), chargeAct(processId));
+    assert.equal(await engineStop(own, processId), THROUGH, "não havia dívida na hora da conferência");
+    assert.equal(await sweep(own, processId, plus(60 * DAY)), 0, "a cobrança nova não religa a diária");
+    assert.equal((await review(own, processId)).currentPaidStop?.paidStopDay, THROUGH, "aba");
   });
 }

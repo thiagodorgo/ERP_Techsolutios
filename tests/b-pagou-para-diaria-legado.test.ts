@@ -10,8 +10,8 @@ process.env.LOG_LEVEL = "silent";
 
 import { endOfLocalDay } from "../src/modules/charging/charge.accrual.js";
 import { createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
-import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
-import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+import { dailyNetCents, openNonDailyCents } from "../src/modules/charging/charge.repository.js";
+import type { ChargeActorContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { getMemoryFinancialAccountRepositoryForTests, resetFinancialAccountRuntimeForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/financial-entry.service.js";
 import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/financial-title.service.js";
@@ -190,4 +190,17 @@ test("T-05 estorno da quitação do ERP não religa a diária do antigo", async 
   const context = await w.context();
   assert.deepEqual([context.dailyPaidStopAt, context.legacyPaidStopAt], [undefined, endOfLocalDay("2026-06-14", "America/Sao_Paulo")], "só a do ERP cai");
   assert.deepEqual([await w.goTo(LATER), await w.due(), await w.chargedDays()], [[0, 0], "80.00", []]);
+});
+
+test("T-06 quitação registrada depois da conferência com data anterior não confirma a parada", () => {
+  const checkedAt = at(NOW);
+  const recordedAt = at(NOW);
+  const removal = (updatedAt: Date, settledAt?: Date) => ({
+    id: "r1", kind: "REMOVAL", totalAmount: 150, createdAt: at(ENTRY), updatedAt, settledAt,
+  }) as unknown as ProcessCharge;
+  // aberta na conferência; dias depois alguém registra o Pix dizendo que caiu na véspera dela
+  assert.equal(openNonDailyCents([removal(at("2026-06-25T10:00"), at("2026-06-19T10:00"))], { checkedAt, recordedAt }), 15_000);
+  // o mesmo pagamento registrado antes da conferência conta como pago
+  assert.equal(openNonDailyCents([removal(at("2026-06-19T10:00"), at("2026-06-19T10:00"))], { checkedAt, recordedAt }), 0);
+  assert.equal(openNonDailyCents([removal(at(ENTRY))], { checkedAt, recordedAt }), 15_000);
 });
