@@ -51,6 +51,7 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
           requires_destination: input.requiresDestination ?? false,
           estimated_duration_minutes: input.estimatedDurationMinutes ?? null,
           base_price: input.basePrice ?? null,
+          ...{ pricing_mode: input.pricingMode ?? null, is_vehicle_service: input.isVehicleService ?? null },
           free_allowance: input.freeAllowance ?? null,
           quantity_cap: input.quantityCap ?? null,
           custody_profile_id: custodyProfileId ?? null,
@@ -150,7 +151,8 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
           service_type: nullable(input.serviceType),
           requires_destination: input.requiresDestination,
           estimated_duration_minutes: nullable(input.estimatedDurationMinutes),
-          base_price: nullable(input.basePrice),
+          base_price: input.pricingMode === "on_estimate" ? null : nullable(input.basePrice),
+          ...{ pricing_mode: input.pricingMode, is_vehicle_service: input.isVehicleService },
           free_allowance: nullable(input.freeAllowance),
           quantity_cap: nullable(input.quantityCap),
           custody_profile_id: nullable(input.custodyProfileId),
@@ -265,6 +267,8 @@ type ServiceCatalogRecord = {
   readonly requires_destination: boolean;
   readonly estimated_duration_minutes: number | null;
   readonly base_price: Prisma.Decimal | null;
+  readonly pricing_mode?: string | null;
+  readonly is_vehicle_service?: boolean | null;
   readonly free_allowance: Prisma.Decimal | null;
   readonly quantity_cap: Prisma.Decimal | null;
   readonly custody_profile_id: string | null;
@@ -288,6 +292,8 @@ function mapServiceCatalogRecord(record: ServiceCatalogRecord): ServiceCatalog {
     requiresDestination: record.requires_destination,
     estimatedDurationMinutes: record.estimated_duration_minutes ?? undefined,
     basePrice: record.base_price == null ? undefined : Number(record.base_price),
+    pricingMode: record.pricing_mode === "fixed" || record.pricing_mode === "on_estimate" ? record.pricing_mode : undefined,
+    isVehicleService: record.is_vehicle_service ?? undefined,
     freeAllowance: record.free_allowance == null ? undefined : Number(record.free_allowance),
     quantityCap: record.quantity_cap == null ? undefined : Number(record.quantity_cap),
     custodyProfileId: record.custody_profile_id ?? undefined,

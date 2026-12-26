@@ -20,6 +20,8 @@ export type ServiceCatalog = {
   readonly requiresDestination: boolean;
   readonly estimatedDurationMinutes?: number;
   readonly basePrice?: number;
+  readonly pricingMode?: "fixed" | "on_estimate";
+  readonly isVehicleService?: boolean;
   readonly freeAllowance?: number;
   readonly quantityCap?: number;
   // D-DONO-2312-CHAMADO-SERVICO-RECIBO — perfil de custódia que a OS de remoção concluída abre
@@ -70,6 +72,8 @@ export type UpdateServiceCatalogInput = Partial<
     | "requiresDestination"
     | "estimatedDurationMinutes"
     | "basePrice"
+    | "pricingMode"
+    | "isVehicleService"
     | "freeAllowance"
     | "quantityCap"
     | "status"
