@@ -60,3 +60,54 @@ test("T-12: erro após auditoria reverte cadastro e auditoria", async () => {
   await assert.rejects(repository.createRecipient(input()), /commit failure/);
   assert.deepEqual(persisted, { recipients: [], audits: [] });
 });
+
+function draftHarness(failAudit = false) {
+  const committed: { rules: Record<string, unknown>[]; audits: Record<string, unknown>[] } = { rules: [], audits: [] };
+  const client = {
+    async $transaction(work: (tx: unknown) => Promise<unknown>) {
+      const rules: Record<string, unknown>[] = [];
+      const audits: Record<string, unknown>[] = [];
+      const tx = {
+        async $executeRaw() { return 1; },
+        payoutRule: { async create({ data }: { data: Record<string, unknown> }) {
+          const row = { ...data, id: randomUUID(), percentage: { toFixed: () => "12.500000" }, profile_id: null,
+            supersedes_rule_id: null, confirmed_by: null, confirmed_at: null, effective_from: null, effective_to: null };
+          rules.push(row);
+          return row;
+        } },
+        auditLog: { async create({ data }: { data: Record<string, unknown> }) {
+          if (failAudit) throw new Error("audit failure");
+          audits.push(data);
+          return data;
+        } },
+      };
+      const result = await work(tx);
+      committed.rules.push(...rules);
+      committed.audits.push(...audits);
+      return result;
+    },
+  };
+  return { repository: new RlsPrismaPayoutRepository(client as never), committed };
+}
+
+const draftInput = () => ({ tenantId: randomUUID(), yardId: randomUUID(), actorId: randomUUID(),
+  recipientId: randomUUID(), scope: "YARD" as const, percentage: "12.500000", reason: "configuração sintética",
+  occurredAt: new Date("2026-01-01T00:00:00Z") });
+
+test("T-12: criação de rascunho audita percentual e versão na mesma transação", async () => {
+  const { repository, committed } = draftHarness();
+  const record = draftInput();
+  const rule = await repository.createDraftRule(record);
+  assert.equal(committed.rules.length, 1);
+  assert.deepEqual(committed.audits, [{
+    tenant_id: record.tenantId, actor_user_id: record.actorId, action: "payout_rule.create",
+    entity: "payout_rule", entity_id: rule.id,
+    metadata: { before: null, after: { percentage: "12.500000", status: "DRAFT", version: 0 }, reason: record.reason, outcome: "success" },
+  }]);
+});
+
+test("T-12: erro de auditoria reverte criação do rascunho", async () => {
+  const { repository, committed } = draftHarness(true);
+  await assert.rejects(repository.createDraftRule(draftInput()), /audit failure/);
+  assert.deepEqual(committed, { rules: [], audits: [] });
+});

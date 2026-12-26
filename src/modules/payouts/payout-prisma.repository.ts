@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { scrubConnectionText } from "../../infra/logging/log-sanitizer.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { carryProfileEntries } from "./payout.service.js";
 import type {
@@ -371,9 +372,25 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
   }
 
   createDraftRule(input: CreatePayoutDraftRecord): Promise<PayoutRule> {
-    return withTenantRls(this.client, input.tenantId, (tx) =>
-      new PrismaPayoutRepository(tx, this.faults).createDraftRule(input),
-    );
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const rule = await new PrismaPayoutRepository(tx, this.faults).createDraftRule(input);
+      await tx.auditLog.create({
+        data: {
+          tenant_id: input.tenantId,
+          actor_user_id: input.actorId,
+          action: "payout_rule.create",
+          entity: "payout_rule",
+          entity_id: rule.id,
+          metadata: {
+            before: null,
+            after: { percentage: rule.percentage ?? null, status: rule.status, version: rule.version },
+            reason: scrubConnectionText(input.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, 500),
+            outcome: "success",
+          },
+        },
+      });
+      return rule;
+    });
   }
 
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined> {
