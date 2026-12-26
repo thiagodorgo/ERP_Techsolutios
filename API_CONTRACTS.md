@@ -2372,6 +2372,8 @@ recorte. Identidade de plataforma → 403 `platform_identity_forbidden`. Fonte f
 `legacy_archive:read_financial`, também na contagem por fonte. Respostas sem senha, chave, caminho, armazenamento,
 base64 nem id de organização.
 
+A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`, `frozenUnpaid`, `openCharge` e `items` por veículo mapeado ainda no pátio. Os itens incluem descrição, quantidade e valores somente quando a regra de preço pode ser comprovada; valores desconhecidos são nulos. A projeção exige as quatro fontes completas do mesmo pacote; na falta da prova, registra ocorrência e não cria resumos. A leitura exige `legacy_archive:read_financial` além das permissões da tela.
+
 - `GET /api/v1/legacy-archive/summary?screen=<yard|people|access_log|media>` — portões: `legacy_archive:read` + a
   chave da tela (`read_yard`, `read_people`, `read_access_log`, `read_media`); tela ausente ou inválida → 400
   `screen_invalid`. Resposta `{ data: { screen, sources: [{ key, total }], people? } }`: `sources` traz só as

@@ -13,6 +13,14 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
   "leilao_classificacao": { version: "leilao_classificacao@1", payloadFields: ["lc_id", "lc_empresa", "lc_nome", "lc_apagado"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
   "leilao_veiculos": { version: "leilao_veiculos@1", payloadFields: ["lv_id", "lv_id_leilao", "lv_id_veic", "lv_classificacao", "lv_status", "lv_apagado", "lv_valor_divida", "lv_valor_arremate"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
   "classificacao_veiculos": { version: "classificacao_veiculos@1", payloadFields: ["cv_id", "cv_nome", "cv_dias"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
+  "conferencia_evidencia": {
+    version: "conferencia_evidencia@1",
+    payloadFields: ["signals", "frozenUnpaid", "openCharge", "items"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
   // B-LEG-M05-05 F1 — fontes documentadas sem linhas no acervo do sistema antigo.
   "perc_rateio_contas": {
     version: "perc_rateio_contas@1",

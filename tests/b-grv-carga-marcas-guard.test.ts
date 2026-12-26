@@ -32,8 +32,13 @@ const MARK_COLUMN = /_apagad?o$/i;
 const IMPORTERS_DIR = "src/modules/legacy-import/importers";
 /** Palavra igual ao nome da tabela, com outro sentido no arquivo. */
 const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m08.import.ts"] };
-/** `collectM01ExcludedSignals` lê estas tabelas só para levantar dinheiro de excluído, tratando a marca; não importa linha. */
-const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = { contas: ["m01-projection.ts"], veiculos_itens: ["m01-projection.ts"] };
+/** Leituras pontuais de sinais; não criam registros das tabelas lidas. F6 prova marcas e preço no teste próprio. */
+const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
+  contas: ["m01-projection.ts", "m03-conference-evidence.ts"],
+  veiculos_itens: ["m01-projection.ts", "m03-conference-evidence.ts"],
+  itens_planilha: ["m03-conference-evidence.ts"],
+  itens_planilha_setor: ["m03-conference-evidence.ts"],
+};
 
 const schema = (): readonly string[] => readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")
   .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";")).filter(([, column]) => MARK_COLUMN.test(column!))

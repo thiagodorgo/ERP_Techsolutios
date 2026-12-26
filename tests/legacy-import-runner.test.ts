@@ -518,3 +518,19 @@ function batch(input: CreateLegacyImportBatchInput): LegacyImportBatch {
   const now = new Date();
   return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
 }
+
+test("M03 F6: runner encaminha as quatro fontes e o lote ao projetor", async () => {
+  const seen: unknown[] = [];
+  class EvidenceRepository extends MemoryRepository {
+    async projectM03ConferenceEvidence(tenant: string, input: unknown): Promise<void> { seen.push({ tenant, input }); }
+  }
+  const repository = new EvidenceRepository();
+  const sources = [{ source: "veiculos_itens", rows: [], completeness: { source: "veiculos_itens", packageSha256: "a".repeat(64), fileSha256: "b".repeat(64), declaredRows: 0 } }];
+  await new LegacyImportBatchRunner(repository).run({ ...syntheticInput(), m03ConferenceProjection: { sources } } as never);
+  assert.equal(seen.length, 1);
+  const value = seen[0] as { tenant: string; input: { sources: unknown; importBatchId: string; sourceSystem: string } };
+  assert.equal(value.tenant, tenantId);
+  assert.equal(value.input.importBatchId, repository.batch!.id);
+  assert.deepEqual(value.input.sources, sources);
+  assert.equal(value.input.sourceSystem, syntheticInput().sourceSystem);
+});

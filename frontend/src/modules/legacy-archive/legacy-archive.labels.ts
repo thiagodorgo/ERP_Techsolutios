@@ -100,6 +100,7 @@ export function formatLegacyBusinessDate(value: string | null): string {
 export const LEGACY_SOURCE_LABELS: Readonly<Record<string, string>> = {
   bloqueios: "Tipos de bloqueio do veículo",
   config: "Configuração geral",
+  conferencia_evidencia: "Conferência de recebimentos do sistema antigo",
   conta_corrente: "Recebimentos de cobrança on-line",
   duvidas: "Perguntas frequentes",
   feriados_municipais: "Feriados municipais",
