@@ -21,3 +21,13 @@ test("CPF e telefone não completam cadastro sem confirmação de nome e email",
   const partial = await store.patch({ tenantId: "a", userId: "1" }, { cpf: "52998224725", phone: "11999999999" });
   assert.equal(partial?.completedAt, null);
 });
+
+test("relógio começa uma vez apenas para origem antiga e bloqueia exatamente em 48 horas", async () => {
+  const store = new MemoryPersonalDataStore();
+  store.seed({ tenantId: "a", userId: "1", name: "Pessoa", email: "um@example.invalid", origin: "legacy" });
+  const first = new Date("2026-12-01T12:00:00Z");
+  assert.equal((await store.beginSession({ tenantId: "a", userId: "1" }, first))?.bloqueado, false);
+  const due = await store.beginSession({ tenantId: "a", userId: "1" }, new Date("2026-12-03T12:00:00Z"));
+  assert.equal(due?.prazoEm, "2026-12-03T12:00:00.000Z");
+  assert.equal(due?.bloqueado, true);
+});

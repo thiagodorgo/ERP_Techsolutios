@@ -1,5 +1,6 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
+import { personalDataDeadline } from "../core-saas/services/personal-data.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 
 export type PersonalScope = { tenantId: string; userId: string };
@@ -13,6 +14,12 @@ export class MemoryPersonalDataStore implements PersonalDataStore {
   private key(scope: PersonalScope): string { return `${scope.tenantId}:${scope.userId}`; }
   seed(row: PersonalScope & { name: string; email: string; origin: string | null }): void {
     this.rows.set(this.key(row), { ...row, cpf: null, phone: null, clockStartedAt: null, completedAt: null, nameConfirmedAt: null, emailConfirmedAt: null });
+  }
+  async beginSession(scope: PersonalScope, now: Date) {
+    const row = this.rows.get(this.key(scope));
+    if (!row || row.origin !== "legacy" || row.completedAt) return null;
+    row.clockStartedAt ??= now;
+    return personalDataDeadline(row.clockStartedAt, now);
   }
   async patch(scope: PersonalScope, patch: PersonalPatch): Promise<PersonalRecord | null> {
     const row = this.rows.get(this.key(scope));
@@ -52,4 +59,19 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
     if (result === "duplicate") throw new Error("cpf_already_used");
     return result;
   }
+}
+
+export type PersonalDataStatus = { falta: string[]; prazoEm: string | null; bloqueado: boolean };
+export async function personalDataStatusInTransaction(tx: Prisma.TransactionClient, scope: PersonalScope, now: Date, start: boolean): Promise<PersonalDataStatus | null> {
+  if (start) {
+    const updated = await tx.user.updateMany({ where: { id: scope.userId, tenant_id: scope.tenantId, personal_data_origin: "legacy", personal_data_completed_at: null, personal_data_clock_started_at: null }, data: { personal_data_clock_started_at: now } });
+    if (updated.count) await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_clock_started", entity: "user", entity_id: scope.userId, metadata: {} } });
+  }
+  const rows = await tx.$queryRaw<Array<{ origin: string | null; cpf: string | null; phone: string | null; started_at: Date | null; completed_at: Date | null; name_at: Date | null; email_at: Date | null }>>`
+    SELECT personal_data_origin AS origin, document_key AS cpf, phone, personal_data_clock_started_at AS started_at, personal_data_completed_at AS completed_at, personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at
+    FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
+  const row = rows[0];
+  if (!row || row.origin !== "legacy" || row.completed_at) return null;
+  const falta = [!row.cpf && "cpf", !row.phone && "phone", !row.name_at && "name", !row.email_at && "email"].filter((v): v is string => typeof v === "string");
+  return { falta, ...personalDataDeadline(row.started_at, now) };
 }
