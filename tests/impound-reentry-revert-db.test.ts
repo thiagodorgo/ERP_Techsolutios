@@ -867,7 +867,7 @@ test("T-B-DB01/06: sessão persistida aplica impound:create e recorte de pátio 
   const allowed = await seedActorRole(seed.tenantId, manager.id, "manager", ["impound:create", "impound:read"], scope);
   const denied = await seedActorRole(seed.tenantId, auditor.id, "auditor", ["impound:read"], scope);
   const body = {
-    entry_mode: "simple_preentry", profile_id: seed.profileId, yard_id: seed.yardId,
+    entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: seed.profileId, yard_id: seed.yardId,
     origin_authority: "Autoridade sintética", vehicle_unidentified: false, vehicle_plate: "ABC1D23",
     vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123",
   };

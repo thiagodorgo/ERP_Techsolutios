@@ -18,6 +18,8 @@ const moneyFields = new Set([
   "commission", "financial_institution_id", "financialInstitutionId", "unit_amount", "unitAmount", "total",
 ]);
 
+const REQUIRED_AT_OPENING = ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color"] as const;
+
 export function normalizeSimplePreentry(body: Record<string, unknown>): Record<string, unknown> {
   for (const key of Object.keys(body)) {
     if (moneyFields.has(key)) {
@@ -31,6 +33,11 @@ export function normalizeSimplePreentry(body: Record<string, unknown>): Record<s
   }
   if (typeof body.vehicle_unidentified !== "boolean") {
     throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "vehicleUnidentified is required.", "vehicleUnidentified");
+  }
+  // D-DONO-2412-RECIBO-CRITERIOS: o processo só abre com proprietário, placa, modelo e cor. A resposta diz tudo o que falta de uma vez.
+  const missing = REQUIRED_AT_OPENING.filter((field) => typeof body[field] !== "string" || (body[field] as string).trim() === ""); // PREENTRY_CRITERIA
+  if (missing.length > 0) {
+    throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", missing[0], { missing });
   }
   // O parser da entrada existente lê entered_at; esse alias não é aceito na entrada externa.
   const { tenant_id: _ignored, declared_entered_at, ...rest } = body;

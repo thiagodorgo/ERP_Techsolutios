@@ -352,7 +352,7 @@ if (!connectionString) {
     current = makeService();
     const org = await seedOrg();
     const other = await seedOrg();
-    const body = entry(org, { entry_mode: "simple_preentry", vehicle_unidentified: false, tenant_id: other.tenantId });
+    const body = entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false, tenant_id: other.tenantId });
     const response = await post(org, body);
     assert.equal(response.status, 201, JSON.stringify(response.body));
     assert.equal(response.body.data.status, "IN_REMOVAL");
@@ -372,7 +372,7 @@ if (!connectionString) {
     const org = await seedOrg();
     const other = await seedOrg();
     for (const patch of [{ yard_id: other.yardId }, { profile_id: other.profileId }]) {
-      const response = await post(org, entry(org, { entry_mode: "simple_preentry", vehicle_unidentified: false, ...patch }));
+      const response = await post(org, entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false, ...patch }));
       assert.equal(response.status, 404, JSON.stringify(response.body));
       assert.equal(response.body.error?.reason, "not_found");
       assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
@@ -396,7 +396,7 @@ if (!connectionString) {
     });
     current = new ImpoundService(failing, undefined, undefined, undefined, undefined, new RlsPrismaBranchRepository(role.client));
     try {
-      const response = await post(org, entry(org, { entry_mode: "simple_preentry", vehicle_unidentified: false }));
+      const response = await post(org, entry(org, { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", vehicle_unidentified: false }));
       assert.ok(response.status >= 400, JSON.stringify(response.body));
       assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
       const anchors = await admin.auditLog.count({ where: { tenant_id: org.tenantId, action: "impound.custody_event.appended" } });
