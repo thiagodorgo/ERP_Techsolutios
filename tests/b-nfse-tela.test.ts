@@ -238,3 +238,21 @@ test("T-02 M07-07: periodo incompleto deve ser recusado", async () => {
   resetFiscalDocumentRuntimeForTests();
   await assert.rejects(createMemoryFiscalDocumentService().listFiscalDocuments(actor(randomUUID()), { issued_from: "2026-01-01T00:00:00.000Z" }));
 });
+
+test("T-02 M07-07: período completo filtra limites e rejeita data inexistente", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (const [date, amount] of [["2026-02-01T00:00:00.000Z", "1.00"], ["2026-02-28T23:59:59.000Z", "2.00"], ["2026-03-01T00:00:00.000Z", "4.00"]]) {
+    repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", totalAmount: amount!, issuedAt: new Date(date!) }) as never);
+  }
+  const service = serviceScoped([yardId]);
+  const who = actor(tenantId);
+  const result = await service.listFiscalDocuments(who, { issued_from: "2026-02-01T00:00:00.000Z", issued_to: "2026-02-28T23:59:59.000Z" });
+  assert.equal(result.pagination.totalItems, 2);
+  assert.equal(result.totalAmountCents, 300);
+  await assert.rejects(service.listFiscalDocuments(who, { issued_from: "2026-02-30T00:00:00.000Z", issued_to: "2026-03-05T00:00:00.000Z" }));
+});
+

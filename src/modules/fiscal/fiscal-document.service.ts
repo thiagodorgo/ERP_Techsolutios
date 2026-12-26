@@ -136,7 +136,9 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
     if (typeof from !== "string" || typeof to !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(from) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(to)) throw invalidListQuery();
     issuedFrom = new Date(from);
     issuedTo = new Date(to);
-    if (!Number.isFinite(issuedFrom.getTime()) || !Number.isFinite(issuedTo.getTime()) || issuedFrom > issuedTo) throw invalidListQuery();
+    const canonical = (value: string) => value.replace(/(?:\.(\d{1,3}))?Z$/, (_, fraction: string | undefined) => `.${(fraction ?? "").padEnd(3, "0")}Z`);
+    if (!Number.isFinite(issuedFrom.getTime()) || !Number.isFinite(issuedTo.getTime()) ||
+      issuedFrom.toISOString() !== canonical(from) || issuedTo.toISOString() !== canonical(to) || issuedFrom > issuedTo) throw invalidListQuery();
   }
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
