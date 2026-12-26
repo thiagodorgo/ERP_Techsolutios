@@ -123,6 +123,12 @@ export class TariffService {
 
   async update(actor: TariffActorContext, tariffId: string, body: RawRecord): Promise<Tariff> {
     const current = await this.get(actor, tariffId);
+    const onlyDeactivate = (body.is_active === false || body.isActive === false) && Object.keys(body).every((key) => key === "is_active" || key === "isActive");
+    const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode) ?? current.billingMode;
+    const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom") ?? current.validFrom;
+    if (!onlyDeactivate && (!billingMode || !validFrom)) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "billingMode and validFrom are required.");
+    }
 
     // RN-TAR-01 ponto (ii) — reativar/ajustar uma tarifa numa tabela publicada revalida a não-sobreposição
     // (serviço/cliente são imutáveis no update, então usa os da tarifa atual). Inerte se a tabela não publicada.
