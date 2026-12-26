@@ -104,15 +104,15 @@ export function validateCutoverReadiness(input: unknown): CutoverGateReport {
   const admin = input.administrative_record;
   if (!isRecord(admin) || admin.accepted !== true || typeof admin.responsible_ref !== "string" || !/^[a-zA-Z0-9_-]+$/.test(admin.responsible_ref) || !isUtcTimestamp(admin.at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(admin.at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("administrative_record");
   if (!isUtcTimestamp(input.acceptance_at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(input.acceptance_at_utc) < Date.parse("2026-12-22T03:00:00.000Z") || Date.parse(input.acceptance_at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("acceptance_date");
-  const expected = input.expected_capabilities;
+  const expected: readonly string[] = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"];
   const receipts = input.receipts;
-  if (!Array.isArray(expected) || expected.length === 0 || !expected.every((id) => typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id)) || new Set(expected).size !== expected.length || !Array.isArray(receipts)) {
+  if (Object.hasOwn(input, "expected_capabilities") || !Array.isArray(receipts)) {
     blockers.push("capabilities");
   } else {
     const seenCapabilities = new Set<string>();
     const seenDecisions = new Set<string>();
     for (const receipt of receipts) {
-      if (!isRecord(receipt) || typeof receipt.capability_id !== "string" || !expected.includes(receipt.capability_id) || seenCapabilities.has(receipt.capability_id)) { blockers.push("capability_set"); continue; }
+      if (!isRecord(receipt) || typeof receipt.capability_id !== "string" || receipt.module !== receipt.capability_id || !expected.includes(receipt.capability_id) || seenCapabilities.has(receipt.capability_id)) { blockers.push("capability_set"); continue; }
       seenCapabilities.add(receipt.capability_id);
       if (Array.isArray(receipt.decision_refs)) for (const ref of receipt.decision_refs) if (typeof ref === "string") seenDecisions.add(ref);
       const { integrity_sha256, ...payload } = receipt;

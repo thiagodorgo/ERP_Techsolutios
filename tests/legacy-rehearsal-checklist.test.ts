@@ -68,10 +68,11 @@ test("T-10A-01: prontidão ausente ou incompleta bloqueia", async () => {
 
 
 const receiptPayload = { module: "M01", contract_version: "1", test_run: "ci-test", ci_run: "ci-run", source_count: "1", target_count: "1", held_count: "0", structure_only_count: "0", money_difference_cents: "0", blocking_issues: 0, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"], capability_id: "core", kind: "acceptance", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1", head_reachable: true, current: true };
-const receiptHash = createHash("sha256").update(JSON.stringify(receiptPayload)).digest("hex");
+const makeReceipt = (payload: typeof receiptPayload) => ({ ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") });
+const fullReceipts = Array.from({ length: 13 }, (_, i) => { const id = `M${String(i + 1).padStart(2, "0")}`; return makeReceipt({ ...receiptPayload, module: id, capability_id: id }); });
 const validReadiness = {
   evaluated_at_utc: "2027-01-01T00:00:00.000Z", acceptance_at_utc: "2026-12-22T03:00:00.000Z", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1",
-  expected_capabilities: ["core"], receipts: [{ ...receiptPayload, integrity_sha256: receiptHash }],
+  receipts: fullReceipts,
   administrative_record: { accepted: true, responsible_ref: "admin-1", at_utc: "2026-12-22T03:00:00.000Z" },
   expected_areas: ["operations", "finance"], area_approvals: [{ area: "operations", accepted: true, responsible_ref: "area-1", at_utc: "2026-12-22T03:00:00.000Z" }, { area: "finance", accepted: true, responsible_ref: "area-2", at_utc: "2026-12-22T03:00:00.000Z" }],
   source_frozen: true, snapshot_matches: true, manifest_matches: true, versions_match: true,
@@ -215,5 +216,6 @@ test("T-10A-06: recibo com um centavo inexplicado bloqueia mesmo com hash válid
 
 test("T-10A-02: um único módulo e catálogo indicado pela entrada não comprovam cobertura integral", async () => {
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
-  assert.equal(validateCutoverReadiness(validReadiness).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, expected_capabilities: ["M01"], receipts: [fullReceipts[0]] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [fullReceipts[0]] }).status, "blocked");
 });
