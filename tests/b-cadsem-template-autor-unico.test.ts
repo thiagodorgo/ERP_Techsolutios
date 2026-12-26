@@ -13,3 +13,13 @@ test("modelo manual grava autor e recusa nome ativo repetido no tenant", async (
   assert.equal(first.createdBy, actor.userId);
   await assert.rejects(service.createTemplate(actor, input), (error: unknown) => error instanceof ChecklistError && error.statusCode === 409 && error.reason === "template_name_exists");
 });
+
+test("nome inativo ou de outra organização não impede criação", async () => {
+  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const first = await service.createTemplate(actor, input);
+  const otherActor = { ...actor, tenantId: "10000000-0000-4000-8000-000000000003" };
+  await service.createTemplate(otherActor, input);
+  await service.updateTemplate(actor, first.id, { expectedUpdatedAt: first.updatedAt, status: "inactive" });
+  const replacement = await service.createTemplate(actor, input);
+  assert.notEqual(replacement.id, first.id);
+});

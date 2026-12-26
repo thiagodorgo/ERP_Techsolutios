@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
@@ -964,6 +965,7 @@ export class ImpoundService {
     // §3.3.3 — categoria do veículo derivada do tipo quando não informada (a diária e a prévia dependem dela).
     const vehicleTypeId = parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId");
     if (!vehicleTypeId) throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
+    assertCreationRequirements("impoundProcess", { vehicle_type_id: vehicleTypeId });
     const vehicleCategory = await this.resolveEntryVehicleCategory(
       actor.tenantId,
       parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
