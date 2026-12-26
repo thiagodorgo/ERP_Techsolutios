@@ -8,6 +8,7 @@
     "admin_name": "Nome do administrador",
     "agency": "Agência",
     "area_id": "Área",
+    "authorization_document_id": "Documento da autorização",
     "authority_unit_id": "Unidade da autoridade",
     "authorized_until": "Validade da autorização",
     "bank": "Banco",
@@ -42,6 +43,7 @@
     "plate": "Placa",
     "price": "Preço",
     "price_table_id": "Tabela de preços",
+    "process_id": "Processo",
     "registration_number": "Número de registro",
     "responsible": "Responsável",
     "role_in_team": "Papel na equipe",
@@ -52,6 +54,8 @@
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
     "template_id": "Modelo",
+    "to_spot_id": "Vaga de destino",
+    "to_yard_id": "Pátio de destino",
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
@@ -360,6 +364,25 @@
         "POST /api/v1/parties/authorized-transporters"
       ],
       "falta": null
+    },
+    "yardTransfer": {
+      "classe": "FILHO",
+      "exige": [
+        "process_id",
+        "to_yard_id",
+        "to_spot_id",
+        "authorization_document_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.service.ts",
+        "funcao": "exitToOtherDestination"
+      },
+      "tela": null,
+      "teste": "tests/b-troca-patio.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel",
+        "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive"
+      ]
     },
     "partyBankAccount": {
       "classe": "FILHO",

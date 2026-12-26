@@ -142,6 +142,11 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         select: { id: true },
       });
       if (exited) throw attachmentSupportsRelease(); // EXIT_KEEPS_ITS_DOCUMENT
+      const transferred = await this.client.yardTransfer.findFirst({
+        where: { tenant_id: tenantId, authorization_document_id: attachmentId },
+        select: { id: true },
+      });
+      if (transferred) throw attachmentSupportsRelease(); // TRANSFER_KEEPS_ITS_DOCUMENT
       const judicialExit = await this.client.processExit.findFirst({
         where: { tenant_id: tenantId, order_document_id: attachmentId },
         select: { id: true },

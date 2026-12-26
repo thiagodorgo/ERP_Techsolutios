@@ -226,6 +226,17 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       .filter((id): id is string => typeof id === "string");
   }
 
+  /** O chamado aberto acompanha o veículo que mudou de pátio; devolve os que mudaram. */
+  moveOpenCallsToYard(tenantId: string, workOrderId: string, yardId: string): string[] {
+    const moved: string[] = [];
+    this.rows.forEach((row, index) => {
+      if (row.tenantId !== tenantId || row.workOrderId !== workOrderId || !["OPEN", "RECEIVED"].includes(row.status)) return;
+      this.rows[index] = { ...row, yardId };
+      moved.push(row.id);
+    });
+    return moved;
+  }
+
   readForTests(): readonly Row[] {
     return this.rows.map((row) => ({ ...row }));
   }

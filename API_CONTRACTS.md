@@ -2582,8 +2582,8 @@ muda o veículo de pátio pela vaga depois da chegada.
   - `document_kind`: `RELEASE_DOCUMENT` (documento de liberação; só com tudo pago), `WRITTEN_ORDER` (ordem escrita; pode sair devendo;
     exige `issuer_name` e `issuer_body`, quem mandou e o órgão) ou `POLICE_REPORT` (boletim; só furto, e furto só com ele; exige
     `issuer_body`, a delegacia; pode sair devendo);
-  - 403 `exit_authorization_required`; 404 `not_found`; 409 `repair_uses_release_flow` (reparo usa a liberação) e
-    `yard_transfer_unavailable` (outro pátio); 422 `authority_reference_required`, `release_document_required`,
+  - 403 `exit_authorization_required`; 404 `not_found`; 409 `repair_uses_release_flow` (reparo usa a liberação); outro pátio é a troca,
+    na 2ª entrega; 422 `authority_reference_required`, `release_document_required`,
     `exit_document_kind_mismatch`, `order_issuer_required`, `police_report_station_required`;
   - conferidos na gravação, sob a trava: o alcance (404), as travas que já existiam, o documento (ofício ou mandado deste processo;
     para o boletim, ofício), 422 `police_report_is_seizure_number` (o número é o da apreensão da ficha), 409
@@ -2597,6 +2597,39 @@ muda o veículo de pátio pela vaga depois da chegada.
   de outro pátio e o veículo já chegou. Em remoção, primeira vaga e vaga do mesmo pátio não mudam. 409 `process_left_yard` em
   `/spot`: o veículo já saiu para outro destino.
 - `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` também para o documento de um ato de saída.
+
+# Troca de pátio com recebimento no destino — B-SAIDA-SEM-AUTORIZACAO, 2ª entrega
+
+Três rotas novas e nenhuma permissão nova. **Quebra declarada:** `destination_type: "SAME_TENANT_YARD"` deixa de ser recusado com
+`yard_transfer_unavailable` e a resposta não é a de uma saída. A troca não encerra a passagem: é o mesmo processo, com a mesma
+situação, entrada e cobranças.
+
+- `POST /api/v1/impound-processes/:processId/exits` com `destination_type: "SAME_TENANT_YARD"` (`impound:transition` **e**
+  `release:approve`, no pátio atual) — os mesmos campos da saída, mais `destination_yard_id` e `destination_spot_id`. Documento
+  `RELEASE_DOCUMENT` ou `WRITTEN_ORDER`; a troca pode começar com débito, que não é quitado. Responde 201
+  `{ data: { id, processId, status, fromYardId, toYardId, fromSpotId, toSpotId, reason, authorizationDocumentKind,
+  startedAt, closedAt, divergenceNote, cancelReason, debtOpenAmount? } }` (`debtOpenAmount` só com `charging:read`). Libera a vaga
+  de saída e reserva a de destino; fecha as diárias vencidas; não lança guincho. O pátio do processo só muda na chegada.
+  - 404 `destination_yard_not_found` (inexistente, desativado ou de outra organização) e `destination_spot_not_found`; 400
+    `destination_spot_yard_mismatch`; 422 `destination_yard_invalid` (é o pátio atual) e `exit_document_kind_mismatch` (boletim);
+  - 409 `spot_not_free`, `yard_transfer_lot_active` (lote de leilão planejado), `exit_origin_not_allowed` (só em custódia ou com
+    bloqueio judicial), `yard_transfer_in_transit` (já há uma em trajeto), além das recusas de documento, alcance e restrição da saída.
+- `POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive` (`impound:transition`, no pátio de **destino**) —
+  corpo `{ plate_confirmed: true, divergence_note? }`. O processo passa ao pátio de destino e leva o chamado do órgão que ainda está
+  aberto. 200 com a troca. 422 `plate_confirmation_required`; 404 `not_found` (inexistente, outra organização ou destino fora do
+  alcance); 409 `yard_transfer_closed`; restrição registrada durante o trajeto segura a chegada, com o mesmo erro da saída.
+- `POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel` (`release:approve`, no pátio de **saída**) — corpo
+  `{ reason }`, de 5 a 500 caracteres. O processo continua no pátio de saída, sem vaga; a vaga reservada é liberada. 422
+  `cancel_reason_required`; 404 e 409 como na chegada.
+- `GET /api/v1/impound-processes/yard-transfers?status=in_transit` (`impound:read`) — as trocas em trajeto que saem de um pátio ao
+  alcance da pessoa ou chegam a ele: `{ data: [{ id, processId, vehiclePlate, vehicleBrand, vehicleModel, fromYardId, fromYardName,
+  toYardId, toYardName, toSpotId, toSpotCode, authorizedByName, startedAt }] }`. Sem valor de dívida.
+- `GET /api/v1/impound-processes/:processId` — ganha `yardTransfer`, com esses campos, só enquanto há troca em trajeto.
+- Em trajeto, 409 `yard_transfer_in_transit` em: saída para outro destino, judicial ou por liberação; nova troca; dar, tirar ou mudar
+  a vaga; anular; iniciar a liberação; elegibilidade e lote de leilão. Pagamento e bloqueio judicial seguem permitidos.
+- Diárias, guincho e dias do relatório e do recibo seguem o pátio de **entrada** (tabela e fuso), antes e depois da troca.
+- Auditoria: `impound.yard_transfer.started`, `.received` e `.cancelled`, só com identificadores. Na trilha do processo,
+  `YARD_TRANSFER`.
 
 # Saída do veículo — débito conferido e documentos pela ficha
 

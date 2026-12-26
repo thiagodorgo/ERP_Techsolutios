@@ -923,6 +923,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/yard-transfers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-qr/:code": {
   "classe": "LEITURA",
   "n": 1
@@ -2808,6 +2812,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

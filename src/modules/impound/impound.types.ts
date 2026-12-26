@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { YardTransferView } from "./impound-yard-transfer.js";
 import type { DailyCap, DailyModel, ProfileScope, ReleaseRequirement } from "../jurisdiction/jurisdiction.types.js";
 
 export type ImpoundActorContext = {
@@ -429,6 +430,7 @@ export type ExitAuthorization = {
 };
 
 export type RefusedExitDebtInput = {
+  readonly includeRemoval: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly actorId: string;
@@ -440,8 +442,6 @@ export type OtherDestinationExitInput = {
   readonly processId: string;
   readonly destinationType: ImpoundExitDestinationType;
   readonly destinationRef?: string;
-  readonly destinationYardId?: string;
-  readonly destinationSpotId?: string;
   readonly exitAt: Date;
   readonly reason: string;
   readonly authorization: ExitAuthorization;
@@ -474,7 +474,6 @@ export type JudicialExitInput = {
 export type ImpoundProcessExitResult = {
   readonly process: ImpoundProcess;
   readonly exit: ProcessExit;
-  readonly linkedProcess?: ImpoundProcess;
   // B-LEG-M01-01b — termo de liberação judicial emitido na saída (mecanismo versionado M01-07).
   readonly termDocumentId?: string;
 };
@@ -764,6 +763,8 @@ export type ImpoundProcessDetail = {
   readonly exitDocuments?: readonly ExitDocumentEntry[];
   /** Ato de saída, só para quem já o vê. */
   readonly exitAct?: ImpoundProcessExitSummary & { readonly document?: ExitDocumentEntry };
+  /** Troca de pátio em andamento: o veículo está em trajeto. */
+  readonly yardTransfer?: YardTransferView;
 };
 
 // Cabeçalho textual usado em impressos do processo. branchId permanece interno para vincular o

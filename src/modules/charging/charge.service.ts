@@ -178,6 +178,11 @@ class LapLog {
   }
 }
 
+// entryBranchId ausente conserva os dublês anteriores; null significa entrada sem filial.
+function entryBranchForAccrual(ctx: AccrualContext): string | undefined {
+  return ctx.entryBranchId === undefined ? ctx.branchId : ctx.entryBranchId ?? undefined;
+}
+
 export class ChargeService {
   private readonly lapLogs = new Map<string, LapLog>();
 
@@ -267,7 +272,7 @@ export class ChargeService {
           tenantId: actor.tenantId,
           serviceCatalogId,
           scope: accrual.scope,
-          branchId: accrual.branchId,
+          branchId: entryBranchForAccrual(accrual),
           vehicleCategory: accrual.vehicleCategory,
           date: accrual.enteredAt ?? new Date(),
         });
@@ -311,7 +316,7 @@ export class ChargeService {
         tenantId: input.tenantId,
         serviceCatalogId: removal.serviceCatalogId,
         scope: context.scope,
-        branchId: context.branchId,
+        branchId: entryBranchForAccrual(context),
         vehicleCategory: context.vehicleCategory,
         date: input.occurredAt,
       });
@@ -333,7 +338,7 @@ export class ChargeService {
       tenantId,
       serviceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
-      branchId: ctx.branchId,
+      branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
       date: ctx.enteredAt ?? at,
     });
@@ -468,7 +473,7 @@ export class ChargeService {
       tenantId: actor.tenantId,
       serviceCatalogId,
       scope: ctx.scope,
-      branchId: ctx.branchId,
+      branchId: kind === "REMOVAL" ? entryBranchForAccrual(ctx) : ctx.branchId,
       vehicleCategory: ctx.vehicleCategory,
       // Regra do dono já aplicada no motor: o processo conserva a tarifa vigente na entrada (sem entrada, agora).
       date: ctx.enteredAt ?? new Date(),
@@ -616,7 +621,7 @@ export class ChargeService {
     if (!ctx) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     const catalogTerms = await this.resolveCatalogMeta({ tenantId: actor.tenantId, serviceCatalogId });
     if (!catalogTerms) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
-    const tariff = await this.resolveTariff({ tenantId: actor.tenantId, serviceCatalogId, scope: ctx.scope, branchId: ctx.branchId, vehicleCategory: ctx.vehicleCategory, date: ctx.enteredAt ?? new Date() });
+    const tariff = await this.resolveTariff({ tenantId: actor.tenantId, serviceCatalogId, scope: ctx.scope, branchId: parsedKind === "REMOVAL" ? entryBranchForAccrual(ctx) : ctx.branchId, vehicleCategory: ctx.vehicleCategory, date: ctx.enteredAt ?? new Date() });
     if (!tariff) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
     if (!tariff.billingMode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
     const billingMode = tariff.billingMode;
@@ -762,7 +767,7 @@ export class ChargeService {
       tenantId,
       serviceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
-      branchId: ctx.branchId,
+      branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
       date: ctx.enteredAt,
     });
@@ -1258,7 +1263,7 @@ export class ChargeService {
         tenantId,
         serviceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
-        branchId: ctx.branchId,
+        branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
         // Vigência da entrada vigente (params.t0 = ctx.enteredAt), como no motor normal.
         date: params.t0,
@@ -1321,7 +1326,7 @@ export class ChargeService {
         tenantId,
         serviceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
-        branchId: ctx.branchId,
+        branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
         // Decisão do dono: o processo conserva a tarifa vigente na entrada; mudança futura não reprecifica
         // automaticamente o veículo que já está no pátio.

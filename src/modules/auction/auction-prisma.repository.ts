@@ -7,6 +7,7 @@ import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuer
 import { withTenantRls } from "../../database/rls.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
+import { YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { isIntakeComplete } from "../impound/impound.intake.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
@@ -156,6 +157,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await new YardTransferReader(this.client).assertNoOpen(input.tenantId, input.processId);
     // Anti-corrida: sob FOR UPDATE, o processo tem de estar AINDA em ACTIVE_CUSTODY (expectedFrom deixa exatamente 1
     // vencer entre eligibility×release/start).
     if (locked.status !== input.expectedFrom) {
@@ -348,7 +350,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "AUCTION_ELIGIBLE" }, to: { status: "DIRECT_RECYCLING" } }); // renajud scrap prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "AUCTION_ELIGIBLE" }, to: { status: "DIRECT_RECYCLING" } }, new YardTransferReader(this.client)); // renajud scrap prisma
     // Re-verificação sob FOR UPDATE: rodadas 1..maxAttempts com strike DESERTED + edital COMPLETO (sequencial). Lê os
     // dados sob o lock e avalia com a MESMA função PURA do serviço/InMemory (evaluateScrapEdictGate) — reasons DISTINTOS.
     const desertedRows = await this.client.$queryRaw<Array<{ round_number: number }>>`
@@ -393,7 +395,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "DIRECT_RECYCLING" } }); // renajud unrecoverable prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "DIRECT_RECYCLING" } }, new YardTransferReader(this.client)); // renajud unrecoverable prisma
     const activeRelease = await this.client.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND status IN ('IN_PROGRESS', 'AUTHORIZED')
@@ -877,7 +879,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   }
 
   async assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void> {
-    await assertPhysicalExitAllowedTx(this.client, { tenantId, processId, from: { status: from }, to: { status: "DIRECT_RECYCLING" } }); // renajud recycling prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId, processId, from: { status: from }, to: { status: "DIRECT_RECYCLING" } }, new YardTransferReader(this.client)); // renajud recycling prisma
   }
 
   // B-LEG-M06-04 — getLotById: leitura de um lote pelo id, com isolamento tenant.
@@ -1262,7 +1264,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const decision = resolveTransition({ status: locked.status } as ImpoundProcess, "TRANSFERRED_OUT", { auctionPickup: { authorizationId: authorization.id } });
     // B-FECHA-PATIO-RENAJUD — a retirada do arrematante também é saída: pergunta à mesma trava. O leiloado passa quando o
     // arremate está registrado; quem confere o registro é o banco.
-    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: decision.from }, to: { status: decision.to } }); // renajud auction pickup prisma
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: decision.from }, to: { status: decision.to } }, new YardTransferReader(this.client)); // renajud auction pickup prisma
     let pickupRow;
     try {
       // ProcessExit ANTES do pickup (FK obrigatória process_exit_id) — R1 C3 item 4.
@@ -1869,6 +1871,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       const process = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
       if (!process.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+      await new YardTransferReader(tx).assertNoOpen(tenantId, processId);
       // B-LEI-RETIRADA-QUITADO — quem já quitou tudo não entra em lote (relido sob a trava, na MESMA tx).
       if (await new PrismaAuctionRepository(tx).areDebtsSettled(tenantId, processId)) {
         throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", "Process debts are already settled.");
@@ -1927,6 +1930,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       // 2. Lock dos processos em ordem crescente de uuid (evita deadlock).
       const lockedProcesses = await lockProcessesForMassInclusion(tx, tenantId, processIds);
       if (lockedProcesses.length !== processIds.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "One or more custody processes were not found.");
+      for (const processId of processIds) await new YardTransferReader(tx).assertNoOpen(tenantId, processId);
       // 3. Determine created vs skipped (situação e dívida relidas sob a trava, na MESMA tx).
       const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
       const toCreate: string[] = [];
