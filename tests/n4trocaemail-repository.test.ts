@@ -16,3 +16,30 @@ test("confirmação inválida não altera usuário nem revoga sessões", async (
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
   assert.deepEqual(operations, []);
 });
+
+test("confirmação válida altera conta, revoga sessões e registra auditoria", async () => {
+  const calls: string[] = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ user_id: "person", new_email: "new@example.test" }],
+    user: { updateMany: async () => { calls.push("user"); return { count: 1 }; } },
+    authSession: { updateMany: async () => { calls.push("sessions"); return { count: 1 }; } },
+    auditLog: { create: async () => { calls.push("audit"); } },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never);
+  assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), true);
+  assert.deepEqual(calls, ["user", "sessions", "audit"]);
+});
+
+test("pedido rejeita endereço usado antes de invalidar pedido anterior", async () => {
+  const calls: string[] = [];
+  const tx = {
+    $executeRaw: async () => { calls.push("write"); return 1; },
+    user: { findFirst: async () => ({ id: "existing" }) },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new PrismaEmailChangeRepository(client as never);
+  await assert.rejects(repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "person", actorUserId: "admin", newEmail: "used@example.test", tokenHash: "x".repeat(64), expiresAt: new Date() }), /email_already_used/);
+  assert.deepEqual(calls, ["write", "write"]);
+});

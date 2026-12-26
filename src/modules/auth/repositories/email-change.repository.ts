@@ -9,6 +9,8 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
   async replace(input: Parameters<EmailChangeRepository["replace"]>[0]): Promise<void> {
     await withTenantRls(this.client, input.tenantId, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId + ":" + input.userId + ":email-change"}, 0))`;
+      const existing = await tx.user.findFirst({ where: { tenant_id: input.tenantId, email: input.newEmail }, select: { id: true } });
+      if (existing) throw new Error("email_already_used");
       await tx.$executeRaw`UPDATE user_email_changes SET revoked_at = now() WHERE tenant_id = ${input.tenantId}::uuid AND user_id = ${input.userId}::uuid AND used_at IS NULL AND revoked_at IS NULL`;
       await tx.$executeRaw`INSERT INTO user_email_changes (tenant_id, user_id, requested_by, new_email, token_hash, expires_at) VALUES (${input.tenantId}::uuid, ${input.userId}::uuid, ${input.actorUserId}::uuid, ${input.newEmail}, ${input.tokenHash}, ${input.expiresAt})`;
     });
