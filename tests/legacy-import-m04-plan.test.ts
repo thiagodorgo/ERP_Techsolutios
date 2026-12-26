@@ -46,3 +46,11 @@ test("M04 classifica estado conhecido e retém registros de teste e estados desc
   assert.equal(classifyLegacyM04Row({ table: "contas", state: "open", isTest: true }), "hold");
   assert.equal(classifyLegacyM04Row({ table: "contas", state: "unknown", isTest: false }), "hold");
 });
+
+test("M04 valida manifesto nominal de entradas e saídas", async () => {
+  const { validateLegacyM04Entries, LEGACY_M04_ENTRY_IDS } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.deepEqual(validateLegacyM04Entries(LEGACY_M04_ENTRY_IDS), LEGACY_M04_ENTRY_IDS);
+  assert.throws(() => validateLegacyM04Entries(LEGACY_M04_ENTRY_IDS.slice(1)), /legacy_m04_entry/);
+  assert.throws(() => validateLegacyM04Entries([...LEGACY_M04_ENTRY_IDS.slice(0, -1), "E-999"]), /legacy_m04_entry/);
+  assert.throws(() => validateLegacyM04Entries([...LEGACY_M04_ENTRY_IDS.slice(0, -1), LEGACY_M04_ENTRY_IDS[0]!]), /legacy_m04_entry/);
+});

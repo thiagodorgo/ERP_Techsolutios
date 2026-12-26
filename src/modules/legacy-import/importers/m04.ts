@@ -81,3 +81,15 @@ export function classifyLegacyM04Row(input: { readonly table: string; readonly s
   if (input.state === "closed" || input.state === "cancelled" || input.state === "deleted") return "history";
   return "hold";
 }
+
+/** Valida o conjunto completo antes de produzir qualquer relatório financeiro. */
+export function validateLegacyM04Entries(ids: readonly string[]): readonly string[] {
+  const expected = new Set<string>(LEGACY_M04_ENTRY_IDS);
+  const seen = new Set<string>();
+  if (ids.length !== expected.size) throw new Error("legacy_m04_entry_count");
+  for (const id of ids) {
+    if (!expected.has(id) || seen.has(id)) throw new Error(`legacy_m04_entry_invalid:${id}`);
+    seen.add(id);
+  }
+  return Object.freeze([...ids]);
+}
