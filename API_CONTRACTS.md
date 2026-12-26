@@ -2090,7 +2090,7 @@ sync não declaram `requirePermission` no router (autorização resolvida no ser
 
 
 **B-LEG-M09-04d — etapa offline do despacho:** no envelope acima, o item
-`field_dispatch.status_change` recebe `{ "dispatch_id": "<uuid>", "status": "arrived|in_service|completed" }`.
+`field_dispatch.status_change` recebe `{ "dispatch_id": "<uuid>", "status": "arrived|in_service|completed", "mileage_start"?: number, "mileage_end"?: number }`.
 Cada item exige `field_dispatch:update`; a organização e o alcance do despacho são verificados no servidor.
 A máquina de estados existente decide as transições; outro técnico ou transição inválida retorna `conflicts[]`.
 A etapa, seu evento (hora e autor) e o recibo durável são gravados juntos. Reenvio idêntico pela mesma pessoa
@@ -2099,9 +2099,12 @@ A etapa, seu evento (hora e autor) e o recibo durável são gravados juntos. Ree
 `call_cancelled`; cancelar a OS cancela o chamado vinculado na mesma transação. Sem repositório durável, a ação
 é recusada com `stage_sync_unavailable`.
 
-Quilometragem incorporada nesta ação ainda não é suportada: `mileage_start` ou `mileage_end` retornam
-`stage_mileage_not_supported`, sem gravar a etapa; sincronize-os pela ação existente `work_order.mileage`.
-O cálculo derivado de km e o read model de entrega não fazem parte desta fatia.
+`mileage_start` e `mileage_end` são aceitos apenas em `completed`; em outra etapa retornam
+`stage_mileage_not_supported`. Na conclusão do despacho, valores utilizáveis são gravados com origem `app`
+e evento da OS na mesma transação. Faixa inconsistente não é gravada e não impede a etapa. A derivação não
+sobrescreve km de entrega existente, exige OS de remoção concluída e diferença não negativa. A etapa do despacho
+não altera o status da OS; a conclusão da OS pela rota de status ou por `work_order.status_change` é separada.
+A leitura `handoff` está descrita em **Pedidos dos órgãos**.
 
 
 **B-LEG-M10-01a — canal e telas do app do guincho (`access.version = "2026-12-05.m10-01"`).** O caminho `/mobile`
