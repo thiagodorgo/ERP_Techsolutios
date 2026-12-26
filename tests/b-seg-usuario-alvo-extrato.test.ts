@@ -132,3 +132,30 @@ test("T-USR-61 · extrato e grupo de B equivalem ao UUID aleatório, AB é legí
   assert.equal((await group(ab!.groupId)).status, 200);
   assert.equal((await read(profiles.self)).status, 200);
 });
+
+test("T-USR-62 · editar e retirar B ou AB preserva as parcelas", async (t) => {
+  const { actor, profiles, service, call, ledger, allowBoth, restrict } = await fixture(t);
+  allowBoth();
+  const [b] = await service.createAdjustment(actor, adjustment(profiles.B));
+  const [ab] = await service.createAdjustment(actor, adjustment(profiles.AB));
+  restrict();
+  const [a] = await service.createAdjustment(actor, adjustment(profiles.A));
+  for (const method of ["PATCH", "DELETE"]) {
+    const change = (id: string) => call(method, "/" + id, method === "PATCH" ? { description: "Alterado" } : undefined);
+    const before = await ledger();
+    const missing = await change(randomUUID());
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.reason, "statement_group_not_found");
+    assert.deepEqual(await ledger(), before);
+    assert.deepEqual(await change(b!.groupId), missing);
+    assert.deepEqual(await ledger(), before);
+    const denied = await change(ab!.groupId);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error.reason, "target_not_manageable");
+    assert.deepEqual(await ledger(), before);
+    const accepted = await change(a!.groupId);
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.data.description, "Alterado");
+  }
+  assert.equal((await call("GET", "/" + a!.groupId)).status, 404);
+});

@@ -220,3 +220,28 @@ test("T-USR-61 · RF e RT leem AB e recebem o mesmo 404 para B e UUID aleatório
     }
   }
 });
+
+test("T-USR-62 · RF e RT não editam nem retiram B ou AB", async () => {
+  async function group(token: string, target: Profile) {
+    const reply = await call(token, "POST", "", adjustment(target.id));
+    assert.equal(reply.status, 201);
+    return reply.body.data.groupId as string;
+  }
+  const groupB = await group(wide, b);
+  const groupAB = await group(wide, ab);
+  for (const token of [rf, rt]) {
+    const groupA = await group(token, a);
+    for (const method of ["PATCH", "DELETE"]) {
+      const body = method === "PATCH" ? { description: "Alterado" } : undefined;
+      const change = (id: string) => refused(() => call(token, method, "/" + id, body));
+      const missing = await change(randomUUID());
+      hidden(missing, "statement_group_not_found");
+      assert.deepEqual(await change(groupB), missing);
+      forbidden(await change(groupAB));
+      const accepted = await call(token, method, "/" + groupA, body);
+      assert.equal(accepted.status, 200);
+      assert.equal(accepted.body.data.description, "Alterado");
+    }
+    hidden(await call(token, "GET", "/" + groupA), "statement_group_not_found");
+  }
+});

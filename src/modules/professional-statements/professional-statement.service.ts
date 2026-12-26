@@ -243,15 +243,20 @@ export class ProfessionalStatementService {
   }
 
   async getGroup(actor: ProfessionalStatementActorContext, groupId: string): Promise<ProfessionalStatementEntry[]> {
-    return this.loadGroup(actor, groupId);
+    return this.loadGroup(actor, groupId, "read");
   }
 
-  private async loadGroup(actor: ProfessionalStatementActorContext, groupId: string): Promise<ProfessionalStatementEntry[]> {
+  private async loadGroup(
+    actor: ProfessionalStatementActorContext,
+    groupId: string,
+    mode: "read" | "manage",
+  ): Promise<ProfessionalStatementEntry[]> {
     const group = await this.repository.findGroup(actor.tenantId, parseRequiredUuid(groupId, "groupId"));
     const head = group[0];
     if (!head) throw groupNotFoundError();
     const { actorScope, targetScope, sameUser } = await this.resolveTarget(actor, head.operatorProfileId, groupNotFoundError);
     if (!canReadUserTarget(actorScope, targetScope, sameUser)) throw groupNotFoundError(); // usuario-alvo=extrato-grupo
+    if (mode === "manage" && !canManageUserTarget(actorScope, targetScope, sameUser)) throw targetNotManageableError(); // usuario-alvo=extrato-grupo-gerir
     return group;
   }
 
@@ -362,8 +367,7 @@ export class ProfessionalStatementService {
       throw statementEntryLockedError();
     }
     const description = parseRequiredDescription(body.description);
-    // 404 antes de editar (grupo inexistente/retirado/cross-tenant).
-    await this.getGroup(actor, normalizedGroupId);
+    await this.loadGroup(actor, normalizedGroupId, "manage");
     const updated = await this.repository.updateGroupDescription(actor.tenantId, normalizedGroupId, description, actor.userId);
     if (!updated) {
       throw groupNotFoundError();
@@ -375,7 +379,7 @@ export class ProfessionalStatementService {
   // settled; com ≥ 1 settled → 409. Soft-deleta o grupo inteiro atomicamente (withTenantRls tx no Prisma).
   async removeGroup(actor: ProfessionalStatementActorContext, groupId: string): Promise<ProfessionalStatementEntry[]> {
     const normalizedGroupId = parseRequiredUuid(groupId, "groupId");
-    const group = await this.getGroup(actor, normalizedGroupId);
+    const group = await this.loadGroup(actor, normalizedGroupId, "manage");
     if (group.some((entry) => entry.status === "settled")) {
       throw statementEntryLockedError();
     }
