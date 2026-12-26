@@ -1269,6 +1269,19 @@
       "falta": null,
       "motivo": "junção e aceite de um pedido do órgão que já existe; a OS do aceite só nasce com proprietário, placa, modelo, cor, pátio e serviço (422 triage_incomplete, provado em tests/b-triagem-aceite-db.test.ts)"
     },
+    "auctionSamePersonException": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-prisma.repository.ts",
+        "funcao": "recordSamePersonExceptionTx"
+      },
+      "tela": null,
+      "teste": "tests/b-grv-leilao-segregacao-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "registro gravado pelo sistema quando o gestor do grupo usa a exceção no leilão; não tem porta de criação própria"
+    },
     "geographicCode": {
       "classe": "INTERNO",
       "exige": [],

@@ -1,10 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setIdentityRlsContext, withTenantRls } from "../../database/rls.js";
+import { deriveBusinessDate } from "../../config/business-time.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
@@ -14,6 +16,7 @@ import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.typ
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   assertSecondPerson,
+  resolveSecondPerson,
   buildAuctionClosedEventPayload,
   buildAuctionLotEventPayload,
   buildAuctionLottedEventPayload,
@@ -121,7 +124,75 @@ async function lockProcessesForMassInclusion(
 // Repositório de baixo nível sobre um executor de tx. markEligibleAtomic/recordAttemptAtomic rodam FOR UPDATE do
 // processo + INSERT auction_attempts + append do CustodyEvent (RÉPLICA FIEL de release-prisma:appendEventTx reusando
 // só as PURAS computeEventHash/genesisHash — NÃO edita o código probatório do impound) — tudo na MESMA tx.
+type SamePersonExceptionRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly soldRound: number;
+  readonly act: "PAYMENT_CONFIRMATION" | "PICKUP_AUTHORIZATION" | "PICKUP" | "PICKUP_AUTHORIZATION_REPLACEMENT";
+  readonly actorId: string;
+  readonly reason: string;
+  readonly occurredAt: Date;
+  readonly authorizationId?: string;
+};
+
 export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal implements AuctionRepository {
+  async isActiveGroupManager(tenantId: string, userId: string, at: Date): Promise<boolean> {
+    const pair = { tenantId, userId };
+    const identityId = await setIdentityRlsContext(this.client as Prisma.TransactionClient, pair);
+    if (!identityId) return false;
+    const day = new Date(`${deriveBusinessDate(at)}T00:00:00.000Z`);
+    const memberships = await this.client.economicGroupMember.findMany({
+      where: { tenant_id: tenantId, valid_from: { lte: day }, OR: [{ valid_to: null }, { valid_to: { gt: day } }], group: { deleted_at: null } },
+      select: { group_id: true }, take: 2,
+    });
+    if (memberships.length !== 1) return false;
+    const groupId = memberships[0].group_id;
+    const mark = await this.client.economicGroupManager.findFirst({
+      where: { identity_id: identityId, group_id: groupId, revoked_at: null },
+      select: { id: true },
+    });
+    return mark !== null;
+  }
+
+  private async noticeSamePersonTx(record: SamePersonExceptionRecord, administrators: readonly { id: string }[]): Promise<void> {
+    const [{ NotificationService }, { PrismaNotificationRepository }] = await Promise.all([
+      import("../notifications/notification.service.js"),
+      import("../notifications/notification-prisma.repository.js"),
+    ]);
+    const message = {
+      PAYMENT_CONFIRMATION: "O gestor do grupo confirmou o pagamento de um arremate que ele mesmo registrou.",
+      PICKUP_AUTHORIZATION: "O gestor do grupo autorizou a retirada de um veículo cujo arremate ele mesmo registrou.",
+      PICKUP: "O gestor do grupo registrou a saída de um veículo cujo arremate ele mesmo registrou.",
+      PICKUP_AUTHORIZATION_REPLACEMENT: "O gestor do grupo corrigiu a autorização de retirada de um veículo cujo arremate ele mesmo registrou.",
+    }[record.act];
+    await new NotificationService(new PrismaNotificationRepository(this.client)).createManyNotifications(administrators.map(({ id }) => ({
+      tenantId: record.tenantId, recipientUserId: id, type: "auction.same_person_exception",
+      title: "Leilão: a mesma pessoa registrou e confirmou", message, severity: "warning" as const,
+      sourceType: "impound_process", sourceId: record.processId, actionUrl: `/patios/processos/${record.processId}`,
+      idempotencyKey: `auction_same_person:${record.id}`, metadata: { processId: record.processId, act: record.act },
+    })));
+  }
+
+  private async recordSamePersonExceptionTx(record: SamePersonExceptionRecord): Promise<void> {
+    await this.client.auctionSamePersonException.create({ data: {
+      id: record.id, tenant_id: record.tenantId, process_id: record.processId, sold_round: record.soldRound,
+      act: record.act, reason: record.reason, actor_id: record.actorId, occurred_at: record.occurredAt,
+      authorization_id: record.authorizationId ?? null,
+    } });
+    const administrators = await this.client.user.findMany({
+      where: { tenant_id: record.tenantId, status: "active", id: { not: record.actorId }, role_assignments: { some: { role: { key: "tenant_admin" } } } },
+      select: { id: true },
+    });
+    await this.noticeSamePersonTx(record, administrators);
+    await this.client.auditLog.create({ data: {
+      tenant_id: record.tenantId, actor_user_id: record.actorId, action: "auction.same_person_exception",
+      entity: "auction_same_person_exception", entity_id: record.id,
+      metadata: { processId: record.processId, act: record.act, soldRound: record.soldRound, notifiedCount: administrators.length },
+    } });
+  }
+
+
   async getState(tenantId: string, processId: string): Promise<AuctionStateSnapshot | undefined> {
     const rows = await this.client.$queryRaw<Array<{ status: string; custody_seq_head: number }>>`
       SELECT status, custody_seq_head FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
@@ -677,7 +748,9 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    assertSecondPerson(await this.listAttempts(input.tenantId, input.processId), input.actorId, "self_confirmation_forbidden");
+    const attempts = await this.listAttempts(input.tenantId, input.processId);
+    const manager = () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt);
+    const exceptionReason = await resolveSecondPerson(attempts, input.actorId, "self_confirmation_forbidden", input.samePerson, manager);
     // B-LEG-M06-04 §2.2: frozen_at já foi setado no arremate; o close NÃO recomputa — usa o do arremate.
     if (locked.frozen_at === null) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
@@ -692,6 +765,12 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
+    if (exceptionReason !== null) {
+      const soldRound = findActiveSoldRound(attempts);
+      if (!input.actorId || soldRound === undefined) throw new AuctionError(409, "AUCTION_CONFLICT", "sale_author_unknown", "The author of the recorded sale could not be verified.");
+      await this.recordSamePersonExceptionTx({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+        soldRound, act: "PAYMENT_CONFIRMATION", actorId: input.actorId, reason: exceptionReason, occurredAt: input.occurredAt });
+    }
     return { status: "AUCTION_CLOSED", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
   }
 
@@ -1136,14 +1215,14 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     return locked;
   }
 
-  private async assertPickupSaleConsummatedTx(tenantId: string, processId: string, actorId: string, locked: PickupLockedProcessRow): Promise<number> {
+  private async assertPickupSaleConsummatedTx(tenantId: string, processId: string, actorId: string, locked: PickupLockedProcessRow, samePerson: import("./auction.repository.js").SamePersonRequest | undefined, manager: () => Promise<boolean>): Promise<{ soldRound: number; exceptionReason: string | null }> {
     if (locked.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
     const attempts = await this.listAttempts(tenantId, processId);
     const soldRound = findActiveSoldRound(attempts);
     if (soldRound === undefined) throw pickupError(409, "pickup_sale_missing");
     if (locked.frozen_at === null) throw pickupError(409, "pickup_payment_unconfirmed");
-    assertSecondPerson(attempts, actorId, "self_pickup_forbidden");
-    return soldRound;
+    const exceptionReason = await resolveSecondPerson(attempts, actorId, "self_pickup_forbidden", samePerson, manager);
+    return { soldRound, exceptionReason };
   }
 
   private async currentPickupAuthorizationTx(tenantId: string, processId: string) {
@@ -1234,8 +1313,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       }
       throw pickupError(409, "pickup_authorization_conflict");
     }
-    const soldRound = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked);
+    const manager = () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt);
+    const { soldRound, exceptionReason } = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked, input.samePerson, manager);
     const row = await this.insertPickupAuthorizationTx(input, soldRound, null);
+    if (exceptionReason !== null) await this.recordSamePersonExceptionTx({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP_AUTHORIZATION", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt });
     return { authorization: mapPickupAuthorization(row), created: true };
   }
 
@@ -1245,7 +1326,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (existing) return { pickup: mapPickup(existing), created: false };
     const { tip: authorization } = await this.currentPickupAuthorizationTx(input.tenantId, input.processId);
     if (!authorization) throw pickupError(409, "pickup_authorization_missing");
-    await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked);
+    const manager = () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt);
+    const { soldRound, exceptionReason } = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked, input.samePerson, manager);
     const roleRows = await this.client.processPartyRole.findMany({
       where: { tenant_id: input.tenantId, id: { in: [authorization.winner_role_id, authorization.collector_role_id] } },
       select: { id: true, process_id: true, party_id: true, role: true },
@@ -1305,6 +1387,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       actorId: input.actorId,
     });
     await vacateAuctionPickupSpots(this.client, input);
+    if (exceptionReason !== null) await this.recordSamePersonExceptionTx({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt });
     return { pickup: mapPickup(pickupRow), created: true };
   }
 
@@ -1328,7 +1411,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     const approvingUserId = current.authorized_by;
     if (approvingUserId === input.actorId) throw pickupReplacementError(403, "self_revocation_forbidden");
-    const soldRound = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked);
+    const manager = () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt);
+    const { soldRound, exceptionReason } = await this.assertPickupSaleConsummatedTx(input.tenantId, input.processId, input.actorId, locked, input.samePerson, manager);
     const replacement = await this.insertPickupAuthorizationTx(input, soldRound, current.id);
     const revocationRow = await this.client.auctionPickupAuthorizationRevocation.create({
       data: {
@@ -1344,6 +1428,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const correction = { tenantId: input.tenantId, processId: input.processId, actorId: input.actorId, revocationId: revocationRow.id, revokedAuthorizationId: current.id, replacementAuthorizationId: replacement.id };
     const tx = this.client as Prisma.TransactionClient;
     await appendReplacementAudit(tx, correction);
+    if (exceptionReason !== null) await this.recordSamePersonExceptionTx({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP_AUTHORIZATION_REPLACEMENT", authorizationId: replacement.id, reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt });
     return { authorization: mapPickupAuthorization(replacement), revocation: mapPickupRevocation(revocationRow), created: true };
   }
 
@@ -1454,6 +1539,8 @@ function preloadPickupModules(): Promise<unknown> {
     import("../parties/process-party.service.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
     import("../yard/yard-prisma.repository.js"),
+    import("../notifications/notification.service.js"),
+    import("../notifications/notification-prisma.repository.js"),
   ]);
   return pickupModulesReady;
 }
@@ -1462,6 +1549,10 @@ function preloadPickupModules(): Promise<unknown> {
 // UPDATE + insert + append + cross-anchor) numa só tx.
 export class RlsPrismaAuctionRepository implements AuctionRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  isActiveGroupManager(tenantId: string, userId: string, at: Date): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).isActiveGroupManager(tenantId, userId, at));
+  }
 
   // B-LEG-M06-05a — cada ato de retirada numa só tx (lock, alcance, escritas, cadeia e trilha juntos). Os módulos que o
   // ato importa sob o lock são carregados ANTES de abrir a tx (import frio não consome o orçamento da transação).
@@ -1530,7 +1621,8 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).recordSaleAtomic(input));
   }
 
-  closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot> {
+  async closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot> {
+    await preloadPickupModules();
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).closeAuctionAtomic(input));
   }
 
