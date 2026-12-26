@@ -40,6 +40,7 @@ if (!connectionString) {
       } });
       const process = await admin.impoundProcess.create({ data: {
         tenant_id: tenant.id, profile_id: profile.id, origin_authority: "Autoridade", status: "IN_REMOVAL",
+        vehicle_plate: "ABC1D23", vehicle_model: "Uno", vehicle_color: "Prata", owner_name: "Proprietario Teste",
         vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria",
         regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
         regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
@@ -55,6 +56,7 @@ if (!connectionString) {
       } });
       const foreignProcess = await admin.impoundProcess.create({ data: {
         tenant_id: foreignTenant.id, profile_id: foreignProfile.id, origin_authority: "Autoridade", status: "IN_REMOVAL",
+        vehicle_plate: "ABC1D23", vehicle_model: "Uno", vehicle_color: "Prata", owner_name: "Proprietario Teste",
         vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria",
         regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
         regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
