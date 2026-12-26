@@ -21,3 +21,7 @@ test("token de dados pessoais restritos preserva seu escopo na verificação", a
   const token = await signAccessToken({ user_id: "user", tenant_id: "tenant", email: "person@example.invalid", roles: [], scope: "personal_data_restricted" } as unknown as Parameters<typeof signAccessToken>[0]);
   assert.equal((await verifyAccessToken(token)).scope, "personal_data_restricted");
 });
+
+ test('sessão sem prazo vencido conserva os papéis', () => {
+  assert.deepEqual(resolveAccessTokenScope(false, ['tenant_admin'], false), { roles: ['tenant_admin'], restricted: false });
+});
