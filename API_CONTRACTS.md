@@ -2443,15 +2443,23 @@ A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos
 
 ### 4.0 Veículos a apresentar — portões das rotas (B-LEG-M05-08a)
 
-Os portões abaixo substituem `impound:read` e o par `impound:transition` + `release:process` nas rotas de apresentação. As chaves nascem bloqueadas para `super_admin`, `platform_admin` e `tenant_admin` (403, ver `RBAC_MATRIX.md`). A rota `POST /api/v1/users/:userId/permission-grants` permanece intocada: um grant `allow` dessas chaves para quem tem papel bloqueado é gravado e fica inerte no resolvedor.
+O servidor obtém a organização e o autor da sessão e valida o alcance de pátio. As chaves de apresentação são bloqueadas para `super_admin` e `platform_admin`, inclusive com concessão individual. `tenant_admin` recebe as chaves por concessão explícita.
 
 | Método | Caminho | Permissões | Observação |
 |---|---|---|---|
 | GET | `/api/v1/impound-presentations` | `presentation:read` | Lista paginada, filtrada pelo escopo de pátio/autoridade antes da contagem; cada item inclui `version` e `overdue`, verdadeiro quando o prazo passou e a obrigação não foi apresentada nem anulada. O filtro opcional `overdue=true|false` aplica esse mesmo critério antes da contagem e da paginação e pode ser combinado com `notified=true|false`; valores inválidos retornam 400. |
 | POST | `/api/v1/impound-processes/:processId/presentations` | `impound:transition` + `release:process` + `presentation:read` | Cria a obrigação a partir da liberação para reparo; o terceiro portão preserva exatamente quem cria hoje. |
 | PATCH | `/api/v1/impound-processes/:processId/presentations/:presentationId` | `presentation:manage` | Corrige somente o prazo de obrigação aberta. Corpo `{due_at, reason, expected_version}`; motivo 5–500, versão positiva. Sucesso cria histórico append-only e incrementa `version`; versão antiga/obrigação fechada → 409; organização ou pátio fora do escopo → 404 uniforme; erro não deixa escrita parcial. |
-| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/complete` | `presentation:manage` | Baixa como apresentado; não reabre custódia nem cria diária. |
-| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/void` | `presentation:void` | Anulação lógica com motivo. |
+| GET | `/api/v1/impound-processes/:processId/presentations/:presentationId` | `presentation:read` | Detalhe com versão atual, estado, aviso e atos. Dados pessoais do retrato exigem também `parties:read_personal`. |
+| GET | `/api/v1/impound-processes/:processId/presentations/:presentationId/history` | `presentation:read` | Inclui o histórico ordenado de versões com o mesmo recorte de dados pessoais. |
+| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/corrections` | `presentation:manage` | `{expectedVersion, reason, patch}`. A alteração de dados pessoais exige também `parties:read_personal`. |
+| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/complete` | `presentation:manage` | `{occurredAt, reason, proofId}`. Encerra a obrigação e preserva a custódia e as diárias. |
+| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/void` | `presentation:void` | Anulação lógica com `{occurredAt, reason, proofId}`. |
+| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/notify` | `presentation:manage` | `{notificationId, occurredAt, channel, reason, proofId}`. Emite o aviso vinculado e mantém a obrigação aberta. |
+
+A lista retorna `summary.overdueWithoutNotice` e `summary.monthly` com `{month, onTime, late}`, calculados sobre o conjunto autorizado. A lista e o detalhe expõem `NOTIFIED` quando há aviso emitido e a obrigação continua aberta. `overdue` responde ao prazo mesmo nesse estado.
+
+Os atos exigem motivo de 1 a 500 caracteres e o identificador de um anexo armazenado do mesmo objeto e organização. A emissão pela rota de Notificações conserva o portão `impound:notify` e exige `reason` e `proofId` quando o aviso é `REPAIR_PRESENTATION_OVERDUE`. O anexo pode pertencer ao aviso ou à obrigação vinculada. O histórico retorna a referência opaca, sem campos de armazenamento.
 
 ### 4.1 Relatórios — base comum (B-LEG-M13-01)
 

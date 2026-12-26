@@ -179,12 +179,42 @@ if (!connectionString) {
         VALUES (${tenantA}::uuid, 'impound_presentation', ${presentationA1}::uuid,
                 'https://example.invalid/comprovante', 'stored', '{}'::jsonb) RETURNING id
       `;
+      const [notice] = await admin.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at)
+        VALUES (${tenantA}::uuid, ${processA1}::uuid, 'REPAIR_PRESENTATION_OVERDUE', 'DUE', '2026-12-20T12:00:00Z')
+        RETURNING id
+      `;
+      await admin.$executeRaw`
+        UPDATE impound_presentations SET notification_id = ${notice.id}::uuid
+        WHERE tenant_id = ${tenantA}::uuid AND id = ${presentationA1}::uuid
+      `;
+      const noticePath = `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}/notify`;
+      const notifiedAct = {
+        notificationId: notice.id, channel: "IN_PERSON", occurredAt: "2026-12-26T11:00:00Z",
+        proofId: proof.id, reason: "Aviso documentado",
+      };
+      const readNoticeAct = async () => {
+        const [row] = await admin.$queryRaw<Array<{ status: string; issue_proof_id: string | null; issued_count: number; outbox_count: number; dispatch_count: number }>>`
+          SELECT n.status, n.issue_proof_id,
+            (SELECT count(*)::int FROM custody_events e
+             WHERE e.tenant_id = n.tenant_id AND e.process_id = n.process_id
+               AND e.type = 'NOTIFICATION' AND e.payload->>'event' = 'issued') AS issued_count,
+            (SELECT count(*)::int FROM impound_outbox_events o
+             WHERE o.tenant_id = n.tenant_id AND o.process_id = n.process_id
+               AND o.event_type = 'NOTIFICATION_ISSUED') AS outbox_count,
+            (SELECT count(*)::int FROM process_notification_dispatches d
+             WHERE d.tenant_id = n.tenant_id AND d.notification_id = n.id) AS dispatch_count
+          FROM process_notifications n WHERE n.tenant_id = ${tenantA}::uuid AND n.id = ${notice.id}::uuid
+        `;
+        return row;
+      };
       const beforeFailure = await snapshot();
       await admin.$executeRawUnsafe(`
         CREATE FUNCTION b_rap_reparo_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF NEW.tenant_id = '${tenantA}'::uuid AND NEW.process_id = '${processA1}'::uuid
-             AND NEW.type = 'PRESENTATION' AND NEW.payload->>'event' IN ('due_at_corrected', 'presented') THEN
+             AND ((NEW.type = 'PRESENTATION' AND NEW.payload->>'event' IN ('due_at_corrected', 'presented'))
+               OR (NEW.type = 'NOTIFICATION' AND NEW.payload->>'event' = 'issued')) THEN
             RAISE EXCEPTION 'b_rap_reparo_forced_event_failure';
           END IF;
           RETURN NEW;
@@ -211,6 +241,14 @@ if (!connectionString) {
           WHERE tenant_id = ${tenantA}::uuid AND id = ${presentationA1}::uuid
         `;
         assert.deepEqual(stored, { closure_proof_id: null, presented_reason: null });
+      });
+      await t.test("M05-08a T-D04: notify preserva o DUE quando o evento falha", async () => {
+        const beforeNotice = await readNoticeAct();
+        const failedNotice = await request("POST", noticePath, tenantA, userA, notifiedAct);
+        assert.equal(failedNotice.status, 400, JSON.stringify(failedNotice.body));
+        assert.deepEqual(beforeNotice, { status: "DUE", issue_proof_id: null, issued_count: 0, outbox_count: 0, dispatch_count: 0 });
+        assert.deepEqual(await readNoticeAct(), beforeNotice);
+        assert.deepEqual(await snapshot(), beforeFailure);
       });
       await admin.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events; DROP FUNCTION b_rap_reparo_fail_event()");
       failureTriggerInstalled = false;
@@ -264,6 +302,11 @@ if (!connectionString) {
         );
       }
       assert.equal((await snapshot()).versions.length, 1, "UPDATE/DELETE rejeitados preservam a versão append-only");
+      const notified = await request("POST", noticePath, tenantA, userA, notifiedAct);
+      assert.equal(notified.status, 200, JSON.stringify(notified.body));
+      assert.deepEqual(await readNoticeAct(), {
+        status: "ISSUED", issue_proof_id: proof.id, issued_count: 1, outbox_count: 1, dispatch_count: 1,
+      });
       const allowedVoid = await scoped.void(actorA, processA1, presentationA1, {
         reason: "Duplicidade", occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id,
       });
@@ -276,7 +319,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const tenantId of [tenantA, tenantB]) {
-          for (const table of ["audit_logs", "custody_events", "impound_presentation_versions", "impound_presentations", "attachments", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
+          for (const table of ["audit_logs", "impound_outbox_events", "custody_events", "impound_presentation_versions", "impound_presentations", "process_notification_dispatches", "process_notifications", "attachments", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);

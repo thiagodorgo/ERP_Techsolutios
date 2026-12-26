@@ -142,7 +142,11 @@ if (!connectionString) {
       assert.equal(Number(await snapshot()), Number(before) + 1);
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
-      await admin.$executeRawUnsafe("DELETE FROM impound_presentations WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRaw`DELETE FROM impound_presentation_versions WHERE tenant_id = ${tenantId}::uuid`;
+        await tx.$executeRaw`DELETE FROM impound_presentations WHERE tenant_id = ${tenantId}::uuid`;
+      });
       await admin.$executeRawUnsafe("DELETE FROM impound_releases WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id=$1::uuid", tenantId).catch(() => undefined);
