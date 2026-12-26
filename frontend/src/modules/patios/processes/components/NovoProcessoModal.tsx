@@ -435,10 +435,15 @@ export function NovoProcessoModal({
           <Input label="RENAVAM" value={form.renavam} maxLength={40} inputMode="numeric" autoComplete="off" onChange={(event) => set("renavam", event.target.value)} />
         </>
       )}
-      <Select label="Tipo de veículo" value={form.vehicleTypeId} onChange={(event) => set("vehicleTypeId", event.target.value)}>
-        <option value="">Definir depois</option>
-        {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </Select>
+      <Field error={fieldError("vehicleTypeId")}>
+        <Select label="Tipo de veículo *" value={form.vehicleTypeId} onChange={(event) => set("vehicleTypeId", event.target.value)} aria-invalid={invalid("vehicleTypeId")}>
+          <option value="">Escolha o tipo</option>
+          {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </Select>
+        {optionsState === "ready" && vehicleTypes.length === 0 ? (
+          <small>Nenhum tipo de veículo cadastrado. Peça ao administrador para cadastrar em Tipos de veículo.</small>
+        ) : null}
+      </Field>
       <Field error={fieldError("vehicleBrand")}>
         <Input label="Fabricante *" value={form.brand} maxLength={80} onChange={(event) => set("brand", event.target.value)} aria-invalid={invalid("vehicleBrand")} />
       </Field>

@@ -43,6 +43,7 @@ const minimum = {
   vehiclePlate: "ABC1D23",
   vehicleBrand: "Fabricante",
   vehicleModel: "Modelo",
+  vehicleTypeId: "55555555-5555-4555-8555-555555555555",
   vehicleColor: "Cor",
   removalDocumentNumber: "REM-001",
 } as const;

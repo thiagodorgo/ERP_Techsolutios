@@ -45,6 +45,7 @@ const minimum = {
   branchId: SECTOR,
   uopId: UOP,
   vehiclePlate: "ABC1D23",
+  vehicleTypeId: "55555555-5555-4555-8555-555555555555",
   vehicleBrand: "Fabricante",
   vehicleModel: "Modelo",
   vehicleColor: "Cor",
@@ -68,7 +69,7 @@ test("B-LEG-M12-12b: a tela exige o mínimo da entrada manual e valida hora e km
   const missing = validateProcessCreate({ profileId: "", originAuthority: "" });
   assert.deepEqual(
     new Set(missing.map((item) => item.field)),
-    new Set(["profileId", "originAuthority", "yardId", "vehiclePlate", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber"]),
+    new Set(["profileId", "originAuthority", "yardId", "vehiclePlate", "vehicleTypeId", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber"]),
   );
   assert.equal(missing.find((item) => item.field === "vehicleModel")?.message, "Informe o modelo.");
   assert.deepEqual(validateProcessCreate({ ...minimum }), []);
@@ -228,6 +229,7 @@ test("B-LEG-M12-12b: o formulário tem os 3 passos e os campos novos", () => {
     "Rascunho guardado neste navegador",
     "Lacre",
     "Nº do motor",
+    "Tipo de veículo \\*",
     "Fabricante \\*",
     "Pátio \\*",
     "Setor",
