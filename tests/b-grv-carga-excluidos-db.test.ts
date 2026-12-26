@@ -93,13 +93,13 @@ if (!connectionString) {
     try {
       const rows = [vehicle("1"), vehicle("2")];
       await world.archive(rows, world.batch, [
-        { vea_id: "2", vea_id_veic: "1", vea_tem_renajud: "S", vea_bloqueio: "1", vea_empresa: "E1" },
+        { vea_id: "2", vea_id_veic: "1", vea_tem_renajud: "S", vea_financiado: "S", vea_roubo: "S", vea_bloqueio: "2", vea_empresa: "E1" },
         { vea_id: "9", vea_id_veic: "2", vea_bloqueio: "1", vea_empresa: "E1" },
       ]);
       await world.project({ excludedSignals: signalsOf(rows) });
       const [first, second] = [await world.processIdOf("1"), await world.processIdOf("2")];
       const restrictions = await world.db.processLegalRestriction.findMany({ where: { tenant_id: world.tenantId }, orderBy: { type: "asc" } });
-      assert.deepEqual(restrictions.map((r) => [r.process_id, r.type]), [[first, "RENAJUD"]]);
+      assert.deepEqual(restrictions.map((r) => [r.process_id, r.type]), [[first, "BLOCK"], [first, "FINANCING"], [first, "RENAJUD"], [first, "THEFT"]]);
       assert.notEqual(first, second);
     } finally { await world.close(); }
   });
