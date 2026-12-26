@@ -59,3 +59,13 @@ test("T-74: referência de filial inexistente responde 404 sem gravar", async ()
   const rows = await h.admin.$queryRaw<Array<{ total: bigint }>>`SELECT count(*) AS total FROM official_authority_seals WHERE branch_id = ${absent}::uuid`;
   assert.equal(Number(rows[0].total), 0);
 });
+
+test("T-74: filial de outra organização recebe o mesmo 404 sem gravação", async () => {
+  const other = await novaOrganizacao(h, "outra-organizacao");
+  const foreignBranch = await h.admin.branch.create({ data: { tenant_id: other.tenantId, name: "Filial", code: randomUUID().slice(0, 8) } });
+  const response = await fetch(`${h.baseUrl}/api/v1/letter-cadastros/authority-seals`, { method: "POST", headers, body: JSON.stringify({ ...body, branch_id: foreignBranch.id, role_title: "Outro órgão" }) });
+  assert.equal(response.status, 404);
+  assert.equal(((await response.json()) as any).error.reason, "not_found");
+  const rows = await h.admin.$queryRaw<Array<{ total: bigint }>>`SELECT count(*) AS total FROM official_authority_seals WHERE branch_id = ${foreignBranch.id}::uuid`;
+  assert.equal(Number(rows[0].total), 0);
+});
