@@ -35,7 +35,7 @@ type MapState = Exclude<M10ParityDifferenceState, "different">;
 type Lookup =
   | { state: "found"; id: string; target: Fields }
   | { state: MapState; id?: string };
-type FieldValue = { value: unknown } | { state: MapState };
+type FieldValue = string | boolean | null | { state: MapState };
 type ProjectedEntry = Extract<M10ParityCatalogEntry, { targetColumn: string }>;
 
 const fieldStates = {
@@ -273,8 +273,7 @@ function markField(result: M10ParityFieldEntry, record: M10ParityArchiveRecord, 
   state: M10ParityDifferenceState, differences: Parameters<typeof addDifference>[0]) {
   result[fieldStates[state]]++;
   addDifference(differences, {
-    sourceTable: result.sourceTable, fieldCode: result.fieldCode, state, targetId,
-    historicalRecordId: record.id,
+    sourceTable: result.sourceTable, fieldCode: result.fieldCode, state, targetId, historicalRecordId: record.id,
   });
 }
 
@@ -294,16 +293,19 @@ function context(record: M10ParityArchiveRecord, row: Fields, mapped: Lookup, re
   targetAt: (model: string, id: string) => Fields | undefined) {
   const reference = (value: unknown, table: string, model: string, column?: string): FieldValue => {
     const key = nonZeroKey(value);
-    if (!key) return { value: null };
+    if (!key) return null;
     const found = resolve(table, key, model);
-    return found.state === "found" ? { value: column ? found.target[column] : found.id } : { state: found.state };
+    if (found.state !== "found") return { state: found.state };
+    if (column === undefined) return found.id;
+    const projected = found.target[column];
+    return typeof projected === "string" ? projected : null;
   };
   const credentialUnit = (): FieldValue => {
     for (const [table, value] of [["orgaos", row.au_orgao], ["delegacias", row.au_delegacia], ["uop", row.au_uop], ["setores", row.au_setor]] as const) {
       const resolved = reference(value, table, "AuthorityUnit");
-      if ("state" in resolved) {
+      if (typeof resolved === "object" && resolved !== null) {
         if (resolved.state === "map_duplicate") return resolved;
-      } else if (resolved.value !== null) {
+      } else if (resolved !== null) {
         return resolved;
       }
     }
@@ -311,17 +313,17 @@ function context(record: M10ParityArchiveRecord, row: Fields, mapped: Lookup, re
   };
   const normalize = (normalizer: M10ParityNormalizer, value: unknown): FieldValue => {
     switch (normalizer) {
-      case "text": return { value: text(value) ?? null };
-      case "active": return { value: !isDeleted(value) };
-      case "normalizeLegacyPlate": return { value: normalizeLegacyPlate(value) };
-      case "providerVehicleKindFromLegacy": return { value: providerVehicleKindFromLegacy(value) };
-      case "decimalText": return { value: decimalText(value) };
-      case "nonNegativeDecimalText": return { value: nonNegativeDecimalText(value) };
-      case "legacyCallInstant": return { value: legacyCallInstant(row.at_data, row.at_hora)?.toISOString() ?? null };
-      case "convertLegacyCallStatus": return { value: convertLegacyCallStatus({ aberto: row.at_aberto, emAtendimento: row.at_em_atendimento, chegou: row.at_chegou }) };
-      case "authorizationDate": return { value: authorizationDate(row) };
-      case "credentialStatus": return { value: isDeleted(value) ? "REVOKED" : "SUSPENDED" };
-      case "archiveBranch": return { value: record.branch_id };
+      case "text": return text(value) ?? null;
+      case "active": return !isDeleted(value);
+      case "normalizeLegacyPlate": return normalizeLegacyPlate(value);
+      case "providerVehicleKindFromLegacy": return providerVehicleKindFromLegacy(value);
+      case "decimalText": return decimalText(value);
+      case "nonNegativeDecimalText": return nonNegativeDecimalText(value);
+      case "legacyCallInstant": return legacyCallInstant(row.at_data, row.at_hora)?.toISOString() ?? null;
+      case "convertLegacyCallStatus": return convertLegacyCallStatus({ aberto: row.at_aberto, emAtendimento: row.at_em_atendimento, chegou: row.at_chegou });
+      case "authorizationDate": return authorizationDate(row);
+      case "credentialStatus": return isDeleted(value) ? "REVOKED" : "SUSPENDED";
+      case "archiveBranch": return record.branch_id;
       case "sector": return reference(value, "setores", "AuthorityUnit");
       case "delegation": return reference(value, "delegacias", "AuthorityUnit");
       case "yard": return reference(value, "patios", "Yard");
@@ -330,7 +332,7 @@ function context(record: M10ParityArchiveRecord, row: Fields, mapped: Lookup, re
       case "cityName": return reference(value, "cidades", "GeographicCode", "name");
       case "callAuthority": return reference(value, "autoridades", "AuthorityUnit");
       case "dispatchOperator": return reference(value, "motoristas", "TowDriver", "user_id");
-      case "usualPlate": return { value: normalizeLegacyPlate(value) };
+      case "usualPlate": return normalizeLegacyPlate(value);
     }
   };
   function actual(entry: ProjectedEntry) {
@@ -344,7 +346,8 @@ function context(record: M10ParityArchiveRecord, row: Fields, mapped: Lookup, re
 }
 
 function authorizationDate(row: Fields) {
-  return text(row.va_apagado)?.toUpperCase() === "N" ? businessDate(legacyBusinessDate(row.va_liberado_ate)) : null;
+  if (text(row.va_apagado)?.toUpperCase() !== "N") return null;
+  return legacyBusinessDate(row.va_liberado_ate)?.toISOString().slice(0, 10) ?? null;
 }
 
 function businessDate(value: unknown) {
@@ -360,17 +363,28 @@ function compareField(entry: ProjectedEntry, counts: M10ParityFieldEntry, record
   const sourceValue = row[entry.sourceColumns[0]!];
   const { normalize, actual } = comparison;
   const normalizedValue = normalize(entry.normalizer, sourceValue);
-  if ("state" in normalizedValue) {
+  if (typeof normalizedValue === "object" && normalizedValue !== null) {
     markField(counts, record, target.id, normalizedValue.state, differences);
     return;
   }
   const targetValue = actual(entry);
   counts.compared++;
   const decimal = entry.normalizer === "decimalText" || entry.normalizer === "nonNegativeDecimalText";
-  const same = decimal ? canon(normalizedValue.value) === canon(targetValue) : normalizedValue.value === targetValue;
-  if (!same) markField(counts, record, target.id, "different", differences);
-  else if (entry.sourceColumns.length === 1 && sourceValue === targetValue) counts.equal++;
-  else counts.normalizedEqual++;
+  const same = decimal ? canon(normalizedValue) === canon(targetValue) : normalizedValue === targetValue;
+  if (!same) {
+    counts.different++;
+    addDifference(differences, {
+      sourceTable: entry.sourceTable,
+      fieldCode: counts.fieldCode,
+      state: "different",
+      historicalRecordId: record.id,
+      targetId: target.id,
+    });
+  } else if (entry.sourceColumns.length === 1 && sourceValue === targetValue) {
+    counts.equal++;
+  } else {
+    counts.normalizedEqual++;
+  }
 }
 
 function canon(value: unknown): string | null | undefined {
