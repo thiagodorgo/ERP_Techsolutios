@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-LEG-M12-12b — drill da migração aditiva dos dados da remoção manual (lacre, nº do motor, hora do chamado e
 // da chegada, km só ida, cidades de origem e destino). O guard de transação (scripts/migration-transaction-guard.mjs)
@@ -87,6 +88,7 @@ if (!connectionString) {
 
       const marca = randomUUID().slice(0, 8);
       const tenant = await admin.tenant.create({ data: { name: `M12-12b ${marca}`, slug: `m12-12b-${marca}` } });
+      await seedVehicleType(admin, tenant.id);
       tenantsCriados.push(tenant.id);
       const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "M12-12b", email: `m12-12b-${marca}@example.com` } });
       const profile = await admin.jurisdictionProfile.create({
@@ -114,7 +116,7 @@ if (!connectionString) {
         permissions: ["impound:read", "impound:create"],
       };
       const service = new ImpoundService(new RlsPrismaImpoundRepository(admin));
-      const criado = await service.create(actor as never, {
+      const criado = await service.create(actor as never, withSeededVehicleType(actor, {
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_plate: "ABC1D23",
@@ -131,7 +133,7 @@ if (!connectionString) {
         removal_distance_km: "18,750",
         removal_origin_city: "Cidade Origem/UF",
         removal_destination_city: "Cidade Destino/UF",
-      });
+      }));
       const lido = await service.get(actor as never, criado.id);
       assert.deepEqual(
         [lido.sealNumber, lido.engineNumber, lido.removalCalledTime, lido.removalArrivalTime, lido.removalDistanceKm, lido.removalOriginCity, lido.removalDestinationCity],
@@ -156,7 +158,7 @@ if (!connectionString) {
       for (const tenantId of tenantsCriados) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const tabela of ["custody_events", "impound_outbox_events", "third_party_vehicle_identities", "impound_processes", "audit_logs", "branches", "yards", "jurisdiction_profiles"]) {
+          for (const tabela of ["custody_events", "impound_outbox_events", "third_party_vehicle_identities", "impound_processes", "vehicle_types", "audit_logs", "branches", "yards", "jurisdiction_profiles"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${tabela} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);

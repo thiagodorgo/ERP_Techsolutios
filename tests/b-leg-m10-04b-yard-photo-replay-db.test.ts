@@ -14,6 +14,7 @@ import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { assertEntryInspectionMigration } from "./helpers/entry-inspection-migration-drill.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-LEG-M10-04b — replay-safe e migração de permissão contra o PostgreSQL REAL.
 // O teste em memória não pega o que só o banco faz: a persistência de client_action_id no Attachment na MESMA
@@ -40,6 +41,7 @@ type TenantCtx = { tenantId: string; profileId: string; yardId: string; actor: I
 async function seedTenant(client: BootstrapClient, suffix: string): Promise<TenantCtx> {
   const { withTenantRls } = await import("../src/database/rls.js");
   const tenant = await client.tenant.create({ data: { name: `Foto Replay ${suffix}`, slug: `foto-replay-${suffix}` } });
+  await seedVehicleType(client, tenant.id);
   const { profileId, userId, yardId } = await withTenantRls(client, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets)
@@ -75,7 +77,7 @@ async function openReceptionWithInspection(
   profileId: string,
   yardId: string,
 ): Promise<string> {
-  const process = await service.create(actor, {
+  const process = await service.create(actor, withSeededVehicleType(actor, {
     profile_id: profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
@@ -85,7 +87,7 @@ async function openReceptionWithInspection(
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: yardId,
-  });
+  }));
   await service.transition(actor, process.id, { to: "RECEPTION" });
   await service.saveInspection(actor, process.id, {
     inspected_at: new Date().toISOString(),
@@ -145,6 +147,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_intake_inspections WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
@@ -225,7 +228,7 @@ if (!connectionString) {
     const { client, service } = await bootstrap(connectionString);
     const ctx = await seedTenant(client, `d${Date.now()}-${randomUUID().slice(0, 8)}`);
     try {
-      const process = await service.create(ctx.actor, {
+      const process = await service.create(ctx.actor, withSeededVehicleType(ctx.actor, {
         profile_id: ctx.profileId,
         origin_authority: "Autoridade de teste",
         vehicle_plate: "TST2B34",
@@ -234,7 +237,7 @@ if (!connectionString) {
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0002",
         yard_id: ctx.yardId,
-      });
+      }));
       await service.transition(ctx.actor, process.id, { to: "RECEPTION" });
       const saved = await service.saveInspection(ctx.actor, process.id, {
         bodywork_state: "Sem avarias aparentes",
@@ -273,7 +276,7 @@ if (!connectionString) {
     const { client, service } = await bootstrap(connectionString);
     const ctx = await seedTenant(client, `e${Date.now()}-${randomUUID().slice(0, 8)}`);
     try {
-      const process = await service.create(ctx.actor, {
+      const process = await service.create(ctx.actor, withSeededVehicleType(ctx.actor, {
         profile_id: ctx.profileId,
         origin_authority: "Autoridade de teste",
         vehicle_plate: "TST6C78",
@@ -282,7 +285,7 @@ if (!connectionString) {
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0006",
         yard_id: ctx.yardId,
-      });
+      }));
       await service.transition(ctx.actor, process.id, { to: "RECEPTION" });
 
       // Primeira escrita: cria o laudo pelo raw SQL INSERT do ramo 04b, já com os 6 campos.

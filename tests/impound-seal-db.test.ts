@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // -------------------------------------------------------------------------------------------------------------
 // B-LEG-M01-04a (E1 + Emenda 1d, opção A do dono) — o LACRE contra o PostgreSQL real, pela ROTA real.
@@ -183,6 +184,7 @@ if (!connectionString) {
 
   async function seedTenant(suffix: string): Promise<Ctx> {
     const tenant = await db.tenant.create({ data: { name: `Lacre ${suffix}`, slug: `lacre-${suffix}` } });
+    await seedVehicleType(db, tenant.id);
     const seeded = await withTenantRls(db, tenant.id, async (tx) => {
       const profiles = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
@@ -234,7 +236,7 @@ if (!connectionString) {
   }
 
   function entryBody(ctx: Ctx, plate: string, seal?: string): Record<string, unknown> {
-    return {
+    return withSeededVehicleType(ctx, {
       profile_id: ctx.profileId,
       origin_authority: "Autoridade de teste",
       vehicle_plate: plate,
@@ -244,7 +246,7 @@ if (!connectionString) {
       removal_document_number: "REM-2026-0001",
       yard_id: ctx.yardId,
       ...(seal === undefined ? {} : { seal_number: seal }),
-    };
+    });
   }
 
   async function openProcess(ctx: Ctx, plate: string, seal?: string): Promise<string> {

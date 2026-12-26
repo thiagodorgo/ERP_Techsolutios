@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -55,6 +56,7 @@ if (!connectionString) {
 
     try {
       const tenant = await client.tenant.create({ data: { name: `NOTIF Tenant ${suffix}`, slug: `notif-${suffix}` } });
+      await seedVehicleType(client, tenant.id);
       tenantId = tenant.id;
       const user = await client.user.create({ data: { tenant_id: tenant.id, name: "NOTIF User", email: `notif-${suffix}@example.com` } });
       const profile = await client.jurisdictionProfile.create({
@@ -73,7 +75,7 @@ if (!connectionString) {
       };
 
       // Processo com cadeia VÁLIDA (opening STATUS_CHANGE seq=1); backdate do t0 + ACTIVE_CUSTODY (correndo o rito).
-      const process = await impound.create(actor, {
+      const process = await impound.create(actor, withSeededVehicleType(actor, {
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -83,7 +85,7 @@ if (!connectionString) {
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0001",
         yard_id: yard.id,
-      });
+      }));
       await client.impoundProcess.update({ where: { id: process.id }, data: { entered_at: T0, status: "ACTIVE_CUSTODY" } });
 
       // Intercala CHARGE_ACCRUAL (5 diárias) ANTES das notificações — prova a paridade da 3ª réplica do append.
@@ -171,6 +173,7 @@ if (!connectionString) {
           // purgar ANTES de impound_processes (FK RESTRICT).
           await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
@@ -198,6 +201,7 @@ if (!connectionString) {
 
     try {
       const tenant = await client.tenant.create({ data: { name: `NOTIF Conc ${suffix}`, slug: `notif-conc-${suffix}` } });
+      await seedVehicleType(client, tenant.id);
       tenantId = tenant.id;
       const user = await client.user.create({ data: { tenant_id: tenant.id, name: "NOTIF Conc User", email: `notif-conc-${suffix}@example.com` } });
       const profile = await client.jurisdictionProfile.create({
@@ -213,7 +217,7 @@ if (!connectionString) {
       };
       const process = await impound.create(
         actor,
-        {
+        withSeededVehicleType(actor, {
           profile_id: profile.id,
           origin_authority: "Autoridade solicitante",
           vehicle_unidentified: true,
@@ -223,7 +227,7 @@ if (!connectionString) {
           vehicle_color: "Prata",
           removal_document_number: "REM-2026-0001",
           yard_id: yard.id,
-        },
+        }),
       );
       await client.impoundProcess.update({ where: { id: process.id }, data: { entered_at: T0, status: "ACTIVE_CUSTODY" } });
 
@@ -254,6 +258,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM process_notifications WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);

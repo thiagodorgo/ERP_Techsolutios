@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
-
 import { getMemoryVehicleTypeRepositoryForTests } from "../../src/modules/vehicle-types/vehicle-types.service.js";
 import type { VehicleType } from "../../src/modules/vehicle-types/vehicle-types.types.js";
 
@@ -28,14 +26,4 @@ export function memoryVehicleTypeId(tenantId: string): string {
   const store = getMemoryVehicleTypeRepositoryForTests() as unknown as { readonly vehicleTypes: Map<string, VehicleType> };
   store.vehicleTypes.set(id, { id, tenantId, name: NAME, category: "CAR", isActive: true, createdAt: now, updatedAt: now });
   return id;
-}
-
-/** O mesmo no banco. Quem desmonta a organização apaga `vehicleType` depois dos processos e antes da organização. */
-export async function dbVehicleTypeId(client: Pick<PrismaClient, "vehicleType">, tenantId: string): Promise<string> {
-  const row = await client.vehicleType.upsert({
-    where: { tenant_id_name: { tenant_id: tenantId, name: NAME } },
-    create: { tenant_id: tenantId, name: NAME, category: "CAR" },
-    update: {},
-  });
-  return row.id;
 }

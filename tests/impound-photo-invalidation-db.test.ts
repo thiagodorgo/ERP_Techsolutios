@@ -13,6 +13,7 @@ import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js
 import { toInspectionPhotoHistoryDto } from "../src/modules/impound/impound.intake.dto.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-LEG-M02-05 (vfd-013, D-MIG-FOTO-INVALIDA-NAO-APAGA) — a invalidação de foto da vistoria contra o Postgres REAL.
 // O teste em memória (`impound-photo-invalidation.test.ts`) não pega o que só o banco faz: a regra
@@ -186,6 +187,7 @@ type TenantCtx = { tenantId: string; profileId: string; yardId: string; actor: I
 async function seedTenant(client: BootstrapClient, suffix: string): Promise<TenantCtx> {
   const { withTenantRls } = await import("../src/database/rls.js");
   const tenant = await client.tenant.create({ data: { name: `Foto Invalida ${suffix}`, slug: `foto-invalida-${suffix}` } });
+  await seedVehicleType(client, tenant.id);
   const { profileId, userId, yardId } = await withTenantRls(client, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets)
@@ -217,7 +219,7 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 
 // Processo em RECEPÇÃO com a vistoria preenchida (dados mínimos do art. 14 §1º), sem foto ainda.
 async function openReceptionWithInspection(service: BootstrapService, actor: ImpoundActorContext, profileId: string, yardId: string): Promise<string> {
-  const process = await service.create(actor, {
+  const process = await service.create(actor, withSeededVehicleType(actor, {
     profile_id: profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
@@ -227,7 +229,7 @@ async function openReceptionWithInspection(service: BootstrapService, actor: Imp
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: yardId,
-  });
+  }));
   await service.transition(actor, process.id, { to: "RECEPTION" });
   await service.saveInspection(actor, process.id, {
     inspected_at: new Date().toISOString(),
@@ -258,6 +260,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_intake_inspections WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
