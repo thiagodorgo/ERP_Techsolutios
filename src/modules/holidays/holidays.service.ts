@@ -1,3 +1,4 @@
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { env } from "../../config/env.js";
 import {
   InMemoryHolidayRepository,
@@ -42,12 +43,14 @@ export class HolidayService {
     const { month, day } = parseMonthDay(body.month, body.day);
     const scope = parseTenantScope(body.scope);
     const isActive = readOptionalBoolean(body.is_active ?? body.isActive) ?? true;
+    const name = parseName(body.name);
+    assertCreationRequirements("holidayDate", { name, month, day });
     if (isActive) await this.assertDateAvailable(actor.tenantId, scope, month, day);
     return this.repository.create({
       tenantId: actor.tenantId,
       month,
       day,
-      name: parseName(body.name),
+      name,
       scope,
       isActive,
       createdBy: actor.userId,

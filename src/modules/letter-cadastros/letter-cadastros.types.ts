@@ -1,4 +1,4 @@
-export type LetterActor = { readonly tenantId: string; readonly userId: string };
+export type LetterActor = { readonly tenantId: string; readonly userId: string; readonly roles?: readonly string[] };
 export type AuctioneerStatus = "ACTIVE" | "INACTIVE";
 export type SignatoryRole = "AUTHORITY" | "REPRESENTATIVE";
 export type SignatoryStatus = "ACTIVE" | "EXPIRED" | "REVOKED";

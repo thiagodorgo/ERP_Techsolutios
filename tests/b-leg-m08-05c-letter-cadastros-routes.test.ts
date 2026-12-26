@@ -56,6 +56,8 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
   await withServer(async (baseUrl) => {
     const tenantId = randomUUID();
     const userId = randomUUID();
+    const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
     const operator = actorHeaders("operator", tenantId, userId);
     const manager = actorHeaders("manager", tenantId, userId);
     const tenantAdmin = actorHeaders("tenant_admin", tenantId, userId);

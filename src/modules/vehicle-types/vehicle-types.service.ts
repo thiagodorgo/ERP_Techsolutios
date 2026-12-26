@@ -1,3 +1,4 @@
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { env } from "../../config/env.js";
 import {
   InMemoryVehicleTypeRepository,
@@ -47,10 +48,12 @@ export class VehicleTypeService {
     if (isActive && await this.repository.findActiveByName(actor.tenantId, name)) {
       throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "vehicle_type_name_exists", "A vehicle type with this name already exists.");
     }
+    const category = parseCategory(body.category);
+    assertCreationRequirements("vehicleType", { name, category });
     return this.repository.create({
       tenantId: actor.tenantId,
       name,
-      category: parseCategory(body.category),
+      category,
       description: parseOptionalDescription(body.description),
       isActive,
       createdBy: actor.userId,

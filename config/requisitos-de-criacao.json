@@ -10,6 +10,7 @@
     "agent_email": "E-mail do agente",
     "agent_phone": "Telefone do agente",
     "area_id": "Área",
+    "answer": "Resposta",
     "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
     "authority_unit_name": "Unidade",
@@ -26,6 +27,7 @@
     "coverage": "Cobertura",
     "cpf": "CPF",
     "default_yard_id": "Pátio padrão",
+    "day": "Dia",
     "document": "Documento",
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
@@ -39,6 +41,7 @@
     "kind": "Tipo",
     "leader_user_id": "Líder",
     "model": "Modelo",
+    "month": "Mês",
     "name": "Nome",
     "number": "Número",
     "operator": "Operador",
@@ -56,11 +59,13 @@
     "scope": "Abrangência",
     "service_catalog_id": "Serviço",
     "sheet_id": "Planilha",
+    "subject": "Assunto",
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
     "template_id": "Modelo",
     "to_spot_id": "Vaga de destino",
     "to_yard_id": "Pátio de destino",
+    "topic": "Tópico",
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
@@ -537,7 +542,8 @@
     "vehicleType": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "name",
+        "category"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/vehicle-types/vehicle-types.service.ts",
@@ -688,7 +694,9 @@
     "faqItem": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "topic",
+        "subject",
+        "answer"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/support/faq/faq.service.ts",
@@ -704,7 +712,9 @@
         "nota": "nome não repetido + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
       },
       "naoCobrados": [
-        "name"
+        "topic",
+        "subject",
+        "answer"
       ]
     },
     "poi": {
@@ -729,7 +739,9 @@
     "holidayDate": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "name",
+        "month",
+        "day"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/holidays/holidays.service.ts",

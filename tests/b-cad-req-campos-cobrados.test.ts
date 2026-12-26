@@ -231,11 +231,11 @@ const CASOS: Record<string, Caso> = {
   },
   officialAuthoritySeal: {
     monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), role_title: "Autoridade", authorized_from: "2027-01-01" } }),
-    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"] },
+    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"], role_title: ["role_title"] },
   },
   vehicleType: {
     monta: async () => ({ rota: "/vehicle-types", corpo: { name: `Tipo ${n()}`, category: "CAR" } }),
-    campos: { name: ["name"] },
+    campos: { name: ["name"], category: ["category"] },
   },
   serviceCatalog: {
     monta: async () => ({ rota: "/service-catalog", corpo: { name: `Serviço ${n()}`, category: "towing", service_type: "tow" } }),
@@ -259,11 +259,11 @@ const CASOS: Record<string, Caso> = {
   },
   tag: { monta: async () => ({ rota: "/tags", corpo: { name: `Marca ${n()}` } }), campos: { name: ["name"] } },
   faqItem: {
-    monta: async () => ({ rota: "/faq", corpo: { topic: "Assunto", subject: `Título ${n()}`, answer: "Resposta" } }),
-    campos: { name: [] },
+    monta: async () => ({ rota: "/faq", corpo: { topic: `Assunto ${n()}`, subject: `Título ${n()}`, answer: "Resposta" } }),
+    campos: { topic: ["topic"], subject: ["subject"], answer: ["answer"] },
   },
   poi: { monta: async () => ({ rota: "/pois", corpo: { name: `Ponto ${n()}`, latitude: -23.5, longitude: -46.6 } }), campos: { name: ["name"] } },
-  holidayDate: { monta: async () => ({ rota: "/holidays", corpo: { name: `Feriado ${n()}`, month: 1 + (sequencia % 12), day: 1 + (sequencia % 27) } }), campos: { name: ["name"] } },
+  holidayDate: { monta: async () => ({ rota: "/holidays", corpo: { name: `Feriado ${n()}`, month: 1 + (sequencia % 12), day: 1 + (sequencia % 27) } }), campos: { name: ["name"], month: ["month"], day: ["day"] } },
   documentType: { monta: async () => ({ rota: "/document-types", corpo: { name: `Documento ${n()}`, paymentMethod: "pix", shortName: String.fromCharCode(65 + (sequencia % 26), 65 + (Math.floor(sequencia / 26) % 26)) } }), campos: { name: ["name"] } },
   financialAccount: {
     monta: async () => ({ rota: "/financial-accounts", corpo: { name: `Banco ${n()}`, kind: "bank", bankName: "001", agency: "1234", accountNumber: `${n()}` } }),

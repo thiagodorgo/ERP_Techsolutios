@@ -1,3 +1,4 @@
+import { assertCreationRequirements } from "../../creation-requirements/creation-requirements.js";
 import { env } from "../../../config/env.js";
 import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
 import { InMemoryFaqRepository, type FaqRepository } from "./faq.repository.js";
@@ -75,6 +76,7 @@ export class FaqService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
+    assertCreationRequirements("faqItem", input);
     if (input.isActive) await this.assertTopicAvailable(actor.tenantId, input.tenantId, input.topic);
     try { return await this.repository.create(input); } catch (error) { this.mapTopicConflict(error); }
   }
