@@ -56,8 +56,9 @@ test("applyLegacyDepartmentTeams cria equipes e vínculo e é idempotente; o usu
     },
     async ensureMember(input: { readonly teamId: string; readonly userId: string }) {
       const team = await repository.findById(tenantId, input.teamId);
-      if (team?.members?.some((member) => member.userId === input.userId)) return;
+      if (team?.members?.some((member) => member.userId === input.userId)) return "existing" as const;
       await repository.addMember({ tenantId, teamId: input.teamId, userId: input.userId });
+      return "created" as const;
     },
   };
 

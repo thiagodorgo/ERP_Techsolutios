@@ -58,6 +58,8 @@ export interface YardRepository {
   vacate(input: VacateSpotInput): Promise<YardSpot>;
   move(input: MoveSpotInput): Promise<YardSpot>;
 
+  /** Só na memória: guarda estas vagas como estão e devolve quem as repõe (no banco, a transação desfaz). */
+  snapshotSpots?(tenantId: string, spotIds: readonly string[]): () => void;
   reset?(): void;
 }
 
@@ -89,6 +91,7 @@ export class InMemoryYardRepository implements YardRepository {
       id: randomUUID(),
       tenantId: input.tenantId,
       branchId: input.branchId,
+      yardGroupId: input.yardGroupId,
       name: input.name,
       address: input.address,
       capacityHint: input.capacityHint,
@@ -165,6 +168,7 @@ export class InMemoryYardRepository implements YardRepository {
     const updated: Yard = {
       ...current,
       branchId: input.branchId ?? current.branchId,
+      yardGroupId: input.yardGroupId ?? current.yardGroupId,
       name: input.name ?? current.name,
       address: input.address ?? current.address,
       capacityHint: input.capacityHint === undefined ? current.capacityHint : input.capacityHint ?? undefined,
@@ -404,6 +408,14 @@ export class InMemoryYardRepository implements YardRepository {
     };
     this.spots.set(updated.id, updated);
     return updated;
+  }
+
+  snapshotSpots(tenantId: string, spotIds: readonly string[]): () => void {
+    const before = spotIds.flatMap((id) => {
+      const spot = this.spots.get(id);
+      return spot?.tenantId === tenantId ? [spot] : [];
+    });
+    return () => before.forEach((spot) => this.spots.set(spot.id, spot));
   }
 
   async move(input: MoveSpotInput): Promise<YardSpot> {

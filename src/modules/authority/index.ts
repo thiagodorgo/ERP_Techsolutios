@@ -54,6 +54,13 @@ export { createDefaultAuthorityPortalService, resetAuthorityPortalRuntimeForTest
 export { resolveAuthoritySession, readBearerToken } from "./authority-portal.session.js";
 export { parseLoginRequest, AuthorityPortalBadRequestError, type LoginRequest } from "./authority-portal.validators.js";
 export { toAuthorityLoginResponse, type AuthorityLoginResponse } from "./authority-portal.dto.js";
+// B-CRED-AUTORIDADE-LINK — link de criar senha: envio pelo console e resgate pelo portal.
+export { AuthorityAccessLinkService, AUTHORITY_ACCESS_LINK_TTL_MS } from "./authority-access-link.service.js";
+export {
+  AuthorityAccessLinkRedeemService,
+  createDefaultAuthorityAccessLinkRedeemService,
+  resetAuthorityAccessLinkRedeemRuntimeForTests,
+} from "./authority-access-link-redeem.service.js";
 // Ω5P PR-18b — solicitar remoção → origina WorkOrder(open) → custódia (na conclusão).
 export {
   AuthorityRemovalService,
@@ -151,6 +158,7 @@ export {
   resetAuthorityUnitRuntimeForTests,
 } from "./authority-unit.service.js";
 export { createAuthorityUnitRouter, AUTHORITY_UNIT_PERMISSIONS } from "./authority-unit.routes.js";
+export { createAuthorityRemovalQueueRouter, AUTHORITY_REMOVAL_PERMISSIONS } from "./authority-removal-queue.routes.js";
 export { AuthorityUnitController, type AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
 export {
   InMemoryAuthorityUnitRepository,

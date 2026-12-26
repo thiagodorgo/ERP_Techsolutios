@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-senha-convite-reenvio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Rota de reenvio com escopo e autorização persistidos sob papel efêmero sem bypass RLS."
+}

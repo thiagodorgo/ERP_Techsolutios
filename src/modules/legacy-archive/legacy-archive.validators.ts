@@ -41,7 +41,7 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
   access_log: ["log", "log_navegacao"],
   media: ["fotos"],
   yard: [
-    "bloqueios", "config", "conta_corrente", "duvidas", "feriados_municipais", "imobilizado_veiculos",
+    "conferencia_evidencia", "bloqueios", "config", "conta_corrente", "duvidas", "feriados_municipais", "imobilizado_veiculos",
     "itens_planilha", "itens_planilha_setor_antiga", "marcas_fipe", "mensagens", "modelos_fipe", "notificacao",
     "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos", "teste",
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
@@ -51,7 +51,7 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
 
 // B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
 export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
-  "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga",
+  "conferencia_evidencia", "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga",
   "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split", "pessoas",
 ];
 

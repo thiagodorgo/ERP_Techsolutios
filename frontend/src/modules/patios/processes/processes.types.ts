@@ -521,6 +521,7 @@ export type RegisterProcessPartyBody = {
   readonly display_name?: string;
   readonly document_type?: "CPF" | "CNPJ" | "FOREIGN";
   readonly document?: string;
+  readonly contacts?: readonly Record<string, string>[];
   readonly procuracao_reference?: string;
 };
 

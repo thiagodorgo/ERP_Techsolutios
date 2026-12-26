@@ -1,14 +1,18 @@
 import { env } from "../../config/env.js";
+import type { AccountReach, FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
 import {
   InMemoryFinancialAccountRepository,
   accountNotFoundError,
+  accountScopeForbiddenError,
+  organizationScopeRequiredError,
   type FinancialAccountRepository,
 } from "./financial-account.repository.js";
 import type {
   FinancialAccount,
   FinancialAccountActorContext,
+  FinancialAccountView,
   ListFinancialAccountInput,
-  ListFinancialAccountResult,
+  ListFinancialAccountView,
   UpdateFinancialAccountInput,
 } from "./financial-account.types.js";
 import {
@@ -33,9 +37,10 @@ import {
 type RawRecord = Record<string, unknown>;
 
 export class FinancialAccountService {
-  constructor(private readonly repository: FinancialAccountRepository) {}
+  constructor(private readonly repository: FinancialAccountRepository, private readonly yardAccess?: FinancialYardAccess) {}
 
-  async list(actor: FinancialAccountActorContext, query: RawRecord): Promise<ListFinancialAccountResult> {
+  async list(actor: FinancialAccountActorContext, query: RawRecord): Promise<ListFinancialAccountView> {
+    const reach = await this.accountReach(actor);
     const input: ListFinancialAccountInput = {
       tenantId: actor.tenantId,
       includeInactive: readOptionalBoolean(query.include_inactive ?? query.includeInactive) ?? false,
@@ -43,11 +48,16 @@ export class FinancialAccountService {
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
+      // B-SEG-FINANCEIRO-PATIO (§4.5-1) — restrito lista só as contas que servem a um pátio dele; ausente = todas.
+      ...(reach.organizationWide ? {} : { reachableIds: [...reach.reachable] }),
     };
-    return this.repository.list(input);
+    const result = await this.repository.list(input);
+    return { ...result, items: result.items.map((account) => this.viewAccount(reach, account)) };
   }
 
   async create(actor: FinancialAccountActorContext, body: RawRecord): Promise<FinancialAccount> {
+    // B-SEG-FINANCEIRO-PATIO (§4.5-2) — criar conta é da organização inteira.
+    if (!(await this.accountReach(actor)).organizationWide) throw organizationScopeRequiredError();
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
     return this.repository.create({
       tenantId: actor.tenantId,
@@ -67,12 +77,15 @@ export class FinancialAccountService {
     });
   }
 
-  async get(actor: FinancialAccountActorContext, financialAccountId: string): Promise<FinancialAccount> {
+  async get(actor: FinancialAccountActorContext, financialAccountId: string): Promise<FinancialAccountView> {
     const account = await this.repository.findById(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
     if (!account) {
       throw accountNotFoundError();
     }
-    return account;
+    const reach = await this.accountReach(actor);
+    // B-SEG-FINANCEIRO-PATIO (§4.5-1) — conta que não serve a pátio nenhum do ator responde 404, igual à inexistente.
+    if (!reach.organizationWide && !reach.reachable.has(account.id)) throw accountNotFoundError();
+    return this.viewAccount(reach, account);
   }
 
   async update(actor: FinancialAccountActorContext, financialAccountId: string, body: RawRecord): Promise<FinancialAccount> {
@@ -97,6 +110,7 @@ export class FinancialAccountService {
     if (!current?.isActive) {
       throw accountNotFoundError();
     }
+    await this.assertAccountConsolidated(actor, current);
     const hasMovements = await this.repository.hasAnyEntries(input.tenantId, input.financialAccountId);
     if (hasMovements && (input.openingBalance !== undefined || input.currency !== undefined)) {
       throw accountHasMovementsError();
@@ -109,16 +123,37 @@ export class FinancialAccountService {
   }
 
   async delete(actor: FinancialAccountActorContext, financialAccountId: string): Promise<FinancialAccount> {
+    const parsedId = parseRequiredUuid(financialAccountId, "financialAccountId");
+    const current = await this.repository.findById(actor.tenantId, parsedId);
+    if (!current?.isActive) {
+      throw accountNotFoundError();
+    }
+    await this.assertAccountConsolidated(actor, current);
     // Delete LÓGICO: is_active=false + status='inactive'. Inexistente/já inativa/cross-tenant → 404.
-    const removed = await this.repository.softDelete(
-      actor.tenantId,
-      parseRequiredUuid(financialAccountId, "financialAccountId"),
-      actor.userId,
-    );
+    const removed = await this.repository.softDelete(actor.tenantId, parsedId, actor.userId);
     if (!removed) {
       throw accountNotFoundError();
     }
     return removed;
+  }
+
+  // B-SEG-FINANCEIRO-PATIO (§4.5-1/§4.5-2) — conta que não serve a pátio nenhum do ator responde como a
+  // inexistente (404); conta que ele vê em parte não se altera nem inativa (403).
+  private async assertAccountConsolidated(actor: FinancialAccountActorContext, account: { readonly id: string }): Promise<void> {
+    const reach = await this.accountReach(actor);
+    if (reach.organizationWide) return; // a organização inteira altera qualquer conta dela
+    if (!reach.reachable.has(account.id)) throw accountNotFoundError(); // conta alheia = inexistente
+    if (!reach.consolidated.has(account.id)) throw accountScopeForbiddenError(); // conta dividida
+  }
+
+  private async accountReach(actor: FinancialAccountActorContext): Promise<AccountReach> {
+    if (this.yardAccess === undefined) return { organizationWide: true, reachable: new Set(), consolidated: new Set() };
+    return this.yardAccess.accountReach(actor);
+  }
+
+  private viewAccount(reach: AccountReach, account: FinancialAccount): FinancialAccountView {
+    // B-SEG-FINANCEIRO-PATIO (§4.5-1) — saldo de abertura nulo quando o ator não vê a conta inteira.
+    return reach.organizationWide || reach.consolidated.has(account.id) ? account : { ...account, openingBalance: null };
   }
 }
 
@@ -147,7 +182,11 @@ export function resetFinancialAccountRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialAccountService(): Promise<FinancialAccountService> {
-  const { createPrismaFinancialAccountRepository } = await import("./financial-account-prisma.repository.js");
+  const [{ createPrismaFinancialAccountRepository }, { RlsPrismaFinancialYardAccess }, { prisma }] = await Promise.all([
+    import("./financial-account-prisma.repository.js"),
+    import("../financial-entries/financial-entry-prisma.repository.js"),
+    import("../../database/prisma.js"),
+  ]);
   const repository = await createPrismaFinancialAccountRepository();
-  return new FinancialAccountService(repository);
+  return new FinancialAccountService(repository, new RlsPrismaFinancialYardAccess(prisma));
 }

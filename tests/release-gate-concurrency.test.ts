@@ -313,6 +313,7 @@ async function teardownTenant(client: BootstrapClient, tenantId: string): Promis
   await client.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM impound_presentations WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
     // Ω5P PR-20 — consumeReleaseAtomic captura 1 impound_outbox_events (STATUS_CHANGE_RELEASED) só quando o gate

@@ -1,6 +1,9 @@
 import type { Prisma } from "@prisma/client";
 
 import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
+import { readWriterAndTargetReach } from "../../core-saas/access-scope/effective-reach.js";
+import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
+import { targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
 
 // -----------------------------------------------------------------------------
@@ -19,6 +22,12 @@ type PrismaTenantContextRunner = <T>(
 ) => Promise<T>;
 
 type AuditLogRepositoryFactory = (tx: Prisma.TransactionClient) => AuditLogWriter;
+type ReachResolver = (tx: Prisma.TransactionClient, actor: SessionAdminActor, userId: string) => Promise<{ read: boolean; manage: boolean }>;
+
+const defaultReachResolver: ReachResolver = async (tx, actor, userId) => {
+  const reach = await readWriterAndTargetReach(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
+  return { read: reach !== undefined && canReadUserTarget(reach.writer, reach.target, reach.sameUser), manage: reach !== undefined && canManageUserTarget(reach.writer, reach.target, reach.sameUser) };
+};
 
 export type SessionAdminActor = {
   readonly tenantId: string;
@@ -65,6 +74,7 @@ export class SessionAdminService {
   constructor(
     private readonly runWithTenantContext: PrismaTenantContextRunner,
     private readonly createAuditLogRepository?: AuditLogRepositoryFactory,
+    private readonly resolveReach: ReachResolver = defaultReachResolver,
   ) {}
 
   async listActiveSessions(
@@ -77,13 +87,14 @@ export class SessionAdminService {
         filters,
       )) as ActiveSessionRow[];
 
+      const visible = await this.visibleRows(tx, actor, rows); // usuario-alvo=sessoes-lista
       const labels = await this.resolveUserLabels(
         tx,
         actor.tenantId,
-        rows.map((row) => row.user_id),
+        visible.map((row) => row.user_id),
       );
 
-      return rows.map((row) => toSessionView(row, labels.get(row.user_id)));
+      return visible.map((row) => toSessionView(row, labels.get(row.user_id)));
     });
   }
 
@@ -97,6 +108,9 @@ export class SessionAdminService {
       if (!existing) {
         throw sessionNotFound();
       }
+      const reach = await this.resolveReach(tx, actor, existing.user_id); // usuario-alvo=sessoes-revogar
+      if (!reach.read) throw sessionNotFound();
+      if (!reach.manage) throw targetNotManageableError();
 
       // Idempotente: se já revogada, updateMany count=0, mas o estado terminal é o mesmo => 200 revoked:true
       // (D-Ω4C: revogar 2× não é conflito). A revogação NOVA (count=1) grava a trilha auth.session.revoked.
@@ -133,13 +147,14 @@ export class SessionAdminService {
         filters,
       )) as Array<{ readonly user_id: string; readonly _max: { readonly created_at: Date | null } }>;
 
+      const visible = await this.visibleRows(tx, actor, grouped); // usuario-alvo=sessoes-historico
       const labels = await this.resolveUserLabels(
         tx,
         actor.tenantId,
-        grouped.map((row) => row.user_id),
+        visible.map((row) => row.user_id),
       );
 
-      return grouped
+      return visible
         .map((row) => ({
           userLabel: labels.get(row.user_id) ?? "Usuário",
           lastAccessAt: row._max.created_at,
@@ -147,6 +162,13 @@ export class SessionAdminService {
         .filter((row): row is AccessView => row.lastAccessAt instanceof Date)
         .sort((left, right) => right.lastAccessAt.getTime() - left.lastAccessAt.getTime());
     });
+  }
+
+  private async visibleRows<T extends { readonly user_id: string }>(tx: Prisma.TransactionClient, actor: SessionAdminActor, rows: T[]): Promise<T[]> {
+    const ids = [...new Set(rows.map((row) => row.user_id))];
+    const allowed = new Set<string>();
+    for (const id of ids) if ((await this.resolveReach(tx, actor, id)).read) allowed.add(id);
+    return rows.filter((row) => allowed.has(row.user_id));
   }
 
   private async resolveUserLabels(

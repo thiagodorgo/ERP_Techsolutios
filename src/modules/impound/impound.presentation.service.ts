@@ -7,6 +7,7 @@ import {
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
+import type { RepairOverdueNotice } from "./impound-exit.notifications.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
   InMemoryPresentationRepository,
@@ -36,6 +37,7 @@ export class PresentationService {
     private readonly notificationService?: NotificationService,
     private readonly processReader?: Pick<ImpoundRepository, "findProcessById">,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly repairOverdueNotice?: RepairOverdueNotice,
   ) {}
 
   async list(
@@ -45,6 +47,7 @@ export class PresentationService {
   ): Promise<PresentationListResult> {
     const state = parseState(query.state);
     const notified = parseNotified(query.notified);
+    const overdue = parseOverdue(query.overdue);
     const page = parsePositiveInteger(query.page, 1, 10_000);
     const pageSize = parsePositiveInteger(
       query.page_size ?? query.pageSize,
@@ -55,6 +58,7 @@ export class PresentationService {
       tenantId: actor.tenantId,
       state,
       notified,
+      overdue,
       limit: pageSize,
       offset: (page - 1) * pageSize,
       now,
@@ -74,9 +78,11 @@ export class PresentationService {
     actor: PresentationActorContext,
     processId: string,
   ): Promise<ImpoundPresentation> {
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.createFromForRepairRelease({
       tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+      processId: parsedProcessId,
       actorId: actor.userId,
     });
   }
@@ -87,6 +93,7 @@ export class PresentationService {
     presentationId: string,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     await this.assertProcessAccess(actor, processId);
     return this.repository.complete({
       tenantId: actor.tenantId,
@@ -135,6 +142,7 @@ export class PresentationService {
     body: RawRecord,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    validatePresentationActActor(actor);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 1 || reason.length > 500)
       throw new PresentationError(
@@ -143,6 +151,7 @@ export class PresentationService {
         "invalid_void_reason",
         "reason must contain between 1 and 500 characters.",
       );
+    await this.assertProcessAccess(actor, processId);
     return this.repository.void({
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
@@ -158,7 +167,7 @@ export class PresentationService {
   // notificação é uma por processo, e quem tem duas obrigações vencidas recebe a do prazo mais antigo.
   async markOverdueTenant(tenantId: string, now = new Date()): Promise<number> {
     if (!this.notificationService) return 0;
-    const overdue: Array<Pick<ImpoundPresentation, "processId" | "dueAt">> = [];
+    const overdue: Array<Pick<ImpoundPresentation, "id" | "processId" | "dueAt">> = [];
     let afterId: string | undefined;
     for (;;) {
       const page = await this.repository.listOverdueCandidates(
@@ -167,7 +176,7 @@ export class PresentationService {
         OVERDUE_PAGE,
         afterId,
       );
-      for (const { processId, dueAt } of page) overdue.push({ processId, dueAt });
+      for (const { id, processId, dueAt } of page) overdue.push({ id, processId, dueAt });
       if (page.length < OVERDUE_PAGE) break;
       afterId = page[page.length - 1].id;
     }
@@ -186,6 +195,11 @@ export class PresentationService {
             now,
           );
         if (result) marked += 1;
+        // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
+        // atrasado do mesmo veículo avisa de novo. A fábrica engole a própria falha e não para a varredura.
+        if (this.repairOverdueNotice) {
+          await this.repairOverdueNotice({ tenantId, processId: candidate.processId, presentationId: candidate.id, dueAt: candidate.dueAt, now });
+        }
       } catch (error) {
         failed += 1; // isola a obrigação que lança; as demais seguem
         firstFailure ??= { processId: candidate.processId, error };
@@ -270,18 +284,23 @@ async function createPrismaPresentationService(): Promise<PresentationService> {
     { createPrismaImpoundRepository },
     { prisma },
     { RlsUserAccessScopeRepository },
+    { createRepairOverdueNotice, readYardApprovers },
+    { createDefaultNotificationService: createDefaultGenericNotificationService },
   ] = await Promise.all([
     import("./impound.presentation-prisma.repository.js"),
     import("./impound.notifications.service.js"),
     import("./impound-prisma.repository.js"),
     import("../../database/prisma.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("./impound-exit.notifications.js"),
+    import("../notifications/notification.service.js"),
   ]);
   return new PresentationService(
     await createPrismaPresentationRepository(),
     await createDefaultNotificationService(),
     await createPrismaImpoundRepository(),
     new RlsUserAccessScopeRepository(prisma),
+    createRepairOverdueNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultGenericNotificationService }),
   );
 }
 
@@ -337,4 +356,26 @@ function parseNotified(value: unknown): boolean | undefined {
     "invalid_notified",
     "notified must be true or false.",
   );
+}
+
+function parseOverdue(value: unknown): boolean | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "true" || value === true) return true;
+  if (value === "false" || value === false) return false;
+  throw new PresentationError(
+    400,
+    "PRESENTATION_INVALID",
+    "invalid_overdue",
+    "overdue must be true or false.",
+  );
+}
+
+function validatePresentationActActor(actor: PresentationActorContext): void {
+  requirePresentationAuthor(actor.userId);
+}
+
+function requirePresentationAuthor(userId: string): void {
+  if (typeof userId !== "string" || !userId.trim()) {
+    throw new PresentationError(401, "UNAUTHORIZED", "authentication_required", "Authentication required.");
+  }
 }

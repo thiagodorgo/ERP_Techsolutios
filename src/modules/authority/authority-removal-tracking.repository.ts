@@ -20,14 +20,18 @@ export type FindOwnRemovalTrackingInput = {
   readonly requestId: string;
 };
 
+// O pedido existe e está vivo, mas ainda não há guincho despachado: em triagem, ou aceito e à espera do despacho.
+export const REMOVAL_UNDER_REVIEW = "under_review";
+export type OwnRemovalTracking = RemovalTrackingRecord | typeof REMOVAL_UNDER_REVIEW | undefined;
+
 export interface AuthorityRemovalTrackingRepository {
-  findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<RemovalTrackingRecord | undefined>;
+  findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<OwnRemovalTracking>;
 }
 
 export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemovalTrackingRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<RemovalTrackingRecord | undefined> {
+  findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<OwnRemovalTracking> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const rows = await tx.$queryRaw<RemovalTrackingRecord[]>`
         SELECT d.status AS status,
@@ -44,9 +48,13 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
             ON c.tenant_id = r.tenant_id
            AND c.id = r.credential_id
            AND c.status = 'ACTIVE'
+          -- Pedido juntado a outro: a OS é a do principal que ele aponta.
+          JOIN authority_removal_requests p
+            ON p.tenant_id = r.tenant_id
+           AND p.id = COALESCE(r.merged_into_id, r.id)
           JOIN field_dispatches d
-            ON d.tenant_id = r.tenant_id
-           AND d.work_order_id = r.work_order_id
+            ON d.tenant_id = p.tenant_id
+           AND d.work_order_id = p.work_order_id
            AND d.tow_vehicle_id IS NOT NULL
           JOIN users u
             ON u.tenant_id = d.tenant_id
@@ -56,7 +64,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
            AND v.id = d.tow_vehicle_id
           JOIN work_orders w
             ON w.tenant_id = r.tenant_id
-           AND w.id = r.work_order_id
+           AND w.id = p.work_order_id
           LEFT JOIN authority_units au
             ON au.tenant_id = r.tenant_id
            AND au.id = r.authority_unit_id
@@ -86,7 +94,22 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
            AND r.credential_id = ${input.credentialId}::uuid
          ORDER BY d.created_at DESC, d.id DESC
          LIMIT 1`;
-      return rows[0];
+      if (rows[0]) return rows[0];
+      const pending = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT r.id
+          FROM authority_removal_requests r
+          JOIN authority_credentials c
+            ON c.tenant_id = r.tenant_id AND c.id = r.credential_id AND c.status = 'ACTIVE'
+          JOIN authority_removal_requests p
+            ON p.tenant_id = r.tenant_id AND p.id = COALESCE(r.merged_into_id, r.id)
+          LEFT JOIN work_orders o
+            ON o.tenant_id = p.tenant_id AND o.id = p.work_order_id
+         WHERE r.tenant_id = ${input.tenantId}::uuid
+           AND r.id = ${input.requestId}::uuid
+           AND r.credential_id = ${input.credentialId}::uuid
+           AND p.status IN ('OPEN', 'RECEIVED')
+           AND (o.id IS NULL OR o.status NOT IN ('completed', 'cancelled', 'rejected'))`;
+      return pending.length === 1 ? REMOVAL_UNDER_REVIEW : undefined; // TRI:m-13
     });
   }
 }

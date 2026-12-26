@@ -327,7 +327,11 @@ test("deserto tem saida e reciclado antigo continua igual", async () => {
     const paid = await vehicle(tenantId, { status: "AUCTION_ELIGIBLE" });
     await twoDesertedRounds(api, paid);
     await settleAll(tenantId, paid, api.user.id);
-    ok(await supervisor(paid, "/withdraw-settled"), "retirar do leilão quitado");
+    // B-LEI-RETIRADA-QUITADO: a própria quitação total tira do leilão; a retirada à mão não tem mais o que fazer.
+    assert.equal(await situation(tenantId, paid), "ACTIVE_CUSTODY", "a quitação já tirou do leilão");
+    const again = await supervisor(paid, "/withdraw-settled");
+    assert.equal(again.status, 409, "retirar de novo é recusado");
+    assert.equal(again.body?.error?.reason, "invalid_transition");
     assert.equal(await situation(tenantId, paid), "ACTIVE_CUSTODY");
     ok(await api.as("legacy_yard_supervisor", "POST", `/impound-processes/${paid}/release/start`, {}), "a liberação abre");
     assert.equal(await situation(tenantId, paid), "RELEASE_IN_PROGRESS");

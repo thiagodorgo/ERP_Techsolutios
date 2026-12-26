@@ -207,6 +207,13 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     refillIntervalMs: 15 * 60 * 1000,
   });
 
+  // O aceite de convite tem balde próprio para não permitir cálculo ilimitado por endereço.
+  const invitationAcceptBucket = new TokenBucket(new InMemoryTokenBucketStore(), {
+    capacity: 20,
+    refillTokens: 20,
+    refillIntervalMs: 15 * 60 * 1000,
+  });
+
   const consumeSecondFactorIpBucket = (request: Request, response: Response): boolean => {
     const clientIp = resolveLoginClientIp(request);
     const key = loginIpBucketKey(env.JWT_SECRET, clientIp);
@@ -920,6 +927,13 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   });
 
   router.post("/invitations/accept", async (request, response) => {
+    const ipKey = loginIpBucketKey(env.JWT_SECRET, `invitation-accept:${readSocketIp(request, trustedProxyHops)}`);
+    const nowMs = loginIpClock();
+    if (!invitationAcceptBucket.wouldAllow(ipKey, nowMs)) {
+      response.status(429).json({ error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." } });
+      return;
+    }
+    invitationAcceptBucket.consume(ipKey, nowMs);
     const body = isRecord(request.body) ? request.body : {};
     try {
       const result = await (await resolveAccountSecurityService()).acceptInvitation(
@@ -1086,7 +1100,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         ? { resolveAuthorization: options.resolvePersistentAuthorization }
         : {},
     ),
-    requirePermission("users.manage"),
+    requirePermission("users.manage"), // convite: porta
     async (request, response) => {
       const actor = getAuthenticatedActor(request);
       const targetUserId = readRouteParam(request.params.userId);
@@ -1104,7 +1118,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         if (coreSaas) {
           try {
             await coreSaas.getUserForTenant(targetUserId, actor.tenantId);
-          } catch {
+          } catch (error) {
+            if (!(error instanceof CoreSaasError && error.statusCode === 404)) throw error;
             response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
             return;
           }
@@ -1418,7 +1433,7 @@ function sendSecondFactorRequirement(
   });
 }
 
-function sendAccountSecurityError(response: Response, error: unknown): void {
+export function sendAccountSecurityError(response: Response, error: unknown): void {
   if (!(error instanceof AccountSecurityError)) {
     // C-08 (CA-10) — falha de servidor não vira "link vencido": a classe do erro vai ao log, sem
     // mensagem nem dado pessoal, e a resposta é 503 (o link continua valendo, tente de novo).

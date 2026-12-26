@@ -1049,6 +1049,9 @@ export function systemRemovalServiceDetails(input: SystemRemovalWorkOrderInput):
     if (model !== undefined) details.vehicleModel = model;
     if (note !== undefined) details.vehicleNote = note;
   }
+  // O processo de custódia lê o modelo e a cor daqui. O proprietário NUNCA entra: o guincheiro lê esta chave. TRI:m-09b
+  if (input.vehicleModel) details.vehicle = input.vehicleModel; // TRI:m-12b
+  if (input.vehicleColor) details.color = input.vehicleColor; // TRI:m-12c
   if (input.vehicleQuantity !== undefined) details.quantity = input.vehicleQuantity;
   return details;
 }

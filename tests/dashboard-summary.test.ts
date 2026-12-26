@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,6 +9,8 @@ import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-gran
 
 grantFleetScreensForRouteTests();
 import { isCriticalWorkOrder } from "../src/modules/dashboard/dashboard.repository.js";
+
+const equipeCompleta = () => ({ leader_user_id: randomUUID(), branch_id: randomUUID() });
 
 test("fila crítica exclui as três situações terminais mesmo com prioridade urgente", () => {
   const now = new Date("2026-10-17T12:00:00.000Z");
@@ -381,12 +384,16 @@ async function cancelWorkOrder(baseUrl: string, headers: Record<string, string>,
   assert.equal(response.status, 200, `cancelWorkOrder failed: ${JSON.stringify(response.body)}`);
 }
 
+const CUSTOMER_DOCUMENTS = ["40000000124", "40000000205", "40000000396", "40000000477", "40000000558", "40000000639", "40000000710", "40000000809"];
+let customerSequence = 0;
+
 async function createCustomer(
   baseUrl: string,
   headers: Record<string, string>,
   name: string,
 ): Promise<{ readonly id: string }> {
-  const response = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers, body: { name } });
+  const document = CUSTOMER_DOCUMENTS[customerSequence++ % CUSTOMER_DOCUMENTS.length];
+  const response = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers, body: { name, document, phone: "11999990000" } });
   assert.equal(response.status, 201, `createCustomer failed: ${JSON.stringify(response.body)}`);
 
   return { id: response.body.data.id };
@@ -411,7 +418,7 @@ async function createVehicle(baseUrl: string, headers: Record<string, string>, p
 }
 
 async function createTeam(baseUrl: string, headers: Record<string, string>, name: string): Promise<void> {
-  const response = await requestJson(baseUrl, "/api/v1/teams", { method: "POST", headers, body: { name } });
+  const response = await requestJson(baseUrl, "/api/v1/teams", { method: "POST", headers, body: { ...equipeCompleta(), name } });
   assert.equal(response.status, 201, `createTeam failed: ${JSON.stringify(response.body)}`);
 }
 

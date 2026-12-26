@@ -1,8 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
-import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { NO_FINANCIAL_REACH } from "./financial-yard-scope.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { linkedYardIdsTx, lockOpenCashSessionsTx } from "./financial-entry-prisma.repository.js";
@@ -33,8 +33,12 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
 
   private own(tx: Prisma.TransactionClient, fin: FinancialUowContext): Omit<SettlementBatchTransaction, "fin"> {
     return {
-      canAccessYard: async (tenantId, userId, yardId) =>
-        canAccessRequiredYard(await readEffectiveReachInTx(tx, { tenantId, userId }), yardId),
+      // B-SEG-FINANCEIRO-PATIO (§4.5-4) — o pátio do lote usa a releitura PRESA da pessoa, não a solta em `tx`:
+      // concessão retirada antes é vista aqui (404); retirada depois espera esta escrita.
+      canAccessYard: async (tenantId, userId, yardId) => {
+        const scope = await fin.lockActorYardScope(userId); // patio no lote
+        return canAccessRequiredYard(scope ?? NO_FINANCIAL_REACH, yardId);
+      },
       findReplay: async (tenantId, actorUserId, clientActionId) => {
         const row = await tx.financialSettlementBatch.findFirst({
           where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },

@@ -4,13 +4,14 @@ import { useRef, useState } from "react";
 import { CepAddressFields } from "../../../../components/patterns";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { SECTOR_PARENT_MESSAGE, getBranchKindLabel, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
+import { SECTOR_PARENT_MESSAGE, getBranchKindLabel, branchMissingFields, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
 import { createBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
 import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext } from "../branches.types";
 import { BranchLogoPreview } from "./BranchLogoPreview";
 
 const FIELD_ID: Record<string, string> = {
   name: "branch-field-name",
+  postalCode: "branch-field-address",
   code: "branch-field-code",
   cnpj: "branch-field-cnpj",
   companyEmail: "branch-field-company-email",
@@ -204,7 +205,12 @@ export function BranchFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateBranch(payload, kind);
+    const errors = validateBranch(
+      payload,
+      kind,
+      !isEdit || !branch || !branchMissingFields(branch).includes("endereço"),
+      !isEdit || !branch || Boolean(branch.cnpj),
+    );
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<BranchField, string>>);
       focusField(errors[0].field);
@@ -242,6 +248,11 @@ export function BranchFormModal({
   return (
     <Modal title={`${isEdit ? "Editar" : isSector ? "Novo" : "Nova"} ${getBranchKindLabel(kind).toLowerCase()}`} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
+        {isEdit && branch && !isSector && branchMissingFields(branch).length > 0 ? (
+          <Alert title="Falta completar" tone="warning">
+            {`Esta filial ainda não tem ${branchMissingFields(branch).join(" e ")}. Ela continua funcionando; complete aqui quando puder.`}
+          </Alert>
+        ) : null}
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
@@ -371,6 +382,11 @@ export function BranchFormModal({
                 setCityIbge(address.ibge);
               }}
             />
+            {fieldErrors.postalCode ? (
+              <small className="form-error" id={FIELD_ID.postalCode} tabIndex={-1}>
+                {fieldErrors.postalCode}
+              </small>
+            ) : null}
           </div>
 
           <span style={sectionStyle}>Contato / responsável</span>
@@ -450,7 +466,7 @@ export function BranchFormModal({
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer style={footerStyle} className="exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

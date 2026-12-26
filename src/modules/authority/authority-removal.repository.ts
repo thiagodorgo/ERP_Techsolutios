@@ -3,25 +3,24 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import {
-  originateSystemRemovalWorkOrder,
-  type InMemoryWorkOrderRepository,
-} from "../work-orders/work-order.repository.js";
-import { PrismaWorkOrderRepository } from "../work-orders/work-order-prisma.repository.js";
+import { originateSystemRemovalWorkOrder, type InMemoryWorkOrderRepository } from "../work-orders/work-order.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
-import type {
-  AuthorityConsumptionContext,
-  AuthorityRemovalConsumptionPort,
-  AuthorityRemovalRepository,
-  AuthorityRemovalStatus,
-  CreateAuthorityRemovalInput,
-  CreateAuthorityRemovalResult,
+import { runRemovalUnit, type LockedRemoval, type RemovalUnit } from "./authority-removal-unit.js";
+import {
+  TERMINAL_WORK_ORDER_STATUSES,
+  isActiveRemoval,
+  type AuthorityConsumptionContext,
+  type AuthorityRemovalConsumptionPort,
+  type AuthorityRemovalRepository,
+  type AuthorityRemovalStatus,
+  type CreateAuthorityRemovalInput,
+  type CreateAuthorityRemovalResult,
+  type JoinedRemovalEntry,
 } from "./authority-removal.types.js";
 
 // Ω5P PR-18b — repositório da AuthorityRemovalRequest (memory×prisma pelo mesmo env-gate das demais fatias) + porta
-// de CONSUMO estreita. A escrita é ATÔMICA: INSERT da solicitação (OPEN) + origem da
-// WorkOrder(open) SISTEMA na MESMA tx + UPDATE work_order_id; sem pátio ou sem catálogo, nada é gravado). A partial-unique (tenant, plate) WHERE status='OPEN'
-// é a barreira anti-spam: a 2ª solicitação ABERTA da mesma placa bate 23505 → created:false (tx aborta, NADA extra).
+// de CONSUMO estreita. O pedido do policial entra SEMPRE (decisoes-dono.md:3034): grava um pedido novo ou junta o conteúdo
+// ao pedido vivo da mesma placa, numa transação só. A OS NÃO nasce aqui: nasce no aceite da triagem.
 
 // ── porta de CONSUMO (resolve credencial + catálogo de remoção do tenant, sob RLS) ──────────────────────────────
 
@@ -35,7 +34,7 @@ export interface AuthorityCredentialConsumptionReader {
 }
 
 // Adapter genérico (memory×prisma): a leitura da credencial vem de um reader estreito; o catálogo, de um resolver
-// injetado. No Prisma ambos correm sob RLS. Em memory/dev o resolver default é fail-closed (null ⇒ enfileira).
+// injetado. No Prisma ambos correm sob RLS. Em memory/dev o resolver default devolve null (a triagem escolhe).
 export class AuthorityRemovalConsumptionAdapter implements AuthorityRemovalConsumptionPort {
   constructor(
     private readonly credentials: AuthorityCredentialConsumptionReader,
@@ -63,13 +62,40 @@ export function createPrismaRemovalCatalogResolver(prismaClient: PrismaClient): 
     });
 }
 
-// ── InMemory (dev/test): espelha a partial-unique checando a coleção (processo único de teste, sem corrida) ──────
+function buildEntry(input: CreateAuthorityRemovalInput, yardId: string | null, joined: boolean): JoinedRemovalEntry {
+  return {
+    id: randomUUID(),
+    receivedAt: input.requestedAt.toISOString(),
+    credentialId: input.credentialId,
+    authorityUnitId: input.authorityUnitId ?? null,
+    yardId,
+    clientActionId: input.clientActionId ?? null,
+    fields: input.rawInput?.fields ?? {},
+    truncated: input.rawInput?.truncated ?? [],
+    hash: input.rawInput?.hash ?? "",
+    joined,
+  };
+}
+
+function yardsOf(...ids: ReadonlyArray<string | null>): string[] {
+  return [...new Set(ids.filter((id): id is string => id !== null))];
+}
+
+// ── InMemory (dev/test): as mesmas regras de entrada e de repetição (processo único de teste, sem corrida) ──────
 type Row = {
   readonly id: string;
   readonly tenantId: string;
   readonly credentialId: string;
   workOrderId: string | null;
-  readonly plate: string;
+  readonly plate: string | null;
+  readonly ownerName: string | null;
+  readonly vehicleModel: string | null;
+  readonly vehicleColor: string | null;
+  readonly serviceCatalogId: string | null;
+  readonly clientActionId: string | null;
+  readonly rawInput: CreateAuthorityRemovalInput["rawInput"] | null;
+  readonly joinedEntries: JoinedRemovalEntry[];
+  mergedIntoId: string | null;
   readonly legalBasis: string | null;
   readonly locationNote: string | null;
   readonly address: string | null;
@@ -82,8 +108,7 @@ type Row = {
   readonly vehicleQuantity: number | null;
   readonly vehicleDetail: Record<string, unknown> | null;
   readonly authorityUnitId: string | null;
-  // B-LEG-M09-04b E4-1 — pátio da abertura (coluna yard_id); null quando não informado.
-  readonly yardId: string | null;
+  readonly yardId: string | null; // null = a triagem escolhe
   status: AuthorityRemovalStatus;
   readonly sessionRef: string | null;
   readonly requestedAt: Date;
@@ -92,51 +117,70 @@ type Row = {
 export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepository {
   private readonly rows: Row[] = [];
 
-  // Recebe um InMemoryWorkOrderRepository (o mesmo do modo memory) para ORIGINAR a OS em memória, espelhando a
-  // atomicidade do Prisma (INSERT + origem na mesma "tx").
+  // O InMemoryWorkOrderRepository do modo memory: diz se a OS do pedido ainda está em andamento.
   constructor(private readonly workOrders: InMemoryWorkOrderRepository) {}
 
   async createRemoval(input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult> {
-    // E4-1 (B-LEG-M09-04b) — pátio da abertura validado ANTES de qualquer escrita: mesmo tenant E ativo.
-    // Outro tenant OU inativo ⇒ invalid_yard (sem INSERT, sem OS) — espelha o SELECT ... active = true do Prisma.
-    if (input.yardId) {
-      const yards = getMemoryYardRepositoryForTests();
-      const yard = await yards.findYardById(input.tenantId, input.yardId);
-      if (!yard || yard.active === false) return { created: false, originated: false, rejected: "invalid_yard" };
+    const yard = input.yardId ? await getMemoryYardRepositoryForTests().findYardById(input.tenantId, input.yardId) : undefined;
+    const yardId = yard && yard.active !== false ? yard.id : null;
+    const mine = this.rows.filter((row) => row.tenantId === input.tenantId);
+    const orderStatus = new Map<string, string | null>();
+    for (const row of mine) {
+      orderStatus.set(row.id, row.workOrderId ? ((await this.workOrders.findById(input.tenantId, row.workOrderId))?.status ?? null) : null);
     }
+    const isActive = (row: Row) => isActiveRemoval({ ...row, workOrderStatus: orderStatus.get(row.id) ?? null });
+    const principalOf = (row: Row): Row => (row.mergedIntoId ? (mine.find((other) => other.id === row.mergedIntoId) ?? row) : row);
 
-    const hasOpen = this.rows.some(
-      (row) => row.tenantId === input.tenantId && row.plate === input.plate && row.status === "OPEN",
-    );
-    if (hasOpen) return { created: false, originated: false };
-
-    let workOrderId: string | null = null;
-    if (input.removalServiceCatalogId) {
-      const workOrder = await originateSystemRemovalWorkOrder(this.workOrders, {
-        tenantId: input.tenantId,
-        plate: input.plate,
-        serviceCatalogId: input.removalServiceCatalogId,
-        serviceAddress: input.address,
-        serviceCity: input.city,
-        serviceState: input.state,
-        serviceLatitude: input.latitude,
-        serviceLongitude: input.longitude,
-        occurrenceType: input.occurrenceType,
-        removalTowType: input.towType,
-        removalRequestedAt: input.requestedAt,
-        authorityUnitId: input.authorityUnitId ?? null,
-        yardId: input.yardId ?? null,
-        vehicleDetail: input.vehicleDetail ?? undefined,
-        vehicleQuantity: input.vehicleQuantity,
-      });
-      workOrderId = workOrder.id;
+    let body = input;
+    let active: Row | undefined;
+    if (input.clientActionId) {
+      for (const row of mine) {
+        const sameOwn = row.credentialId === input.credentialId && (row.clientActionId ?? row.rawInput?.clientActionId) === input.clientActionId;
+        const entry = row.joinedEntries.find((item) => item.credentialId === input.credentialId && item.clientActionId === input.clientActionId && item.hash === input.rawInput?.hash);
+        if ((sameOwn && row.rawInput?.hash === input.rawInput?.hash) || entry) {
+          return { requestId: row.id, principalId: principalOf(row).id, created: false, changed: false, joined: !sameOwn && entry?.joined === true, yardIds: [], contentYardId: null };
+        }
+        if (sameOwn) {
+          body = { ...input, clientActionId: undefined };
+          if (isActive(principalOf(row))) active = principalOf(row);
+        }
+      }
     }
+    active ??= input.plate ? mine.find((row) => row.plate === input.plate && isActive(row)) : undefined;
+    if (active) {
+      const own = active.credentialId === input.credentialId ? active : mine.find((row) => row.mergedIntoId === active.id && row.credentialId === input.credentialId);
+      const entry = buildEntry(input, yardId, own !== undefined);
+      active.joinedEntries.push(entry);
+      if (own && own !== active) own.joinedEntries.push(entry);
+      const requestId = own?.id ?? this.push(body, yardId, active.id, input.clientActionId);
+      return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, yardId), contentYardId: yardId ?? null };
+    }
+    for (const row of mine) {
+      const status = orderStatus.get(row.id);
+      if (row.plate !== null && row.plate === input.plate && row.status === "OPEN" && status && (TERMINAL_WORK_ORDER_STATUSES as readonly string[]).includes(status)) {
+        row.status = status === "completed" ? "DISPATCHED" : "CANCELLED";
+      }
+    }
+    const requestId = this.push(body, yardId, null, input.clientActionId);
+    return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
+  }
+
+  private push(input: CreateAuthorityRemovalInput, yardId: string | null, mergedIntoId: string | null, sourceActionId?: string): string {
+    const id = randomUUID();
     this.rows.push({
-      id: randomUUID(),
+      id,
       tenantId: input.tenantId,
       credentialId: input.credentialId,
-      workOrderId,
-      plate: input.plate,
+      workOrderId: null,
+      plate: input.plate ?? null,
+      ownerName: input.ownerName ?? null,
+      vehicleModel: input.vehicleModel ?? null,
+      vehicleColor: input.vehicleColor ?? null,
+      serviceCatalogId: input.removalServiceCatalogId,
+      clientActionId: input.clientActionId ?? null,
+      rawInput: input.rawInput ? { ...input.rawInput, clientActionId: sourceActionId ?? input.clientActionId ?? null } : null,
+      joinedEntries: [],
+      mergedIntoId,
       legalBasis: input.legalBasis ?? null,
       locationNote: input.locationNote ?? null,
       address: input.address ?? null,
@@ -149,12 +193,48 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       vehicleQuantity: input.vehicleQuantity ?? null,
       vehicleDetail: input.vehicleDetail ?? null,
       authorityUnitId: input.authorityUnitId ?? null,
-      yardId: input.yardId ?? null,
-      status: "OPEN",
+      yardId,
+      status: mergedIntoId ? "CANCELLED" : "OPEN",
       sessionRef: input.sessionRef ?? null,
       requestedAt: input.requestedAt,
     });
-    return { created: true, originated: workOrderId !== null, workOrderId: workOrderId ?? undefined };
+    return id;
+  }
+
+  // O console de triagem só existe no banco; os testes de memória que precisam da OS a criam por aqui, como o aceite faz.
+  async acceptForTests(tenantId: string, requestId: string): Promise<string> {
+    const row = this.rows.find((item) => item.tenantId === tenantId && item.id === requestId);
+    if (!row?.plate || !row.serviceCatalogId) throw new Error("O pedido de teste precisa de placa e serviço.");
+    const workOrder = await originateSystemRemovalWorkOrder(this.workOrders, {
+      tenantId,
+      plate: row.plate,
+      serviceCatalogId: row.serviceCatalogId,
+      removalRequestedAt: row.requestedAt,
+      authorityUnitId: row.authorityUnitId,
+      yardId: row.yardId,
+    });
+    row.workOrderId = workOrder.id;
+    row.status = "RECEIVED";
+    return workOrder.id;
+  }
+
+  // As OS dos pedidos da credencial; o pedido juntado a outro vale pela OS do principal.
+  workOrderIdsOfCredential(tenantId: string, credentialId: string): readonly string[] {
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && row.credentialId === credentialId)
+      .map((row) => (row.mergedIntoId ? this.rows.find((other) => other.tenantId === tenantId && other.id === row.mergedIntoId) : row)?.workOrderId)
+      .filter((id): id is string => typeof id === "string");
+  }
+
+  /** O chamado aberto acompanha o veículo que mudou de pátio; devolve os que mudaram. */
+  moveOpenCallsToYard(tenantId: string, workOrderId: string, yardId: string): string[] {
+    const moved: string[] = [];
+    this.rows.forEach((row, index) => {
+      if (row.tenantId !== tenantId || row.workOrderId !== workOrderId || !["OPEN", "RECEIVED"].includes(row.status)) return;
+      this.rows[index] = { ...row, yardId };
+      moved.push(row.id);
+    });
+    return moved;
   }
 
   readForTests(): readonly Row[] {
@@ -181,107 +261,96 @@ export function resetMemoryAuthorityRemovalRepositoryForTests(): void {
 }
 
 // ── Prisma (produção) ───────────────────────────────────────────────────────────────────────────────────────────
-// Casa SÓ o nome da constraint de idempotência (não "23505" solto — qualquer outra unique/PK violation na mesma tx
-// seria engolida como falso-duplicata se casássemos o código genérico; achado F1 da junta do PR-18b).
-function isOpenRemovalUniqueViolation(error: unknown): boolean {
+const ENTRY_ATTEMPTS = 3;
+
+// O pedido achado mudou de placa ou de estado enquanto a entrada esperava a trava: refaz tudo pela placa do policial.
+class RemovalEntryChangedError extends Error {}
+
+// Casa SÓ o nome das duas chaves de repetição (não "23505" solto — qualquer outra violação seria engolida; achado F1 da
+// junta do PR-18b). Nenhuma delas vira sucesso: a entrada refaz a transação inteira.
+function isEntryConflict(error: unknown): boolean {
+  if (error instanceof RemovalEntryChangedError) return true;
   const text = error instanceof Error ? error.message : String(error);
-  return text.includes("authority_removal_requests_open_plate_key");
+  return text.includes("authority_removal_requests_open_plate_key") || text.includes("authority_removal_requests_client_action_key");
 }
 
 export class PrismaAuthorityRemovalRepository implements AuthorityRemovalRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   async createRemoval(input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult> {
-    try {
-      return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
-        // E4-1 (B-LEG-M09-04b) — pátio da abertura: SELECT ... active = true FOR SHARE ANTES de qualquer escrita.
-        // Zero linhas (outro tenant OU inativo) ⇒ rejected:"invalid_yard" — nada escrito, sem OS, sem origem.
-        if (input.yardId) {
-          const yardRows = await tx.$queryRaw<Array<{ id: string }>>`
-            SELECT id FROM yards
-            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid AND active = true
-            FOR SHARE
-          `;
-          if (yardRows.length === 0) return { created: false, originated: false, rejected: "invalid_yard" };
-        }
-
-        // B-REQUISITOS-DE-CRIACAO (J1154-G1) — sem pátio no pedido, vale o padrão ATIVO da unidade; sem nenhum, o pedido é
-        // recusado antes de qualquer escrita, com ou sem catálogo. Quem desativa o pátio espera esta transação, e vice-versa.
-        let yardId = input.yardId ?? null;
-        if (!yardId && input.authorityUnitId) {
-          const defaultYard = await tx.$queryRaw<Array<{ id: string }>>`SELECT y.id FROM authority_units u JOIN yards y ON y.tenant_id = u.tenant_id AND y.id = u.default_yard_id WHERE u.tenant_id = ${input.tenantId}::uuid AND u.id = ${input.authorityUnitId}::uuid AND y.active = true FOR SHARE OF y`; // OS-PATIO-CRIA:portal
-          yardId = defaultYard[0]?.id ?? null;
-        }
-        if (!yardId) return { created: false, originated: false, rejected: "yard_unavailable" }; // CHAMADO-PATIO:recusa
-        // Sem um único serviço de remoção ligado à custódia, nenhuma OS nasceria: recusado também, em vez de guardado sem ninguém ver.
-        if (!input.removalServiceCatalogId) return { created: false, originated: false, rejected: "service_unavailable" }; // CHAMADO-PATIO:servico
-        // O chamado anterior da placa cuja OS já terminou, ou que nem tem OS, é encerrado aqui: aberto, ele faria este pedido
-        // passar por repetido. Com a OS em andamento ele fica, e o índice único segue decidindo os pedidos simultâneos.
-        await tx.$executeRaw`UPDATE authority_removal_requests SET status = CASE WHEN EXISTS (SELECT 1 FROM work_orders o WHERE o.tenant_id = authority_removal_requests.tenant_id AND o.id = authority_removal_requests.work_order_id AND o.status = 'completed') THEN 'DISPATCHED' ELSE 'CANCELLED' END, updated_at = now() WHERE tenant_id = ${input.tenantId}::uuid AND plate = ${input.plate} AND status = 'OPEN' AND NOT EXISTS (SELECT 1 FROM work_orders o WHERE o.tenant_id = authority_removal_requests.tenant_id AND o.id = authority_removal_requests.work_order_id AND o.status NOT IN ('completed', 'cancelled', 'rejected'))`; // CHAMADO-PATIO:encerra
-
-        // INSERT PRIMEIRO: se já houver uma solicitação ABERTA para a placa, a partial-unique dispara 23505 AQUI
-        // (antes de qualquer OS ser criada) → a tx inteira aborta. RAW insert (a partial-unique é raw-only).
-        const inserted = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO authority_removal_requests
-            (tenant_id, credential_id, plate, legal_basis, location_note, address, latitude, longitude,
-             tow_type, occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id,
-             yard_id, status, session_ref, requested_at)
-          VALUES (
-            ${input.tenantId}::uuid,
-            ${input.credentialId}::uuid,
-            ${input.plate},
-            ${input.legalBasis ?? null},
-            ${input.locationNote ?? null},
-            ${input.address ?? null},
-            ${input.latitude ?? null}::numeric(10,7),
-            ${input.longitude ?? null}::numeric(10,7),
-            ${input.towType ?? null},
-            ${input.occurrenceType ?? null},
-            ${input.city ?? null},
-            ${input.state ?? null},
-            ${input.vehicleQuantity ?? null},
-            ${input.vehicleDetail ? JSON.stringify(input.vehicleDetail) : null}::jsonb,
-            ${input.authorityUnitId ?? null}::uuid,
-            ${yardId /* CHAMADO-PATIO:grava */}::uuid,
-            'OPEN',
-            ${input.sessionRef ?? null},
-            ${input.requestedAt}
-          )
-          RETURNING id
-        `;
-        const requestId = inserted[0].id;
-
-        // Origina a OS(open) na MESMA tx (ator SISTEMA), pelo método estreito. A FK composta tenant-first
-        // (tenant_id, work_order_id) → work_orders é ligada logo em seguida.
-        const workOrder = await originateSystemRemovalWorkOrder(new PrismaWorkOrderRepository(tx), {
-          tenantId: input.tenantId,
-          plate: input.plate,
-          serviceCatalogId: input.removalServiceCatalogId,
-          serviceAddress: input.address,
-          serviceCity: input.city,
-          serviceState: input.state,
-          serviceLatitude: input.latitude,
-          serviceLongitude: input.longitude,
-          occurrenceType: input.occurrenceType,
-          removalTowType: input.towType,
-          removalRequestedAt: input.requestedAt,
-          authorityUnitId: input.authorityUnitId ?? null,
-          yardId,
-          vehicleDetail: input.vehicleDetail ?? undefined,
-          vehicleQuantity: input.vehicleQuantity,
-        });
-        await tx.$executeRaw`
-          UPDATE authority_removal_requests
-          SET work_order_id = ${workOrder.id}::uuid, updated_at = now()
-          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${requestId}::uuid
-        `;
-        return { created: true, originated: true, workOrderId: workOrder.id };
-      });
-    } catch (error) {
-      if (isOpenRemovalUniqueViolation(error)) return { created: false, originated: false };
-      throw error;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await runRemovalUnit(this.prismaClient, input.tenantId, (unit) => writeEntry(unit, input)); // TRI:m-02
+      } catch (error) {
+        // Esgotadas as tentativas é falha técnica: 5xx, e o portal diz que o pedido NÃO foi enviado.
+        if (!isEntryConflict(error) || attempt >= ENTRY_ATTEMPTS) throw error; // TRI:m-05e
+      }
     }
   }
+}
+
+async function writeEntry(unit: RemovalUnit, input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult> {
+  const plate = input.plate ?? null;
+  await unit.lockPlates([plate]); // TRI:m-05c TRI:m-05g
+
+  const repeated = await findRepeated(unit, input);
+  if (repeated.done) return repeated.done;
+
+  const activeId = repeated.activeId ?? (plate ? (await unit.findActiveIdsByPlate(plate)).find(isActiveRemoval)?.id : undefined);
+  if (activeId) {
+    const ownMergedId = await unit.findOwnMergedId(input.credentialId, activeId);
+    const rows = await unit.lockRemovalRows(ownMergedId ? [activeId, ownMergedId] : [activeId]);
+    const active = rows.find((row) => row.id === activeId);
+    if (!active || !isActiveRemoval(active) || (!repeated.activeId && active.plate !== plate)) throw new RemovalEntryChangedError(); // TRI:m-05f
+    return joinEntry(unit, input, active, ownMergedId, repeated.reuseAction);
+  }
+
+  const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
+  if (plate) await unit.closeFinished(plate);
+  const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: null });
+  await unit.audit({ actorUserId: null, action: "authority_removal.requested", callId: requestId, metadata: { joined: false } });
+  return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
+}
+
+// O mesmo envio de novo: conteúdo igual tem um efeito só; conteúdo diferente vai ao pedido vivo desse envio, ou vira pedido
+// novo sem repetir o identificador. Nunca se descarta.
+async function findRepeated(
+  unit: RemovalUnit,
+  input: CreateAuthorityRemovalInput,
+): Promise<{ readonly done?: CreateAuthorityRemovalResult; readonly activeId?: string; readonly reuseAction: boolean }> {
+  if (!input.clientActionId) return { reuseAction: true };
+  const hash = input.rawInput?.hash ?? "";
+  const known = await unit.findByClientAction(input.credentialId, input.clientActionId); // TRI:m-06
+  for (const row of known) {
+    const entry = row.entries.find((item) => item.credentialId === input.credentialId && item.clientActionId === input.clientActionId && item.hash === hash);
+    const sameOwn = row.own && row.ownAction === input.clientActionId && (row.ownHash ?? "") === hash;
+    if (!entry && !sameOwn) continue;
+    const joined = !sameOwn && entry?.joined === true;
+    return { done: { requestId: row.id, principalId: row.principalId, created: false, changed: false, joined, yardIds: [], contentYardId: null }, reuseAction: true };
+  }
+  return { activeId: known.find(isActiveRemoval)?.principalId, reuseAction: known.length === 0 };
+}
+
+async function joinEntry(
+  unit: RemovalUnit,
+  input: CreateAuthorityRemovalInput,
+  active: LockedRemoval,
+  ownMergedId: string | undefined,
+  reuseAction: boolean,
+): Promise<CreateAuthorityRemovalResult> {
+  const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
+  const samePerson = active.credentialId === input.credentialId;
+  // De outra credencial, o pedido anterior não é revelado: quem pede ganha linha própria e a resposta de pedido novo.
+  const joined = samePerson || ownMergedId !== undefined;
+  const entry = buildEntry(input, yardId, joined);
+  await unit.appendEntries(active.id, [entry]);
+  let requestId = active.id;
+  if (!samePerson) {
+    if (ownMergedId) await unit.appendEntries(ownMergedId, [entry]);
+    requestId = ownMergedId ?? (await unit.insert({ ...input, clientActionId: reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: active.id }));
+  }
+  await unit.audit({ actorUserId: null, action: "authority_removal.joined", callId: active.id, metadata: { joined: true, sameCredential: samePerson } });
+  return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, yardId), contentYardId: yardId ?? null };
 }
 
 export async function createPrismaAuthorityRemovalRepository(): Promise<PrismaAuthorityRemovalRepository> {

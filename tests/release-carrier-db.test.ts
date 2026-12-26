@@ -160,9 +160,22 @@ if (!connectionString) {
     assert.deepEqual(await retrato(ctx), antes, `${rotulo}: nada gravado`);
   }
 
-  const rota = (org: Org, method: string, path: string, body?: Json) => requestJson(baseUrl, `/api/v1/impound-processes/${path}`, {
-    method, headers: { "x-tenant-id": org.tenantId, "x-user-id": org.userId, "x-role": "tenant_admin" }, body,
-  });
+  const readVersions = new Map<string, string>();
+  const rota = async (org: Org, method: string, path: string, body?: Json): ReturnType<typeof requestJson> => {
+    const versioned = method === "POST" && /^([^/]+)\/release\/(?:recipient|transport|consume|for-repair\/start)$/.exec(path);
+    if (versioned) {
+      const key = `${org.tenantId}:${versioned[1]}`;
+      const current = await rota(org, "GET", `${versioned[1]}/release`);
+      const data = current.body.data as { version?: unknown } | undefined;
+      if (current.status === 200 && typeof data?.version === "string") readVersions.set(key, data.version);
+      const version = readVersions.get(key);
+      if (!version || (current.status !== 200 && current.status !== 404)) throw new Error(`Falha lendo versão: ${current.status}`);
+      body = { ...body, expected_version: version };
+    }
+    return requestJson(baseUrl, `/api/v1/impound-processes/${path}`, {
+      method, headers: { "x-tenant-id": org.tenantId, "x-user-id": org.userId, "x-role": "tenant_admin" }, body,
+    });
+  };
 
   test("carrier constraints enforce mode, format and required plate predicates", async () => {
     const ctx = await semear({ org: orgs[0]! });

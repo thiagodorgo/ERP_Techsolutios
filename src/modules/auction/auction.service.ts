@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
-import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
 import type { AccrueProcessResult, ChargeStatement, ReleaseChargeState } from "../charging/charge.types.js";
@@ -32,7 +32,10 @@ import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./a
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertNoAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
-import { assertSecondPerson, isSaleAuthor, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
+import { assertSecondPerson, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
+import { parseSamePersonReason } from "../release/release-approval.js";
+import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
+import type { CreateNotificationInput } from "../notifications/notification.types.js";
 import {
   AuctionError,
   RECYCLABLE_CLASSIFICATIONS,
@@ -136,7 +139,7 @@ export class AuctionService {
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
   // B-LEG-M06-05a (G-01) — o GET passa a aplicar o alcance do ator (pátio/autoridade do processo) ANTES de projetar;
   // fora do alcance = o mesmo 404 de inexistente. Só aqui a retirada (versão vigente + saída) entra na visão.
-  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
+  async get(actor: { tenantId: string; userId?: string }, processId: string, viaJwt = false): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const [snapshot, process] = await Promise.all([
       this.repository.getState(actor.tenantId, normalizedId),
@@ -148,10 +151,15 @@ export class AuctionService {
     assertAuctionPickupScope(await this.pickupScope(actor), process);
     const pickupState = await this.repository.getPickupState?.(actor.tenantId, normalizedId);
     const closeBlocked = snapshot.status === "AUCTIONED" && isSaleAuthor(snapshot.attempts, actor.userId);
+    const samePersonExceptionAvailable = viaJwt && !!actor.userId &&
+      (snapshot.status === "AUCTIONED" || snapshot.status === "AUCTION_CLOSED") &&
+      isSaleAuthor(snapshot.attempts, actor.userId) &&
+      await this.repository.isActiveGroupManager(actor.tenantId, actor.userId, new Date());
     return {
       ...this.toView(snapshot, process.financialInstitutionId, process.financialInstitutionName),
       pickupState,
       closeBlockedReason: closeBlocked ? "self_confirmation_forbidden" : null,
+      samePersonExceptionAvailable,
     };
   }
 
@@ -185,23 +193,24 @@ export class AuctionService {
   }
 
   // POST .../auction/pickup-authorization (auction:pickup + impound:transition). 201 nova; 200 reentrega idêntica.
-  async authorizePickup(actor: AuctionActorContext, processId: string, body: RawRecord): Promise<AuthorizeAuctionPickupResult> {
-    const { process, scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
+  async authorizePickup(actor: AuctionActorContext, processId: string, body: RawRecord, viaJwt = false): Promise<AuthorizeAuctionPickupResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
     const fields = parsePickupAuthorizationFields(body);
-    if (process.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
-    return this.requirePickupRepository().authorizeAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, fields, occurredAt: this.pickupClock(), scope });
+    const samePerson = viaJwt ? { reason: parseSamePersonReason(body.same_person_reason ?? body.samePersonReason) } : undefined;
+    return this.requirePickupRepository().authorizeAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, fields, occurredAt: this.pickupClock(), scope, samePerson });
   }
 
   // POST .../auction/pickup (auction:pickup + impound:transition). Corpo ignorado: identidade, autorização, documento,
   // transporte e hora vêm da autorização vigente e do servidor.
-  async recordPickup(actor: AuctionActorContext, processId: string): Promise<RecordAuctionPickupResult> {
+  async recordPickup(actor: AuctionActorContext, processId: string, body: RawRecord = {}, viaJwt = false): Promise<RecordAuctionPickupResult> {
     const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
-    return this.requirePickupRepository().recordAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, occurredAt: this.pickupClock(), scope });
+    const samePerson = viaJwt ? { reason: parseSamePersonReason(body.same_person_reason ?? body.samePersonReason) } : undefined;
+    return this.requirePickupRepository().recordAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, occurredAt: this.pickupClock(), scope, samePerson });
   }
 
   // POST .../auction/pickup-authorizations/:authorizationId/replace — correção antes da saída, por OUTRO aprovador com
   // concessão individual de auction:pickup_authorization_revoke (o Prisma rederiva a concessão e o autor sob o lock).
-  async replacePickupAuthorization(actor: AuctionActorContext, processId: string, authorizationId: string, body: RawRecord): Promise<PickupReplacementResult> {
+  async replacePickupAuthorization(actor: AuctionActorContext, processId: string, authorizationId: string, body: RawRecord, viaJwt = false): Promise<PickupReplacementResult> {
     const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_REPLACE_PERMISSIONS);
     const normalizedAuthorizationId = parseRequiredUuid(authorizationId, "authorizationId");
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
@@ -210,7 +219,8 @@ export class AuctionService {
     }
     if (reason.length > PICKUP_TEXT_MAX) throw pickupReplacementError(422, "replacement_reason_too_long");
     const fields = parsePickupAuthorizationFields(body);
-    return this.requirePickupRepository().replacePickupAuthorizationAtomic({ tenantId: actor.tenantId, processId: normalizedId, authorizationId: normalizedAuthorizationId, actorId: actor.userId, reason, fields, occurredAt: this.pickupClock(), scope });
+    const samePerson = viaJwt ? { reason: parseSamePersonReason(body.same_person_reason ?? body.samePersonReason) } : undefined;
+    return this.requirePickupRepository().replacePickupAuthorizationAtomic({ tenantId: actor.tenantId, processId: normalizedId, authorizationId: normalizedAuthorizationId, actorId: actor.userId, reason, fields, occurredAt: this.pickupClock(), scope, samePerson });
   }
 
   // POST /impound-processes/:id/auction/eligibility — GATE de elegibilidade (impound:transition). O serviço computa as
@@ -218,9 +228,16 @@ export class AuctionService {
   // passam, aciona markEligibleAtomic (re-verifica sob FOR UPDATE, expectedFrom=ACTIVE_CUSTODY). Os DOIS PISOS
   // (deadline >= max(perfil,60) e OWNER_INITIAL emitido INDEPENDENTE do perfil) fecham os furos do PR-09.
   async markEligible(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Marcar para leilão é ato do pátio: só o pátio do processo conta; alcance de autoridade não substitui.
+    if (!canAccessRequiredYard(await this.pickupScope(actor), process.yardId)) { // segrecorte:F04a-eligibility predicate
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     const [profile, notifications, chain, releaseInProgress, ownerAr] = await Promise.all([
@@ -597,7 +614,7 @@ export class AuctionService {
 
   // POST .../auction/close (impound:transition). AUCTIONED→AUCTION_CLOSED (consumação: pagamento ≤3d + nota, art. 34).
   // A confirmação de pagamento é uma asserção do operador (payment_confirmed) — o pagamento é manual/externo (PD-SIGN).
-  async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
+  async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, viaJwt = false): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
@@ -609,7 +626,9 @@ export class AuctionService {
     const decision = resolveTransition(process, "AUCTION_CLOSED", { auctionClose: { paymentUnconfirmed: !paymentConfirmed } });
     // Antes de fechar as diárias, para a recusa não lançar nada; a conferência que vale é a do repositório, sob a trava.
     const saleState = await this.repository.getState(actor.tenantId, normalizedId);
-    assertSecondPerson(saleState?.attempts ?? [], actor.userId, "self_confirmation_forbidden");
+    const samePerson = viaJwt ? { reason: parseSamePersonReason(body.same_person_reason ?? body.samePersonReason) } : undefined;
+    await resolveSecondPerson(saleState?.attempts ?? [], actor.userId, "self_confirmation_forbidden", samePerson,
+      () => this.repository.isActiveGroupManager(actor.tenantId, actor.userId ?? "", closeOccurredAt));
     // B-LEG-M06-04 §2.2: NÃO descongela e NÃO recomputa congelamento — reusa o frozen_at setado no arremate.
     // O chargeBasis do close = {enteredAt, frozenAt} do processo (já gravados) + nAccrueAtFreeze da chargeState naquele instante.
     const closeFrozenAt = process.frozenAt ?? closeOccurredAt;
@@ -637,6 +656,7 @@ export class AuctionService {
       chargeBasis: closeChargeBasis,
       actorId: actor.userId,
       occurredAt: closeOccurredAt,
+      samePerson,
     });
     return this.toView(snapshot);
   }
@@ -1311,6 +1331,13 @@ async function memoryVerifyChain(tenantId: string, processId: string): Promise<V
 
 export function createMemoryAuctionService(): AuctionService {
   wireMemoryAuctionPickupDeps();
+  memoryAuctionRepository.setSamePersonDefaultDeps({
+    isGroupManager: async () => false,
+    listAdministrators: async () => [],
+    notify: async (input) => { await createMemoryRecipientNotificationService().createNotification(input as CreateNotificationInput); },
+    audit: async () => {}, // A memória mantém a trilha saneada no próprio repositório de leilão.
+    transaction: async () => { throw new Error("auction_memory_exception_transaction_unavailable"); },
+  });
   return new AuctionService(
     memoryAuctionRepository,
     getMemoryImpoundRepositoryForTests(),

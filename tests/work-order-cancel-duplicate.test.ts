@@ -462,7 +462,7 @@ test("[isolamento] duplicate de OS de outra organização → 404 (não cria nad
 test("duplicate de OS com cliente+serviço SEM tarifa vigente → SUCESSO (a validação #4 não bloqueia a cópia)", async () => {
   const s = setup();
   const ctx = actor();
-  const cliente = await s.customers.create(ctx, { name: "Transportadora Andrade" });
+  const cliente = await s.customers.create(ctx, { name: "Transportadora Andrade", document: "11144477735", phone: "11999990000" });
   const { id: serviceCatalogId } = await s.serviceCatalog.create(ctx, { name: "Remoção de veículo" });
 
   // Com tarifa vigente a OS-fonte nasce normalmente (a validação #4 do create passa).
@@ -499,7 +499,7 @@ test("duplicate de OS com cliente+serviço SEM tarifa vigente → SUCESSO (a val
 test("duplicate copia o snapshot do cliente CONGELADO na fonte (não re-resolve o cadastro renomeado)", async () => {
   const s = setup();
   const ctx = actor();
-  const cliente = await s.customers.create(ctx, { name: "Nome Antigo", document: "12345678901" });
+  const cliente = await s.customers.create(ctx, { name: "Nome Antigo", document: "52998224725", phone: "11999990000" });
   const source = await s.workOrders.create(ctx, { title: "OS cliente", customer_id: cliente.id });
   assert.equal(source.customerName, "Nome Antigo");
 
@@ -509,7 +509,7 @@ test("duplicate copia o snapshot do cliente CONGELADO na fonte (não re-resolve 
 
   // Semântica de snapshot: a cópia carrega o que a OS-fonte congelou, não o cadastro de hoje.
   assert.equal(copy.customerName, "Nome Antigo");
-  assert.equal(copy.customerDocument, "12345678901");
+  assert.equal(copy.customerDocument, "52998224725");
   assert.equal(copy.customerId, cliente.id);
 });
 

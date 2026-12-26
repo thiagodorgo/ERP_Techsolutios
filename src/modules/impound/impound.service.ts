@@ -89,7 +89,7 @@ import {
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
-import { CLOSED_DESTINATIONS, exitAuthorizationRequired, isExitDebtChanged,
+import { CLOSED_DESTINATIONS, exitAuthorizationRequired, exitNotFound, isExitDebtChanged,
   isExitDebtsUnsettled, parseExitAuthorization } from "./impound-exit-authorization.js";
 import {
   closeLegacyDailiesByDefault,
@@ -97,6 +97,15 @@ import {
   legacyDailiesUnpostableError,
   type LegacyExitDailiesCloser,
 } from "./legacy-exit-guard.js";
+import {
+  assertYardTransferOrigin,
+  parseCancelYardTransferBody,
+  parseReceiveYardTransferBody,
+  type ReceivedYardTransfer,
+  type YardTransfer,
+  type YardTransferStarted,
+  type YardTransferView,
+} from "./impound-yard-transfer.js";
 import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
 import type {
   RefusedExitDebtInput,
@@ -1571,6 +1580,9 @@ export class ImpoundService {
     readonly profileId: string;
     readonly originAuthority: string;
     readonly completedAt: Date;
+    // B-CADASTROS-COMPLETOS F2 — pátio da OS de origem (opcional na assinatura: ~60 callers antigos não passam;
+    // o repositório Prisma recusa a ausência com 422 removal_yard_required antes de gravar).
+    readonly yardId?: string;
     // Ω-VID PR-05 — hints do veículo (WorkOrder.service_details) encaminhados ao repositório p/ semear a
     // identidade agregadora na MESMA tx. Opcionais: o sweep os extrai; os demais callers não precisam passá-los.
     readonly vehiclePlate?: string;
@@ -1581,6 +1593,7 @@ export class ImpoundService {
     readonly vehicleRenavam?: string;
     readonly removalDocumentNumber?: string;
     readonly driverName?: string;
+    readonly ownerName?: string;
   }): Promise<{ readonly opened: boolean; readonly processId?: string }> {
     // F-1 — abertura ATÔMICA (create + abertura + RECEPTION numa ÚNICA tx): nenhum half-open pode nascer.
     try {
@@ -1592,6 +1605,7 @@ export class ImpoundService {
         unidentifiedReason: "Aguardando vistoria de recepção",
         completedAt: input.completedAt,
         actorId: undefined,
+        yardId: input.yardId,
         vehiclePlate: parsePlate(input.vehiclePlate),
         vehicleBrand: input.vehicleBrand,
         vehicleModel: input.vehicleModel,
@@ -1600,6 +1614,7 @@ export class ImpoundService {
         vehicleRenavam: parseRenavam(input.vehicleRenavam),
         removalDocumentNumber: optionalString(input.removalDocumentNumber, 80),
         driverName: optionalString(input.driverName, 160),
+        ownerName: optionalString(input.ownerName, 160),
       });
       return { opened: true, processId: process.id };
     } catch (error) {
@@ -1900,8 +1915,9 @@ export class ImpoundService {
   }
 
   // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
-  // grava o ato final, libera a vaga, congela as diarias e (patio do mesmo tenant) abre a nova passagem ligada.
-  async exitToOtherDestination(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult> {
+  // grava o ato final, libera a vaga e congela as diárias. Pátio da mesma organização não é saída: a passagem continua
+  // aberta e a resposta é a troca, que o destino confirma ao receber.
+  async exitToOtherDestination(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult | YardTransferStarted> {
     this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saida para outro destino exige permissao de transicao.");
     const { process, scope } = await this.getWithScope(actor, processId);
     if (!canAccessRequiredYard(scope, process.yardId)) {
@@ -1913,7 +1929,9 @@ export class ImpoundService {
     const closedDestination = CLOSED_DESTINATIONS[draft.destinationType]; // REPAIR_AND_YARD_CLOSED
     if (closedDestination) throw closedDestination();
     const authorization = parseExitAuthorization(body, draft.destinationType);
-    assertOtherDestinationExitOrigin(process.status);
+    const isYardTransfer = draft.destinationType === "SAME_TENANT_YARD";
+    if (isYardTransfer) assertYardTransferOrigin(process.status);
+    else assertOtherDestinationExitOrigin(process.status);
     const now = new Date();
     const EXIT_FORWARD_SKEW_MS = 5 * 60_000;
     if (draft.exitAt.getTime() > now.getTime() + EXIT_FORWARD_SKEW_MS) {
@@ -1922,26 +1940,39 @@ export class ImpoundService {
     if (process.enteredAt && draft.exitAt.getTime() < process.enteredAt.getTime()) {
       throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_before_entry", "exit_at nao pode anteceder a entrada.");
     }
-    let destinationYardId = draft.destinationYardId;
-    let destinationSpotId = draft.destinationSpotId;
-    if (draft.destinationType === "SAME_TENANT_YARD") {
-      destinationYardId = parseRequiredUuid(body.destination_yard_id ?? body.destinationYardId, "destinationYardId");
-      destinationSpotId = parseRequiredUuid(body.destination_spot_id ?? body.destinationSpotId, "destinationSpotId");
-    }
+    const destination = isYardTransfer
+      ? {
+          tenantId: actor.tenantId,
+          processId: process.id,
+          destinationYardId: parseRequiredUuid(body.destination_yard_id ?? body.destinationYardId, "destinationYardId"),
+          destinationSpotId: parseRequiredUuid(body.destination_spot_id ?? body.destinationSpotId, "destinationSpotId"),
+        }
+      : undefined;
+    if (destination) await this.repository.checkYardTransferDestination(destination);
     // Veículo do sistema antigo: a varredura pode estar atrasada, e depois da saída ninguém lança mais. Processo comum: nada.
     // A conta vai até a hora do registro: data digitada no passado não apaga diária.
     const closing = await this.closeLegacyDailies(actor.tenantId, process.id, now, actor.userId);
     if (closing.hold) throw legacyConferencePendingError();
     if (closing.errors > 0) throw legacyDailiesUnpostableError(); // LEGACY_EXIT_CLOSE_DAILIES
-    const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now };
+    const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now, includeRemoval: !isYardTransfer };
     try {
-      return await this.repository.performOtherDestinationExit({
+      if (destination) {
+        return {
+          yardTransfer: await this.repository.startYardTransfer({
+            ...destination,
+            reason: draft.reason,
+            authorization,
+            confirmedDebtAmount: draft.confirmedDebtAmount,
+            actorId: actor.userId,
+            recordedAt: now,
+          }),
+        };
+      }
+      const result = await this.repository.performOtherDestinationExit({
         tenantId: actor.tenantId,
         processId: process.id,
         destinationType: draft.destinationType,
         destinationRef: draft.destinationRef,
-        destinationYardId,
-        destinationSpotId,
         exitAt: draft.exitAt,
         reason: draft.reason,
         authorization,
@@ -1949,11 +1980,48 @@ export class ImpoundService {
         actorId: actor.userId,
         recordedAt: now,
       });
+      // B-SAIDA-SEM-AUTORIZACAO (avisos) — mesma pessoa conferiu o antigo e autorizou: avisa os outros, nunca o autor.
+      if (result.exit.authorization?.samePersonReason) {
+        await this.notifySamePersonExit({ tenantId: actor.tenantId, processId: process.id, exitId: result.exit.id, authorId: actor.userId });
+      }
+      return result;
     } catch (error) {
       // Valor mudou na hora: o mesmo lançamento que a recusa por débito faz, para o extrato mostrar o valor novo.
       if (isExitDebtsUnsettled(error) || isExitDebtChanged(error)) await this.postRefusedExitDebt(refused); // REFUSED_DEBT_BECOMES_PAYABLE
       throw error;
     }
+  }
+
+  // Quem alcança o pátio de DESTINO confere a placa e recebe; não precisa alcançar o de saída.
+  async receiveYardTransfer(actor: ImpoundActorContext, processId: string, transferId: string, body: RawRecord): Promise<ReceivedYardTransfer> {
+    this.assertPermission(actor, "impound:transition", "yard_transfer_forbidden", "Confirmar a chegada exige permissão de transição.");
+    const target = await this.reachableYardTransfer(actor, processId, transferId, "toYardId");
+    return this.repository.receiveYardTransfer({ ...target, ...parseReceiveYardTransferBody(body), actorId: actor.userId, occurredAt: new Date() });
+  }
+
+  // Desfazer a troca é de quem a autoriza, no pátio de SAÍDA: a custódia continua lá.
+  async cancelYardTransfer(actor: ImpoundActorContext, processId: string, transferId: string, body: RawRecord): Promise<YardTransfer> {
+    this.assertPermission(actor, "release:approve", "yard_transfer_forbidden", "Cancelar a troca de pátio exige permissão para autorizar.");
+    const target = await this.reachableYardTransfer(actor, processId, transferId, "fromYardId");
+    return this.repository.cancelYardTransfer({ ...target, ...parseCancelYardTransferBody(body), actorId: actor.userId, occurredAt: new Date() });
+  }
+
+  async listYardTransfersInTransit(actor: ImpoundActorContext, query: RawRecord): Promise<readonly YardTransferView[]> {
+    this.assertPermission(actor, "impound:read", "yard_transfer_forbidden", "A leitura das trocas de pátio exige permissão.");
+    if (query.status !== undefined && query.status !== "in_transit") {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_field", "status aceita somente in_transit.", "status");
+    }
+    const scope = await this.resolveScope(actor);
+    return this.repository.listYardTransfersInTransit({
+      tenantId: actor.tenantId, ...(scope.organizationWide ? {} : { yardIds: [...scope.yardIds] }), // TRANSFER_LIST_SCOPE
+    });
+  }
+
+  private async reachableYardTransfer(actor: ImpoundActorContext, processId: string, transferId: string, side: "fromYardId" | "toYardId") {
+    const ids = { processId: parseRequiredUuid(processId, "processId"), transferId: parseRequiredUuid(transferId, "transferId") };
+    const transfer = await this.repository.findYardTransfer(actor.tenantId, ids.processId, ids.transferId);
+    if (!transfer || !canAccessRequiredYard(await this.resolveScope(actor), transfer[side])) throw exitNotFound();
+    return { tenantId: actor.tenantId, ...ids };
   }
 
   // A recusa desfez o que a saída lançaria: aqui o que falta vira cobrança a pagar. Se falhar, a resposta segue sendo a recusa.
@@ -1967,6 +2035,17 @@ export class ImpoundService {
         "impound.exit: a dívida da saída recusada não foi lançada",
       );
     }
+  }
+
+  // B-SAIDA-SEM-AUTORIZACAO (avisos) — mesma pessoa que conferiu o sistema antigo autorizou a saída `…/exits`:
+  // avisa os outros que autorizam no pátio de saída, nunca o autor. A fábrica engole a própria falha, então o aviso
+  // NUNCA desfaz a saída nem muda a resposta. Sem persistência prisma (memória), não há audiência para avisar.
+  private async notifySamePersonExit(input: { readonly tenantId: string; readonly processId: string; readonly exitId: string; readonly authorId: string }): Promise<void> {
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") return;
+    const { createExitSamePersonNotice, readYardApprovers } = await import("./impound-exit.notifications.js");
+    const { prisma } = await import("../../database/prisma.js");
+    const { createDefaultNotificationService } = await import("../notifications/notification.service.js");
+    await createExitSamePersonNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultNotificationService })(input);
   }
 
   // B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination). A permissão é conferida AQUI
@@ -1998,12 +2077,13 @@ export class ImpoundService {
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
     const { process } = await this.getWithScope(actor, processId);
-    const [named, legalRestrictions, operationalProfile] = await Promise.all([
+    const [named, legalRestrictions, operationalProfile, [yardTransfer]] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
+      this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio
@@ -2022,13 +2102,18 @@ export class ImpoundService {
     const visible = exit.kind === "JUDICIAL" ? canJudicial || can("impound:read_judicial_removals") : canOther;
     if (!visible) return {};
     const documentId = exit.orderDocumentId ?? exit.authorizationDocumentId;
-    const document = documentId ? (await this.listExitDocuments(actor.tenantId, process.id)).find((item) => item.id === documentId) : undefined;
+    const document = documentId ? await this.resolveExitDocument(actor.tenantId, process.id, documentId) : undefined;
     return { exitAct: { ...exit, document } };
   }
 
   private async listExitDocuments(tenantId: string, processId: string): Promise<readonly ExitDocumentEntry[]> {
     const { createDefaultAttachmentService } = await import("../attachments/attachment.service.js");
     return (await createDefaultAttachmentService()).listExitDocuments(tenantId, processId);
+  }
+
+  private async resolveExitDocument(tenantId: string, processId: string, documentId: string): Promise<ExitDocumentEntry | undefined> {
+    const { createDefaultAttachmentService } = await import("../attachments/attachment.service.js");
+    return (await createDefaultAttachmentService()).resolveExitDocument(tenantId, processId, documentId);
   }
 
   async listLegalRestrictions(actor: ImpoundActorContext, processId: string): Promise<readonly ProcessLegalRestriction[]> {

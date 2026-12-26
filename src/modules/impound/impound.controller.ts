@@ -22,6 +22,8 @@ import {
   toLegalRestrictionListDto,
   toOperationalProfileDto,
   toProcessExitDto,
+  toYardTransferDto,
+  toYardTransferViewDto,
   toVerifyDto,
 } from "./impound.dto.js";
 import {
@@ -34,6 +36,7 @@ import { entryDraftRevision } from "./impound.intake.js";
 import { toEntryChargeSuggestionDto, toEntryOptionsDto } from "./impound.entry-options.js";
 import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
+import type { YardTransfer } from "./impound-yard-transfer.js";
 import type { ImpoundService } from "./impound.service.js";
 import { ImpoundError } from "./impound.types.js";
 
@@ -319,6 +322,10 @@ const showReasons = actor.permissions.includes("release:approve") || actor.permi
   async exitToOtherDestination(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.exitToOtherDestination(actor, readRouteParam(request.params.processId), request.body ?? {});
+    if ("yardTransfer" in result) {
+      await this.auditYardTransfer(request, "started", result.yardTransfer);
+      return { status: 201, data: toYardTransferDto(result.yardTransfer, actor.permissions.includes("charging:read")) };
+    }
     // ?4/allowlist: o metadata NAO carrega reason/destinationRef/placa ? so o minimo do ato.
     await recordRequestAuditBestEffort(request, {
       action: "impound.exit_to_other_destination",
@@ -338,6 +345,41 @@ const showReasons = actor.permissions.includes("release:approve") || actor.permi
       },
     });
     return { status: 201, data: toProcessExitDto(result.exit, actor.permissions.includes("charging:read")) };
+  }
+
+  async listYardTransfers(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: (await service.listYardTransfersInTransit(actor, request.query)).map(toYardTransferViewDto) };
+  }
+
+  async receiveYardTransfer(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const { transfer, removalCallIds } = await service.receiveYardTransfer(
+      actor, readRouteParam(request.params.processId), readRouteParam(request.params.transferId), request.body ?? {});
+    await this.auditYardTransfer(request, "received", transfer, { removalCallIds });
+    return { data: toYardTransferDto(transfer, actor.permissions.includes("charging:read")) };
+  }
+
+  async cancelYardTransfer(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const transfer = await service.cancelYardTransfer(
+      actor, readRouteParam(request.params.processId), readRouteParam(request.params.transferId), request.body ?? {});
+    await this.auditYardTransfer(request, "cancelled", transfer);
+    return { data: toYardTransferDto(transfer, actor.permissions.includes("charging:read")) };
+  }
+
+  // Só ids: motivo, divergência, documento e placa ficam no registro da troca.
+  private auditYardTransfer(request: Request, phase: "started" | "received" | "cancelled", transfer: YardTransfer, extra: { readonly removalCallIds?: readonly string[] } = {}) {
+    return recordRequestAuditBestEffort(request, {
+      action: `impound.yard_transfer.${phase}`,
+      resourceType: "yard_transfer",
+      resourceId: transfer.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: {
+        processId: transfer.processId, transferId: transfer.id, fromYardId: transfer.fromYardId, toYardId: transfer.toYardId, ...extra,
+      },
+    });
   }
 
   async holdProcess(request: Request) {

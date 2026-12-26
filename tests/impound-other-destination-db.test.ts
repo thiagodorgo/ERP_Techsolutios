@@ -151,10 +151,12 @@ test("T-05: rota real recusa a troca de patio sem gravar e destino externo nao r
         destination_spot_id: destinationSpot.id,
         exit_at: new Date().toISOString(),
         reason: "Transferencia entre patios",
+        document_kind: "RELEASE_DOCUMENT",
+        authority_reference: "OF-27",
       }),
     });
     const localBody = (await localResponse.json()) as Json;
-    assert.deepEqual([localResponse.status, localBody.error?.reason], [409, "yard_transfer_unavailable"], JSON.stringify(localBody));
+    assert.deepEqual([localResponse.status, localBody.error?.reason], [422, "release_document_required"], JSON.stringify(localBody));
 
     const [sourceAfter, destinationAfter, linked, exits, audits] = await Promise.all([
       admin.yardSpot.findUnique({ where: { id: local.spot.id } }),
@@ -180,11 +182,14 @@ test("T-05: rota real recusa a troca de patio sem gravar e destino externo nao r
         destination_spot_id: wrongYardSpot.id,
         exit_at: new Date().toISOString(),
         reason: "T-28 vaga de outro patio",
+        document_id: randomUUID(),
+        document_kind: "RELEASE_DOCUMENT",
+        authority_reference: "OF-28",
       }),
     });
     const mismatchBody = (await mismatchResponse.json()) as Json;
-    assert.equal(mismatchResponse.status, 409, JSON.stringify(mismatchBody));
-    assert.equal(mismatchBody.error?.reason, "yard_transfer_unavailable");
+    assert.equal(mismatchResponse.status, 400, JSON.stringify(mismatchBody));
+    assert.equal(mismatchBody.error?.reason, "destination_spot_yard_mismatch");
 
     const observer = createPrismaClient(connectionString);
     try {

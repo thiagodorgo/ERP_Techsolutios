@@ -329,3 +329,9 @@ test("T-R26 OS sem destino é destination_unavailable", async () => {
   await assert.rejects(harness.service.getForWorkOrder(actor(), WO), (error: unknown) => error instanceof GeoRoutingError && error.statusCode === 422);
   assert.equal(fetches, 0);
 });
+
+test("contador diário sem resposta válida não autoriza chamada paga", async () => {
+  for (const raw of [null, "", 0, 1.5, "abc"]) {
+    await assert.rejects(consumeDailyCap({ command: async () => raw } as never, "tenant-a", "geocode", 10, NOW), /invalid counter response/);
+  }
+});
