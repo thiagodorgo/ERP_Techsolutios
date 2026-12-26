@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -86,10 +88,11 @@ if (!connectionString) {
     const tag = randomUUID().slice(0, 8);
     const { id: tenant_id } = await admin.tenant.create({ data: { name: `Repetido ${label} ${tag}`, slug: `repetido-${label.toLowerCase()}-${tag}`, modules: ["dashboard", "patios", "impound", "finance", "users", "audit"] } });
     tenants.push(tenant_id);
+    const branchId = await insertFilialSql(admin, tenant_id);
     const yards: string[] = [];
     const spots: string[] = [];
     for (const n of [1, 2]) {
-      const yard = await admin.yard.create({ data: { tenant_id, name: `Pátio ${label}${n}`, address: "Rua Exemplo, 1" } });
+      const yard = await admin.yard.create({ data: { tenant_id, branch_id: branchId, name: `Pátio ${label}${n}`, address: "Rua Exemplo, 1" } });
       yards.push(yard.id);
       const area = await admin.yardArea.create({ data: { tenant_id, yard_id: yard.id, kind: "BLOCK", name: "Quadra" } });
       if (n === 1) for (let s = 0; s < 40; s += 1) spots.push((await admin.yardSpot.create({ data: { tenant_id, area_id: area.id, code: `V${s}` } })).id);
