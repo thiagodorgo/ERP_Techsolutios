@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import type { LegacyImportIssueSeverity, LegacyImportIssueState } from "./legacy-import-issues.types.js";
 import type { LegacyCutoverReadinessReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
@@ -40,14 +38,14 @@ export const CUTOVER_DECISION_REFS = Object.freeze([
 ] as const);
 export const CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC = "2026-12-22T03:00:00.000Z";
 
-type PublicCutoverCounts = {
+export type PublicCutoverCounts = {
   readonly source_count: string;
   readonly target_count: string;
   readonly held_count: string;
   readonly structure_only_count: string;
 };
 
-type PublicCutoverSummary = {
+export type PublicCutoverSummary = {
   readonly schema_version: "1";
   readonly stage: CutoverStage;
   readonly status: "ready" | "blocked";
@@ -149,74 +147,4 @@ export type ReadCutoverOrigins = (stage: CutoverStage) => Promise<CutoverOrigins
 
 export function isCutoverStage(value: unknown): value is CutoverStage {
   return CUTOVER_STAGES.some((stage) => stage === value);
-}
-
-export function evidenceDigest(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-export function isCutoverIdentity(value: CutoverIdentity): boolean {
-  return typeof value.batch_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
-    && /^[a-f0-9]{64}$/.test(value.manifest_sha256) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.approved_head)
-    && [value.contract_version, value.transformer_version].every((version) => typeof version === "string" && /^[a-zA-Z0-9._@-]{1,64}$/.test(version));
-}
-
-export type GateEvidence = { readonly valid: boolean; readonly material: unknown };
-
-const identityKeys = ["batch_ref", "snapshot_sha256", "manifest_sha256", "approved_head", "contract_version", "transformer_version"] as const;
-
-export function matchesCutoverIdentity(origin: CutoverIdentity, current: CutoverIdentity): boolean {
-  return identityKeys.every((key) => origin[key] === current[key]);
-}
-
-export function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>> = {}): CutoverGateReport {
-  const identity = origins && isCutoverIdentity(origins.identity) ? origins.identity : undefined;
-  const counts = identity && origins?.reconciliation ? collectReconciliation(identity, origins.reconciliation, evidence) : undefined;
-  const gates = {} as Record<CutoverGateId, CutoverGateResult>;
-  const blockers: string[] = [];
-  for (const id of Object.keys(CUTOVER_GATE_ORIGINS) as CutoverGateId[]) {
-    const measured = evidence[id];
-    if (measured?.valid && identity) {
-      gates[id] = { passed: true, evidence_sha256: evidenceDigest([stage, id, identityKeys.map((key) => identity[key]), measured.material]) };
-    } else {
-      const reason = `${CUTOVER_GATE_ORIGINS[id]}_${measured ? "invalid" : "missing"}` as const;
-      gates[id] = { passed: false, reason };
-      blockers.push(reason);
-    }
-  }
-  const status = blockers.length ? "blocked" : "ready";
-  if (!stage) return { status, blockers, gates };
-  const summary: PublicCutoverSummary = { schema_version: "1", stage, status, decision_refs: CUTOVER_DECISION_REFS, gates, ...counts, ...publicIdentity(identity) };
-  return { status, blockers, gates, summary };
-}
-
-function publicIdentity(identity: CutoverIdentity | undefined): Omit<CutoverIdentity, "batch_ref"> | undefined {
-  if (!identity) return;
-  const { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version } = identity;
-  return { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version };
-}
-
-function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconciliationSnapshot, evidence: Partial<Record<CutoverGateId, GateEvidence>>): PublicCutoverCounts | undefined {
-  const invalid = { valid: false, material: null };
-  evidence.gate_03 = evidence.gate_04 = evidence.gate_05 = invalid;
-  if (snapshot.batchId !== identity.batch_ref) return;
-  try {
-    const report = reconcileLegacySnapshot(snapshot);
-    const moneyBalanced = !report.blockers.some(({ code }) => code === "MONEY_UNEXPLAINED");
-    const fiscalBalanced = !report.blockers.some(({ code }) => code === "FISCAL_UNEXPLAINED")
-      && snapshot.fiscal.every(({ sourceCount, targetCount }) => sourceCount === targetCount && targetCount <= 1);
-    const countsBalanced = report.counts.tables.length > 0 && report.counts.tables.every(({ closed }) => closed);
-    evidence.gate_03 = { valid: snapshot.money.length > 0 && moneyBalanced, material: report.money };
-    evidence.gate_04 = { valid: snapshot.fiscal.length > 0 && fiscalBalanced, material: report.fiscal };
-    evidence.gate_05 = { valid: countsBalanced, material: report.counts };
-    const tables = report.counts.tables;
-    return {
-      source_count: tables.reduce((sum, table) => sum + BigInt(table.sourceCount), 0n).toString(),
-      target_count: tables.reduce((sum, table) => sum + BigInt(table.preservedCount), 0n).toString(),
-      held_count: tables.reduce((sum, table) => sum + BigInt(table.heldCount), 0n).toString(),
-      structure_only_count: tables.reduce((sum, table) => sum + BigInt(table.structureOnlyCount), 0n).toString(),
-    };
-  } catch {
-    // Invalid or inconsistent origin data leaves the reconciliation gates blocked.
-  }
 }
