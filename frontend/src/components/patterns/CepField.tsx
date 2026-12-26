@@ -93,7 +93,10 @@ export function CepField({ context, label = "CEP", helper, value, onValueChange,
     // CEP de cidade inteira não traz a rua: o foco fica, porque o próximo campo a preencher não é o número.
     if (!result.address.logradouro || !focusId || !input || typeof document === "undefined" || document.activeElement !== input) return;
     const next = document.getElementById(focusId) as HTMLInputElement | null;
-    if (next && !next.value) next.focus();
+    if (!next || next.value) return;
+    // Em janela baixa o campo pode estar acima da vista: rola pelo rótulo, para ele não ficar cortado.
+    next.focus({ preventScroll: true });
+    next.closest?.("label")?.scrollIntoView?.({ block: "nearest" });
   }
 
   function type(raw: string, input: HTMLInputElement | null) {
@@ -117,7 +120,7 @@ export function CepField({ context, label = "CEP", helper, value, onValueChange,
       maxLength={9}
       {...props}
       label={label}
-      helper={helper}
+      helper={status ? undefined : helper}
       disabled={disabled}
       value={text}
       onChange={(event) => type(event.target.value, event.target)}

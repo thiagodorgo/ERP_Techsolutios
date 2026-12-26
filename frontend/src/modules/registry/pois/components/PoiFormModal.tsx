@@ -118,9 +118,8 @@ export function PoiFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Nome único do ponto na organização." />
           </div>
-          <div style={fullWidth}>
-            <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Base, Pátio, Cliente" />
-          </div>
+          <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Base, Pátio, Cliente" />
+          <CepField label="CEP (preenche o endereço)" context={context} line={{ value: address, onChange: setAddress, withCity: true }} />
           <Field
             id={FIELD_ID.latitude}
             label="Latitude"
@@ -149,7 +148,6 @@ export function PoiFormModal({
             max="180"
             helper="Entre -180 e 180. Ex.: -46.63331"
           />
-          <CepField label="CEP (preenche o endereço)" context={context} line={{ value: address, onChange: setAddress, withCity: true }} />
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} helper="Opcional. Endereço de referência do ponto." />
           </div>
