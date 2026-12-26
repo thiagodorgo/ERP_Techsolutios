@@ -201,6 +201,8 @@ export function computeFinancialSummary(input: {
     receivable,
     payable,
     settledThisMonth: { competencia, inflow: roundMoney(monthInflow), outflow: roundMoney(monthOutflow) },
+    // `consolidated: false` quem acrescenta é o repositório, que sabe se alguma conta ficou de fora do caixa
+    // (B-SEG-FINANCEIRO-PATIO, §4.4-2): esta função só enxerga as contas JÁ filtradas.
     cash: { totalBalance: roundMoney(totalBalance), accountCount: input.accounts.length, currency: input.currency },
     cheques: {
       pendingReceivedCount: chequePending.pendingReceivedCount,

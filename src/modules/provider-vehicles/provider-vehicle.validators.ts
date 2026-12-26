@@ -103,6 +103,19 @@ export function hasAuthorizedUntilField(body: Record<string, unknown>): boolean 
   return body.authorized_until !== undefined || body.authorizedUntil !== undefined;
 }
 
+/** B-LIBERACAO-VERSAO (F2) — a validade que a tela leu (`expected_authorized_until`, data ou `null` = "sem data").
+ *  Ausente: sem comparação. Presente: nulo = "sem data"; data = fim do dia de negócio da data lida. */
+export function parseExpectedAuthorizedUntil(body: Record<string, unknown>): Date | null | undefined {
+  const raw = body.expected_authorized_until !== undefined ? body.expected_authorized_until : body.expectedAuthorizedUntil;
+  if (raw === undefined) return undefined;
+  if (raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
+  return parseOptionalAuthorizedUntil(raw);
+}
+
+export function hasExpectedAuthorizedUntilField(body: Record<string, unknown>): boolean {
+  return body.expected_authorized_until !== undefined || body.expectedAuthorizedUntil !== undefined;
+}
+
 /** `renewAuthorization: true` renova por 7 dias. Ausente, nulo ou falso: não renova. Outro tipo: 400. */
 export function parseRenewAuthorization(body: Record<string, unknown>): boolean {
   const raw = body.renew_authorization !== undefined ? body.renew_authorization : body.renewAuthorization;

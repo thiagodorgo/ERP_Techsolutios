@@ -201,6 +201,9 @@ export type AuctionLotRow = {
   readonly vehicleTypeName: string | null;
   readonly enteredAt: string | null;
   readonly restrictionAlerts: readonly string[];
+  // B-LEI-RETIRADA-QUITADO — retirado do lote (null = ativo).
+  readonly withdrawnAt: string | null;
+  readonly withdrawReason: string | null;
 };
 
 // Resumo do servidor (GET /auction-events/summary). Espelha AuctionEventSummary; null em qualquer número = "—".

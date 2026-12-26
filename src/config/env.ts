@@ -311,7 +311,7 @@ export const envSchema = z.object({
   AWS_CUR_ATHENA_DATABASE: z.string().trim().optional().default(""),
   AWS_CUR_ATHENA_WORKGROUP: z.string().trim().optional().default(""),
   AWS_CUR_ATHENA_OUTPUT_LOCATION: z.string().trim().optional().default(""),
-  // Ω1b-2 — Geocodificação de endereços de OS (dev-only). Master switch DESLIGADO por default:
+  // Geocodificação de endereços de OS. Master switch DESLIGADO por default:
   // com false o backend usa o NoopGeocoder (nenhuma chamada externa) — CI e prod ficam seguros.
   GEOCODING_ENABLED: booleanFlag(false),
   AWS_LOCATION_REGION: z.string().trim().min(1).default("sa-east-1"),
@@ -326,15 +326,10 @@ export const envSchema = z.object({
   AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   AWS_LOCATION_CAP_AUTOCOMPLETE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
   AWS_LOCATION_CAP_AUTOCOMPLETE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
-  GEOCODING_PROVIDER: z.enum(["nominatim"]).default("nominatim"),
-  NOMINATIM_BASE_URL: z.string().trim().url().default("https://nominatim.openstreetmap.org/search"),
+  GEOCODING_PROVIDER: z.enum(["amazon-location"]).default("amazon-location"),
   // B-COMISSAO-MOTOR (P1 = (b), D-DONO-2011-COMISSAO-P1-P4) — quando a comissão calculada vira "a receber" (approved):
   // on_validation (padrão) = após validação operacional aprovada da OS; on_completion = já na conclusão da OS.
   COMMISSION_RELEASE_MODE: z.enum(["on_validation", "on_completion"]).default("on_validation"),
-  NOMINATIM_USER_AGENT: z.string().trim().min(1).default("ERP-Techsolutions/1.0 (+contato-do-operador)"),
-  NOMINATIM_COUNTRY_CODES: z.string().trim().default("br"),
-  NOMINATIM_MIN_INTERVAL_MS: z.coerce.number().int().nonnegative().default(1100),
-  NOMINATIM_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   // B-LEG-M12-01 — serviço único de CEP (ViaCEP). Fonte pública permitida em produção; timeout curto e cache por CEP.
   CEP_PROVIDER_BASE_URL: z.string().trim().url().default("https://viacep.com.br"),
   CEP_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
@@ -347,6 +342,7 @@ export const envSchema = z.object({
   // Allowlist de origens do portal (CSV). Vazio = permissivo em dev/test; em produção o gate abaixo exige
   // allowlist explícita sem curinga (espelha CORS_ORIGIN). Independente do CORS do core.
   PORTAL_CORS_ORIGIN: z.string().trim().default(""),
+  AUTHORITY_PORTAL_PUBLIC_URL: z.string().url().optional(),
   // Segredo da SESSÃO de portal (jose) — PRÓPRIO, jamais o JWT_SECRET do ERP. Obrigatório em produção.
   PORTAL_SESSION_SECRET: z.string().trim().min(1).optional(),
   // Ω5P PR-18a — segredo da SESSÃO do authority-portal (jose) — PRÓPRIO e DISTINTO: ≠ JWT_SECRET do ERP E ≠
@@ -697,19 +693,13 @@ export const envSchema = z.object({
     });
   }
 
-  // Ω1b-2 (R11) — o uso sistemático da instância PÚBLICA do Nominatim é proibido pela política de uso
-  // (banimento de IP). Em produção, geocodificação só é permitida contra um provedor próprio/self-host.
-  if (
-    value.NODE_ENV === "production" &&
-    value.GEOCODING_ENABLED &&
-    /nominatim\.openstreetmap\.org/i.test(value.NOMINATIM_BASE_URL)
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["GEOCODING_ENABLED"],
-      message:
-        "Geocodificação com a instância pública do Nominatim é proibida em produção (política de uso). Use um provedor próprio ou mantenha GEOCODING_ENABLED=false.",
-    });
+  if (value.NODE_ENV === "production" && value.GEOCODING_ENABLED && (!value.AWS_LOCATION_SERVER_KEY || !value.AWS_LOCATION_REGION)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["GEOCODING_ENABLED"], message: "amazon_location_required_in_production" });
+  }
+
+  // A geocodificação também exige limites positivos antes de poder ligar em produção.
+  if (value.NODE_ENV === "production" && value.GEOCODING_ENABLED && (value.AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY <= 0 || value.AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY <= 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["GEOCODING_ENABLED"], message: "geocoding_caps_required_in_production" });
   }
 
   const routeCaps = [

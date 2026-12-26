@@ -27,6 +27,7 @@ import test from "node:test";
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 const storageDir = mkdtempSync(path.join(tmpdir(), "b-seg-filial-escrita-"));
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -100,12 +101,12 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
   const service = branches.createMemoryBranchService();
   const actorOf = (tenantId: string) =>
     ({ tenantId, userId: users.get(`${tenantId}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager }) as never;
-  const filialX = await service.create(actorOf(ORG_A), { name: "Filial X", code: "FX" });
+  const filialX = await service.create(actorOf(ORG_A), { ...FILIAL_COMPLETA, name: "Filial X", code: "FX" });
   const setorS = await service.create(actorOf(ORG_A), { name: "Setor S", code: "SS", kind: "SETOR", parent_branch_id: filialX.id });
   const logo = await service.uploadLogo(actorOf(ORG_A), filialX.id, {
     entityType: "", entityId: "", file: uploadFile(Buffer.concat([PNG_BYTES, Buffer.from([0xa])]), "logo-x.png", "image/png"),
   } as never);
-  const filialZ = await service.create(actorOf(ORG_B), { name: "Filial Z", code: "FZ" });
+  const filialZ = await service.create(actorOf(ORG_B), { ...FILIAL_COMPLETA, name: "Filial Z", code: "FZ" });
   const yardX = randomUUID();
   branches.getMemoryBranchRepositoryForTests().registerYardForTests(ORG_A, yardX, filialX.id);
 
@@ -292,7 +293,7 @@ async function cenario() {
     return { tenantId: ORG, userId, roles: roles.length ? roles : ["manager"], permissions: ["branches:create", "branches:update"] } as never;
   };
   const semente = pessoa([{ scope_type: "ORGANIZATION" }]);
-  const nova = async (corpo: Record<string, unknown>) => (await semear.create(semente, corpo)).id;
+  const nova = async (corpo: Record<string, unknown>) => (await semear.create(semente, { ...FILIAL_COMPLETA, ...corpo })).id;
   const X = await nova({ name: "Filial X", code: "X" });
   const Y = await nova({ name: "Filial Y", code: "Y" });
   const patioX = randomUUID();
@@ -409,8 +410,8 @@ test("T-FIL-03 criar filial só com a organização inteira e criar setor só co
   };
   const antes = await c.retrato();
   for (const [quem, ator] of Object.entries(restritos)) {
-    assert.deepEqual(await c.desfecho(c.service.create(ator, { name: "Nova", code: "N" })), SO_EMPRESA_INTEIRA, quem);
-    assert.deepEqual(await c.desfecho(c.service.create(ator, { name: "Nova", code: "N", kind: "FILIAL" })), SO_EMPRESA_INTEIRA, `${quem}, tipo escrito`);
+    assert.deepEqual(await c.desfecho(c.service.create(ator, { ...FILIAL_COMPLETA, name: "Nova", code: "N" })), SO_EMPRESA_INTEIRA, quem);
+    assert.deepEqual(await c.desfecho(c.service.create(ator, { ...FILIAL_COMPLETA, name: "Nova", code: "N", kind: "FILIAL" })), SO_EMPRESA_INTEIRA, `${quem}, tipo escrito`);
   }
   const setor = (ator: never, pai: string) => c.desfecho(c.service.create(ator, { name: "Setor", code: randomUUID().slice(0, 8), kind: "SETOR", parent_branch_id: pai }));
   const unidade = (ator: never, pai: string, yard: string) =>
@@ -429,7 +430,7 @@ test("T-FIL-03 criar filial só com a organização inteira e criar setor só co
   assert.deepEqual(await setor(restritos["filial X"], c.X), PASSOU, "filial X cria setor em X");
   assert.deepEqual(await unidade(restritos["filial X"], c.S, c.patioX), PASSOU, "filial X cria unidade em S");
   for (const ator of [c.pessoa([{ scope_type: "ORGANIZATION" }]), c.pessoa([], "tenant_admin"), c.pessoa([{ scope_type: "ORGANIZATION" }], "platform_admin")]) {
-    assert.deepEqual(await c.desfecho(c.service.create(ator, { name: "Nova", code: randomUUID().slice(0, 8) })), PASSOU, "empresa inteira e administrador criam filial");
+    assert.deepEqual(await c.desfecho(c.service.create(ator, { ...FILIAL_COMPLETA, name: "Nova", code: randomUUID().slice(0, 8) })), PASSOU, "empresa inteira e administrador criam filial");
   }
 });
 

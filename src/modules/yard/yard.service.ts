@@ -15,6 +15,7 @@ import type {
   YardSpot,
 } from "./yard.types.js";
 import { YardError } from "./yard.types.js";
+import { yardGroupReachOf, type YardGroupResolver } from "./yard-group.service.js";
 import {
   parseAddress,
   parseCode,
@@ -54,6 +55,7 @@ export class YardService {
   constructor(
     private readonly repository: YardRepository,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly resolveYardGroup?: YardGroupResolver,
   ) {}
 
   async list(actor: YardActorContext, query: RawRecord): Promise<ListYardResult> {
@@ -76,10 +78,13 @@ export class YardService {
     // B-PATIO-FILIAL-OBRIGATORIA — todo pátio nasce com filial (tipo Filial, ativa, da organização e do escopo do ator).
     const scope = await this.resolveScope(actor);
     const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
+    // B-CADASTROS-COMPLETOS (F3) — grupo ATIVO da organização DEPOIS da filial. Em memória (sem resolver) não trava.
+    const yardGroupId = await this.requireYardGroup(actor, scope, body.yard_group_id ?? body.yardGroupId);
     const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
       branchId,
+      yardGroupId,
       name: parseName(body.name),
       address: parseAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
@@ -141,11 +146,16 @@ export class YardService {
     // escopo do ator (CA-05) e pela mesma validação da criação.
     const scope = await this.resolveScope(actor);
     const branchId = hasOwnBranch(body) ? await this.requireFilial(actor, scope, body.branch_id ?? body.branchId, current.branchId) : undefined;
+    // B-CADASTROS-COMPLETOS (F3) — mover pátio de grupo só com empresa inteira; grupo nunca sai (`null` → 422).
+    const yardGroupId = hasOwnYardGroup(body)
+      ? await this.requireYardGroupChange(actor, scope, body.yard_group_id ?? body.yardGroupId, current.yardGroupId)
+      : undefined;
     const financialAccountId = parseNullableUuid(rawFinancialAccount(body), "financialAccountId");
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,
       yardId: parseRequiredUuid(yardId, "yardId"),
       branchId,
+      yardGroupId,
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
       address: body.address === undefined ? undefined : parseOptionalAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint),
@@ -328,6 +338,36 @@ export class YardService {
     return branchId;
   }
 
+  // B-CADASTROS-COMPLETOS (F3) — grupo na criação do pátio: obrigatório, ativo e da própria organização,
+  // uniforme (não diz qual dos três falhou). Em memória, sem resolver, a trava não existe (espelho da F7).
+  // Quem não vê a empresa inteira só usa grupo dos pátios que alcança (o mesmo conjunto que o GET lhe mostra).
+  private async requireYardGroup(actor: YardActorContext, scope: EffectiveUserAccessScope, raw: unknown): Promise<string | undefined> {
+    if (!this.resolveYardGroup) return undefined;
+    if (raw === undefined || raw === null || raw === "") throw yardGroupRequired();
+    const groupId = parseRequiredUuid(raw, "yardGroupId");
+    const reach = scope.organizationWide ? undefined : yardGroupReachOf(scope);
+    if (!(await this.resolveYardGroup(actor.tenantId, groupId, reach))) throw yardGroupNotAvailable();
+    return groupId;
+  }
+
+  // B-CADASTROS-COMPLETOS (F3) — mover pátio de grupo: o grupo nunca sai (null → 422) e a troca exige empresa
+  // inteira (régua da filial, decisoes-dono.md:2623). Grupo de outra organização/inexistente/inativo → 422 uniforme.
+  private async requireYardGroupChange(
+    actor: YardActorContext,
+    scope: EffectiveUserAccessScope,
+    raw: unknown,
+    current?: string,
+  ): Promise<string | undefined> {
+    if (!this.resolveYardGroup) return undefined;
+    if (raw === undefined || raw === null || raw === "") throw yardGroupRequired();
+    const groupId = parseRequiredUuid(raw, "yardGroupId");
+    // Não regrave o mesmo grupo: assim uma troca concorrente não vira uma mudança sem conferência de alcance.
+    if (groupId === current) return undefined;
+    if (!scope.organizationWide) throw yardGroupScopeForbidden();
+    if (!(await this.resolveYardGroup(actor.tenantId, groupId))) throw yardGroupNotAvailable();
+    return groupId;
+  }
+
   private async resolveScope(actor: YardActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) return resolveUserAccessScopeForLegacyRuntime();
     return resolveActorAccessScope(this.accessScopes, actor);
@@ -336,6 +376,10 @@ export class YardService {
 
 function hasOwnBranch(body: RawRecord): boolean {
   return Object.prototype.hasOwnProperty.call(body, "branch_id") || Object.prototype.hasOwnProperty.call(body, "branchId");
+}
+
+function hasOwnYardGroup(body: RawRecord): boolean {
+  return Object.prototype.hasOwnProperty.call(body, "yard_group_id") || Object.prototype.hasOwnProperty.call(body, "yardGroupId");
 }
 
 // B-GRV-PATIO-CONTA-ALHEIA — `null` em qualquer das duas grafias RETIRA a conta. Com `??`, o `null` em
@@ -371,6 +415,19 @@ function branchNotFilial(): YardError {
 
 function branchInactive(): YardError {
   return new YardError(422, "YARD_BRANCH_INVALID", "branch_inactive", "The yard branch is inactive.");
+}
+
+// M-05 — âncora de mutação (1 ocorrência de `yard_group_required`).
+function yardGroupRequired(): YardError {
+  return new YardError(422, "YARD_GROUP_REQUIRED", "yard_group_required", "The yard group is required.");
+}
+
+function yardGroupNotAvailable(): YardError {
+  return new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
+}
+
+function yardGroupScopeForbidden(): YardError {
+  return new YardError(403, "YARD_GROUP_SCOPE_FORBIDDEN", "org_wide_required", "Moving a yard between groups requires organization-wide access.");
 }
 
 function resolveUserAccessScopeForLegacyRuntime(): EffectiveUserAccessScope {
@@ -475,12 +532,15 @@ export function resetYardRuntimeForTests(): void {
 }
 
 async function createPrismaYardService(): Promise<YardService> {
-  const { createPrismaYardRepository } = await import("./yard-prisma.repository.js");
+  const [{ createPrismaYardRepository }, { createPrismaYardGroupResolver }] = await Promise.all([
+    import("./yard-prisma.repository.js"),
+    import("./yard-group-prisma.repository.js"),
+  ]);
   const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
     import("../../database/prisma.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
   ]);
-  return new YardService(await createPrismaYardRepository(), new RlsUserAccessScopeRepository(prisma));
+  return new YardService(await createPrismaYardRepository(), new RlsUserAccessScopeRepository(prisma), await createPrismaYardGroupResolver());
 }
 
 async function createPrismaOccupancyService(): Promise<OccupancyService> {

@@ -34,7 +34,7 @@ export function yardTransferUnavailable(): ImpoundError {
     409,
     "IMPOUND_CONFLICT",
     "yard_transfer_unavailable",
-    "O veículo continua neste pátio. A troca de pátio ainda não está disponível: chame o Gestor de unidade.",
+    "A vaga escolhida é de outro pátio. Para levar o veículo a outro pátio, registre a troca de pátio.",
   );
 }
 
@@ -169,10 +169,9 @@ export function judicialDebtSnapshot(state: ReleaseChargeState): CanonicalValue 
   };
 }
 
-/** Destinos fechados para todos. Reparo tem caminho próprio; a troca de pátio volta na próxima entrega. */
+/** Destinos fechados para todos: reparo tem caminho próprio. */
 export const CLOSED_DESTINATIONS: Readonly<Partial<Record<ImpoundExitDestinationType, () => ImpoundError>>> = {
   REPAIR: repairUsesReleaseFlow,
-  SAME_TENANT_YARD: yardTransferUnavailable,
 };
 
 export function parseExitAuthorization(body: RawRecord, destinationType: ImpoundExitDestinationType): ExitAuthorization {

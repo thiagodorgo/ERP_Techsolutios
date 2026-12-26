@@ -53,6 +53,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
   {
     arquivo: "src/modules/impound/impound-prisma.repository.ts",
     regra: "R2",
+    texto: "this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId }, select: { id: true } }),",
+    motivo: "pré-entrada simples: só confere que o perfil é da organização antes de abrir; não lê regra dele",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
     texto: "const profile = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: tenantId, id: profileId } });",
     motivo: "requireProfileRegime: lê o perfil para o create da abertura; quem grava o retrato é o gatilho",
     pendencia: null,
@@ -179,8 +186,8 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
   },
 ];
 
-// O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
-export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.branch_id", "y.timezone"] as const;
+// O fuso e a filial do pátio de ENTRADA (a troca de pátio não muda a tarifa) são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
+export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.branch_id", "entry_y.branch_id", "entry_y.timezone"] as const;
 
 function listarTs(dir: string): string[] {
   const out: string[] = [];

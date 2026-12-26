@@ -28,6 +28,7 @@ import { resetReleaseRuntimeForTests } from "../src/modules/release/release.serv
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { authorizedExit } from "./helpers/exit-authorization.js";
+import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
 
 const MS_PER_DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -383,4 +384,244 @@ test("segregacao: venda pela tela do processo segue igual", async () => {
   });
   await auction.closeAuction(other, ctx.processId, confirm());
   assert.equal((await auction.get(who, ctx.processId)).closeBlockedReason, null, "fora de arrematado não há aviso");
+});
+
+async function exceptionWinner(tenantId: string): Promise<string> {
+  const party = await getMemoryPartyRepositoryForTests().create({
+    tenantId, kind: "PERSON", displayName: "Pessoa de teste", documentType: "CPF", documentKey: "00000000191",
+    identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [],
+  });
+  return party.id;
+}
+
+function spyTransaction(notices: unknown[], audits: unknown[]) {
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    const n = notices.length, a = audits.length;
+    try { return await work(); } catch (error) { notices.length = n; audits.length = a; throw error; }
+  };
+}
+
+// F4 — primeiro controle vermelho: a autorização deve depender da marca, não do papel da conta.
+test("segregacao gestor: memoria faz igual e o motivo nao vaza", async () => {
+  const who = await person(reset());
+  const ctx = await auctioned(who);
+  const notices: unknown[] = [];
+  const audits: unknown[] = [];
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as {
+    setSamePersonDeps?: (deps: {
+      isGroupManager: () => Promise<boolean>;
+      listAdministrators: () => Promise<string[]>;
+      notify: (value: unknown) => Promise<void>;
+      audit: (value: unknown) => Promise<void>;
+      transaction?: <T>(work: () => Promise<T>) => Promise<T>;
+    }) => void;
+  };
+  repo.setSamePersonDeps?.({
+    isGroupManager: async () => true,
+    listAdministrators: async () => [randomUUID()],
+    notify: async (value) => { notices.push(value); },
+    audit: async (value) => { audits.push(value); },
+    transaction: spyTransaction(notices, audits),
+  });
+  const secret = "Teste de justificativa da exceção";
+  const auction = createMemoryAuctionService();
+  const result = await Reflect.apply(auction.closeAuction, auction, [who, ctx.processId, { ...confirm(), same_person_reason: secret }, true]);
+  assert.equal(result.status, "AUCTION_CLOSED");
+  const winner = await exceptionWinner(ctx.tenantId);
+  const pickupActor = { ...who, permissions: [...who.permissions, "auction:pickup"] };
+  const authorization = await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, {
+    winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: secret,
+  }, true]);
+  assert.equal(authorization.created, true);
+  const pickup = await Reflect.apply(auction.recordPickup, auction, [pickupActor, ctx.processId, { same_person_reason: secret }, true]);
+  assert.equal(pickup.created, true);
+  assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))?.status, "TRANSFERRED_OUT");
+  assert.equal(notices.length, 3);
+  assert.equal(audits.length, 3);
+  const chain = await getMemoryImpoundRepositoryForTests().readChainSnapshot(ctx.tenantId, ctx.processId);
+  assert.equal(JSON.stringify({ result, authorization, pickup, notices, audits, chain }).includes(secret), false);
+});
+
+test("segregacao gestor: segunda pessoa e repeticao nao geram excecao", async () => {
+  const author = await person(reset());
+  const other = await person(author.tenantId);
+  const ctx = await auctioned(author);
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as {
+    setSamePersonDeps?: (deps: { isGroupManager: (tenantId: string, userId: string) => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: () => Promise<void>; audit: () => Promise<void>; transaction?: <T>(work: () => Promise<T>) => Promise<T> }) => void;
+  };
+  let managerId = author.userId;
+  repo.setSamePersonDeps?.({ isGroupManager: async (_tenantId, userId) => userId === managerId, listAdministrators: async () => [], notify: async () => {}, audit: async () => {}, transaction: async (work) => work() });
+  const auction = createMemoryAuctionService();
+  const view = async (who: AuctionActorContext, jwt: boolean) => Reflect.apply(auction.get, auction, [who, ctx.processId, jwt]) as Promise<{ samePersonExceptionAvailable?: boolean }>;
+  assert.equal((await view(author, true)).samePersonExceptionAvailable, true, "autor gestor com JWT");
+  assert.equal((await view(author, false)).samePersonExceptionAvailable, false, "cabeçalho legado não abre a exceção");
+  managerId = other.userId;
+  assert.equal((await view(author, true)).samePersonExceptionAvailable, false, "autor sem marca");
+  assert.equal((await view(other, true)).samePersonExceptionAvailable, false, "gestor que não é autor");
+  managerId = author.userId;
+  const impound = getMemoryImpoundRepositoryForTests();
+  const process = await impound.findProcessById(ctx.tenantId, ctx.processId);
+  assert.ok(process);
+  impound.seedProcessForTests({ ...process, status: "LOTTED" });
+  assert.equal((await view(author, true)).samePersonExceptionAvailable, false, "situação fora de AUCTIONED/AUCTION_CLOSED");
+});
+
+test("segregacao gestor: cabecalho legado nao abre a excecao", async () => {
+  reset();
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
+  const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
+  const { createApp } = await import("../src/app.js");
+  const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = registry.createTenant({ name: "Organização", modules: ["patios"] });
+  const user = registry.createUser({ tenantId: tenant.id, name: "Gestor", email: "gestor@exemplo.invalid", roles: ["tenant_admin"] });
+  const who = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:transition", "auction:manage", "auction:record_result", "auction:appraise", "auction:reclaim", "screen:patios.auctions"] } as AuctionActorContext;
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  const ctx = await auctioned(who);
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as { setSamePersonDeps?: (deps: { isGroupManager: () => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: () => Promise<void>; audit: () => Promise<void>; transaction?: <T>(work: () => Promise<T>) => Promise<T> }) => void };
+  repo.setSamePersonDeps?.({ isGroupManager: async () => true, listAdministrators: async () => [], notify: async () => {}, audit: async () => {}, transaction: async (work) => work() });
+  const server = createApp(new MemoryCoreSaasAdapter(registry)).listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${ctx.processId}/auction/close`;
+    const body = JSON.stringify({ ...confirm(), same_person_reason: "Razão de teste" });
+    const legacy = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin" }, body });
+    const legacyText = await legacy.text();
+    assert.equal(legacy.status, 403, legacyText);
+    assert.equal(JSON.parse(legacyText).error.reason, "self_confirmation_forbidden");
+    const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["tenant_admin"] });
+    const jwt = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body });
+    const jwtText = await jwt.text();
+    assert.equal(jwt.status, 200, jwtText);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("segregacao gestor: memoria sem motivo nao grava", async () => {
+  const who = await person(reset());
+  const ctx = await auctioned(who);
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as { setSamePersonDeps?: (deps: { isGroupManager: () => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: () => Promise<void>; audit: () => Promise<void>; transaction?: <T>(work: () => Promise<T>) => Promise<T> }) => void };
+  repo.setSamePersonDeps?.({ isGroupManager: async () => true, listAdministrators: async () => [], notify: async () => {}, audit: async () => {}, transaction: async (work) => work() });
+  const auction = createMemoryAuctionService();
+  const before = await snapshot(ctx);
+  for (const reason of ["", "   ", "ab", "123", "a".repeat(501)]) {
+    await assert.rejects(Reflect.apply(auction.closeAuction, auction, [who, ctx.processId, { ...confirm(), same_person_reason: reason }, true]), refused(422, "same_person_reason_required"));
+    assert.equal(await snapshot(ctx), before);
+  }
+});
+
+test("segregacao gestor: reenvios preservam uma excecao por ato", async () => {
+  const author = await person(reset());
+  const other = await person(author.tenantId);
+  const ctx = await auctioned(author);
+  const notices: unknown[] = [];
+  const audits: unknown[] = [];
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as { setSamePersonDeps?: (deps: { isGroupManager: () => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: (value: unknown) => Promise<void>; audit: (value: unknown) => Promise<void>; transaction?: <T>(work: () => Promise<T>) => Promise<T> }) => void };
+  repo.setSamePersonDeps?.({ isGroupManager: async () => true, listAdministrators: async () => [randomUUID()], notify: async (value) => { notices.push(value); }, audit: async (value) => { audits.push(value); }, transaction: spyTransaction(notices, audits) });
+  const auction = createMemoryAuctionService();
+  await Reflect.apply(auction.closeAuction, auction, [other, ctx.processId, { ...confirm(), same_person_reason: "Ignorar este motivo" }, true]);
+  assert.equal(notices.length, 0, "segunda pessoa não cria exceção");
+  const winner = await exceptionWinner(ctx.tenantId);
+  const pickupActor = { ...author, permissions: [...author.permissions, "auction:pickup"] };
+  const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: "Autorização justificada" };
+  const first = await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
+  const replay = await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
+  assert.equal(first.created, true);
+  assert.equal(replay.created, false);
+  assert.equal(replay.authorization.id, first.authorization.id);
+  const exitBody = { same_person_reason: "Saída justificada" };
+  const pickup = await Reflect.apply(auction.recordPickup, auction, [pickupActor, ctx.processId, exitBody, true]);
+  const repeated = await Reflect.apply(auction.recordPickup, auction, [pickupActor, ctx.processId, exitBody, true]);
+  assert.equal(pickup.created, true);
+  assert.equal(repeated.created, false);
+  assert.equal(repeated.pickup.id, pickup.pickup.id);
+  assert.equal(notices.length, 2);
+  assert.equal(audits.length, 2);
+});
+
+test("segregacao gestor: memoria desfaz ato se aviso ou auditoria falhar", async () => {
+  for (const fail of ["notify", "audit"] as const) {
+    const who = await person(reset());
+    const ctx = await auctioned(who);
+    const before = await snapshot(ctx);
+    const notices: unknown[] = [];
+    const audits: unknown[] = [];
+    const repo = getMemoryAuctionRepositoryForTests() as unknown as { setSamePersonDeps?: (deps: { isGroupManager: () => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: (value: unknown) => Promise<void>; audit: (value: unknown) => Promise<void>; transaction?: <T>(work: () => Promise<T>) => Promise<T> }) => void };
+    repo.setSamePersonDeps?.({
+      isGroupManager: async () => true,
+      listAdministrators: async () => [randomUUID()],
+      notify: async (value) => { if (fail === "notify") throw new Error("falha no aviso"); notices.push(value); },
+      audit: async (value) => { if (fail === "audit") throw new Error("falha na auditoria"); audits.push(value); },
+      transaction: spyTransaction(notices, audits),
+    });
+    const auction = createMemoryAuctionService();
+    const expected = fail === "notify" ? /falha no aviso/ : /falha na auditoria/;
+    await assert.rejects(Reflect.apply(auction.closeAuction, auction, [who, ctx.processId, { ...confirm(), same_person_reason: "Motivo de teste" }, true]), expected);
+    assert.equal(await snapshot(ctx), before, `${fail}: processo e diárias não mudam`);
+    assert.deepEqual(notices, [], `${fail}: nenhum aviso persistido`);
+    assert.deepEqual(audits, [], `${fail}: nenhuma auditoria persistida`);
+  }
+});
+
+test("segregacao gestor: troca de autorizacao alheia exige motivo e nao duplica", async () => {
+  const author = await person(reset());
+  const other = await person(author.tenantId);
+  const ctx = await auctioned(author);
+  const notices: unknown[] = [];
+  const audits: unknown[] = [];
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as {
+    setSamePersonDeps?: (deps: { isGroupManager: () => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: (value: unknown) => Promise<void>; audit: (value: unknown) => Promise<void>; transaction?: <T>(work: () => Promise<T>) => Promise<T> }) => void;
+    getPickupState: (tenantId: string, processId: string) => Promise<unknown>;
+    listSamePersonExceptionsForTests: () => readonly { act: string; authorizationId?: string }[];
+  };
+  repo.setSamePersonDeps?.({ isGroupManager: async () => true, listAdministrators: async () => [randomUUID()], notify: async (value) => { notices.push(value); }, audit: async (value) => { audits.push(value); }, transaction: spyTransaction(notices, audits) });
+  const auction = createMemoryAuctionService();
+  await auction.closeAuction(other, ctx.processId, confirm());
+  const winner = await exceptionWinner(ctx.tenantId);
+  const pickupActor = (actor: AuctionActorContext) => ({ ...actor, permissions: [...actor.permissions, "auction:pickup", "auction:pickup_authorization_revoke"] });
+  const fields = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" } };
+  const original = await Reflect.apply(auction.authorizePickup, auction, [pickupActor(author), ctx.processId, { ...fields, same_person_reason: "Autorização justificada" }, true]);
+  const ownBefore = await repo.getPickupState(ctx.tenantId, ctx.processId);
+  await assert.rejects(Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(author), ctx.processId, original.authorization.id, { ...fields, reason: "Corrigir dados", same_person_reason: "Justificativa" }, true]), refused(403, "self_revocation_forbidden"));
+  assert.deepEqual(await repo.getPickupState(ctx.tenantId, ctx.processId), ownBefore);
+  const replacement = await Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(other), ctx.processId, original.authorization.id, { ...fields, reason: "Corrigir dados" }, true]);
+  const before = await repo.getPickupState(ctx.tenantId, ctx.processId);
+  await assert.rejects(Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(author), ctx.processId, replacement.authorization.id, { ...fields, reason: "Corrigir dados novamente" }, true]), refused(422, "same_person_reason_required"));
+  assert.deepEqual(await repo.getPickupState(ctx.tenantId, ctx.processId), before);
+  const body = { ...fields, reason: "Corrigir dados novamente", same_person_reason: "Exceção justificada" };
+  const corrected = await Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(author), ctx.processId, replacement.authorization.id, body, true]);
+  const replay = await Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(author), ctx.processId, replacement.authorization.id, body, true]);
+  assert.equal(corrected.created, true);
+  assert.equal(replay.created, false);
+  assert.equal(replay.authorization.id, corrected.authorization.id);
+  const replacementExceptions = repo.listSamePersonExceptionsForTests().filter((entry) => entry.act === "PICKUP_AUTHORIZATION_REPLACEMENT");
+  assert.equal(replacementExceptions.length, 1);
+  assert.equal(replacementExceptions[0]?.authorizationId, corrected.authorization.id);
+  assert.equal(notices.length, 2);
+  assert.equal(audits.length, 2);
+  assert.equal(JSON.stringify({ original, replacement, corrected, replay, notices, audits }).includes(body.same_person_reason), false);
+});
+
+test("segregacao gestor: pagamento em memoria registra e avisa sem expor motivo", async () => {
+  const who = await person(reset());
+  const ctx = await auctioned(who);
+  const notices: unknown[] = [];
+  const audits: unknown[] = [];
+  const transaction = async <T>(work: () => Promise<T>): Promise<T> => {
+    const n = notices.length, a = audits.length;
+    try { return await work(); } catch (error) { notices.length = n; audits.length = a; throw error; }
+  };
+  const repo = getMemoryAuctionRepositoryForTests() as unknown as { setSamePersonDeps?: (deps: { isGroupManager: () => Promise<boolean>; listAdministrators: () => Promise<string[]>; notify: (value: unknown) => Promise<void>; audit: (value: unknown) => Promise<void>; transaction: typeof transaction }) => void; listSamePersonExceptionsForTests?: () => readonly { reason: string; act: string }[] };
+  repo.setSamePersonDeps?.({ isGroupManager: async () => true, listAdministrators: async () => [randomUUID()], notify: async (value) => { notices.push(value); }, audit: async (value) => { audits.push(value); }, transaction });
+  const auction = createMemoryAuctionService();
+  const secret = "Motivo particular válido";
+  const response = await Reflect.apply(auction.closeAuction, auction, [who, ctx.processId, { ...confirm(), same_person_reason: secret }, true]);
+  assert.equal(response.status, "AUCTION_CLOSED");
+  assert.deepEqual(repo.listSamePersonExceptionsForTests?.().map(({ reason, act }) => ({ reason, act })), [{ reason: secret, act: "PAYMENT_CONFIRMATION" }]);
+  assert.equal(notices.length, 1);
+  assert.equal(audits.length, 1);
+  const chain = await getMemoryImpoundRepositoryForTests().readChainSnapshot(ctx.tenantId, ctx.processId);
+  assert.equal(JSON.stringify({ response, notices, audits, chain }).includes(secret), false);
 });

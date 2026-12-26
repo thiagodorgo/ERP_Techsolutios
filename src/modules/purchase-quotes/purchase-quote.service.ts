@@ -6,8 +6,10 @@ import {
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
+import { keepHiddenUnitValues, type HiddenValueRefusals } from "../purchase-orders/purchase-hidden-value.js";
 import { InMemoryPurchaseQuoteRepository, type PurchaseQuoteRepository, type PurchaseQuoteStore } from "./purchase-quote.repository.js";
 import {
   PURCHASE_QUOTE_VOIDABLE_FROM,
@@ -23,6 +25,7 @@ import {
 import {
   hasField,
   parseItems,
+  parseItemsWithHiddenValue,
   parseLimit,
   parseOffset,
   parseOptionalNotes,
@@ -48,6 +51,8 @@ export type PurchaseQuoteDependencies = {
   readonly accessScopes: UserAccessScopeReader;
   /** A esteira durável de aprovações (segregação, portões, trilha). */
   readonly resolveApprovals: () => Promise<ApprovalService>;
+  /** Quem vê o valor da compra; o padrão é a mesma função da resposta (`costsVisible`). */
+  readonly resolveCostsVisible?: (actor: PurchaseQuoteActorContext) => Promise<boolean>;
 };
 
 const PENDING_REASON = "Cotação de compra enviada para aprovação.";
@@ -197,7 +202,14 @@ export class PurchaseQuoteService {
     const patch: { -readonly [K in keyof UpdatePurchaseQuoteDraftInput]?: UpdatePurchaseQuoteDraftInput[K] } = {};
     if (hasField(body, "title", "title")) patch.title = parseTitle(body.title);
     if (hasField(body, "notes", "notes")) patch.notes = parseOptionalNotes(body.notes) ?? null;
-    if (hasField(body, "items", "items")) patch.items = parseItems(body.items);
+    if (hasField(body, "items", "items")) {
+      // A mesma regra que esconde o valor na resposta decide aqui; os itens gravados são lidos sob a trava do rascunho.
+      if (await (this.deps.resolveCostsVisible ?? resolveCostsVisibleForActor)(actor)) patch.items = parseItems(body.items);
+      else {
+        const requested = parseItemsWithHiddenValue(body.items);
+        patch.items = (stored) => keepHiddenUnitValues(stored, requested, hiddenValueRefusals);
+      }
+    }
     if (hasField(body, "vehicle_id", "vehicleId")) patch.vehicleId = parseOptionalUuid(readField(body, "vehicle_id", "vehicleId"), "vehicle_id") ?? null;
     if (hasField(body, "yard_id", "yardId")) patch.yardId = parseOptionalUuid(readField(body, "yard_id", "yardId"), "yard_id") ?? null;
     const supplierId = hasField(body, "supplier_id", "supplierId")
@@ -262,6 +274,13 @@ async function syncDecision(store: PurchaseQuoteStore, quote: PurchaseQuote): Pr
   });
   return next ?? (await store.findById(quote.tenant_id, quote.id)) ?? quote;
 }
+
+/** Recusas de quem altera itens sem ver o valor; nenhuma mensagem traz o valor gravado. */
+const hiddenValueRefusals: HiddenValueRefusals = {
+  valueForbidden: (index) => new PurchaseQuoteError(403, "PURCHASE_QUOTE_FORBIDDEN", "hidden_unit_value_forbidden", "Você não vê o valor deste item e não pode alterá-lo.", `items[${index}].unit_value`),
+  itemNotInDraft: (index) => new PurchaseQuoteError(409, "PURCHASE_QUOTE_CONFLICT", "item_not_in_draft", "O item não faz mais parte desta cotação. Atualize e tente de novo.", `items[${index}].id`),
+  valueRequired: (index) => new PurchaseQuoteError(422, "PURCHASE_QUOTE_INVALID", "money_must_be_string", "Informe o valor do item novo como texto decimal.", `items[${index}].unit_value`),
+};
 
 function notDraftError(status: PurchaseQuoteStatus): PurchaseQuoteError {
   return new PurchaseQuoteError(409, "PURCHASE_QUOTE_CONFLICT", "purchase_quote_not_draft", `Cotação em "${status}" não pode ser alterada.`);

@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, validateTeam } from "../teams.adapter";
+import { listBranchesFromApi } from "../../branches/branches.service";
+import type { BranchItem } from "../../branches/branches.types";
+import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, teamMissingFields, validateTeam } from "../teams.adapter";
 import { addTeamMember, createTeam, getTeam, removeTeamMember, updateTeam } from "../teams.service";
 import type { Team, TeamCreatePayload, TeamField, TeamMember, TeamUpdatePayload, TeamsApiContext, TenantUser } from "../teams.types";
 
@@ -23,7 +25,8 @@ const FIELD_ID: Record<string, string> = {
   name: "team-field-name",
   type: "team-field-type",
   status: "team-field-status",
-  leader: "team-field-leader",
+  leaderUserId: "team-field-leader",
+  branchId: "team-field-branch",
   notes: "team-field-notes",
 };
 
@@ -81,6 +84,8 @@ export function TeamFormModal({
   const [type, setType] = useState<TeamTypeValue>(team && isAdministrativeTeam(team) ? "administrative" : "operational");
   const [status, setStatus] = useState(team?.status && TEAM_STATUS_OPTIONS.some((o) => o.value === team.status) ? team.status : "active");
   const [leaderUserId, setLeaderUserId] = useState(team?.leaderUserId ?? "");
+  const [branchId, setBranchId] = useState(team?.branchId ?? "");
+  const [branches, setBranches] = useState<readonly BranchItem[]>([]);
   const [notes, setNotes] = useState(team?.notes ?? "");
   const [isActive, setIsActive] = useState(team?.isActive ?? true);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<TeamField, string>>>({});
@@ -96,7 +101,7 @@ export function TeamFormModal({
 
   // O que a pessoa abriu. A edição envia só o que ela mudou em relação a isto: o resto fica como o servidor tem, inclusive o
   // que outra pessoa acabou de gravar.
-  const [opened, setOpened] = useState({ name, type, leaderUserId, status, notes, isActive });
+  const [opened, setOpened] = useState({ name, type, leaderUserId, branchId, status, notes, isActive });
   const isDepartment = type === "administrative";
 
   const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
@@ -116,6 +121,22 @@ export function TeamFormModal({
       active = false;
     };
   }, [team, context]);
+
+  useEffect(() => {
+    let active = true;
+    void listBranchesFromApi(context, { kind: "FILIAL", limit: 100 }).then((data) => {
+      if (active) setBranches(data.items.filter((item) => item.kind === "FILIAL" && item.status === "active"));
+    });
+    return () => {
+      active = false;
+    };
+  }, [context]);
+
+  const branchOptions = useMemo(() => {
+    const options = branches.map((item) => ({ value: item.id, label: item.name }));
+    if (team?.branchId && !options.some((option) => option.value === team.branchId)) options.unshift({ value: team.branchId, label: "Filial atual" });
+    return options;
+  }, [branches, team?.branchId]);
 
   const noUsersLoaded = users.length === 0;
 
@@ -138,6 +159,7 @@ export function TeamFormModal({
       name: name.trim(),
       ...(allowTypeChoice ? { type } : {}),
       leaderUserId: leaderUserId.trim() || undefined,
+      branchId: branchId || undefined,
       status: status.trim() || undefined,
       notes: notes.trim() || undefined,
     };
@@ -149,6 +171,7 @@ export function TeamFormModal({
       ...(name.trim() !== opened.name ? { name: name.trim() } : {}),
       ...(allowTypeChoice && type !== opened.type ? { type } : {}),
       ...(leaderUserId !== opened.leaderUserId ? { leaderUserId } : {}),
+      ...(branchId !== opened.branchId ? { branchId } : {}),
       ...(status !== opened.status ? { status } : {}),
       ...(notes.trim() !== opened.notes.trim() ? { notes: notes.trim() } : {}),
       ...(isActive !== opened.isActive ? { isActive } : {}),
@@ -160,7 +183,7 @@ export function TeamFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateTeam(payload);
+    const errors = validateTeam(payload, !isEdit);
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<TeamField, string>>);
       focusField(errors[0].field);
@@ -183,7 +206,7 @@ export function TeamFormModal({
           patch.leaderUserId === "" && updated?.leaderUserId ? "o líder" : null,
         ].filter(Boolean);
         if (updated && kept.length > 0) {
-          setOpened({ name: name.trim(), type, leaderUserId: updated.leaderUserId ?? "", status, notes: updated.notes ?? "", isActive });
+          setOpened({ name: name.trim(), type, leaderUserId: updated.leaderUserId ?? "", branchId, status, notes: updated.notes ?? "", isActive });
           setNotes(updated.notes ?? "");
           setLeaderUserId(updated.leaderUserId ?? "");
           setServerError(`O sistema ainda não permite apagar ${kept.join(" nem ")}. O valor anterior foi mantido; troque por outro. As demais mudanças foram salvas.`);
@@ -219,10 +242,14 @@ export function TeamFormModal({
       setMemberError("Selecione um usuário para adicionar.");
       return;
     }
+    if (!newMemberRole.trim()) {
+      setMemberError("Informe a função da pessoa na equipe.");
+      return;
+    }
     setMemberError(null);
     setAddingMember(true);
     try {
-      await addTeamMember(context, team.id, { userId: newMemberUserId, roleInTeam: newMemberRole.trim() || undefined });
+      await addTeamMember(context, team.id, { userId: newMemberUserId, roleInTeam: newMemberRole.trim() });
       await refreshMembers();
       setNewMemberUserId("");
       setNewMemberRole("");
@@ -260,6 +287,12 @@ export function TeamFormModal({
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
+          </Alert>
+        ) : null}
+
+        {team && teamMissingFields(team).length > 0 ? (
+          <Alert title="Falta completar" tone="warning">
+            {`Esta equipe ainda não tem ${teamMissingFields(team).join(" e ")}. Ela continua funcionando; complete aqui quando puder.`}
           </Alert>
         ) : null}
 
@@ -303,15 +336,28 @@ export function TeamFormModal({
           </div>
 
           <div>
-            <Select id={FIELD_ID.leader} label="Líder" value={leaderUserId} onChange={(event) => setLeaderUserId(event.target.value)}>
-              <option value="">Sem líder</option>
+            <Select id={FIELD_ID.leaderUserId} label="Líder *" value={leaderUserId} aria-required aria-invalid={fieldErrors.leaderUserId ? true : undefined} onChange={(event) => setLeaderUserId(event.target.value)}>
+              <option value="">Selecione o líder</option>
               {leaderOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
             </Select>
-            {noUsersLoaded ? <small style={hintStyle}>Não foi possível carregar os usuários da organização. Selecione um líder mais tarde.</small> : null}
+            {fieldErrors.leaderUserId ? <small className="form-error">{fieldErrors.leaderUserId}</small> : null}
+            {noUsersLoaded ? <small style={hintStyle}>Não foi possível carregar os usuários da organização.</small> : null}
+          </div>
+
+          <div>
+            <Select id={FIELD_ID.branchId} label="Filial de atuação *" value={branchId} aria-required aria-invalid={fieldErrors.branchId ? true : undefined} onChange={(event) => setBranchId(event.target.value)}>
+              <option value="">Selecione a filial</option>
+              {branchOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+            {fieldErrors.branchId ? <small className="form-error">{fieldErrors.branchId}</small> : null}
           </div>
 
           {isEdit ? (
@@ -396,7 +442,7 @@ export function TeamFormModal({
               </div>
               <div style={{ flex: "1 1 160px" }}>
                 <Input
-                  label="Função (opcional)"
+                  label="Função *"
                   value={newMemberRole}
                   maxLength={60}
                   disabled={availableUsers.length === 0 || addingMember}

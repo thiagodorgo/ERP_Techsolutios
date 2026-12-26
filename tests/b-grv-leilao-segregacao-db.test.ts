@@ -26,12 +26,17 @@ if (!connectionString) {
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+  const { ensurePermission } = await import("./helpers/db-permissions.js");
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
 
   const client = createPrismaClient(connectionString);
 
   type Ctx = { tenantId: string; processId: string; profileId: string; userId: string; yardId: string | null; enteredAt: Date };
 
   const created: string[] = [];
+  const f4Groups: string[] = [];
+  const f4Identities: string[] = [];
+  const f4Managers: string[] = [];
 
   function actor(ctx: Ctx, userId = ctx.userId): { tenantId: string; userId: string; roles: string[]; permissions: string[] } {
     return {
@@ -155,6 +160,9 @@ if (!connectionString) {
     for (const tenantId of created.splice(0)) {
       await teardown(tenantId);
     }
+    for (const managerId of f4Managers.splice(0)) await client.economicGroupManager.deleteMany({ where: { id: managerId } });
+    for (const groupId of f4Groups.splice(0)) await client.economicGroup.deleteMany({ where: { id: groupId } });
+    for (const identityId of f4Identities.splice(0)) await client.authIdentity.deleteMany({ where: { id: identityId } });
   });
 
   after(async () => {
@@ -578,4 +586,461 @@ if (!connectionString) {
     assert.equal(pickup.created, true);
     assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 2, pickups: 1, spot: "FREE" });
   });
+
+  // A marca do gestor nasce na organização da plataforma; o teste a reusa ou cria.
+  const platformTenant = () => client.tenant.upsert({
+    where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" }, select: { id: true },
+  });
+
+  // F4: a marca pertence à identidade do par organização/usuário, não ao papel manager.
+  async function markGroupManager(ctx: Ctx): Promise<{ groupId: string; identityId: string; managerId: string }> {
+    const group = await client.economicGroup.create({ data: { name: `Grupo teste ${randomUUID()}` } });
+    f4Groups.push(group.id);
+    const identityId = randomUUID();
+    f4Identities.push(identityId);
+    await client.$executeRaw`INSERT INTO auth_identities (id) VALUES (${identityId}::uuid)`;
+    await client.$executeRaw`INSERT INTO auth_identity_links (identity_id, tenant_id, user_id, attached_via)
+      VALUES (${identityId}::uuid, ${ctx.tenantId}::uuid, ${ctx.userId}::uuid, 'backfill')`;
+    await client.economicGroupMember.create({ data: {
+      tenant_id: ctx.tenantId, group_id: group.id, valid_from: new Date("2020-01-01T00:00:00Z"),
+    } });
+    const platform = await platformTenant();
+    const managerId = randomUUID();
+    f4Managers.push(managerId);
+    await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id)
+      VALUES (${managerId}::uuid, ${platform.id}::uuid, ${group.id}::uuid, ${identityId}::uuid)`;
+    return { groupId: group.id, identityId, managerId };
+  }
+
+  if (process.env.F4_TWO_GROUPS_HTTP === "1") test("segregacao gestor: dois grupos recusam pela rota", async () => {
+    const ctx = await seed("f4-15-http", "AUCTION_ELIGIBLE");
+    const mark = await markGroupManager(ctx);
+    const group = await client.economicGroup.create({ data: { name: `Grupo teste ${randomUUID()}` } });
+    f4Groups.push(group.id);
+    await client.economicGroupMember.create({ data: { tenant_id: ctx.tenantId, group_id: group.id, valid_from: new Date("2020-01-01T00:00:00Z") } });
+    const platform = await platformTenant();
+    const managerId = randomUUID();
+    f4Managers.push(managerId);
+    await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id) VALUES (${managerId}::uuid, ${platform.id}::uuid, ${group.id}::uuid, ${mark.identityId}::uuid)`;
+    await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
+    const role = await orgRole(ctx.tenantId, "manager");
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, sale());
+    const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }] = await Promise.all([import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/auth/services/jwt.service.js")]);
+    const user = await client.user.findUniqueOrThrow({ where: { id: ctx.userId }, select: { email: true } });
+    const token = await signAccessToken({ user_id: ctx.userId, tenant_id: ctx.tenantId, email: user.email, roles: ["manager"] });
+    const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const before = await snapshot(ctx);
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${ctx.processId}/auction/close`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ ...confirm(), same_person_reason: "Motivo válido" }) });
+      assert.equal(response.status, 403);
+      assert.match(await response.text(), /self_confirmation_forbidden/);
+      assert.deepEqual(await snapshot(ctx), before);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  test("segregacao gestor: confirma, autoriza e entrega sozinho com motivo", async () => {
+    const ctx = await seed("f4-12", "AUCTION_ELIGIBLE");
+    await markGroupManager(ctx);
+    const admin = await secondUser(ctx);
+    const role = await client.role.create({ data: { tenant_id: ctx.tenantId, key: "tenant_admin", name: "Admin", scope: "tenant" } });
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: admin, role_id: role.id } });
+    const winner = await createPickupParty(ctx);
+    const spotId = await assignPickupSpot(ctx);
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, sale());
+    const why = "Exceção justificada";
+    await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: why }, true]);
+    const pickupActor = { ...actor(ctx), permissions: ["auction:pickup", "impound:transition"] };
+    const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: why };
+    await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
+    await Reflect.apply(auction.recordPickup, auction, [pickupActor, ctx.processId, { same_person_reason: why }, true]);
+    assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 1, pickups: 1, spot: "FREE" });
+    const counts = await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const [r] = await tx.$queryRaw<Array<{ exceptions: number; audits: number; notices: number }>>`
+        SELECT (SELECT count(*)::int FROM auction_same_person_exceptions WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid) AS exceptions,
+          (SELECT count(*)::int FROM audit_logs WHERE tenant_id = ${ctx.tenantId}::uuid AND action = 'auction.same_person_exception') AS audits,
+          (SELECT count(*)::int FROM notifications WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception') AS notices`;
+      return r;
+    });
+    assert.deepEqual(counts, { exceptions: 3, audits: 3, notices: 3 });
+  });
+
+  test("segregacao gestor: sem motivo nada e gravado", async () => {
+    const ctx = await seed("f4-17", "AUCTION_ELIGIBLE");
+    await markGroupManager(ctx);
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, sale());
+    const before = await snapshot(ctx);
+    for (const reason of ["", "   ", "ab", "123", "a".repeat(501)]) {
+      assert.equal(await outcome(() => Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: reason }, true])), "422 same_person_reason_required");
+      assert.deepEqual(await snapshot(ctx), before);
+    }
+    const [{ n }] = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM auction_same_person_exceptions WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid`);
+    assert.equal(n, 0);
+  });
+
+
+  // Papel da própria organização: o banco só migrado do CI não traz as permissões do papel global.
+  async function orgRole(tenantId: string, key: "manager" | "tenant_admin"): Promise<{ id: string }> {
+    const known = await client.role.findFirst({ where: { tenant_id: tenantId, key }, select: { id: true } });
+    if (known) return known;
+    const role = await client.role.create({ data: { tenant_id: tenantId, key, name: `Papel ${key}`, scope: "tenant" }, select: { id: true } });
+    for (const permissionKey of ROLE_PERMISSIONS[key]) {
+      const permission = await ensurePermission(client, permissionKey);
+      await client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
+    return role;
+  }
+
+  async function adminRecipient(ctx: Ctx): Promise<string> {
+    const userId = await secondUser(ctx);
+    const role = await orgRole(ctx.tenantId, "tenant_admin");
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: userId, role_id: role.id } });
+    return userId;
+  }
+
+  async function f4Counts(ctx: Ctx): Promise<{ exceptions: number; audits: number; notices: number }> {
+    return withTenantRls(client, ctx.tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ exceptions: number; audits: number; notices: number }>>`
+        SELECT (SELECT count(*)::int FROM auction_same_person_exceptions WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid) AS exceptions,
+          (SELECT count(*)::int FROM audit_logs WHERE tenant_id = ${ctx.tenantId}::uuid AND action = 'auction.same_person_exception' AND metadata->>'processId' = ${ctx.processId}) AS audits,
+          (SELECT count(*)::int FROM notifications WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId}) AS notices`;
+      return row!;
+    });
+  }
+
+  async function replacementFixture(label: string) {
+    const ctx = await seed(label, "AUCTION_ELIGIBLE");
+    await markGroupManager(ctx);
+    await adminRecipient(ctx);
+    const other = await secondUser(ctx);
+    await grantPickupRevoke(ctx, ctx.userId);
+    await grantPickupRevoke(ctx, other);
+    const winner = await createPickupParty(ctx);
+    const spotId = await assignPickupSpot(ctx);
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, sale());
+    await auction.closeAuction(actor(ctx, other), ctx.processId, confirm());
+    const pickupActor = (userId: string) => ({ ...actor(ctx, userId), permissions: ["auction:pickup", "impound:transition", "auction:pickup_authorization_revoke"] });
+    const fields = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" } };
+    const original = await Reflect.apply(auction.authorizePickup, auction, [pickupActor(ctx.userId), ctx.processId, { ...fields, same_person_reason: "Autorização justificada" }, true]);
+    const own = await outcome(() => Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(ctx.userId), ctx.processId, original.authorization.id, { ...fields, reason: "Ajuste", same_person_reason: "Motivo da exceção" }, true]));
+    assert.equal(own, "403 self_revocation_forbidden");
+    const replacement = await Reflect.apply(auction.replacePickupAuthorization, auction, [pickupActor(other), ctx.processId, original.authorization.id, { ...fields, reason: "Primeiro ajuste" }, true]);
+    return { ctx, other, spotId, auction, pickupActor, fields, original, replacement };
+  }
+
+  test("segregacao gestor: troca alheia com motivo e reenvio nao duplica", async () => {
+    const f = await replacementFixture("f4-22b");
+    assert.deepEqual(await f4Counts(f.ctx), { exceptions: 1, audits: 1, notices: 1 });
+    const body = { ...f.fields, reason: "Segundo ajuste", same_person_reason: "Exceção justificada" };
+    const corrected = await Reflect.apply(f.auction.replacePickupAuthorization, f.auction, [f.pickupActor(f.ctx.userId), f.ctx.processId, f.replacement.authorization.id, body, true]);
+    assert.equal(corrected.created, true);
+    const again = await Reflect.apply(f.auction.replacePickupAuthorization, f.auction, [f.pickupActor(f.ctx.userId), f.ctx.processId, f.replacement.authorization.id, body, true]);
+    assert.equal(again.created, false);
+    assert.equal(again.authorization.id, corrected.authorization.id);
+    assert.deepEqual(await f4Counts(f.ctx), { exceptions: 2, audits: 2, notices: 2 });
+    const entries = await withTenantRls(client, f.ctx.tenantId, (tx) => tx.$queryRaw<Array<{ authorization_id: string }>>`
+      SELECT authorization_id::text AS authorization_id FROM auction_same_person_exceptions
+      WHERE tenant_id = ${f.ctx.tenantId}::uuid AND process_id = ${f.ctx.processId}::uuid AND act = 'PICKUP_AUTHORIZATION_REPLACEMENT'`);
+    assert.deepEqual(entries, [{ authorization_id: corrected.authorization.id }]);
+  });
+
+  test("segregacao gestor: troca alheia sem motivo nao grava", async () => {
+    const f = await replacementFixture("f4-22c");
+    const before = await pickupState(f.ctx, f.spotId);
+    const counts = await f4Counts(f.ctx);
+    for (const reason of ["", " ", "ab", "123", "x".repeat(501)]) {
+      const body = { ...f.fields, reason: "Segundo ajuste", same_person_reason: reason };
+      assert.equal(await outcome(() => Reflect.apply(f.auction.replacePickupAuthorization, f.auction, [f.pickupActor(f.ctx.userId), f.ctx.processId, f.replacement.authorization.id, body, true])), "422 same_person_reason_required");
+      assert.deepEqual(await pickupState(f.ctx, f.spotId), before);
+      assert.deepEqual(await f4Counts(f.ctx), counts);
+    }
+  });
+
+  test("segregacao gestor: falha ao registrar excecao desfaz troca e revogacao", async () => {
+    const f = await replacementFixture("f4-22d");
+    const before = await pickupState(f.ctx, f.spotId);
+    const counts = await f4Counts(f.ctx);
+    await client.tenant.update({ where: { id: f.ctx.tenantId }, data: { modules: ["patios"] } });
+    const role = await orgRole(f.ctx.tenantId, "manager");
+    await client.userRoleAssignment.create({ data: { tenant_id: f.ctx.tenantId, user_id: f.ctx.userId, role_id: role.id } });
+    const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/auth/services/jwt.service.js"),
+    ]);
+    const user = await client.user.findUniqueOrThrow({ where: { id: f.ctx.userId }, select: { email: true } });
+    const token = await signAccessToken({ user_id: f.ctx.userId, tenant_id: f.ctx.tenantId, email: user.email, roles: ["manager"] });
+    const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const constraint = `f4_exc_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      await client.$executeRawUnsafe(`ALTER TABLE auction_same_person_exceptions ADD CONSTRAINT "${constraint}" CHECK (act <> 'PICKUP_AUTHORIZATION_REPLACEMENT') NOT VALID`);
+      try {
+      const body = { ...f.fields, reason: "Segundo ajuste", same_person_reason: "Exceção justificada" };
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${f.ctx.processId}/auction/pickup-authorizations/${f.replacement.authorization.id}/replace`, {
+        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+      });
+      assert.ok(response.status >= 400, `troca: ${response.status} ${await response.text()}`);
+      assert.deepEqual(await pickupState(f.ctx, f.spotId), before);
+      assert.deepEqual(await f4Counts(f.ctx), counts);
+      const [{ n }] = await withTenantRls(client, f.ctx.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM auction_pickup_authorization_revocations WHERE tenant_id = ${f.ctx.tenantId}::uuid AND revoked_authorization_id = ${f.replacement.authorization.id}::uuid`);
+      assert.equal(n, 0);
+      } finally {
+        await client.$executeRawUnsafe(`ALTER TABLE auction_same_person_exceptions DROP CONSTRAINT "${constraint}"`);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+
+  test("segregacao gestor: quem nao e gestor continua recusado", async () => {
+    const { deriveBusinessDate } = await import("../src/config/business-time.js");
+    for (const scenario of ["tenant_admin", "manager", "revogada", "outro_grupo", "termina_hoje", "comeca_amanha", "grupo_apagado"] as const) {
+      const ctx = await seed(`f4-14-${scenario}`, "AUCTION_ELIGIBLE");
+      const other = await secondUser(ctx);
+      if (scenario !== "tenant_admin" && scenario !== "manager") {
+        const mark = await markGroupManager(ctx);
+        if (scenario === "revogada") await client.economicGroupManager.updateMany({ where: { id: mark.managerId }, data: { revoked_at: new Date() } });
+        if (scenario === "outro_grupo") {
+          const group = await client.economicGroup.create({ data: { name: `Grupo alheio ${randomUUID()}` } });
+          f4Groups.push(group.id);
+          await client.economicGroupManager.updateMany({ where: { id: mark.managerId }, data: { group_id: group.id } });
+        }
+        if (scenario === "termina_hoje") {
+          const today = new Date(`${deriveBusinessDate(new Date())}T00:00:00.000Z`);
+          await client.economicGroupMember.updateMany({ where: { tenant_id: ctx.tenantId, group_id: mark.groupId }, data: { valid_to: today } });
+        }
+        if (scenario === "comeca_amanha") {
+          const tomorrow = new Date(`${deriveBusinessDate(new Date())}T00:00:00.000Z`);
+          tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+          await client.economicGroupMember.updateMany({ where: { tenant_id: ctx.tenantId, group_id: mark.groupId }, data: { valid_from: tomorrow } });
+        }
+        if (scenario === "grupo_apagado") await client.economicGroup.update({ where: { id: mark.groupId }, data: { deleted_at: new Date() } });
+      }
+      const winner = await createPickupParty(ctx);
+      const spotId = await assignPickupSpot(ctx);
+      await toLotted(ctx);
+      const auction = await createDefaultAuctionService();
+      const deniedActor = { ...actor(ctx), roles: [scenario === "tenant_admin" ? "tenant_admin" : "manager"] };
+      const pickupActor = (userId: string) => ({ ...actor(ctx, userId), permissions: ["auction:pickup", "impound:transition"] });
+      const reason = "Motivo válido de teste";
+      await auction.recordSale(deniedActor as never, ctx.processId, sale());
+      const paymentBefore = await snapshot(ctx);
+      assert.equal(await outcome(() => Reflect.apply(auction.closeAuction, auction, [deniedActor, ctx.processId, { ...confirm(), same_person_reason: reason }, true])), "403 self_confirmation_forbidden", scenario);
+      assert.deepEqual(await snapshot(ctx), paymentBefore, scenario);
+      await auction.closeAuction(actor(ctx, other) as never, ctx.processId, confirm());
+      const fields = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: reason };
+      const beforeAuthorization = await pickupState(ctx, spotId);
+      assert.equal(await outcome(() => Reflect.apply(auction.authorizePickup, auction, [pickupActor(ctx.userId), ctx.processId, fields, true])), "403 self_pickup_forbidden", scenario);
+      assert.deepEqual(await pickupState(ctx, spotId), beforeAuthorization, scenario);
+      await auction.authorizePickup(pickupActor(other) as never, ctx.processId, fields);
+      const beforePickup = await pickupState(ctx, spotId);
+      assert.equal(await outcome(() => Reflect.apply(auction.recordPickup, auction, [pickupActor(ctx.userId), ctx.processId, { same_person_reason: reason }, true])), "403 self_pickup_forbidden", scenario);
+      assert.deepEqual(await pickupState(ctx, spotId), beforePickup, scenario);
+      assert.deepEqual(await f4Counts(ctx), { exceptions: 0, audits: 0, notices: 0 }, scenario);
+    }
+  });
+
+
+  test("segregacao gestor: outra organizacao do mesmo grupo nao alcanca", async () => {
+    const a = await seed("f4-18-a", "AUCTION_ELIGIBLE");
+    const b = await seed("f4-18-b", "AUCTION_ELIGIBLE");
+    const mark = await markGroupManager(a);
+    await client.$executeRaw`INSERT INTO auth_identity_links (identity_id, tenant_id, user_id, attached_via)
+      VALUES (${mark.identityId}::uuid, ${b.tenantId}::uuid, ${b.userId}::uuid, 'backfill')`;
+    await client.economicGroupMember.create({ data: { tenant_id: b.tenantId, group_id: mark.groupId, valid_from: new Date("2020-01-01T00:00:00Z") } });
+    await adminRecipient(b);
+    await toLotted(b);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(b) as never, b.processId, sale());
+    await Reflect.apply(auction.closeAuction, auction, [actor(b), b.processId, { ...confirm(), same_person_reason: "Exceção justificada" }, true]);
+    const before = await snapshot(b);
+    const beforeCounts = await f4Counts(b);
+    const pickupActor = { ...actor(a), permissions: ["auction:pickup", "impound:transition"] };
+    const fields = { winner_party_id: randomUUID(), collector_party_id: randomUUID(), transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: "Exceção justificada" };
+    assert.equal(await outcome(() => Reflect.apply(auction.closeAuction, auction, [actor(a), b.processId, { ...confirm(), same_person_reason: "Exceção justificada" }, true])), "404 process_not_found");
+    assert.equal(await outcome(() => Reflect.apply(auction.authorizePickup, auction, [pickupActor, b.processId, fields, true])), "404 process_not_found");
+    assert.equal(await outcome(() => Reflect.apply(auction.recordPickup, auction, [pickupActor, b.processId, { same_person_reason: "Exceção justificada" }, true])), "404 process_not_found");
+    assert.deepEqual(await snapshot(b), before);
+    assert.deepEqual(await f4Counts(b), beforeCounts);
+    const role = await createEphemeralRole(client, connectionString!);
+    try {
+      const [posture] = await client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+        SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${role.roleName}`;
+      assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
+      const hidden = await withTenantRls(role.client, a.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM auction_same_person_exceptions WHERE tenant_id = ${b.tenantId}::uuid AND process_id = ${b.processId}::uuid`);
+      assert.equal(hidden[0]?.n, 0);
+      const noContext = await role.client.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM auction_same_person_exceptions`;
+      assert.equal(noContext[0]?.n, 0);
+      const insert = (tenant: string, round: number) => withTenantRls(role.client, tenant, (tx) => tx.$executeRaw`
+        INSERT INTO auction_same_person_exceptions (tenant_id, process_id, sold_round, act, reason, actor_id, occurred_at)
+        VALUES (${b.tenantId}::uuid, ${b.processId}::uuid, ${round}, 'PICKUP', 'Motivo válido', ${b.userId}::uuid, now())`);
+      assert.equal(await insert(b.tenantId, 999), 1, "controle: os mesmos dados são válidos sob a organização correta");
+      await assert.rejects(insert(a.tenantId, 1000));
+      const visible = await withTenantRls(role.client, b.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM auction_same_person_exceptions WHERE tenant_id = ${b.tenantId}::uuid AND process_id = ${b.processId}::uuid`);
+      assert.equal(visible[0]?.n, 2);
+    } finally {
+      await role.drop();
+    }
+  });
+
+
+  test("segregacao gestor: patio fora do alcance segue 404 na retirada", async () => {
+    const ctx = await seed("f4-19", "AUCTION_ELIGIBLE");
+    await markGroupManager(ctx);
+    const winner = await createPickupParty(ctx);
+    const spotId = await assignPickupSpot(ctx);
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx) as never, ctx.processId, sale());
+    await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: "Exceção justificada" }, true]);
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Outro pátio', 'Rua Y, 1', 'America/Sao_Paulo') RETURNING id`;
+      await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${ctx.tenantId}::uuid AND user_id = ${ctx.userId}::uuid`;
+      await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
+        VALUES (${ctx.tenantId}::uuid, ${ctx.userId}::uuid, 'YARD', ${yard!.id}::uuid, ${ctx.userId}::uuid, ${ctx.userId}::uuid)`;
+    });
+    const who = { ...actor(ctx), permissions: ["auction:pickup", "impound:transition"] };
+    const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: "Exceção justificada" };
+    const before = await pickupState(ctx, spotId);
+    const counts = await f4Counts(ctx);
+    assert.equal(await outcome(() => Reflect.apply(auction.authorizePickup, auction, [who, ctx.processId, body, true])), "404 process_not_found");
+    assert.equal(await outcome(() => Reflect.apply(auction.recordPickup, auction, [who, ctx.processId, { same_person_reason: body.same_person_reason }, true])), "404 process_not_found");
+    const locked = new RlsPrismaAuctionRepository(client);
+    const input = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: ctx.userId, occurredAt: new Date(), samePerson: { reason: body.same_person_reason } };
+    const fields = { winnerPartyId: winner, collectorPartyId: winner, collectorRelationship: null, authorizationDocumentReference: null,
+      transport: { modality: "TOWED" as const, plate: "ABC1D23", carrierName: "Transportadora Teste" }, observation: null };
+    assert.equal(await outcome(() => locked.authorizeAuctionPickupAtomic({ ...input, fields })), "404 process_not_found", "o mesmo recorte é rederivado sob lock");
+    assert.equal(await outcome(() => locked.recordAuctionPickupAtomic(input)), "404 process_not_found", "a saída também rederiva o recorte sob lock");
+    assert.deepEqual(await pickupState(ctx, spotId), before);
+    assert.deepEqual(await f4Counts(ctx), counts);
+  });
+
+
+  test("segregacao gestor: ato registro auditoria e aviso sao um so", async () => {
+    const ctx = await seed("f4-20", "AUCTION_ELIGIBLE");
+    await markGroupManager(ctx);
+    await adminRecipient(ctx);
+    await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["patios"] } });
+    const role = await orgRole(ctx.tenantId, "manager");
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: role.id } });
+    const winner = await createPickupParty(ctx);
+    const spotId = await assignPickupSpot(ctx);
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx) as never, ctx.processId, sale());
+    const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/auth/services/jwt.service.js"),
+    ]);
+    const user = await client.user.findUniqueOrThrow({ where: { id: ctx.userId }, select: { email: true } });
+    const token = await signAccessToken({ user_id: ctx.userId, tenant_id: ctx.tenantId, email: user.email, roles: ["manager"] });
+    const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${ctx.processId}/auction`;
+      const reason = "Motivo privado da exceção";
+      const steps = [
+        { path: "/close", body: { ...confirm(), same_person_reason: reason }, status: 200 },
+        { path: "/pickup-authorization", body: { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: reason }, status: 201 },
+        { path: "/pickup", body: { same_person_reason: reason }, status: 201 },
+      ];
+      for (const step of steps) {
+        const call = async () => {
+          const response = await fetch(`${base}${step.path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(step.body) });
+          return { status: response.status, text: await response.text() };
+        };
+        const processBefore = await snapshot(ctx);
+        const pickupBefore = await pickupState(ctx, spotId);
+        const countsBefore = await f4Counts(ctx);
+        const constraint = `f4_notice_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+        await client.$executeRawUnsafe(`ALTER TABLE notifications ADD CONSTRAINT "${constraint}" CHECK (type <> 'auction.same_person_exception') NOT VALID`);
+        try {
+          const failed = await call();
+          assert.ok(failed.status >= 400, `${step.path}: ${failed.status} ${failed.text}`);
+          assert.deepEqual(await snapshot(ctx), processBefore, step.path);
+          assert.deepEqual(await pickupState(ctx, spotId), pickupBefore, step.path);
+          assert.deepEqual(await f4Counts(ctx), countsBefore, step.path);
+        } finally {
+          await client.$executeRawUnsafe(`ALTER TABLE notifications DROP CONSTRAINT "${constraint}"`);
+        }
+        const accepted = await call();
+        assert.equal(accepted.status, step.status, `${step.path}: ${accepted.text}`);
+        assert.equal(accepted.text.includes(reason), false);
+      }
+      assert.deepEqual(await f4Counts(ctx), { exceptions: 3, audits: 3, notices: 3 });
+      const audits = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ metadata: Record<string, unknown> }>>`
+        SELECT metadata FROM audit_logs WHERE tenant_id = ${ctx.tenantId}::uuid AND action = 'auction.same_person_exception' AND metadata->>'processId' = ${ctx.processId}`);
+      assert.equal(audits.length, 3);
+      for (const audit of audits) {
+        assert.deepEqual(Object.keys(audit.metadata).sort(), ["act", "notifiedCount", "processId", "soldRound"]);
+        assert.equal(JSON.stringify(audit.metadata).includes(reason), false);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+
+  test("segregacao gestor: aviso so aos outros administradores ativos", async () => {
+    const ctx = await seed("f4-21", "AUCTION_ELIGIBLE");
+    const foreign = await seed("f4-21-fora", "AUCTION_ELIGIBLE");
+    await markGroupManager(ctx);
+    const adminRole = await orgRole(ctx.tenantId, "tenant_admin");
+    const managerRole = await orgRole(ctx.tenantId, "manager");
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: ctx.userId, role_id: adminRole.id } });
+    const first = await adminRecipient(ctx);
+    const second = await adminRecipient(ctx);
+    const inactive = await adminRecipient(ctx);
+    await client.user.update({ where: { id: inactive }, data: { status: "inactive" } });
+    const manager = await secondUser(ctx);
+    await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: manager, role_id: managerRole.id } });
+    const foreignAdmin = await adminRecipient(foreign);
+    await toLotted(ctx);
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx) as never, ctx.processId, sale());
+    const reason = "Motivo privado de teste";
+    await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: reason }, true]);
+    const notices = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ recipient: string; metadata: unknown; title: string; message: string }>>`
+      SELECT recipient_user_id::text AS recipient, metadata, title, message FROM notifications
+      WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId} ORDER BY recipient_user_id`);
+    assert.deepEqual(notices.map((notice) => notice.recipient).sort(), [first, second].sort());
+    assert.ok(!notices.some((notice) => [ctx.userId, inactive, manager, foreignAdmin].includes(notice.recipient)));
+    assert.equal(JSON.stringify(notices).includes(reason), false);
+    const [audit] = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ metadata: { notifiedCount: number } }>>`
+      SELECT metadata FROM audit_logs WHERE tenant_id = ${ctx.tenantId}::uuid AND action = 'auction.same_person_exception' AND metadata->>'processId' = ${ctx.processId}`);
+    assert.equal(audit?.metadata.notifiedCount, 2);
+
+    const alone = await seed("f4-21-so", "AUCTION_ELIGIBLE");
+    await markGroupManager(alone);
+    await client.userRoleAssignment.create({ data: { tenant_id: alone.tenantId, user_id: alone.userId, role_id: adminRole.id } });
+    await toLotted(alone);
+    await auction.recordSale(actor(alone) as never, alone.processId, sale());
+    await Reflect.apply(auction.closeAuction, auction, [actor(alone), alone.processId, { ...confirm(), same_person_reason: reason }, true]);
+    assert.deepEqual(await f4Counts(alone), { exceptions: 1, audits: 1, notices: 0 });
+    const [aloneAudit] = await withTenantRls(client, alone.tenantId, (tx) => tx.$queryRaw<Array<{ metadata: { notifiedCount: number } }>>`
+      SELECT metadata FROM audit_logs WHERE tenant_id = ${alone.tenantId}::uuid AND action = 'auction.same_person_exception' AND metadata->>'processId' = ${alone.processId}`);
+    assert.equal(aloneAudit?.metadata.notifiedCount, 0);
+  });
+
 }

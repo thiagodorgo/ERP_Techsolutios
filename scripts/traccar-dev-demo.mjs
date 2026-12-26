@@ -331,11 +331,13 @@ try {
     const workOrderId = randomUUID();
     const branchId = randomUUID();
     const yardId = randomUUID();
+    const yardGroupId = randomUUID();
     const dispatchId = randomUUID();
     psql(
       [
         `INSERT INTO branches (id, tenant_id, name, code, updated_at) VALUES ('${branchId}', '${seed.tenantId}', 'Filial demo Traccar', 'TRC-DEMO', now());`,
-        `INSERT INTO yards (id, tenant_id, branch_id, name, address) VALUES ('${yardId}', '${seed.tenantId}', '${branchId}', 'Patio demo Traccar', 'Endereco de demonstracao');`,
+        `INSERT INTO yard_groups (id, tenant_id, name) VALUES ('${yardGroupId}', '${seed.tenantId}', 'Grupo demo Traccar');`,
+        `INSERT INTO yards (id, tenant_id, branch_id, yard_group_id, name, address) VALUES ('${yardId}', '${seed.tenantId}', '${branchId}', '${yardGroupId}', 'Patio demo Traccar', 'Endereco de demonstracao');`,
         `INSERT INTO vehicles (id, tenant_id, plate, model, base_yard_id) VALUES ('${vehicleId}', '${seed.tenantId}', 'TRC0D01', 'Viatura demo Traccar', '${yardId}');`,
         `INSERT INTO work_orders (id, tenant_id, code, title, vehicle_id, yard_id) VALUES ('${workOrderId}', '${seed.tenantId}', 'TRC-DEMO-01', 'OS demo Traccar', '${vehicleId}', '${yardId}');`,
         `INSERT INTO field_dispatches (id, tenant_id, work_order_id, operator_user_id, tow_vehicle_id, status) VALUES ('${dispatchId}', '${seed.tenantId}', '${workOrderId}', '${seed.techId}', '${vehicleId}', 'assigned');`,

@@ -194,7 +194,7 @@ if (!connectionString) {
           h.titleService.createInstallments(s.actor, {
             direction: "receivable",
             party_type: "customer",
-            party: { name: `Cliente revertido ${s.mark}` },
+            party: { name: `Cliente revertido ${s.mark}`, document: "52998224725", phone: "11999990000" },
             document: "2002",
             issue_date: "2027-01-10",
             total_amount: "1000.00",

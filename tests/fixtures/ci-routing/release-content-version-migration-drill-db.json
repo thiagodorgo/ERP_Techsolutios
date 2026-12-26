@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/release-content-version-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio da migracao das colunas de versao da liberacao em bases proprias; exige PostgreSQL e prisma migrate deploy."
+}

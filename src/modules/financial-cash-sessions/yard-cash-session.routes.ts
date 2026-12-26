@@ -29,6 +29,16 @@ export function createYardCashSessionRouter(
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.board(request))),
   );
   router.get(
+    "/yard-cash-sessions/movements",
+    ...COUNTER_GATE,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.movements(request))),
+  );
+  router.get(
+    "/yard-cash-sessions/history",
+    ...COUNTER_GATE,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.history(request))),
+  );
+  router.get(
     "/yard-cash-sessions/:cashSessionId",
     ...COUNTER_GATE,
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.detail(request))),

@@ -157,6 +157,7 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`GET ${P}/tenants/:tenantId/modules`, S("FORCE-POR-TENANT", ["tenant_subscriptions"], "a assinatura em vigor lida sob withTenantRls decide blocked_by_plan (B-PLANOS-MODULOS)")],
   [`PATCH ${P}/tenants/:tenantId/modules`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "audit_logs"], "assinatura lida e trilha da organização gravada sob o GUC dela, 1ª instrução da transação (B-PLANOS-MODULOS)")],
   [`POST ${P}/tenants/:tenantId/admin-user`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
+  [`POST ${P}/tenants/:tenantId/admin-user/:userId/invite`, S("FORCE-POR-TENANT", ["users", "roles", "local_auth_credentials"], "reenvio do convite: o alvo, o perfil e a senha dele lidos sob o GUC da organização (#1240)")],
   // B-ASS-08b — a rota de INFRA do webhook dos provedores (fora de /api/v1, sem módulo, sem ator): também entra na lista
   // fechada, lida do router em runtime pelo prefixo `WEBHOOK` (T11g). Grava só a tabela GLOBAL de eventos; a organização sai
   // do NOSSO statement_id no job, nunca do corpo. Rota nova sob o prefixo sem etiqueta = vermelho.
@@ -472,6 +473,33 @@ if (!connectionString) {
         await admin.tenant.update({ where: { id: cenario.tenantB }, data: { modules: [] } });
         await admin.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'tenant.modules_changed'`, cenario.tenantB);
         await admin.platformAuditLog.deleteMany({ where: { tenant_id: cenario.tenantB, action: "organization.modules_changed" } });
+
+        // #1240 — o reenvio do convite lê a pessoa, o perfil e a senha dela (FORCE) sob o GUC da organização. Quem já tem senha
+        // própria sai 409; pela organização errada sai 404. Sem o contexto, o efêmero não acharia a pessoa e daria 404 nos dois.
+        const papelExistente = await admin.role.findFirst({ where: { tenant_id: cenario.tenantB, key: "tenant_admin" } });
+        const papelAdmin =
+          papelExistente ??
+          (await admin.role.create({ data: { tenant_id: cenario.tenantB, key: "tenant_admin", name: "Administrador", scope: "tenant" } }));
+        const emailAlvo = `convite-${papel}-${suffix}@san3-05.test`;
+        const alvoConvite = await admin.user.create({ data: { tenant_id: cenario.tenantB, name: "Administrador com senha", email: emailAlvo, status: "active" } });
+        try {
+          await admin.userRoleAssignment.create({ data: { tenant_id: cenario.tenantB, user_id: alvoConvite.id, role_id: papelAdmin.id } });
+          await admin.localAuthCredential.create({
+            data: { tenant_id: cenario.tenantB, user_id: alvoConvite.id, email: emailAlvo, password_hash: "sem-uso", password_algorithm: "teste" },
+          });
+          const jaTemSenha = await http("POST", `${P}/tenants/${cenario.tenantB}/admin-user/${alvoConvite.id}/invite`, {});
+          const outraOrg = await http("POST", `${P}/tenants/${cenario.tenantA}/admin-user/${alvoConvite.id}/invite`, {});
+          assert.equal(jaTemSenha.status, 409, JSON.stringify(jaTemSenha.body));
+          assert.equal(outraOrg.status, 404, JSON.stringify(outraOrg.body));
+          const motivo = (corpo: Record<string, unknown>): unknown => (corpo.error as { reason?: string } | undefined)?.reason ?? null;
+          registrarRota(`POST ${P}/tenants/:tenantId/admin-user/:userId/invite`, {
+            jaTemSenha: { status: jaTemSenha.status, reason: motivo(jaTemSenha.body) },
+            outraOrg: { status: outraOrg.status, reason: motivo(outraOrg.body) },
+          });
+        } finally {
+          await admin.user.delete({ where: { id: alvoConvite.id } });
+          if (!papelExistente) await admin.role.delete({ where: { id: papelAdmin.id } });
+        }
 
         // B-ASS-09 — as 7 rotas FORCE da visão e dos grupos. O estado de B e o nome do grupo T voltam ao do seed antes de
         // cada papel; os corpos se recortam às 2 organizações e aos 2 grupos do seed (a base é compartilhada na CI).

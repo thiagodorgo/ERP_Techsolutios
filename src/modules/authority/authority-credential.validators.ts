@@ -31,18 +31,6 @@ export function parseUsername(value: unknown): string {
   return normalized;
 }
 
-// Senha OPCIONAL no provisionamento/rotação: se ausente, o serviço GERA uma aleatória e a devolve UMA vez. Se
-// presente, exige 10..200 chars (mínimo defensável; a força real vem do scrypt + rate-limit + lockout).
-export function parseOptionalPassword(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") badRequest("password_invalid", "password must be a string.");
-  const password = value as string;
-  if (password.length < 10 || password.length > 200) {
-    badRequest("password_invalid", "password must be between 10 and 200 characters.");
-  }
-  return password;
-}
-
 // ── B-LEG-M10-01p (aditivo) — "pode lançar foto" (flag por credencial) ─────────────────────────────────────
 // Cadastro: flag OPCIONAL. undefined (ausente ou null) → o SERVIÇO grava false (fail-closed); true/false passam;
 // qualquer outro valor presente → 400 AUTHORITY_INVALID / can_upload_photos_invalid, antes de persistir.
@@ -131,4 +119,50 @@ export function parseCredentialListQuery(query: Record<string, unknown>): Author
     if (parsed) result.authorityUnitId = parsed;
   }
   return result;
+}
+
+// B-CRED-AUTORIDADE-LINK — campos obrigatórios do cadastro por link.
+export function parseAuthorityUnitName(value: unknown): string {
+  if (value == null || (typeof value === "string" && value.trim() === "")) badRequest("authority_unit_name_required", "authority_unit_name is required.");
+  if (typeof value !== "string") badRequest("authority_unit_name_invalid", "authority_unit_name is invalid.");
+  const name = value.trim();
+  if (name.length < 2 || name.length > 200) badRequest("authority_unit_name_invalid", "authority_unit_name must be between 2 and 200 characters.");
+  return name;
+}
+
+export function parseYardId(value: unknown): string {
+  if (value == null || (typeof value === "string" && value.trim() === "")) badRequest("yard_id_required", "yard_id is required.");
+  if (typeof value !== "string") badRequest("yard_id_invalid", "yard_id is invalid.");
+  const id = value.trim();
+  if (!UUID_RE.test(id)) badRequest("yard_id_invalid", "yard_id must be a UUID.");
+  return id;
+}
+
+export function parseRequiredAgentPhone(value: unknown): string {
+  if (value == null || (typeof value === "string" && value.trim() === "")) badRequest("agent_phone_required", "agent_phone is required.");
+  if (typeof value !== "string") badRequest("agent_phone_invalid", "agent_phone is invalid.");
+  if (!/^[0-9 ()+-]+$/.test(value)) badRequest("agent_phone_invalid", "agent_phone is invalid.");
+  let digits = value.replace(/[ ()+-]/g, "");
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith("55")) digits = digits.slice(2);
+  if ((!/^[1-9]\d{9,10}$/.test(digits) || Number(digits.slice(0, 2)) < 11) || (digits.length === 11 && digits[2] !== "9")) {
+    badRequest("agent_phone_invalid", "agent_phone is invalid.");
+  }
+  return `+55${digits}`;
+}
+
+export function parseRequiredAgentEmail(value: unknown): string {
+  if (value == null || (typeof value === "string" && value.trim() === "")) badRequest("agent_email_required", "agent_email is required.");
+  if (typeof value !== "string") badRequest("agent_email_invalid", "agent_email is invalid.");
+  const email = value.trim().toLowerCase();
+  if (email.length > 254 || !/^[^@\s\x00-\x1f\x7f-\x9f]+@[^@\s\x00-\x1f\x7f-\x9f.]+(?:\.[^@\s\x00-\x1f\x7f-\x9f.]+)+$/.test(email)) {
+    badRequest("agent_email_invalid", "agent_email is invalid.");
+  }
+  return email;
+}
+
+export function rejectLegacyCreateFields(body: Record<string, unknown>): void {
+  if (Object.hasOwn(body, "password")) badRequest("password_not_allowed", "password is not allowed.");
+  if (Object.hasOwn(body, "authority_unit_id") || Object.hasOwn(body, "authorityUnitId")) {
+    badRequest("authority_unit_id_not_allowed", "authority_unit_id is not allowed.");
+  }
 }

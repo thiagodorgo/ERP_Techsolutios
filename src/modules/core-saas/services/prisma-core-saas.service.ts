@@ -21,6 +21,10 @@ import { grantEndedByGroupExit, grantEndedOutsideGroup } from "./grant-group-gua
 import type { AsyncCoreSaasStore } from "../store/async-core-saas.store.js";
 import {
   CoreSaasError,
+  FINANCIAL_ADJUSTMENT_ACTIONS,
+  financialAuditActorLabel,
+  type FinancialAuditQuery,
+  type FinancialAuditPage,
   type AuditEvent,
   type AuthenticatedActor,
   type CreateTenantInput,
@@ -827,11 +831,48 @@ export class PrismaCoreSaasService {
     return this.store.listAuditEventsByTenant(tenantId);
   }
 
+  async getFinancialAuditEvents(tenantId: string, query: FinancialAuditQuery): Promise<FinancialAuditPage> {
+    assertTenantId(tenantId);
+    if (query.actorId && query.actorId !== "system" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query.actorId)) {
+      return { events: [], total: 0 };
+    }
+    const prisma = await this.identityPrisma();
+    const where = financialAuditWhere(tenantId, query);
+    return withTenantRls(prisma, tenantId, async (tx) => {
+      const [total, rows] = await Promise.all([
+        tx.auditLog.count({ where }),
+        tx.auditLog.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], skip: query.offset, take: query.limit,
+          select: { id: true, action: true, actor_user_id: true, created_at: true, actor_user: { select: { name: true, tenant_id: true } } } }),
+      ]);
+      return { total, events: rows.map((row) => {
+        const actorId = row.actor_user_id ?? "system";
+        return { id: row.id, action: row.action, actor_user_id: actorId, tenant_id: tenantId, timestamp: row.created_at,
+          actorLabel: financialAuditActorLabel(actorId, row.actor_user?.tenant_id === tenantId ? row.actor_user.name : undefined) };
+      }) };
+    });
+  }
+
   async recordAudit(input: Omit<AuditEvent, "id" | "timestamp">): Promise<AuditEvent> {
     assertTenantId(input.tenant_id);
 
     return this.store.saveAuditEvent(input);
   }
+}
+
+function financialAuditWhere(tenantId: string, query: FinancialAuditQuery): Prisma.AuditLogWhereInput {
+  return {
+    tenant_id: tenantId,
+    ...(query.action ? { action: query.action } : {}),
+    ...(query.actorId ? { actor_user_id: query.actorId === "system" ? null : query.actorId } : {}),
+    ...(query.from || query.to ? { created_at: { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) } } : {}),
+    AND: [
+      { OR: [{ actor_user_id: { in: query.visibleActorIds.filter((id) => id !== "system") } }, ...(query.visibleActorIds.includes("system") ? [{ actor_user_id: null }] : [])] },
+      { OR: [
+        { action: { in: [...FINANCIAL_ADJUSTMENT_ACTIONS] } },
+        { action: "financial_title.status_changed", metadata: { path: ["status"], equals: "cancelled" } },
+      ] },
+    ],
+  };
 }
 
 function assertTenantId(tenantId: string): void {

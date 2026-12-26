@@ -135,6 +135,9 @@ export type ClassificationUsageQuery = {
   // autorização. Conjunto vazio falha fechado (nada entra na base).
   readonly directions: readonly FinancialTitleDirection[];
   readonly months: readonly [string, string, string];
+  // B-SEG-FINANCEIRO-PATIO (§4.4-1) — pátio do título recorta uso E sugestão. Ausente = organização inteira;
+  // conjunto vazio falha fechado (nada entra na base).
+  readonly yardIds?: readonly string[];
 };
 
 // Uma linha por classificação visível (centros da organização; origens da organização e comuns), com ou sem
@@ -177,6 +180,8 @@ export type ClassificationSuggestionQuery = {
   readonly partyType: string;
   readonly partyId: string;
   readonly directions: readonly FinancialTitleDirection[];
+  // B-SEG-FINANCEIRO-PATIO (§4.4-1) — mesma parte, mas só nos títulos cujo pátio está no alcance do ator.
+  readonly yardIds?: readonly string[];
 };
 
 export type SuggestedClassification = {

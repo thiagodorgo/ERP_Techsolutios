@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-financeiro-carimbo-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-SEG-FINANCEIRO-CARIMBO, F1 (servidor): a migração 20261225200000_financial_yard_stamps cria as duas tabelas de lote e item com RLS habilitada e forçada, e o caminho down derruba na ordem certa."
+}

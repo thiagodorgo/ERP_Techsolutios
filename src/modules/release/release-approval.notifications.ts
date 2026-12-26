@@ -1,12 +1,9 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
 import { createLogger } from "../../infra/logging/logger.js";
-import { canAccessRequiredYard, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { readYardApprovers } from "../impound/impound-exit.notifications.js";
 import type { NotificationService } from "../notifications/notification.service.js";
 
-const APPROVE_PERMISSION = "release:approve";
 const logger = createLogger();
 
 export type SamePersonNoticeInput = {
@@ -113,47 +110,12 @@ export function createUndoNotice(deps: {
 }
 
 export function readSamePersonAudience(client: PrismaClient): (input: SamePersonNoticeInput) => Promise<NoticeAudience> {
+  const read = readYardApprovers(client);
   return (approval) =>
-    withTenantRls(client, approval.tenantId, async (tx) => {
-      const [process, approver] = await Promise.all([
-        tx.impoundProcess.findFirst({ where: { tenant_id: approval.tenantId, id: approval.processId }, select: { yard_id: true, vehicle_plate: true } }),
-        tx.user.findFirst({ where: { tenant_id: approval.tenantId, id: approval.approverId }, select: { name: true } }),
-      ]);
-      // Quem autoriza de verdade: o perfil ou a concessão individual vigente dá a chave, e nenhuma negação vigente a tira.
-      const approvers = await tx.user.findMany({
-        where: {
-          tenant_id: approval.tenantId,
-          status: "active",
-          OR: [
-            { role_assignments: { some: { role: { role_permissions: { some: { permission: { key: APPROVE_PERMISSION } } } } } } },
-            { permission_grants: { some: currentGrant(approval.tenantId, "allow") } },
-          ],
-          NOT: { permission_grants: { some: currentGrant(approval.tenantId, "deny") } }, // NOTICE_SKIPS_THE_DENIED
-        },
-        orderBy: { created_at: "asc" },
-        select: { id: true },
-      });
-      const recipientUserIds: string[] = [];
-      for (const { id: userId } of approvers) {
-        if (userId === approval.approverId) continue; // NOTICE_SKIPS_THE_APPROVER
-        const scope = await resolveActorAccessScope(
-          { listByUserForTenant: (id, tenantId) => resolveCanonicalUserAccessScopes(tx, id, tenantId) },
-          { tenantId: approval.tenantId, userId },
-        );
-        if (canAccessRequiredYard(scope, process?.yard_id)) recipientUserIds.push(userId); // NOTICE_ONLY_THIS_YARD
-      }
-      return { plate: process?.vehicle_plate ?? null, approverName: approver?.name ?? null, recipientUserIds };
+    read({
+      tenantId: approval.tenantId,
+      processId: approval.processId,
+      excludeUserId: approval.approverId,
+      authorId: approval.approverId,
     });
-}
-
-function currentGrant(tenantId: string, effect: "allow" | "deny"): Prisma.UserPermissionGrantWhereInput {
-  const now = new Date();
-  return {
-    tenant_id: tenantId,
-    effect,
-    permission: { key: APPROVE_PERMISSION },
-    revoked_at: null,
-    starts_at: { lte: now },
-    OR: [{ expires_at: null }, { expires_at: { gt: now } }],
-  };
 }
