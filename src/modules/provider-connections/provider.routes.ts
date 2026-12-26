@@ -27,7 +27,7 @@ async function execute(request: Request, response: Response, status: number, wor
 
 export function createProviderRouter() {
   const router = Router();
-  router.use("/provider-connections", tenantContextMiddleware, createPersistentRbacContextMiddleware());
+  router.use("/provider-connections", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());
   router.get("/provider-connections", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, store => store.list());
   }));
