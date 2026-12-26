@@ -17,3 +17,13 @@ test("ciência de saída com divergência exige observação", () => {
   };
   assert.throws(() => assertYardExitAcknowledgement(context, { message: "Ciente", metadata: { recipientPartyId: "person" } }), /Divergence requires an observation/);
 });
+
+ test("prova liga assinatura e ciência à liberação e à versão atual", async () => {
+  const { evaluateYardExitProof } = await import("../src/modules/checklists/yard-exit-proof.js");
+  const input = { release: { id: "r", createdAt: new Date(1000), recipientPartyId: "p", recipientVersion: 2 }, exitRun: { status: "completed", startedAt: new Date(2000) }, recipientSignature: { status: "signed" as const, attachmentPresent: true, recipientPartyId: "p", recipientVersion: 2 }, latestAcknowledgement: { recipientPartyId: "p", recipientVersion: 2 } };
+  assert.equal(evaluateYardExitProof(input).status, "satisfied");
+  assert.equal(evaluateYardExitProof({ ...input, exitRun: { ...input.exitRun, startedAt: new Date(0) } }).status, "not_bound_to_release");
+  assert.equal(evaluateYardExitProof({ ...input, recipientSignature: { ...input.recipientSignature, attachmentPresent: false } }).status, "recipient_signature_pending");
+  assert.equal(evaluateYardExitProof({ ...input, recipientSignature: { ...input.recipientSignature, recipientVersion: 1 } }).status, "signature_recipient_changed");
+  assert.equal(evaluateYardExitProof({ ...input, latestAcknowledgement: { ...input.latestAcknowledgement, recipientVersion: 1 } }).status, "acknowledgement_recipient_changed");
+ });
