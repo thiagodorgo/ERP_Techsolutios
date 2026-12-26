@@ -53,6 +53,15 @@ test("[CA-04/09] chamado usa organização da sessão e grant de outra organiza�
     const target = await novoUsuario(h, org, "operador-chamado", "operator");
     await gravarAlcance(h.admin, org, target.userId, "empresa");
     const grantPath = `/api/v1/users/${target.userId}/permission-grants`;
+    for (const role of ["manager", "operator"] as const) {
+      const viewer = await novaPessoa(h, org, role, "empresa");
+      const read = await requestJson(h.baseUrl, grantPath, { headers: viewer.headers });
+      assert.equal(read.status, 403, role);
+      const write = await requestJson(h.baseUrl, grantPath, { method: "POST", headers: viewer.headers, body: { permission: "work_orders:create", effect: "allow", reason: "operação" } });
+      assert.equal(write.status, 403, role);
+      const remove = await requestJson(h.baseUrl, `${grantPath}/00000000-0000-4000-8000-000000000001`, { method: "DELETE", headers: viewer.headers, body: { reason: "operação" } });
+      assert.equal(remove.status, 403, role);
+    }
     const allow = await requestJson(h.baseUrl, grantPath, { method: "POST", headers: admin.headers, body: { permission: "work_orders:create", effect: "allow", reason: "operação" } });
     assert.equal(allow.status, 200, JSON.stringify(allow.body));
     assert.equal(allow.body.data.expiresAt, null);
