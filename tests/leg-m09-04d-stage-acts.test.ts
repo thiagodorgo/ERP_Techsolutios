@@ -17,3 +17,23 @@ test("etapa não avança quando o chamado vinculado está cancelado", async () =
   } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
   assert.equal(escritas, 0);
 });
+
+test("etapas não são recusadas quando não existe chamado cancelado", async () => {
+  let escreveu = false;
+  const tx = {
+    $queryRaw: async () => [],
+    authorityRemovalRequest: { findFirst: async () => null },
+    fieldDispatch: {
+      findFirst: async () => ({ id: "despacho", work_order_id: "os" }),
+      updateManyAndReturn: async () => { escreveu = true; return []; },
+    },
+  };
+  const repo = new PrismaFieldDispatchRepository(tx as never);
+  const resultado = await repo.transitionWithEvent({
+    tenantId: "org", dispatchId: "despacho", expected: { status: "accepted", operatorUserId: "ator" },
+    patch: { kind: "status", status: "arrived", actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "chegada" },
+  } as never);
+  assert.equal(escreveu, true);
+  assert.deepEqual(resultado, { kind: "conflict" });
+});
