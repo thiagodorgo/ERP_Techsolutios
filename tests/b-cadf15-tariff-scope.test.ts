@@ -32,3 +32,41 @@ test("specific service retains its price when an all-services tariff has the sam
   assert.equal((await resolve())?.id, specific.id);
   assert.equal((await resolve())?.unitPrice, specific.unitPrice);
 });
+
+test("specific tariff wins over a newer general tariff", async () => {
+  const repository = new InMemoryTariffRepository();
+  const service = new TariffService(repository);
+  const id = "22222222-2222-4222-8222-222222222222";
+  const specific = await service.create(actor, { ...base, serviceCatalogId: id, unitPrice: 23 });
+  await service.create(actor, { ...base, appliesToAllServices: true, validFrom: "2026-02-01", unitPrice: 99 });
+  const selected = await repository.findApplicable(actor.tenantId, id, undefined, new Set([base.priceTableId]), new Date("2026-06-01"));
+  assert.equal(selected?.id, specific.id);
+});
+
+test("specific tariff wins over general tariff for the customer", async () => {
+  const repository = new InMemoryTariffRepository();
+  const service = new TariffService(repository);
+  const id = "22222222-2222-4222-8222-222222222222";
+  const customer = "33333333-3333-4333-8333-333333333333";
+  const specific = await service.create(actor, { ...base, serviceCatalogId: id, unitPrice: 23 });
+  await service.create(actor, { ...base, appliesToAllServices: true, customerId: customer, unitPrice: 99 });
+  const selected = await repository.findApplicable(actor.tenantId, id, customer, new Set([base.priceTableId]), new Date("2026-06-01"));
+  assert.equal(selected?.id, specific.id);
+});
+
+test("legacy all-services tariff does not change the previous specific-service selection", async () => {
+  const repository = new InMemoryTariffRepository();
+  const service = new TariffService(repository);
+  const id = "22222222-2222-4222-8222-222222222222";
+  const specific = await service.create(actor, { ...base, serviceCatalogId: id, unitPrice: 23 });
+  await repository.create({ tenantId: actor.tenantId, priceTableId: base.priceTableId, appliesToAllServices: true, legacyAllServices: true, unitPrice: 99, currency: "BRL", origin: "legacy", status: "active", isActive: true, validFrom: new Date("2026-02-01") });
+  const selected = await repository.findApplicable(actor.tenantId, id, undefined, new Set([base.priceTableId]), new Date("2026-06-01"));
+  assert.equal(selected?.id, specific.id);
+});
+
+test("legacy all-services tariff alone remains inapplicable as before migration", async () => {
+  const repository = new InMemoryTariffRepository();
+  await repository.create({ tenantId: actor.tenantId, priceTableId: base.priceTableId, appliesToAllServices: true, legacyAllServices: true, unitPrice: 99, currency: "BRL", origin: "legacy", status: "active", isActive: true });
+  const selected = await repository.findApplicable(actor.tenantId, "22222222-2222-4222-8222-222222222222", undefined, new Set([base.priceTableId]), new Date("2026-06-01"));
+  assert.equal(selected, undefined);
+});

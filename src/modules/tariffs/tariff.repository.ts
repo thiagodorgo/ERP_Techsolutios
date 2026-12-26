@@ -142,7 +142,7 @@ export function isApplicableCandidate(
   if (tariff.tenantId !== tenantId) return false;
   if (!tariff.isActive) return false;
   if (!publishedPriceTableIds.has(tariff.priceTableId)) return false;
-  if (tariff.serviceCatalogId !== serviceCatalogId && !(tariff.serviceCatalogId === undefined && tariff.appliesToAllServices)) return false;
+  if (tariff.serviceCatalogId !== serviceCatalogId && !(tariff.serviceCatalogId === undefined && tariff.appliesToAllServices && !tariff.legacyAllServices)) return false;
   if (tariff.customerId !== undefined && tariff.customerId !== customerId) return false;
   if (tariff.validFrom && tariff.validFrom.getTime() > now.getTime()) return false;
   if (tariff.validTo && tariff.validTo.getTime() < now.getTime()) return false;
@@ -151,14 +151,17 @@ export function isApplicableCandidate(
 
 // A2 (crítico) — ordem TOTAL determinística entre tarifas concorrentes, para o congelamento ser
 // reproduzível (não depender da ordem de linhas do banco):
-//   1) cliente-específico vence tarifa padrão (customer NULL);
-//   2) maior valid_from (mais recente/vigente); ausência de valid_from = mais antigo;
-//   3) mais recente created_at;
-//   4) id ascendente (desempate final estável).
+//   1) serviço específico vence tarifa geral nova;
+//   2) cliente-específico vence tarifa padrão (customer NULL);
+//   3) maior valid_from (mais recente/vigente); ausência de valid_from = mais antigo;
+//   4) mais recente created_at;
+//   5) id ascendente (desempate final estável).
 // Compartilhado InMemory×Prisma para paridade exata.
 export function pickApplicableTariff(candidates: readonly Tariff[], customerId: string | undefined): Tariff | undefined {
   if (candidates.length === 0) return undefined;
   return [...candidates].sort((left, right) => {
+    if (Boolean(left.serviceCatalogId) !== Boolean(right.serviceCatalogId)) return left.serviceCatalogId ? -1 : 1;
+
     const leftSpecific = left.customerId === customerId && customerId !== undefined ? 0 : 1;
     const rightSpecific = right.customerId === customerId && customerId !== undefined ? 0 : 1;
     if (leftSpecific !== rightSpecific) return leftSpecific - rightSpecific;
@@ -166,8 +169,6 @@ export function pickApplicableTariff(candidates: readonly Tariff[], customerId: 
     const leftFrom = left.validFrom ? left.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     const rightFrom = right.validFrom ? right.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     if (leftFrom !== rightFrom) return rightFrom - leftFrom;
-
-    if (Boolean(left.serviceCatalogId) !== Boolean(right.serviceCatalogId)) return left.serviceCatalogId ? -1 : 1;
 
     const leftCreated = left.createdAt.getTime();
     const rightCreated = right.createdAt.getTime();

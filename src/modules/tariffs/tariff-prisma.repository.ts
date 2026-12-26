@@ -78,7 +78,7 @@ export class PrismaTariffRepository implements TariffRepository {
         price_table_id: { in: [...publishedPriceTableIds] },
         OR: [{ customer_id: customerId ?? null }, { customer_id: null }],
         AND: [
-          { OR: [{ service_catalog_id: serviceCatalogId }, { service_catalog_id: null, ...{ applies_to_all_services: true } }] },
+          { OR: [{ service_catalog_id: serviceCatalogId }, { service_catalog_id: null, ...{ applies_to_all_services: true, legacy_all_services: false } }] },
           { OR: [{ valid_from: null }, { valid_from: { lte: now } }] },
           { OR: [{ valid_to: null }, { valid_to: { gte: now } }] },
         ],
@@ -176,6 +176,7 @@ function mapTariffRecord(record: {
   readonly price_table_id: string;
   readonly service_catalog_id: string | null;
   readonly applies_to_all_services?: boolean;
+  readonly legacy_all_services?: boolean;
   readonly customer_id: string | null;
   readonly name: string | null;
   readonly unit_price: Prisma.Decimal;
@@ -198,6 +199,7 @@ function mapTariffRecord(record: {
     priceTableId: record.price_table_id,
     serviceCatalogId: record.service_catalog_id ?? undefined,
     appliesToAllServices: record.applies_to_all_services,
+    legacyAllServices: record.legacy_all_services,
     customerId: record.customer_id ?? undefined,
     name: record.name ?? undefined,
     unitPrice: Number(record.unit_price),

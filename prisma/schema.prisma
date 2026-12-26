@@ -2494,6 +2494,7 @@ model Tariff {
   price_table_id     String          @db.Uuid
   service_catalog_id String?         @db.Uuid
   applies_to_all_services Boolean     @default(false)
+  legacy_all_services Boolean         @default(false)
   customer_id        String?         @db.Uuid
   name               String?
   unit_price         Decimal         @db.Decimal(12, 2)

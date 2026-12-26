@@ -18,6 +18,7 @@ export type Tariff = {
   readonly priceTableId: string;
   readonly serviceCatalogId?: string;
   readonly appliesToAllServices?: boolean;
+  readonly legacyAllServices?: boolean;
   readonly customerId?: string;
   readonly name?: string;
   readonly unitPrice: number;
