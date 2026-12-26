@@ -128,18 +128,25 @@ test("list: filtro por status e por placa; escopo por tenant", async () => {
 
 // ── D-Ω5P-09 — veículo não identificado (caso de negócio, não erro) ──────────────────────────────────────────
 
-test("unidentified=true + reason (sem placa) → OK", async () => {
+// D-DONO-2412-RECIBO-CRITERIOS: a placa é critério da abertura. Carro sem placa física usa a do registro, obtida pelo chassi.
+test("não identificado: sem placa → 422; com a placa do registro → abre", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, {
+  const entry = {
     ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "X",
     vehicle_unidentified: true,
     unidentified_reason: "Placa e chassi adulterados",
-  });
+  };
+  await assert.rejects(
+    () => service.create(a, entry),
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 422 && e.reason === "creation_requirement_missing",
+  );
+  assert.equal((await service.list(a, {})).total, 0);
+  const process = await service.create(a, { ...entry, vehicle_plate: "ABC1D23" });
   assert.equal(process.vehicleUnidentified, true);
-  assert.equal(process.vehiclePlate, undefined);
+  assert.equal(process.vehiclePlate, "ABC1D23");
 });
 
 test("unidentified=true SEM reason → 400 unidentified_reason_required (CHECK identity no app)", async () => {
@@ -150,11 +157,11 @@ test("unidentified=true SEM reason → 400 unidentified_reason_required (CHECK i
   );
 });
 
-test("identificado SEM nenhum identificador → 400 vehicle_identifier_required", async () => {
+test("identificado SEM nenhum identificador → 422 creation_requirement_missing", async () => {
   const service = setup();
   await assert.rejects(
     () => service.create(actor(), { profile_id: randomUUID(), origin_authority: "X" }),
-    (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "vehicle_identifier_required",
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 422 && e.reason === "creation_requirement_missing",
   );
 });
 
