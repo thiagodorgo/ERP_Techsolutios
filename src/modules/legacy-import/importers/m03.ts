@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 
+import { isLegacyPaymentCredential } from "../card-screening.mjs";
+import type { LegacyColumnDestination, LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
+import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
+import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
+
 /** Fontes financeiras antigas; a lista não habilita a leitura ou a importação. */
 export const M03_ARCHIVE_FINANCIAL_SOURCES = [
   "auto_socorro_planilha", "conta_corrente", "contas", "itens_planilha",
@@ -146,4 +151,73 @@ export function composePhysicalPayload(slices: readonly Readonly<Record<string, 
     }
   }
   return { ...result };
+}
+
+export const M03_KEY_COLUMNS = {
+  auto_socorro_planilha: "asp_id",
+  conta_corrente: "cc_id",
+  contas: "ct_id",
+  itens_planilha: "it_id",
+  itens_planilha_setor: "its_id",
+  patios_planilha: "pap_id",
+  plataforma: "pl_id",
+  plataforma_pessoa: "pp_id",
+  plataforma_valores: "pv_id",
+  tipo_veiculo: "tv_id",
+  veiculos: "ve_id",
+  veiculos_adicional: "vea_id",
+  veiculos_custo: "vc_id",
+  veiculos_itens: "vei_id",
+} satisfies Record<M03SourceTable, string>;
+
+type M03YardCarrier = { kind: "organization" } | { kind: "yard" | "vehicle"; column: string };
+export const M03_YARD_CARRIERS = {
+  auto_socorro_planilha: { kind: "organization" },
+  conta_corrente: { kind: "organization" },
+  contas: { kind: "organization" },
+  itens_planilha: { kind: "organization" },
+  itens_planilha_setor: { kind: "organization" },
+  patios_planilha: { kind: "yard", column: "pap_patio" },
+  plataforma: { kind: "organization" },
+  plataforma_pessoa: { kind: "organization" },
+  plataforma_valores: { kind: "organization" },
+  tipo_veiculo: { kind: "organization" },
+  veiculos: { kind: "yard", column: "ve_patio" },
+  veiculos_adicional: { kind: "vehicle", column: "vea_id_veic" },
+  veiculos_custo: { kind: "vehicle", column: "vc_id_veic" },
+  veiculos_itens: { kind: "vehicle", column: "vei_id_veic" },
+} as const satisfies Record<M03SourceTable, M03YardCarrier>;
+
+const CENT_FIELDS = new Set([
+  "asp_valor", "cc_saldo", "its_valor", "its_valor_novo", "pap_valor", "pv_valor",
+  "ve_valor", "vea_val_pendencias", "vei_valtotal", "vei_valunit",
+]);
+
+export function compileM03ColumnPlan(
+  rows: readonly LegacyColumnInventoryRow[],
+): readonly LegacyColumnPlan[] {
+  assertM03Inventory(rows.map(({ itemId }) => itemId));
+  return rows.map((item) => {
+    const [table, column] = item.itemId.split(".");
+    let destination: LegacyColumnDestination;
+    if (isLegacyPaymentCredential(table, column)) destination = "credential_removed";
+    else if (item.usage === "sempre_vazia") destination = "structure_only";
+    else if (CENT_FIELDS.has(column)) destination = "money_transport";
+    else if (item.description === "correspondencia → LegacyRecordMap") destination = "record_map";
+    else if (item.description === "sem_destino → (sem destino)") destination = "historical_fallback";
+    else if (item.description.startsWith("trabalho → ")) destination = "work_transport";
+    else if (item.description === "historico → HistoricalRecord") destination = "historical_record";
+    else throw new Error("legacy_m03_invalid_destination");
+    return { ...item, table, column, destination };
+  });
+}
+
+export type M03Destination = "archive" | "work" | "hold" | "removed-secret";
+export function classifyM03Row(row: {
+  readonly periodState: LegacyHistoricalRecordInput["periodState"];
+  readonly issues: readonly Pick<LegacyImportIssueDraft, "severity" | "issueCode">[];
+}): M03Destination {
+  if (row.issues.some((issue) => issue.severity !== "info")) return "hold";
+  if (row.issues.some((issue) => issue.issueCode === "CREDENTIAL_REMOVED")) return "removed-secret";
+  return row.periodState === "open" ? "work" : "archive";
 }

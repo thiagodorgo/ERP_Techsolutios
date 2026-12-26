@@ -151,11 +151,16 @@ export function decimalToCents(value: unknown, itemId: string): string | null {
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
     throw new Error(`legacy_money_invalid:${itemId}`);
   }
+  if (typeof value === "number" && !isExactLegacyMoneyNumber(value)) throw new Error(`legacy_money_invalid:${itemId}`);
   const normalized = String(value).trim().replace(",", ".");
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(normalized);
   if (!match) throw new Error(`legacy_money_invalid:${itemId}`);
   const cents = BigInt(match[2]!) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
   return `${match[1] === "-" ? "-" : ""}${cents}`;
+}
+
+function isExactLegacyMoneyNumber(value: number): boolean {
+  return Number.isFinite(value) && Math.abs(value) < 1e13 && /^-?\d+(\.\d{1,2})?$/.test(String(value));
 }
 
 function keyPart(value: unknown, column: string): string {
@@ -170,6 +175,6 @@ function jsonValue(value: unknown, itemId: string): unknown {
   throw new Error(`legacy_value_invalid:${itemId}`);
 }
 
-function canonicalJson(value: Readonly<Record<string, unknown>>): string {
+export function canonicalJson(value: Readonly<Record<string, unknown>>): string {
   return JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
 }

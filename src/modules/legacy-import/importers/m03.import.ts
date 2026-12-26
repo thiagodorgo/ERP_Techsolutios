@@ -1,0 +1,187 @@
+import { createHash } from "node:crypto";
+
+import { legacyCardDerivative, legacyCardOccurrences, LEGACY_CARD_POLICY } from "../card-sanitizer.js";
+import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
+import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
+import type { LegacyHistoricalRecordInput, LegacyImportBatchIdentity } from "../legacy-import.types.js";
+import { canonicalJson, decimalToCents, transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
+import {
+  classifyM03Row, compileM03ColumnPlan, composePhysicalPayload, M03_ARCHIVE_FINANCIAL_SOURCES, M03_KEY_COLUMNS,
+  M03_YARD_CARRIERS, type M03Destination, type M03SourceTable,
+} from "./m03.js";
+
+export type M03ArchiveSource = {
+  readonly inventory: readonly LegacyColumnInventoryRow[];
+  readonly rows: Readonly<Partial<Record<M03SourceTable, readonly LegacySourceRow[]>>>;
+};
+
+export type M03ArchiveCounters = {
+  readonly read: number;
+  readonly written: number;
+  readonly held: number;
+  readonly structureOnly: number;
+  readonly work: number;
+};
+
+export type M03ArchiveRow = {
+  readonly record: LegacyHistoricalRecordInput;
+  readonly issues: readonly LegacyImportIssueDraft[];
+  readonly destination: M03Destination;
+  readonly yardSourceKey: string | null;
+  readonly expectsYard: boolean;
+};
+
+export type M03ArchiveCheckpoint = {
+  readonly identity: string;
+  readonly table: M03SourceTable | null;
+  readonly lastKey: string | null;
+  readonly totals: M03ArchiveCounters;
+  readonly complete: boolean;
+};
+
+export type M03ArchiveInput = LegacyImportBatchIdentity & {
+  readonly importBatchId: string;
+  readonly sourceSystem: string;
+  readonly actorUserId?: string | null;
+  readonly expected: M03ArchiveCheckpoint | null;
+  readonly page: readonly M03ArchiveRow[];
+  readonly identity: string;
+  readonly complete: boolean;
+};
+
+export function m03SourceKey(row: LegacySourceRow, table: M03SourceTable): string {
+  const value = row[M03_KEY_COLUMNS[table]];
+  if (!["number", "bigint", "string"].includes(typeof value)
+    || typeof value === "number" && !Number.isSafeInteger(value)
+    || !String(value).trim() || String(value).length > 512) {
+    throw new Error("legacy_m03_source_key_invalid");
+  }
+  return String(value);
+}
+
+export const m03Cursor = (table: string, key: string) => JSON.stringify([table, key]);
+
+export function composeM03Archive(
+  sourceSystem: string,
+  source: M03ArchiveSource,
+  core: ReadonlyMap<string, LegacyHistoricalRecordInput>,
+  vehicleYards: ReadonlyMap<string, string>,
+  sourceOrganizationMap: Readonly<Record<string, string>>,
+): readonly M03ArchiveRow[] {
+  const plan = compileM03ColumnPlan(source.inventory);
+  if (Object.keys(source.rows).some((table) => !Object.hasOwn(M03_KEY_COLUMNS, table))) {
+    throw new Error("legacy_m03_table_unknown");
+  }
+  const result: M03ArchiveRow[] = [];
+  const seen = new Set<string>();
+  for (const table of M03_ARCHIVE_FINANCIAL_SOURCES) {
+    const columns = plan.filter((column) => column.table === table);
+    for (const row of source.rows[table] ?? []) {
+      const key = m03SourceKey(row, table);
+      const identity = m03Cursor(table, encodeURIComponent(key));
+      if (seen.has(identity)) throw new Error("legacy_m03_duplicate_source_key");
+      seen.add(identity);
+      const original = core.get(identity);
+      result.push(transformM03Row(sourceSystem, table, row, columns, original, vehicleYards, sourceOrganizationMap));
+    }
+  }
+  return result.sort((left, right) => {
+    const a = m03Cursor(left.record.sourceTable, left.record.sourceKey);
+    const b = m03Cursor(right.record.sourceTable, right.record.sourceKey);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+function transformM03Row(
+  sourceSystem: string, table: M03SourceTable, raw: LegacySourceRow,
+  columns: readonly LegacyColumnPlan[], core: LegacyHistoricalRecordInput | undefined,
+  vehicleYards: ReadonlyMap<string, string>, sourceOrganizationMap: Readonly<Record<string, string>>,
+): M03ArchiveRow {
+  const matches = [...legacyCardOccurrences(raw)];
+  const row = LEGACY_CARD_POLICY.screenRow(raw, table, matches);
+  const key = m03SourceKey(row, table);
+  if (key !== m03SourceKey(raw, table)) throw new Error("legacy_import_sensitive_source_key");
+  const carrier = M03_YARD_CARRIERS[table];
+  const keyColumn = M03_KEY_COLUMNS[table];
+  const allowed = new Set([keyColumn, ...columns.map(({ column }) => column)]);
+  if (carrier.kind !== "organization") allowed.add(carrier.column);
+  if (Object.keys(raw).some((name) => !allowed.has(name)) || columns.some(({ column }) => !Object.hasOwn(raw, column))) {
+    throw new Error("legacy_m03_row_columns_mismatch");
+  }
+  const issues: LegacyImportIssueDraft[] = [];
+  const ref = legacyIssueKeyRef(sourceSystem, table, key);
+  const issue = (issueCode: LegacyImportIssueDraft["issueCode"], severity: LegacyImportIssueDraft["severity"], reason: string) => {
+    issues.push({ sourceTable: table, sourceKeyRef: ref, issueCode, severity, reason });
+  };
+  const image = Object.fromEntries([...allowed].map((column) => [column, row[column] ?? null]));
+  const effective = columns.map((column): LegacyColumnPlan => {
+    const name = column.column;
+    const value = image[name];
+    if (column.destination === "credential_removed" && value !== null && value !== "") {
+      issue("CREDENTIAL_REMOVED", "info", name);
+    }
+    if (column.destination === "record_map" && matches.some((match) => match.column === name)) {
+      return { ...column, destination: "historical_record" };
+    }
+    if (column.destination === "structure_only" && value !== null && value !== "") {
+      issue("UNKNOWN_CODE", "blocking", name);
+      return { ...column, destination: "historical_record" };
+    }
+    if (column.destination === "money_transport" && value !== null && value !== "") {
+      try {
+        decimalToCents(typeof value === "string" ? value : undefined, column.itemId);
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith("legacy_money_")) throw error;
+        issue("MONEY_UNEXPLAINED", "blocking", name);
+        return { ...column, destination: "historical_record" };
+      }
+    }
+    return column;
+  });
+  for (const name of allowed) {
+    if (!effective.some(({ column }) => column === name)) {
+      effective.push({ itemId: table + "." + name, description: "", usage: "", table, column: name, destination: "historical_record" });
+    }
+  }
+  for (const column of new Set(matches.map((match) => match.column))) {
+    issue("DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO", "review", allowed.has(column) ? column : "campo_desconhecido");
+  }
+  if (matches.length > 0) {
+    issue("UNKNOWN_CODE", "blocking", "Conteúdo retido para conferência.");
+  }
+  const item = transformLegacyRow({ sourceSystem, table, keyColumns: [keyColumn], columns: effective }, image);
+  const derived = table === "conta_corrente" ? legacyCardDerivative(image) : {};
+  const payload = composePhysicalPayload([core?.payload ?? {}, item.record.payload, derived]);
+  const record = {
+    ...item.record,
+    businessDate: core?.businessDate ?? item.record.businessDate,
+    periodState: core?.periodState ?? item.record.periodState,
+    branchId: core?.branchId ?? resolveSourceBranch(table, image, sourceOrganizationMap),
+    payload,
+    integritySha256: createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex"),
+    attachments: [...(core?.attachments ?? []), ...item.record.attachments],
+    recordMaps: [
+      ...(core?.recordMaps ?? []), ...item.record.recordMaps,
+      { sourceTable: table, sourceKey: key, relationType: "1:1" as const },
+    ],
+  };
+  const yardValue = carrier.kind === "organization" ? null : image[carrier.column] ?? core?.payload[carrier.column] ?? null;
+  const yardKey = typeof yardValue === "string" || typeof yardValue === "number" ? String(yardValue) : null;
+  const yardSourceKey = carrier.kind === "vehicle" && yardKey ? vehicleYards.get(yardKey) ?? null : yardKey;
+  return {
+    record,
+    issues: [...item.issues, ...issues],
+    destination: classifyM03Row({ ...record, issues: [...item.issues, ...issues] }),
+    yardSourceKey,
+    expectsYard: carrier.kind !== "organization",
+  };
+}
+
+function resolveSourceBranch(table: string, row: LegacySourceRow, map: Readonly<Record<string, string>>): string | null {
+  const column = Object.keys(row).find((key) => key.endsWith("_empresa"));
+  if (!column || row[column] == null || row[column] === "") return null;
+  const key = String(row[column]).trim();
+  if (!Object.hasOwn(map, key)) throw new Error("legacy_m03_branch_mapping_missing:" + table);
+  return map[key];
+}
