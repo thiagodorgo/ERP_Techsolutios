@@ -124,3 +124,20 @@ test('token integral emitido antes do vencimento é barrado depois do prazo', as
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/v1/users/me/personal-data`, { method: 'PATCH', headers })).status, 204);
   } finally { personalDataAccess.check = oldCheck; sessionLiveness.check = original; await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
+
+test('GET me devolve prazo e campos pessoais faltantes', async () => {
+  const express = (await import('express')).default;
+  const { createMeRouter } = await import('../src/modules/auth/routes/me.routes.js');
+  const service = { getUserForTenant: async () => ({ id: 'u', name: 'Pessoa', email: 'p@example.invalid', status: 'active' }), getTenantForActor: async () => ({ id: 't', name: 'Org', status: 'active' }) };
+  const personal = { falta: ['cpf'], prazoEm: '2026-12-03T00:00:00.000Z', bloqueado: false };
+  const app = express();
+  app.use((req, _res, next) => { req.actor = { userId: 'u', tenantId: 't', email: 'p@example.invalid', roles: [], authType: 'jwt' }; next(); }, createMeRouter(service as never, undefined, undefined, async () => personal));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('endereço ausente');
+    const response = await fetch(`http://127.0.0.1:${address.port}/me`);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data.personalData, personal);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
