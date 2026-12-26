@@ -943,7 +943,8 @@ if (!connectionString) {
     for (const key of ROLE_PERMISSIONS.finance) {
       await admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(admin, key)).id } });
     }
-    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: org.tenantId, name, address: "x" } })).id;
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org.tenantId);
+    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: branchId, name, address: "x" } })).id;
     const accountId = (await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Conta", kind: "bank", currency: "BRL" } })).id;
     const seed = async (yardId: string): Promise<Record<string, string>> => ({
       "financial-titles": (

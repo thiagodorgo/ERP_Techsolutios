@@ -142,9 +142,11 @@ if (!connectionString) {
       "INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')",
       seed.managerTenant, seed.tenantA, seed.group,
     );
-    seed.yardA = (await admin.yard.create({ data: { tenant_id: seed.tenantA, name: "Pátio A", address: "Rua Sintética, 1" } })).id;
-    seed.yardB = (await admin.yard.create({ data: { tenant_id: seed.tenantA, name: "Pátio B", address: "Rua Sintética, 2" } })).id;
-    await admin.yard.create({ data: { tenant_id: seed.tenantZ, name: "Pátio Z", address: "Rua Sintética, 3" } });
+    const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, seed.tenantA);
+    const branchZ = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, seed.tenantZ);
+    seed.yardA = (await admin.yard.create({ data: { tenant_id: seed.tenantA, branch_id: branchA, name: "Pátio A", address: "Rua Sintética, 1" } })).id;
+    seed.yardB = (await admin.yard.create({ data: { tenant_id: seed.tenantA, branch_id: branchA, name: "Pátio B", address: "Rua Sintética, 2" } })).id;
+    await admin.yard.create({ data: { tenant_id: seed.tenantZ, branch_id: branchZ, name: "Pátio Z", address: "Rua Sintética, 3" } });
 
     const newUser = async (label: string) => {
       const email = `seg-fiscal-${label}-${tag}@example.test`;

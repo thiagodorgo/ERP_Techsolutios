@@ -202,7 +202,8 @@ if (!connectionString) {
     }
     filial = (await admin.branch.create({ data: { tenant_id: org, name: `Filial ${tag}`, code: `F${tag}`, kind: "FILIAL" } })).id;
     patioA = (await admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio A ${tag}`, address: "Rua Um" } })).id;
-    patioB = (await admin.yard.create({ data: { tenant_id: org, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
+    const filialB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org);
+    patioB = (await admin.yard.create({ data: { tenant_id: org, branch_id: filialB, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
     equipe = (await admin.team.create({ data: { tenant_id: org, name: `Equipe ${tag}` } })).id;
     outraEquipe = (await admin.team.create({ data: { tenant_id: org, name: `Outra equipe ${tag}` } })).id;
 
@@ -812,7 +813,7 @@ if (!connectionString) {
 
   test("T-15 a organizacao nunca fica sem administrador ativo com a empresa inteira", async (t) => {
     const novoPatio = async (tenantId: string): Promise<string> =>
-      (await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: "Rua Um" } })).id;
+      (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId), name: `Pátio ${tag}`, address: "Rua Um" } })).id;
     const preparar = async (rotulo: string): Promise<{ tenantId: string; patio: string }> => {
       const orgNova = await novaOrganizacao(h!, rotulo, { roleKey: "viewer" });
       await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], orgNova.tenantId);
