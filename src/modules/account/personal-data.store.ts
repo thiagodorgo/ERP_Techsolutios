@@ -6,8 +6,11 @@ import { acquireNamedLockExclusive } from "../../database/financial-period-lock.
 export type PersonalScope = { tenantId: string; userId: string };
 export type PersonalPatch = { cpf?: string; phone?: string; name?: string; email?: string };
 export type PersonalRecord = PersonalScope & { name: string; email: string; origin: string | null; cpf: string | null; phone: string | null; clockStartedAt: Date | null; completedAt: Date | null; nameConfirmedAt: Date | null; emailConfirmedAt: Date | null };
+export type PersonalSession = { accessToken: string; access_token: string; expiresIn: number; roles: string[]; permissions: string[]; must_change_password: boolean };
+export type PersonalFinalize = (record: PersonalRecord, tx?: Prisma.TransactionClient) => Promise<PersonalSession>;
+export type SavedPersonalRecord = PersonalRecord & { session?: PersonalSession };
 export interface PersonalDataStore {
-  patch(scope: PersonalScope, patch: PersonalPatch): Promise<PersonalRecord | null>;
+  patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null>;
 }
 export class MemoryPersonalDataStore implements PersonalDataStore {
   private readonly rows = new Map<string, PersonalRecord>();
@@ -21,19 +24,20 @@ export class MemoryPersonalDataStore implements PersonalDataStore {
     row.clockStartedAt ??= now;
     return personalDataDeadline(row.clockStartedAt, now);
   }
-  async patch(scope: PersonalScope, patch: PersonalPatch): Promise<PersonalRecord | null> {
+  async patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null> {
     const row = this.rows.get(this.key(scope));
     if (!row) return null;
     if (patch.cpf && [...this.rows.values()].some(other => other.tenantId === scope.tenantId && other.userId !== scope.userId && other.cpf === patch.cpf)) throw new Error("cpf_already_used");
     const updated = { ...row, cpf: patch.cpf ?? row.cpf, phone: patch.phone ?? row.phone, name: patch.name ?? row.name, email: patch.email ?? row.email, nameConfirmedAt: patch.name ? new Date() : row.nameConfirmedAt, emailConfirmedAt: patch.email ? new Date() : row.emailConfirmedAt };
     if (updated.cpf && updated.phone && updated.nameConfirmedAt && updated.emailConfirmedAt) updated.completedAt = updated.completedAt ?? new Date();
+    const session = updated.completedAt && finalize ? await finalize(updated) : undefined;
     this.rows.set(this.key(scope), updated);
-    return { ...updated };
+    return { ...updated, ...(session ? { session } : {}) };
   }
 }
 export class PrismaPersonalDataStore implements PersonalDataStore {
   constructor(private readonly prisma: PrismaClient) {}
-  async patch(scope: PersonalScope, patch: PersonalPatch): Promise<PersonalRecord | null> {
+  async patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null> {
     const result = await withTenantRls(this.prisma, scope.tenantId, async tx => {
       await acquireNamedLockExclusive(tx, `personal-data:${scope.tenantId}`);
       const row = await tx.user.findFirst({ where: { id: scope.userId, tenant_id: scope.tenantId }, select: { id: true, tenant_id: true, name: true, email: true, document_key: true, phone: true, personal_data_origin: true, personal_data_clock_started_at: true, personal_data_completed_at: true } });
@@ -51,10 +55,15 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
       const cpf = patch.cpf ?? row.document_key;
       const phone = patch.phone ?? row.phone;
       const completedAt = cpf && phone && nameConfirmedAt && emailConfirmedAt ? row.personal_data_completed_at ?? new Date() : null;
+      if (patch.email && patch.email !== row.email) {
+        await tx.localAuthCredential.updateMany({ where: { tenant_id: scope.tenantId, user_id: scope.userId }, data: { email: patch.email } });
+      }
       const saved = await tx.user.update({ where: { id: row.id }, data: { document_key: cpf, phone, name: patch.name ?? row.name, email: patch.email ?? row.email, personal_data_completed_at: completedAt } });
       await tx.$executeRaw`UPDATE users SET personal_data_name_confirmed_at = ${nameConfirmedAt}, personal_data_email_confirmed_at = ${emailConfirmedAt} WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
       await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_updated", entity: "user", entity_id: scope.userId, metadata: { completed: !!completedAt } } });
-      return { tenantId: saved.tenant_id, userId: saved.id, name: saved.name, email: saved.email, origin: saved.personal_data_origin, cpf: saved.document_key, phone: saved.phone, clockStartedAt: saved.personal_data_clock_started_at, completedAt: saved.personal_data_completed_at, nameConfirmedAt, emailConfirmedAt };
+      const record: PersonalRecord = { tenantId: saved.tenant_id, userId: saved.id, name: saved.name, email: saved.email, origin: saved.personal_data_origin, cpf: saved.document_key, phone: saved.phone, clockStartedAt: saved.personal_data_clock_started_at, completedAt: saved.personal_data_completed_at, nameConfirmedAt, emailConfirmedAt };
+      const session = completedAt && finalize ? await finalize(record, tx) : undefined;
+      return { ...record, ...(session ? { session } : {}) };
     });
     if (result === "duplicate") throw new Error("cpf_already_used");
     return result;

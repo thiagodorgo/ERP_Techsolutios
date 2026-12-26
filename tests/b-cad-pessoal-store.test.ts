@@ -31,3 +31,23 @@ test("relógio começa uma vez apenas para origem antiga e bloqueia exatamente e
   assert.equal(due?.prazoEm, "2026-12-03T12:00:00.000Z");
   assert.equal(due?.bloqueado, true);
 });
+
+test("falha ao preparar sessão preserva dados antes da conclusão", async () => {
+  const store = new MemoryPersonalDataStore();
+  store.seed({ tenantId: "a", userId: "1", name: "Pessoa", email: "um@example.invalid", origin: "legacy" });
+  const complete = { cpf: "52998224725", phone: "11999999999", name: "Pessoa", email: "um@example.invalid" };
+  await assert.rejects(store.patch({ tenantId: "a", userId: "1" }, complete, async () => { throw new Error("assinatura_indisponivel"); }), /assinatura_indisponivel/);
+  const after = await store.patch({ tenantId: "a", userId: "1" }, { phone: "11888888888" });
+  assert.equal(after?.cpf, null);
+  assert.equal(after?.completedAt, null);
+});
+
+test("conclusão devolve sessão preparada na mesma operação", async () => {
+  const { PersonalDataService } = await import("../src/modules/account/personal-data.service.js");
+  const store = new MemoryPersonalDataStore();
+  store.seed({ tenantId: "a", userId: "1", name: "Pessoa", email: "um@example.invalid", origin: "legacy" });
+  const service = new PersonalDataService(store, async () => ({ accessToken: "nova-sessao", access_token: "nova-sessao", expiresIn: 900, roles: ["tenant_admin"], permissions: [], must_change_password: false }));
+  const result = await service.patch({ tenantId: "a", userId: "1" }, { cpf: "52998224725", phone: "11999999999", name: "Pessoa", email: "um@example.invalid" });
+  assert.equal(result.completed, true);
+  assert.equal(result.session?.accessToken, "nova-sessao");
+});
