@@ -15,6 +15,7 @@ function isCivilDate(value: unknown): value is string {
 }
 
 export function parseBillingReportQuery(input: Record<string, unknown>): BillingVehiclesQuery {
+  if (input.tenant_id !== undefined || input.tenantId !== undefined) throw new Error("INVALID_BILLING_QUERY");
   if (input.view !== "vehicles" || !isCivilDate(input.from) || !isCivilDate(input.to) || input.from > input.to) {
     throw new Error("INVALID_BILLING_QUERY");
   }

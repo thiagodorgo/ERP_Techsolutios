@@ -27,3 +27,7 @@ test("F1: valida situação e seleção de ajuste", () => {
   assert.throws(() => parseBillingReportQuery({ ...base, situation: "unknown" }));
   assert.throws(() => parseBillingReportQuery({ ...base, with_adjustment: "0" }));
 });
+
+test("F1: rejeita filtro de organização no pedido", () => {
+  assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", tenant_id: "other" }), /INVALID_BILLING_QUERY/);
+});

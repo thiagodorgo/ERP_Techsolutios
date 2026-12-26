@@ -132,3 +132,10 @@ test("F1: janela civil respeita horário de verão histórico e transição", as
   assert.equal(transition.settled_at.gte.toISOString(), "2018-11-04T03:00:00.000Z");
   assert.equal(transition.settled_at.lt.toISOString(), "2018-11-05T02:00:00.000Z");
 });
+
+test("F1: fonte rejeita filtros ainda não implementados antes de acessar banco", async () => {
+  const { PrismaBillingSource } = await import("../src/modules/reports/billing/billing.repository.js");
+  const source = new PrismaBillingSource({} as never);
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  await assert.rejects(source.list("org", scope, { view: "vehicles", from: "2018-01-01", to: "2018-01-31", groupBy: "yard" }), /BILLING_FILTER_NOT_IMPLEMENTED/);
+});
