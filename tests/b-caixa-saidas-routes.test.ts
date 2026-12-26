@@ -29,3 +29,26 @@ test("rota isolada recusa quem não tem a chave antes de chamar o serviço", asy
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("consulta e alteração do limite recusam quem não tem autorização", async () => {
+  const app = express();
+  app.use(express.json());
+  app.use(createCashOutRouter());
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    for (const method of ["GET", "PATCH"]) {
+      const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/cash-out-limit`, {
+        method, headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" },
+        ...(method === "PATCH" ? { body: JSON.stringify({ limit_cents: 100 }) } : {}),
+      });
+      assert.equal(response.status, 403);
+      const body = await response.json() as { error?: { message?: string } };
+      assert.match(body.error?.message ?? "", /charging:cash_out_approve/);
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

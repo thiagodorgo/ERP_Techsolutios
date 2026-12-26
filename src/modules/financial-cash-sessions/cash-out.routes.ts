@@ -4,16 +4,27 @@ import { requirePermission, requireTenantContext } from "../core-saas/middleware
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
+import { CashOutLimitService } from "./cash-out-limit.js";
 import { CashOutPaymentService } from "./cash-out-payment.service.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 
 export type CashOutServiceResolver = () => Promise<Pick<CashOutPaymentService, "register">>;
+export type CashOutLimitServiceResolver = () => Promise<Pick<CashOutLimitService, "read" | "write">>;
 
 /** Não montar no app até a F2 instalar a permissão definitiva e suas concessões. */
-export function createCashOutRouter(resolveService: CashOutServiceResolver = defaultService): Router {
+export function createCashOutRouter(resolveService: CashOutServiceResolver = defaultService, resolveLimit: CashOutLimitServiceResolver = defaultLimitService): Router {
   const router = Router();
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+  const limitGate = [requirePermission("charging:settle"), requirePermission("screen:impound_settlement"), requirePermission("charging:cash_out_approve" as Permission)]; // CASH_OUT_APPROVE_GATE
+  router.get("/yard-cash-sessions/cash-out-limit", ...limitGate, handleAsyncRoute(async (request, response) => {
+    const value = await (await resolveLimit()).read(requireTenantContext(request));
+    response.json({ data: { limit_cents: value } });
+  }));
+  router.patch("/yard-cash-sessions/cash-out-limit", ...limitGate, handleAsyncRoute(async (request, response) => {
+    const value = await (await resolveLimit()).write(requireTenantContext(request), (request.body ?? {}) as Record<string, unknown>);
+    response.json({ data: { limit_cents: value } });
+  }));
   // A chave literal ainda não existe no catálogo nesta F1: o cast não concede nada e o portão falha fechado.
   router.post("/yard-cash-sessions/:cashSessionId/cash-outs",
     requirePermission("charging:settle"),
@@ -38,4 +49,13 @@ function defaultService(): Promise<CashOutPaymentService> {
     import("./financial-cash-session-prisma.repository.js"),
   ]).then(([database, repository]) => new CashOutPaymentService(new repository.PrismaCashOutPaymentUow(database.prisma)));
   return servicePromise;
+}
+
+let limitServicePromise: Promise<CashOutLimitService> | undefined;
+function defaultLimitService(): Promise<CashOutLimitService> {
+  limitServicePromise ??= Promise.all([
+    import("../../database/prisma.js"),
+    import("./financial-cash-session-prisma.repository.js"),
+  ]).then(([database, repository]) => new CashOutLimitService(new repository.PrismaCashOutLimitUow(database.prisma)));
+  return limitServicePromise;
 }
