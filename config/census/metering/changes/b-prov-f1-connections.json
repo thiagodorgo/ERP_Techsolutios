@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"b-prov-f1-connections","reason":"Inclui conexões de provedores e credenciais com RLS obrigatório.","decisionRef":"EM-GLOBAL-custo-no-rateio","operations":[{"kind":"include","table":"provider_connections"},{"kind":"include","table":"provider_connection_credentials"}]}
