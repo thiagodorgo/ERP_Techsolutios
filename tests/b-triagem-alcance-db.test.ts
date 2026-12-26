@@ -7,7 +7,8 @@ import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.
 import {
   COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, noPortal, novaCredencial, novaPlaca, novaUnidade, pedir, pessoa, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
-import { novaPessoa, type Pessoa } from "./helpers/work-order-yard.js";
+import { gravarAlcance, novaPessoa, type Pessoa } from "./helpers/work-order-yard.js";
+import { requestJson } from "./helpers/auth-identity-fixture.js";
 
 // Cada pessoa só chega aos pedidos dos pátios dela, e cada órgão só ao próprio pedido, mesmo quando o veículo é o mesmo.
 
@@ -307,5 +308,21 @@ if (!databaseUrl) {
     const resposta = await noConsole(m, operador, "GET", `/${absorvido.id}`);
     assert.equal(resposta.status, 200);
     assert.equal(resposta.body.data.mergedIntoId, null);
+  });
+  test("TRI leitura de aviso acompanha perda de alcance", async () => {
+    const m = await mundo();
+    const operador = await pessoa(m, "operator", { patios: [m.p1] });
+    const credential = await novaCredencial(m, m.unidade);
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, credential, { ...COMPLETO, plate })).status, 200);
+    const pedido = (await linhasDa(m, credential))[0]!;
+    const aviso = await m.h.admin.notification.findFirstOrThrow({ where: { tenant_id: m.org, recipient_user_id: operador.userId, source_id: pedido.id } });
+    const ler = () => requestJson(m.h.baseUrl, "/api/v1/notifications", { method: "GET", headers: operador.headers } as never);
+    const antes = (await ler()).body.data.find((item: any) => item.id === aviso.id);
+    assert.ok(antes.message.includes(plate));
+    await gravarAlcance(m.h.admin, m.org, operador.userId, { patios: [m.p2] });
+    const depois = (await ler()).body.data.find((item: any) => item.id === aviso.id);
+    assert.doesNotMatch(JSON.stringify(depois), new RegExp(`${plate}|${pedido.id}`));
+    assert.equal(depois.actionUrl, null);
   });
 }
