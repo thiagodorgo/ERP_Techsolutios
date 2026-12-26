@@ -66,6 +66,8 @@ if (!connectionString) {
     assert.equal(logs[0].liters.toString(), "20.5");
     assert.equal(logs[0].total_value?.toString(), "150");
     assert.equal(logs[0].odometer, 12345);
+    assert.equal(logs[0].payment_mode, "expense_report");
+    assert.equal(await h.admin.financialTitle.count({ where: { tenant_id: t.tenantId, source_type: "fuel_log", source_id: logs[0].id, deleted_at: null } }), 0);
     assert.equal(item.fuel_liters?.toString(), "20.5", "litros como decimal, nunca float");
     assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId } }), 0);
   });

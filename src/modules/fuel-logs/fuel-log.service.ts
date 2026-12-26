@@ -143,6 +143,11 @@ export class FuelLogService {
     return (await this.createOrReplay(actor, body)).entry;
   }
 
+  /** Entrada interna usada pelo lançamento originado de um relatório de despesas. */
+  async createFromExpenseReport(actor: FuelLogActorContext, body: RawRecord): Promise<FuelLogWithEfficiency> {
+    return this.createNew(actor, body, undefined, "expense_report");
+  }
+
   /**
    * B-FROTA-INTERLIGADA F0a — com `client_action_id`, o mesmo pedido enviado de novo (em sequência, em corrida ou depois de
    * a resposta se perder) devolve o abastecimento já gravado e não baixa o estoque outra vez. Mesma chave com outro
@@ -193,6 +198,7 @@ export class FuelLogService {
     actor: FuelLogActorContext,
     body: RawRecord,
     key: ClientActionKey | undefined,
+    internalPaymentMode?: "expense_report",
   ): Promise<FuelLogWithEfficiency> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
@@ -244,7 +250,7 @@ export class FuelLogService {
       odometer,
       station: parseOptionalStation(body.station),
       stationType: resolved.stationType,
-      paymentMode: (body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode,
+      paymentMode: (internalPaymentMode ?? body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode,
       paymentDueDate: (body.payment_due_date ?? body.paymentDueDate ?? deriveBusinessDate(parseFueledAt(body.fueled_at ?? body.fueledAt))) as string,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,

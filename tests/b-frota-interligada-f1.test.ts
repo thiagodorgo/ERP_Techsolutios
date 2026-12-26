@@ -123,3 +123,11 @@ test("[FI-03] corrigir o vencimento atualiza gasto e conta", async () => {
   const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
   assert.equal(title?.dueDate.toISOString().slice(0, 10), "2026-07-25");
 });
+
+test("[FI-06] abastecimento gerado pelo RDV guarda a forma reservada", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const created = await service.createFromExpenseReport(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  assert.equal(created.fuelLog.paymentMode, "expense_report");
+});
