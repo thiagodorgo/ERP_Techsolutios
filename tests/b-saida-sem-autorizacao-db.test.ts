@@ -769,6 +769,74 @@ if (!connectionString) {
     assert.equal(await dueCents(processId), 1100);
   });
 
+  // T-TP-02 DB complementar: a mesma permissão da saída e o recorte da origem são obrigatórios.
+  test("início exige transição, aprovação e alcance da origem", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const body = { ...(await order(processId)), destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardY, destination_spot_id: toSpot };
+    for (const who of [people.operador, people.liberacao, people.negado]) {
+      assert.deepEqual(reason(await exit(who, processId, body)), [403, "exit_authorization_required"]);
+      assert.deepEqual(await spotOf(fromSpot), { status: "OCCUPIED", current_process_id: processId });
+      assert.deepEqual(await spotOf(toSpot), { status: "FREE", current_process_id: null });
+    }
+    assert.deepEqual(reason(await exit(people.supervisorY, processId, body)), [404, "not_found"]);
+    assert.deepEqual(await query(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId), []);
+    await ok("supervisor da origem", exit(people.supervisor, processId, body), 201);
+    assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+  });
+
+  // T-TP-03 DB complementar: documento, referência e separação de funções também valem para a troca.
+  test("troca exige documento e motivo para quem conferiu sozinho", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const body = { ...(await order(processId)), destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardY, destination_spot_id: toSpot };
+    for (const [override, expected] of [
+      [{ document_id: undefined }, [422, "release_document_required"]],
+      [{ authority_reference: " " }, [422, "authority_reference_required"]],
+      [{ document_kind: "POLICE_REPORT" }, [422, "exit_document_kind_mismatch"]],
+    ] as const) {
+      assert.deepEqual(reason(await exit(people.supervisor, processId, { ...body, ...override })), expected);
+      assert.deepEqual(await spotOf(fromSpot), { status: "OCCUPIED", current_process_id: processId });
+      assert.deepEqual(await spotOf(toSpot), { status: "FREE", current_process_id: null });
+    }
+    await checkedLegacy(processId, people.supervisor);
+    assert.deepEqual(reason(await exit(people.supervisor, processId, body)), [409, "release_second_person_required"]);
+    assert.deepEqual(await query(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId), []);
+    await ok("motivo", exit(people.supervisor, processId, { ...body, same_person_reason: LEGACY_REASON }), 201);
+    const rows = await query<{ same_person_reason: string; authorization_document_id: string }>(`SELECT same_person_reason, authorization_document_id
+      FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId);
+    assert.deepEqual(rows, [{ same_person_reason: LEGACY_REASON, authorization_document_id: body.document_id }]);
+  });
+
+  // T-TP-04 DB complementar: destino deve ser ativo, da organização, diferente e conter a vaga escolhida.
+  test("início rejeita destino inválido sem alterar ocupação", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const otherSpot = await spot(a.yardX);
+    const entryBranch = (await query<{ branch_id: string }>(`SELECT branch_id FROM yards WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, a.yardX))[0]!.branch_id;
+    const inactiveYard = await one(`INSERT INTO yards (tenant_id, branch_id, name, address, active)
+      VALUES ($1::uuid, $2::uuid, $3, 'Rua', false) RETURNING id`, a.tenantId, entryBranch, `Inativo ${randomUUID()}`);
+    const inactiveSpot = await spot(inactiveYard);
+    const body = await order(processId);
+    for (const [yardId, spotId, expected] of [
+      [a.yardX, fromSpot, [422, "destination_yard_invalid"]],
+      [inactiveYard, inactiveSpot, [404, "destination_yard_not_found"]],
+      [b.yardX, toSpot, [404, "destination_yard_not_found"]],
+      [a.yardY, otherSpot, [400, "destination_spot_yard_mismatch"]],
+    ] as const) {
+      assert.deepEqual(reason(await exit(people.supervisor, processId, { ...body, destination_type: "SAME_TENANT_YARD",
+        destination_yard_id: yardId, destination_spot_id: spotId })), expected);
+      assert.deepEqual(await spotOf(fromSpot), { status: "OCCUPIED", current_process_id: processId });
+      assert.deepEqual(await spotOf(toSpot), { status: "FREE", current_process_id: null });
+      assert.deepEqual(await query(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId), []);
+    }
+    await ok("destino válido", exit(people.supervisor, processId, { ...body, destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
