@@ -10,6 +10,7 @@ import { getMemoryAuctionRepositoryForTests } from "./auction.service.js";
 import { distributeCascade, InMemoryAuctionSettlementRepository, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
 import {
   AuctionSettlementError,
+  legacySaleSettlementError,
   type CascadeClaim,
   type DistributeSettlementResult,
   type SettlementCycleResult,
@@ -71,6 +72,7 @@ export class AuctionSettlementService {
     const state = await this.auction.getState(actor.tenantId, normalizedId);
     const soldRound = findActiveSoldRound(state?.attempts ?? []);
     const soldAttempt = state?.attempts.find((attempt) => attempt.outcome === "SOLD" && attempt.roundNumber === soldRound);
+    if (soldAttempt?.origin === "LEGACY_IMPORT") throw legacySaleSettlementError();
     if (soldRound === undefined || soldAttempt?.soldAmount === undefined) {
       throw new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "settlement_sale_missing", "The settlement requires an effective recorded sale (SOLD) with a hammer amount.");
     }
@@ -133,6 +135,7 @@ export class AuctionSettlementService {
       processId: normalizedId,
       expectedFrom: "AUCTION_CLOSED",
       soldRound,
+      saleOrigin: soldAttempt.origin,
       hammerCents,
       allocations,
       ownerBalanceCents,
