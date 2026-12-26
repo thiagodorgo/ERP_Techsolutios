@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "TREM-03-2612-t13",
+  "reason": "Trem 03 de 26/12: acessos do último administrador (P-VOTOS-2512-39), da conta do pátio (F16) e da volta à vaga no estorno (M03-08b).",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx\tRAW-SQL($queryRaw)\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "B-CADASTROS-COMPLETOS F16: a conferência passou a travar também a conta atual na retirada; a chave vira ×2 neste mesmo evento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.endGrant\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "P-VOTOS-2512-39: trava só a linha da própria organização em `tenants` (`FOR NO KEY UPDATE`) antes de contar administradores, para duas quedas simultâneas não zerarem a organização. Sai opaca porque `tenants` não tem RLS. O id da organização é parâmetro da consulta. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X11 e X12)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.isLastActiveTenantAdmin\ttx\tRAW-SQL($queryRaw)\troles\tPARAMETRO(tx)\t×1",
+      "reason": "P-VOTOS-2512-39: lê o papel de administrador na contagem, ligado à atribuição da própria organização. Corre no `tx` de quem encerra a concessão, que já fixou a organização, e repete `tenant_id` no filtro. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X11 e X12)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.isLastActiveTenantAdmin\ttx\tRAW-SQL($queryRaw)\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "P-VOTOS-2512-39: lê as atribuições de papel para saber se resta outro administrador. Corre no `tx` de quem encerra a concessão, que já fixou a organização, e repete `tenant_id` no filtro. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X11 e X12)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.isLastActiveTenantAdmin\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "P-VOTOS-2512-39: conta os usuários ativos que são administradores. Corre no `tx` de quem encerra a concessão, que já fixou a organização, e repete `tenant_id` no filtro. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X11 e X12)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx\tRAW-SQL($queryRaw)\tfinancial_accounts\tPARAMETRO(tx)\t×2",
+      "reason": "B-GRV-PATIO-CONTA-ALHEIA e B-CADASTROS-COMPLETOS F16: trava (`FOR NO KEY UPDATE`) a conta escolhida e, na retirada, a conta atual do pátio, para não correr com a abertura do caixa. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository, cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no filtro. Provado em tests/b-cadsem-patio-conta-guarda-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.financialCashSession\tfinancialCashSession.findFirst\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
+      "reason": "B-CADASTROS-COMPLETOS F16: ao retirar a conta do pátio, lê só o id de um caixa aberto daquele pátio e conta; havendo, recusa. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository, cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no filtro. Provado em tests/b-cadsem-patio-conta-guarda-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.financialEntry\tfinancialEntry.findFirst\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "B-CADASTROS-COMPLETOS F16: ao retirar a conta do pátio, lê só o id de uma liquidação daquele pátio e conta; havendo, recusa. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository, cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no filtro. Provado em tests/b-cadsem-patio-conta-guarda-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.processCharge\tprocessCharge.findFirst\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "B-CADASTROS-COMPLETOS F16: ao retirar a conta do pátio, lê só o id de uma cobrança aberta do pátio; havendo, recusa. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository, cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no filtro. Provado em tests/b-cadsem-patio-conta-guarda-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.processCharge\tprocessCharge.findFirst.where.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-CADASTROS-COMPLETOS F16: ao retirar a conta do pátio, a mesma busca de cobrança aberta filtra o pátio pelo processo. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository, cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no filtro. Provado em tests/b-cadsem-patio-conta-guarda-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge.accrual.service.ts:new PrismaChargeRepository(client) PARAMETRO(client))\t×1",
+      "reason": "B-LEG-M03-08b: no estorno de saída indevida, o repositório de pátio recebe o mesmo cliente da transação do estorno e ocupa a vaga já travada, com `tenant_id` no filtro. Provado em tests/b-leg-m03-08a-reversal-db.test.ts."
+    }
+  ]
+}
