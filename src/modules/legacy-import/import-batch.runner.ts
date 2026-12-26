@@ -306,7 +306,11 @@ export class LegacyImportBatchRunner {
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
-      } = { nextTableIndex: safeInput.tables.length, complete: true };
+      } = {
+        ...(m03 ? checkpointFields(batch.checkpoint) : {}),
+        nextTableIndex: safeInput.tables.length,
+        complete: true,
+      };
       const m03Checkpoint = m03CheckpointOf(batch.checkpoint);
       if (m03Checkpoint) nextCheckpoint.m03 = m03Checkpoint;
       if (departmentResult) nextCheckpoint.departments = departmentResult;
@@ -752,6 +756,10 @@ function resolveBranchId(row: LegacySourceRow, map: Readonly<Record<string, stri
   return branchId;
 }
 
+function checkpointFields(checkpoint: unknown): Record<string, unknown> {
+  return checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint as Record<string, unknown> : {};
+}
+
 function m03CheckpointOf(checkpoint: unknown): M03ArchiveCheckpoint | null {
   if (!checkpoint || typeof checkpoint !== "object" || !("m03" in checkpoint)) return null;
   return checkpoint.m03 as M03ArchiveCheckpoint;
@@ -762,7 +770,7 @@ function prepareM03(input: RunLegacyImportInput) {
   if (!projection) return null;
   const reserved = new Set(M03_ARCHIVE_FINANCIAL_SOURCES.flatMap((table) =>
     (projection.rows[table] ?? []).map((row) => m03Cursor(table, encodeURIComponent(m03SourceKey(row, table))))));
-  const core = new Map<string, ReturnType<typeof transformLegacyRow>["record"]>();
+  const core = new Map<string, ReturnType<typeof transformLegacyRow>>();
   const vehicleYards = new Map<string, string>();
   const m03Vehicles = [...(projection.rows.veiculos ?? []), ...(input.tables.find((table) => table.name === "veiculos")?.rows ?? [])];
   for (const vehicle of m03Vehicles) {
@@ -788,7 +796,7 @@ function prepareM03(input: RunLegacyImportInput) {
         sourceSystem: input.sourceSystem, table: table.name, keyColumns: table.keyColumns,
         businessDateColumn: table.businessDateColumn, cleanup: table.cleanup, columns,
       }, row);
-      core.set(key, { ...transformed.record, branchId: resolveBranchId(row, input.sourceOrganizationMap ?? {}) });
+      core.set(key, { ...transformed, record: { ...transformed.record, branchId: resolveBranchId(row, input.sourceOrganizationMap ?? {}) } });
     }
   }
   const rows = composeM03Archive(input.sourceSystem, projection, core, vehicleYards, input.sourceOrganizationMap ?? {});

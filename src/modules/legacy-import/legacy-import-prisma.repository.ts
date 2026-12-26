@@ -1,5 +1,5 @@
 import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable } from "../legacy-archive/legacy-archive.types.js";
-import { sanitizeLegacyCardRow } from "./card-sanitizer.js";
+import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.js";
 import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
 import { m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput } from "./importers/m03.import.js";
 import { canonicalJson } from "./legacy-row.transformer.js";
@@ -208,10 +208,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertIdentity(input);
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
-      if (!batch) {
-        throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
-      }
+      const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
+      assertM03CheckpointUnchanged(batch.checkpoint, input.checkpoint);
       if (
         batch.source_snapshot !== input.sourceSnapshot ||
         batch.extractor_version !== input.extractorVersion ||
@@ -269,10 +267,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
-      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
-      if (!batch) {
-        throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
-      }
+      const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
+      assertM03CheckpointUnchanged(batch.checkpoint, input.checkpoint);
       if (
         batch.source_snapshot !== input.sourceSnapshot ||
         batch.extractor_version !== input.extractorVersion ||
@@ -533,8 +529,40 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       if (!m03Yards) await assertNoStaleLegacyArchiveVersion(tx, tenantId, sourceTable);
     }
     for (const record of input.records) {
+      if (sanitizeLegacyCardRow(record.payload, record.sourceTable) !== record.payload
+        || isLegacyCardRedaction(record.sourceKey) || record.recordMaps.some((map) => isLegacyCardRedaction(map.sourceKey))) {
+        throw new Error("legacy_archive_sensitive_payload");
+      }
       if (record.branchId) await ensureBranchClaim(record.branchId);
-      let saved = await tx.historicalRecord.upsert({
+    }
+
+    const createData = (record: LegacyHistoricalRecordInput): Prisma.HistoricalRecordCreateManyInput => ({
+      tenant_id: tenantId, source_system: record.sourceSystem, source_table: record.sourceTable, source_key: record.sourceKey,
+      record_class: record.recordClass, period_state: record.periodState, branch_id: record.branchId ?? null,
+      business_date: record.businessDate, payload: record.payload as Prisma.InputJsonObject,
+      payload_schema_version: record.payloadSchemaVersion, integrity_sha256: record.integritySha256,
+      import_batch_id: input.batchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
+    });
+    const savedM03 = new Map<string, HistoricalRecord>();
+    const createdM03 = new Set<string>();
+    const maps: Prisma.LegacyRecordMapCreateManyInput[] = [];
+    const links: Prisma.HistoricalLinkCreateManyInput[] = [];
+    if (m03Yards && input.records.length > 0) {
+      const inserted = await tx.historicalRecord.createManyAndReturn({ data: input.records.map(createData), skipDuplicates: true });
+      for (const row of inserted) {
+        savedM03.set(row.source_key, row);
+        createdM03.add(row.id);
+      }
+      const priorKeys = input.records.filter((record) => !savedM03.has(record.sourceKey)).map(({ sourceKey }) => sourceKey);
+      if (priorKeys.length > 0) {
+        const existing = await tx.historicalRecord.findMany({
+          where: { tenant_id: tenantId, source_table: input.table, source_key: { in: priorKeys } },
+        });
+        for (const row of existing) savedM03.set(row.source_key, row);
+      }
+    }
+    for (const record of input.records) {
+      let saved = m03Yards ? savedM03.get(record.sourceKey) : await tx.historicalRecord.upsert({
         where: {
           tenant_id_source_table_source_key: {
             tenant_id: tenantId,
@@ -542,26 +570,21 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             source_key: record.sourceKey,
           },
         },
-        create: {
-          tenant_id: tenantId,
-          source_system: record.sourceSystem,
-          source_table: record.sourceTable,
-          source_key: record.sourceKey,
-          record_class: record.recordClass,
-          period_state: record.periodState,
-          branch_id: record.branchId ?? null,
-          business_date: record.businessDate,
-          payload: record.payload as Prisma.InputJsonObject,
-          payload_schema_version: record.payloadSchemaVersion,
-          integrity_sha256: record.integritySha256,
-          import_batch_id: input.batchId,
-          created_by: input.actorUserId ?? null,
-          updated_by: input.actorUserId ?? null,
-        },
+        create: createData(record),
         update: {},
       });
+      if (!saved) throw new Error("legacy_m03_record_missing");
       if (m03Yards) {
-        saved = await completeM03Record(tx, tenantId, batch, saved, record, m03Yards.get(record.sourceKey) ?? null);
+        const yardId = m03Yards.get(record.sourceKey) ?? null;
+        if (!createdM03.has(saved.id)) {
+          saved = await completeM03Record(tx, tenantId, batch, saved, record, yardId);
+        } else if (yardId) {
+          links.push({
+            tenant_id: tenantId, historical_record_id: saved.id, target_entity_type: "Yard", target_entity_id: yardId,
+            relation: "record_yard", match_confidence: "exact", import_batch_id: batch.id,
+            created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
+          });
+        }
       }
       if (saved.integrity_sha256 !== record.integritySha256) {
         throw new LegacyImportError(
@@ -573,31 +596,17 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       for (const map of record.recordMaps) {
         assertNonBlank(map.sourceTable, "source_table_required", true);
         assertNonBlank(map.sourceKey, "source_key_required", false);
-        await tx.legacyRecordMap.upsert({
-          where: {
-            tenant_id_source_system_source_table_source_key_target_model_target_id: {
-              tenant_id: tenantId,
-              source_system: record.sourceSystem,
-              source_table: map.sourceTable,
-              source_key: map.sourceKey,
-              target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
-              target_id: saved.id,
-            },
-          },
-          create: {
-            tenant_id: tenantId,
-            source_system: record.sourceSystem,
-            source_table: map.sourceTable,
-            source_key: map.sourceKey,
-            source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
-            target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
-            target_id: saved.id,
-            relation_type: map.relationType,
-            import_batch_id: input.batchId,
-            created_by: input.actorUserId ?? null,
-            updated_by: input.actorUserId ?? null,
-          },
-          update: {},
+        const key = {
+          tenant_id: tenantId, source_system: record.sourceSystem, source_table: map.sourceTable, source_key: map.sourceKey,
+          target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL, target_id: saved.id,
+        };
+        const create = {
+          ...key, source_key_normalized: normalizeLegacySourceKey(map.sourceKey), relation_type: map.relationType,
+          import_batch_id: input.batchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
+        };
+        if (m03Yards) maps.push(create);
+        else await tx.legacyRecordMap.upsert({
+          where: { tenant_id_source_system_source_table_source_key_target_model_target_id: key }, create, update: {},
         });
       }
       for (const attachment of record.attachments) {
@@ -623,6 +632,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
       }
     }
+
+    if (maps.length > 0) await tx.legacyRecordMap.createMany({ data: maps, skipDuplicates: true });
+    if (links.length > 0) await tx.historicalLink.createMany({ data: links, skipDuplicates: true });
 
     for (const issue of input.issues) {
       if (m03Yards) {
@@ -673,7 +685,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
         await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       }
-      const batch = await lockM03Batch(tx, tenantId, input.importBatchId);
+      const batch = await requireLockedLegacyImportBatch(tx, tenantId, input.importBatchId);
       assertBatchIdentity(batch, input);
       if (batch.dictionary_version !== input.dictionaryVersion) throw new Error("legacy_m03_dictionary_mismatch");
       const checkpoint = batch.checkpoint as Record<string, unknown> | null;
@@ -681,10 +693,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       if (!isDeepStrictEqual(current, input.expected) || current?.complete || current && current.identity !== input.identity) {
         throw new Error("legacy_m03_cursor_conflict");
       }
-      const totals = { ...(current?.totals ?? { read: 0, written: 0, held: 0, structureOnly: 0, work: 0 }) };
+      const zero = { read: 0, written: 0, held: 0, structureOnly: 0, work: 0 };
+      const totals = { ...(current?.totals ?? zero) };
+      const byTable = { ...current?.byTable };
       const pageIssues = input.page.flatMap((entry) => entry.issues);
       const actual = input.page.map(({ record }) => record);
       const yardIds = new Map<string, string>();
+      const resolvedYards = new Map<string, string | null>();
       let cursor = current?.table && current.lastKey !== null ? m03Cursor(current.table, current.lastKey) : null;
       const first = actual[0];
       for (const row of input.page) {
@@ -697,11 +712,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         if (cursor !== null && next <= cursor) throw new Error("legacy_m03_cursor_order");
         cursor = next;
         assertLegacyArchiveProjection(record.sourceTable, record.payload, record.payloadSchemaVersion);
-        if (sanitizeLegacyCardRow(record.payload, record.sourceTable) !== record.payload) {
-          throw new Error("legacy_archive_sensitive_payload");
-        }
         let yardId: string | null = null;
-        if (row.yardSourceKey) {
+        if (row.yardSourceKey && !resolvedYards.has(row.yardSourceKey)) {
           const maps = await tx.legacyRecordMap.findMany({
             where: {
               tenant_id: tenantId, source_system: input.sourceSystem, source_table: "patios",
@@ -716,7 +728,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             });
             yardId = yard?.id ?? null;
           }
+          resolvedYards.set(row.yardSourceKey, yardId);
         }
+        if (row.yardSourceKey) yardId = resolvedYards.get(row.yardSourceKey) ?? null;
         const orphan = row.expectsYard && !yardId;
         if (orphan) {
           pageIssues.push({
@@ -726,11 +740,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         }
         if (yardId) yardIds.set(record.sourceKey, yardId);
-        totals.read++;
-        if (orphan || row.destination === "hold") totals.held++;
-        else if (record.recordClass === "structure_only") totals.structureOnly++;
-        else totals.written++;
-        if (!orphan && row.destination === "work") totals.work++;
+        const table = record.sourceTable as M03SourceTable;
+        const tableTotals = byTable[table] ??= { ...zero };
+        for (const count of [totals, tableTotals]) {
+          count.read++;
+          if (orphan || row.destination === "hold") count.held++;
+          else if (record.recordClass === "structure_only") count.structureOnly++;
+          else count.written++;
+          if (!orphan && row.destination === "work") count.work++;
+        }
       }
       const last = actual.at(-1);
       const next: M03ArchiveCheckpoint = {
@@ -738,6 +756,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         table: last?.sourceTable as M03SourceTable | undefined ?? current?.table ?? null,
         lastKey: last?.sourceKey ?? current?.lastKey ?? null,
         totals,
+        byTable,
         complete: input.complete,
       };
       const counters = {
@@ -2129,7 +2148,7 @@ async function releaseLeaseOnTx(
   `;
 }
 
-async function lockM03Batch(tx: Prisma.TransactionClient, tenantId: string, batchId: string): Promise<LegacyImportBatch> {
+async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tenantId: string, batchId: string): Promise<LegacyImportBatch> {
   await tx.$queryRaw`
     SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid FOR UPDATE
   `;
@@ -2201,4 +2220,9 @@ function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: numb
     nextTableIndex,
     lastTable,
   };
+}
+
+function assertM03CheckpointUnchanged(previous: Prisma.JsonValue, incoming: Readonly<Record<string, unknown>>): void {
+  if (previous && typeof previous === "object" && !Array.isArray(previous) && previous.m03
+    && !isDeepStrictEqual(previous.m03, incoming.m03)) throw new Error("legacy_m03_cursor_conflict");
 }

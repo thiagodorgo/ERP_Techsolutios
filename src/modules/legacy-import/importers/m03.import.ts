@@ -5,7 +5,7 @@ import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput, LegacyImportBatchIdentity } from "../legacy-import.types.js";
-import { canonicalJson, decimalToCents, transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
+import { canonicalJson, decimalToCents, transformLegacyRow, type LegacySourceRow, type LegacyTransformedRow } from "../legacy-row.transformer.js";
 import {
   classifyM03Row, compileM03ColumnPlan, composePhysicalPayload, M03_ARCHIVE_FINANCIAL_SOURCES, M03_KEY_COLUMNS,
   M03_YARD_CARRIERS, type M03Destination, type M03SourceTable,
@@ -13,6 +13,7 @@ import {
 
 export type M03ArchiveSource = {
   readonly inventory: readonly LegacyColumnInventoryRow[];
+  readonly manifest: Readonly<Record<M03SourceTable, number>>;
   readonly rows: Readonly<Partial<Record<M03SourceTable, readonly LegacySourceRow[]>>>;
 };
 
@@ -37,6 +38,7 @@ export type M03ArchiveCheckpoint = {
   readonly table: M03SourceTable | null;
   readonly lastKey: string | null;
   readonly totals: M03ArchiveCounters;
+  readonly byTable: Readonly<Partial<Record<M03SourceTable, M03ArchiveCounters>>>;
   readonly complete: boolean;
 };
 
@@ -65,13 +67,17 @@ export const m03Cursor = (table: string, key: string) => JSON.stringify([table, 
 export function composeM03Archive(
   sourceSystem: string,
   source: M03ArchiveSource,
-  core: ReadonlyMap<string, LegacyHistoricalRecordInput>,
+  core: ReadonlyMap<string, LegacyTransformedRow>,
   vehicleYards: ReadonlyMap<string, string>,
   sourceOrganizationMap: Readonly<Record<string, string>>,
 ): readonly M03ArchiveRow[] {
   const plan = compileM03ColumnPlan(source.inventory);
   if (Object.keys(source.rows).some((table) => !Object.hasOwn(M03_KEY_COLUMNS, table))) {
     throw new Error("legacy_m03_table_unknown");
+  }
+  if (Object.keys(source.manifest).length !== M03_ARCHIVE_FINANCIAL_SOURCES.length
+    || M03_ARCHIVE_FINANCIAL_SOURCES.some((table) => !Object.hasOwn(source.manifest, table) || source.manifest[table] !== (source.rows[table]?.length ?? 0))) {
+    throw new Error("legacy_m03_manifest_mismatch");
   }
   const result: M03ArchiveRow[] = [];
   const seen = new Set<string>();
@@ -83,7 +89,7 @@ export function composeM03Archive(
       if (seen.has(identity)) throw new Error("legacy_m03_duplicate_source_key");
       seen.add(identity);
       const original = core.get(identity);
-      result.push(transformM03Row(sourceSystem, table, row, columns, original, vehicleYards, sourceOrganizationMap));
+      result.push(transformM03Row(sourceSystem, table, row, columns, original?.record, original?.issues ?? [], vehicleYards, sourceOrganizationMap));
     }
   }
   return result.sort((left, right) => {
@@ -96,6 +102,7 @@ export function composeM03Archive(
 function transformM03Row(
   sourceSystem: string, table: M03SourceTable, raw: LegacySourceRow,
   columns: readonly LegacyColumnPlan[], core: LegacyHistoricalRecordInput | undefined,
+  coreIssues: readonly LegacyImportIssueDraft[],
   vehicleYards: ReadonlyMap<string, string>, sourceOrganizationMap: Readonly<Record<string, string>>,
 ): M03ArchiveRow {
   const matches = [...legacyCardOccurrences(raw)];
@@ -109,7 +116,7 @@ function transformM03Row(
   if (Object.keys(raw).some((name) => !allowed.has(name)) || columns.some(({ column }) => !Object.hasOwn(raw, column))) {
     throw new Error("legacy_m03_row_columns_mismatch");
   }
-  const issues: LegacyImportIssueDraft[] = [];
+  const issues: LegacyImportIssueDraft[] = [...coreIssues];
   const ref = legacyIssueKeyRef(sourceSystem, table, key);
   const issue = (issueCode: LegacyImportIssueDraft["issueCode"], severity: LegacyImportIssueDraft["severity"], reason: string) => {
     issues.push({ sourceTable: table, sourceKeyRef: ref, issueCode, severity, reason });
@@ -133,7 +140,7 @@ function transformM03Row(
         decimalToCents(typeof value === "string" ? value : undefined, column.itemId);
       } catch (error) {
         if (!(error instanceof Error) || !error.message.startsWith("legacy_money_")) throw error;
-        issue("MONEY_UNEXPLAINED", "blocking", name);
+        issue("MONEY_UNEXPLAINED", "blocking", typeof value === "number" ? name + ":json_number" : name);
         return { ...column, destination: "historical_record" };
       }
     }
@@ -153,10 +160,14 @@ function transformM03Row(
   const item = transformLegacyRow({ sourceSystem, table, keyColumns: [keyColumn], columns: effective }, image);
   const derived = table === "conta_corrente" ? legacyCardDerivative(image) : {};
   const payload = composePhysicalPayload([core?.payload ?? {}, item.record.payload, derived]);
+  const periodState = m03PeriodState(table, row, core?.periodState);
+  if (table === "conta_corrente" && row.cc_status_nome && periodState === "undetermined") {
+    issue("AMBIGUOUS_OPEN_STATE", "blocking", "cc_status_nome");
+  }
   const record = {
     ...item.record,
     businessDate: core?.businessDate ?? item.record.businessDate,
-    periodState: core?.periodState ?? item.record.periodState,
+    periodState: periodState ?? item.record.periodState,
     branchId: core?.branchId ?? resolveSourceBranch(table, image, sourceOrganizationMap),
     payload,
     integritySha256: createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex"),
@@ -184,4 +195,17 @@ function resolveSourceBranch(table: string, row: LegacySourceRow, map: Readonly<
   const key = String(row[column]).trim();
   if (!Object.hasOwn(map, key)) throw new Error("legacy_m03_branch_mapping_missing:" + table);
   return map[key];
+}
+
+function m03PeriodState(
+  table: M03SourceTable, row: LegacySourceRow, inherited?: LegacyHistoricalRecordInput["periodState"],
+): LegacyHistoricalRecordInput["periodState"] | undefined {
+  if (table === "veiculos_custo") return "historical";
+  if (table !== "conta_corrente" || typeof row.cc_status_nome !== "string" || row.cc_status_nome === "") return inherited;
+  const status = row.cc_status_nome.trim().toLowerCase();
+  if (["autorizado", "pagamento autorizado", "cancelado", "pagamento cancelado", "estornado", "pagamento estornado"].includes(status)) {
+    return "closed";
+  }
+  if (["pendente", "pagamento pendente"].includes(status)) return "open";
+  return "undetermined";
 }

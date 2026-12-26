@@ -45,7 +45,7 @@ export type LegacyTransformedRow = {
 };
 
 export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySourceRow): LegacyTransformedRow {
-  const allowed = new Set(plan.columns.map((column) => column.column));
+  const allowed = new Set([...plan.columns.map((column) => column.column), ...plan.keyColumns]);
   const received = Object.keys(row).sort();
   const unexpected = received.filter((column) => !allowed.has(column));
   if (unexpected.length > 0) throw new Error(`legacy_row_unexpected_columns:${plan.table}:${unexpected.join(",")}`);
