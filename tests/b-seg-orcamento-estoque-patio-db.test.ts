@@ -63,7 +63,7 @@ if (!connectionString) {
   // Orçamento (PR 2) — cenários de pátio efetivo da OS.
   const orc = {} as {
     catalogo: string; patioA: string; patioB: string; unidadeA: string; unidadeSem: string;
-    wos: Record<string, string>; orcs: Record<string, string>; doPatioB: Pessoa;
+    wos: Record<string, string>; orcs: Record<string, string>; doPatioB: Pessoa; autorB: Pessoa;
   };
   // Números que não aparecem por acaso em id, data ou quantidade.
   const COMPRA = 913.37;
@@ -186,8 +186,8 @@ if (!connectionString) {
       (await admin.workOrder.create({ data: { tenant_id: org, code: `OS${randomUUID().slice(0, 10)}`, title: "OS sintética", authority_unit_id: authorityUnitId, yard_id: yardId } })).id;
 
     // As seis situações do §4.6 do plano do Financeiro (pátio efetivo da OS do orçamento).
-    const woGuardaB = await novaOs(null, null);
-    await abrirProcesso(woGuardaB, patioB.id, "ACTIVE_CUSTODY"); // 1. veículo guardado no B → B
+    const woGuardaB = await novaOs(unidadeA.id, null); // a unidade A sem custódia seria o pátio A;
+    await abrirProcesso(woGuardaB, patioB.id, "ACTIVE_CUSTODY"); // 1. a custódia no B vence a unidade A → B
     const woSaiuB = await novaOs(null, null);
     await abrirProcesso(woSaiuB, patioB.id, "RELEASED"); // 2. veículo já saiu → último pátio (B)
     const woAbertoSemPatio = await novaOs(null, null);
@@ -206,6 +206,7 @@ if (!connectionString) {
     orc.unidadeSem = unidadeSem.id;
     orc.wos = { guardaB: woGuardaB, saiuB: woSaiuB, abertoSemPatio: woAbertoSemPatio, dois: woDois, socorroA: woSocorroA, socorroSem: woSocorroSem };
     orc.doPatioB = restritos["só do pátio B"]!;
+    orc.autorB = await pessoa("orc-patio-b-autor", { scope_type: "YARD", yard_id: patioB.id });
 
     const inserirOrcamento = async (workOrderId: string | null, createdBy: string | null): Promise<string> => {
       const rows = (await admin.$queryRawUnsafe(
@@ -449,7 +450,7 @@ if (!connectionString) {
   });
 
   test("T-OE-02 o autor não perde o próprio orçamento", async (t) => {
-    const autor = restritos["só do pátio B"]!;
+    const autor = orc.autorB;
     const colega = orc.doPatioB;
     const inserir = async (workOrderId: string | null, createdBy: string | null): Promise<string> =>
       ((await admin.$queryRawUnsafe(
