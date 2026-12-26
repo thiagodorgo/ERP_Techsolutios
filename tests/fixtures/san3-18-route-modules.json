@@ -796,6 +796,7 @@
  "POST /api/v1/yards/:yardId/areas": "{patios}",
  "PUT /api/v1/commissions/rates/payees/:userId": "{finance}",
  "PUT /api/v1/impound-processes/:processId/inspection": "{patios}",
+ "PUT /api/v1/impound-processes/:processId/service-order-link": "{patios}",
  "PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict": "{patios}",
  "PUT /api/v1/parties/external-lookups/limits/:userId": "{customers,suppliers,patios,finance}",
  "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId": "{customers,suppliers,patios,finance}",
