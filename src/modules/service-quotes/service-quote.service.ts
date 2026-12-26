@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import type { ServiceQuoteYardScope } from "../financial-entries/financial-yard-scope-sql.js";
 import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
 import type { PriceTableRepository } from "../price-tables/price-table.repository.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
@@ -62,6 +68,8 @@ export class ServiceQuoteService {
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
+      // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o recorte da lista; undefined = organização inteira (ou memória).
+      visibleTo: await resolveQuoteYardSlice(actor),
     };
     return this.repository.list(input);
   }
@@ -70,6 +78,16 @@ export class ServiceQuoteService {
     const serviceCatalogId = parseRequiredUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
     const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId");
     const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2, §3 item 1) — criar com OS: para o restrito, a OS fora do alcance, a sem
+    // pátio e a de id desconhecido são o MESMO 404 (work_order_not_found). Para a organização inteira nada muda
+    // (o id desconhecido segue no 400 da FK). Em memória não há pátio nem concessão: nada muda.
+    if (workOrderId !== undefined && env.CORE_SAAS_PERSISTENCE === "prisma") {
+      const scope = await resolveActorYardScope(actor);
+      if (!scope.organizationWide) {
+        const yardId = await resolveServiceQuoteOsYard(actor.tenantId, workOrderId);
+        if (yardId === undefined || !scope.yardIds.has(yardId)) throw workOrderNotFoundError();
+      }
+    }
     // A3+ (achado validador-mestre): quantity é Decimal(12,2). Sem teto, uma quantidade absurda estoura
     // o numeric no Postgres (500) mesmo com o total dentro da faixa — e diverge do InMemory. Guard aqui
     // garante paridade e 422 em vez de 500.
@@ -139,8 +157,11 @@ export class ServiceQuoteService {
   async get(actor: ServiceQuoteActorContext, serviceQuoteId: string): Promise<ServiceQuote> {
     const quote = await this.repository.findById(actor.tenantId, parseRequiredUuid(serviceQuoteId, "serviceQuoteId"));
     if (!quote) {
-      throw new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "not_found", "Service quote was not found.");
+      throw quoteNotFoundError();
     }
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — fora do alcance é o mesmo 404 do inexistente; daqui saem alterar,
+    // situação, aprovar, compartilhar e todos os itens. (M-01)
+    if (!(await this.canSeeQuote(actor, quote))) throw quoteNotFoundError(); // recorte orcamento
     return quote;
   }
 
@@ -335,6 +356,72 @@ export class ServiceQuoteService {
     }
     return { shareToken, sharePath: `/orcamentos/compartilhado/${shareToken}` };
   }
+
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o predicado do detalhe (e de tudo o que passa por get). Organização inteira
+  // vê tudo. Restrito: orçamento ligado a OS só se o pátio efetivo da OS está entre os dele; sem OS/sem pátio, só o autor.
+  private async canSeeQuote(actor: ServiceQuoteActorContext, quote: ServiceQuote): Promise<boolean> {
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") return true; // memória: toda a organização
+    const scope = await resolveActorYardScope(actor);
+    if (scope.organizationWide) return true;
+    const effectiveWorkOrderId = quote.workOrderId ?? quote.createdWorkOrderId;
+    const yardId = effectiveWorkOrderId === undefined ? undefined : await resolveServiceQuoteOsYard(actor.tenantId, effectiveWorkOrderId);
+    if (yardId === undefined) return quote.createdBy === actor.userId; // autor
+    return scope.yardIds.has(yardId);
+  }
+}
+
+// B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — clientes de banco do recorte de orçamento. O leitor canônico do alcance
+// resolve o escopo; a resolução do pátio da OS é o espelho JS exato do SQL em financial-yard-scope-sql.ts.
+async function prismaClient(): Promise<PrismaClient> {
+  const database = await import("../../database/prisma.js");
+  return (globalThis as { prisma?: typeof database.prisma }).prisma ?? database.prisma;
+}
+
+async function resolveActorYardScope(actor: Pick<ServiceQuoteActorContext, "tenantId" | "userId">): Promise<EffectiveUserAccessScope> {
+  try {
+    return await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+  } catch {
+    throw quoteScopeUnavailable();
+  }
+}
+
+// O recorte da lista: undefined = organização inteira (ou memória).
+async function resolveQuoteYardSlice(actor: ServiceQuoteActorContext): Promise<ServiceQuoteYardScope | undefined> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
+  const scope = await resolveActorYardScope(actor);
+  return scope.organizationWide ? undefined : { yardIds: [...scope.yardIds], actorUserId: actor.userId };
+}
+
+// A regra de pátio da OS (JS), espelho do SQL: custódia não anulada vence (um só processo com pátio); custódia sem
+// pátio única ou 2+ processos → nenhum; sem custódia → a unidade da OS (wo.yard_id ?? unit.default_yard_id).
+async function resolveServiceQuoteOsYard(tenantId: string, workOrderId: string): Promise<string | undefined> {
+  const client = await prismaClient();
+  return withTenantRls(client, tenantId, async (tx) => {
+    const withYard = await tx.impoundProcess.findMany({
+      where: { tenant_id: tenantId, service_order_id: workOrderId, voided_at: null, yard_id: { not: null } },
+      select: { yard_id: true },
+    });
+    const anyCustody = await tx.impoundProcess.count({ where: { tenant_id: tenantId, service_order_id: workOrderId, voided_at: null } });
+    if (anyCustody > 0) return withYard.length === 1 ? withYard[0]!.yard_id! : undefined;
+    const wo = await tx.workOrder.findFirst({
+      where: { tenant_id: tenantId, id: workOrderId },
+      select: { yard_id: true, authority_unit: { select: { default_yard_id: true } } },
+    });
+    if (!wo) return undefined;
+    return wo.yard_id ?? wo.authority_unit?.default_yard_id ?? undefined;
+  });
+}
+
+function quoteNotFoundError(): ServiceQuoteError {
+  return new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "not_found", "Service quote was not found.");
+}
+
+function workOrderNotFoundError(): ServiceQuoteError {
+  return new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "work_order_not_found", "The referenced work order was not found.");
+}
+
+function quoteScopeUnavailable(): ServiceQuoteError {
+  return new ServiceQuoteError(503, "SERVICE_UNAVAILABLE", "access_scope_unavailable", "Não foi possível conferir o seu acesso agora. Tente de novo.");
 }
 
 // Resolve as tabelas de valores PUBLICADAS do tenant (só destas se congela preço). Baseado em list()

@@ -905,8 +905,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "estoque-e-orcamentos", class: "FECHADA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
     reach: [
       "cycle_counts:create", "cycle_counts:read", "inventory_items:create", "inventory_items:read",
-      "inventory_items:update", "service_quotes:approve", "service_quotes:create", "service_quotes:read",
-      "service_quotes:update", "stock_movements:create", "stock_movements:read",
+      "inventory_items:update", "stock_movements:create", "stock_movements:read",
     ],
     evidence: null,
   }, [
@@ -918,6 +917,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /cycle-counts/:cycleCountId/cancel",
     "POST /cycle-counts/:cycleCountId/close",
     "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
+  ]),
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o orçamento separa por pátio: o autor vê o que criou e o pátio da OS dele;
+  // o de outro pátio/outra organização responde 404 como o inexistente. As rotas de itens seguem o mesmo 404 do get.
+  ...area({
+    area: "orcamento-por-patio", class: "SEPARA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
+    reach: ["service_quotes:approve", "service_quotes:create", "service_quotes:read", "service_quotes:update"],
+    evidence: "tests/b-seg-orcamento-estoque-patio-db.test.ts",
+  }, [
     "GET /service-quotes",
     "POST /service-quotes",
     "GET /service-quotes/:serviceQuoteId",
