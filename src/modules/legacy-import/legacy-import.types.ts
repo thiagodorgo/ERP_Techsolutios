@@ -1,3 +1,4 @@
+import type { M03ArchiveInput } from "./importers/m03.import.js";
 import type { M06ArchiveInput, M06ArchiveCounters } from "./importers/m06.import.js";
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
@@ -309,6 +310,7 @@ export interface LegacyImportRepository {
   /** Acervo histórico M06 adicional ao manifesto fechado M14. */
   projectM06Archive?(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
+  projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */
   projectM03ConferenceEvidence?(tenantId: string, input: import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, lease?: LegacyImportLeaseIdentity): Promise<void>;

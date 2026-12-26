@@ -1,6 +1,7 @@
 import { isLegacyPaymentCredential, sanitizeLegacyCardRow as screenRow } from "./card-screening.mjs";
 import type { LegacyImportTableInput, RunLegacyImportInput } from "./import-batch.runner.js";
 import type { RunLegacyFiscalArchiveInput } from "./importers/fiscal-documents.js";
+import { M03_KEY_COLUMNS } from "./importers/m03.js";
 import type { LegacySourceRow } from "./legacy-row.transformer.js";
 
 type Occurrence = { table: string; column: string };
@@ -43,6 +44,7 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   m09Projection: "rows",
   m06Projection: "rows",
   m05Projection: "rows",
+  m03Projection: "rows",
   m03ConferenceProjection: "rows",
   m01Projection: "metadata",
   m02Projection: "rows",
@@ -99,10 +101,18 @@ function screenProjection(value: unknown, policy: LegacyCardPolicy, table = ""):
 }
 
 export function screenLegacyImportInput(input: RunLegacyImportInput, policy: LegacyCardPolicy): RunLegacyImportInput {
-  const projections = Object.entries(input).filter(([key, value]) => key !== "tables" && value !== undefined
+  const projections = Object.entries(input).filter(([key, value]) => key !== "tables" && key !== "m03Projection" && value !== undefined
     && LEGACY_INPUT_ROW_CARRIERS[key as keyof RunLegacyImportInput] === "rows");
+  const m03Projection = input.m03Projection;
+  const safeM03 = m03Projection && {
+    ...m03Projection,
+    rows: Object.fromEntries(Object.entries(m03Projection.rows).map(([table, rows]) => [
+      table, rows.map((row) => screen(row, table, policy, [M03_KEY_COLUMNS[table as keyof typeof M03_KEY_COLUMNS]])),
+    ])),
+  };
   return {
     ...input,
+    ...(safeM03 ? { m03Projection: safeM03 } : {}),
     ...Object.fromEntries(projections.map(([key, value]) => [key, screenProjection(value, policy)])),
     tables: input.tables.map((table) => sanitizeLegacyCardTable(table, policy)),
   };

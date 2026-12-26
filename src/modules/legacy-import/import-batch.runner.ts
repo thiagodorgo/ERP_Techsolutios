@@ -1,5 +1,8 @@
 import { LEGACY_CARD_POLICY, screenLegacyImportInput } from "./card-sanitizer.js";
 import type { LegacyImportBatch } from "@prisma/client";
+import { createHash } from "node:crypto";
+import { composeM03Archive, m03Cursor, m03SourceKey, type M03ArchiveCheckpoint, type M03ArchiveSource } from "./importers/m03.import.js";
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
@@ -80,6 +83,7 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
   /** Resumo financeiro F6: provas vêm do recibo físico das fontes. */
+  readonly m03Projection?: M03ArchiveSource;
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
   readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
@@ -112,6 +116,8 @@ export class LegacyImportBatchRunner {
     const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
     assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
     assertGeographicProjectionChannel(safeInput);
+    if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
+    const m03 = prepareM03(safeInput);
     if (safeInput.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
     }
@@ -154,7 +160,8 @@ export class LegacyImportBatchRunner {
         const columns = safeInput.columns.filter((column) => column.table === table.name);
         if (columns.length === 0) throw new Error(`legacy_table_plan_missing:${table.name}`);
         const map = safeInput.sourceOrganizationMap ?? {};
-        const transformed = table.rows.map((row) => {
+        const sourceRows = m03 ? table.rows.filter((row) => !m03.includesCoreRow(table, row)) : table.rows;
+        const transformed = sourceRows.map((row) => {
           const item = transformLegacyRow({
             sourceSystem: safeInput.sourceSystem,
             table: table.name,
@@ -169,7 +176,7 @@ export class LegacyImportBatchRunner {
         // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
         const held = BigInt(transformed.filter((item) => item.issues.some((issue) => issue.severity !== "info")).length);
         counters = {
-          rowsRead: counters.rowsRead + BigInt(table.rows.length),
+          rowsRead: counters.rowsRead + BigInt(sourceRows.length),
           rowsWritten: counters.rowsWritten + BigInt(transformed.length) - held,
           rowsHeld: counters.rowsHeld + held,
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
@@ -184,6 +191,37 @@ export class LegacyImportBatchRunner {
           counters,
         }, lease);
         batch = committed.batch;
+      }
+
+      if (m03) {
+        let expected = m03CheckpointOf(batch.checkpoint);
+        if (expected && expected.identity !== m03.identity) throw new Error("legacy_m03_snapshot_mismatch");
+        const index = expected?.table ? m03.rows.findIndex(({ record }) => record.sourceTable === expected?.table
+          && record.sourceKey === expected.lastKey) : -1;
+        if (expected?.table && index < 0) throw new Error("legacy_m03_cursor_missing");
+        let offset = index + 1;
+        while (!expected?.complete) {
+          const first = m03.rows[offset];
+          let end = offset;
+          while (end < m03.rows.length && end - offset < 100 && m03.rows[end]!.record.sourceTable === first?.record.sourceTable) end++;
+          const page = m03.rows.slice(offset, end);
+          batch = await this.repository.projectM03Archive!(safeInput.tenantId, {
+            sourceSnapshot: safeInput.sourceSnapshot,
+            extractorVersion: safeInput.extractorVersion,
+            transformerVersion: safeInput.transformerVersion,
+            dictionaryVersion: safeInput.dictionaryVersion,
+            scope: safeInput.scope,
+            sourceSystem: safeInput.sourceSystem,
+            actorUserId: safeInput.actorUserId,
+            importBatchId: batch.id, expected, page, identity: m03.identity, complete: end === m03.rows.length,
+          }, lease);
+          expected = m03CheckpointOf(batch.checkpoint);
+          if (!expected) throw new Error("legacy_m03_checkpoint_missing");
+          offset = end;
+        }
+        counters = countersFromBatch(batch);
+      } else if (m03CheckpointOf(batch.checkpoint)) {
+        throw new Error("legacy_m03_input_required_on_resume");
       }
 
       const previousDepartments = departmentCheckpointOf(batch.checkpoint);
@@ -263,11 +301,14 @@ export class LegacyImportBatchRunner {
         nextTableIndex: number;
         complete: boolean;
         m01?: LegacyM01ProjectionCounters;
+        m03?: M03ArchiveCheckpoint;
         m02?: Record<string, number>;
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
       } = { nextTableIndex: safeInput.tables.length, complete: true };
+      const m03Checkpoint = m03CheckpointOf(batch.checkpoint);
+      if (m03Checkpoint) nextCheckpoint.m03 = m03Checkpoint;
       if (departmentResult) nextCheckpoint.departments = departmentResult;
       else if (previousDepartments) nextCheckpoint.departments = previousDepartments;
       if (m01Result) nextCheckpoint.m01 = m01Result;
@@ -709,4 +750,51 @@ function resolveBranchId(row: LegacySourceRow, map: Readonly<Record<string, stri
     throw new Error(`legacy_import_invalid_branch_id:${empresaColumn}:${code}`);
   }
   return branchId;
+}
+
+function m03CheckpointOf(checkpoint: unknown): M03ArchiveCheckpoint | null {
+  if (!checkpoint || typeof checkpoint !== "object" || !("m03" in checkpoint)) return null;
+  return checkpoint.m03 as M03ArchiveCheckpoint;
+}
+
+function prepareM03(input: RunLegacyImportInput) {
+  const projection = input.m03Projection;
+  if (!projection) return null;
+  const reserved = new Set(M03_ARCHIVE_FINANCIAL_SOURCES.flatMap((table) =>
+    (projection.rows[table] ?? []).map((row) => m03Cursor(table, encodeURIComponent(m03SourceKey(row, table))))));
+  const core = new Map<string, ReturnType<typeof transformLegacyRow>["record"]>();
+  const vehicleYards = new Map<string, string>();
+  const m03Vehicles = [...(projection.rows.veiculos ?? []), ...(input.tables.find((table) => table.name === "veiculos")?.rows ?? [])];
+  for (const vehicle of m03Vehicles) {
+    if (vehicle.ve_patio == null || vehicle.ve_patio === "") continue;
+    const sourceKey = m03SourceKey(vehicle, "veiculos");
+    const yardKey = String(vehicle.ve_patio);
+    const existing = vehicleYards.get(sourceKey);
+    if (existing !== undefined && existing !== yardKey) throw new Error("legacy_m03_yard_conflict");
+    vehicleYards.set(sourceKey, yardKey);
+  }
+  const getKey = (table: LegacyImportTableInput, row: LegacySourceRow) =>
+    m03Cursor(table.name, table.keyColumns.map((column) => encodeURIComponent(String(row[column]))).join("|"));
+  const includesCoreRow = (table: LegacyImportTableInput, row: LegacySourceRow) => reserved.has(getKey(table, row));
+  for (const table of input.tables) {
+    const rows = table.rows.filter((row) => includesCoreRow(table, row));
+    if (rows.length === 0) continue;
+    requireOrganizationMap(input, table);
+    const columns = input.columns.filter((column) => column.table === table.name);
+    for (const row of rows) {
+      const key = getKey(table, row);
+      if (core.has(key)) throw new Error("legacy_m03_duplicate_source_key");
+      const transformed = transformLegacyRow({
+        sourceSystem: input.sourceSystem, table: table.name, keyColumns: table.keyColumns,
+        businessDateColumn: table.businessDateColumn, cleanup: table.cleanup, columns,
+      }, row);
+      core.set(key, { ...transformed.record, branchId: resolveBranchId(row, input.sourceOrganizationMap ?? {}) });
+    }
+  }
+  const rows = composeM03Archive(input.sourceSystem, projection, core, vehicleYards, input.sourceOrganizationMap ?? {});
+  const identity = createHash("sha256").update(JSON.stringify({
+    snapshot: input.sourceSnapshot, source: input.sourceSystem, dictionary: input.dictionaryVersion,
+    mapVersion: input.sourceOrganizationMapVersion, rows,
+  }), "utf8").digest("hex");
+  return { rows, identity, includesCoreRow };
 }
