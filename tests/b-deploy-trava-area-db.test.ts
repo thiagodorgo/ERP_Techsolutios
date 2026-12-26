@@ -356,6 +356,18 @@ if (!connectionString) {
       }
     });
 
+    await t.test("criar e anular reapresentação respeita o pátio da sessão", async () => {
+      const quem = restritos["só do pátio A"]!;
+      await admin.impoundRelease.updateMany({ where: { tenant_id: org, process_id: a.processo }, data: { kind: "FOR_REPAIR", status: "AUTHORIZED", repair_deadline: new Date("2027-01-10T12:00:00Z") } });
+      const criar = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations`);
+      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro" });
+      assert.equal((await criar(b)).status, 404);
+      assert.equal((await anular(b)).status, 404);
+      const criada = await criar(a);
+      assert.equal(criada.status, 201, criada.texto);
+      const anulada = await anular(a);
+      assert.equal(anulada.status, 200, anulada.texto);
+    });
     await t.test("áreas provadas aqui (apresentações e equipes): recurso do pátio B = inexistente, e nenhuma leitura o traz", async () => {
       const quem = restritos["só do pátio A"]!;
       const erros: string[] = [];

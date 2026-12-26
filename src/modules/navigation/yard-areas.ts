@@ -955,9 +955,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /fiscal/service-classifications",
   ]),
   ...area({
-    area: "criar-e-anular-apresentacao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F07b",
+    area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
     reach: ["impound:transition", "presentation:read", "presentation:void", "release:process"],
-    evidence: null,
+    evidence: "tests/b-deploy-trava-area-db.test.ts",
   }, [
     "POST /impound-processes/:processId/presentations",
     "POST /impound-processes/:processId/presentations/:presentationId/void",

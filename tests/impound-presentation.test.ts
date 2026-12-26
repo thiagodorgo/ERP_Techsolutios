@@ -433,3 +433,10 @@ test("vencimento ocorre somente após o fim do dia em São Paulo", async () => {
   assert.equal(derivePresentationState(row, new Date("2026-12-11T02:59:59Z")), "OPEN");
   assert.equal(derivePresentationState(row, new Date("2026-12-11T03:00:00Z")), "OVERDUE");
 });
+
+test("rotas de criação e anulação de reapresentação separam por pátio", async () => {
+  const { YARD_AREAS } = await import("../src/modules/navigation/yard-areas.js");
+  for (const route of ["POST /impound-processes/:processId/presentations", "POST /impound-processes/:processId/presentations/:presentationId/void"]) {
+    assert.equal(YARD_AREAS.find((entry) => `${entry.method} ${entry.pattern}` === route)?.class, "SEPARA");
+  }
+});
