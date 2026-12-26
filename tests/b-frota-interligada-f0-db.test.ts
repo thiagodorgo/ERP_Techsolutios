@@ -282,6 +282,34 @@ if (!databaseUrl) {
     assert.deepEqual(actual, [{ fuel: 123.45, title: 123.45, paid: 10 }]);
   });
 
+  test("[FI-07-db] mudança de competência fechada não altera gasto nem conta", async () => {
+    for (const period of ["2026-01", "2026-02"]) {
+      const w = await seedFrota();
+      await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+      const created = await call(w.autorA, "POST", "/fuel-logs", {
+        vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+      });
+      assert.equal(created.status, 201, JSON.stringify(created));
+      await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, $2, 'closed')`, w.tenantId, period);
+      const refused = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { fueled_at: "2026-02-02T10:00:00Z" });
+      assert.equal(refused.status, 422, JSON.stringify(refused));
+      assert.equal(refused.body.error?.reason, "period_closed");
+      const actual = await rows<{ fuel_date: string; issue_date: string; competencia: string }>(
+        `SELECT f.fueled_at::text AS fuel_date, t.issue_date::text AS issue_date, t.competencia FROM fuel_logs f
+         JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL
+         WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id,
+      );
+      assert.equal(actual.length, 1);
+      assert.ok(actual[0]!.fuel_date.startsWith("2026-01-02 10:00:00"));
+      assert.ok(actual[0]!.issue_date.startsWith("2026-01-02 10:00:00"));
+      assert.equal(actual[0]!.competencia, "2026-01");
+      if (period === "2026-01") {
+        const note = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { notes: "observação" });
+        assert.equal(note.status, 200, JSON.stringify(note));
+      }
+    }
+  });
+
   test("[F0-17] item de estoque da oficina repetido: um item, um movimento, saldo uma vez", async () => {
     for (const concurrent of [false, true]) {
       const w = await seedFrota();
