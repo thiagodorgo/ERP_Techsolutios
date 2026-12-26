@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
@@ -10,6 +10,8 @@ import { createLegacyArchiveService, LegacyArchiveService } from "../src/modules
 import { parseLegacyArchiveListInput } from "../src/modules/legacy-archive/legacy-archive.validators.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+import { createPrismaM08PeopleTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
+import { canonicalJson } from "../src/modules/legacy-import/legacy-row.transformer.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
@@ -35,6 +37,7 @@ after(async () => {
       await client.legacyImportBatch.deleteMany({ where });
       await client.yard.deleteMany({ where });
       await client.branch.deleteMany({ where });
+      await client.user.deleteMany({ where });
       await client.tenant.delete({ where: { id: tenantId } });
     }
   } finally {
@@ -390,4 +393,47 @@ test("M03 commits a shared page cursor and its counters once", { skip: !url }, a
   assert.equal(checkpoint.m03.complete, true);
   assert.equal(checkpoint.m03.lastKey, "3");
   assert.equal(checkpoint.m03.totals.read, 3);
+});
+
+test("M03 and the M08 writer preserve one physical archive in both orders", { skip: !url }, async () => {
+  for (const m03First of [false, true]) {
+    const h = await setup({ plataforma_pessoa: [row("plataforma_pessoa", {
+      pp_id: "5", pp_id_pessoa: "7", pp_id_plataforma: "2", pp_id_pessoanaplataforma: "m03-ref",
+    })] });
+    const user = await client!.user.create({
+      data: { tenant_id: h.tenantId, name: "Operador sintético", email: randomUUID() + "@example.invalid" },
+    });
+    const batch = await h.repository.createBatch(h.tenantId, h.input);
+    const writeM08 = async () => {
+      const target = await createPrismaM08PeopleTarget((await appRole()).client, {
+        actor: { ...financialActor(h.tenantId), userId: user.id },
+        importBatchId: batch.id,
+        accessScopeReader: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+      });
+      const payload = { pp_id: "5", pp_id_pessoa: "7", pp_tipo_pessoa: "F" };
+      await target.runTable("plataforma_pessoa", {}, (writer) => writer.archive({
+        sourceSystem: h.input.sourceSystem, sourceTable: "plataforma_pessoa", sourceKey: "5",
+        recordClass: "historical", periodState: "undetermined", businessDate: null,
+        payload, payloadSchemaVersion: "plataforma_pessoa@1",
+        integritySha256: createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex"),
+        attachments: [], recordMaps: [],
+      }));
+    };
+    if (m03First) {
+      await h.runner.run(h.input);
+      await writeM08();
+    } else {
+      await writeM08();
+      await h.runner.run(h.input);
+    }
+    await writeM08();
+    const where = { tenant_id: h.tenantId, source_table: "plataforma_pessoa", source_key: "5" };
+    const [saved] = await client!.historicalRecord.findMany({ where });
+    assert.ok(saved);
+    assert.deepEqual(saved.payload, {
+      pp_id: "5", pp_id_pessoa: "7", pp_id_plataforma: "2", pp_id_pessoanaplataforma: "m03-ref", pp_tipo_pessoa: "F",
+    });
+    assert.equal(await client!.historicalRecord.count({ where }), 1);
+    assert.equal(await client!.legacyRecordMap.count({ where: { ...where, target_model: "HistoricalRecord" } }), 1);
+  }
 });

@@ -1,7 +1,7 @@
 import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable } from "../legacy-archive/legacy-archive.types.js";
 import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.js";
 import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
-import { assertM03Projection, completeM03Record } from "./importers/m03-physical-record.js";
+import { assertM03RecordImage, completeM03Record } from "./importers/m03-physical-record.js";
 import { m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput } from "./importers/m03.import.js";
 import { canonicalJson } from "./legacy-row.transformer.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
@@ -712,10 +712,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const next = m03Cursor(record.sourceTable, record.sourceKey);
         if (cursor !== null && next <= cursor) throw new Error("legacy_m03_cursor_order");
         cursor = next;
-        assertM03Projection(record.sourceTable, record.payload, record.payloadSchemaVersion);
-        if (createHash("sha256").update(canonicalJson(record.payload), "utf8").digest("hex") !== record.integritySha256) {
-          throw new Error("legacy_m03_payload_hash_mismatch");
-        }
+        assertM03RecordImage(record);
         let yardId: string | null = null;
         if (row.yardSourceKey && !resolvedYards.has(row.yardSourceKey)) {
           const maps = await tx.legacyRecordMap.findMany({

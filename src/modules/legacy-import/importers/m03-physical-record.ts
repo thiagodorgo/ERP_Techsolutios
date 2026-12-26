@@ -4,7 +4,7 @@ import type { HistoricalRecord, LegacyImportBatch, Prisma } from "@prisma/client
 import {
   assertLegacyArchiveProjection, isLegacyArchiveSourceTable, LegacyArchiveProjectionError, type LegacyArchiveSourceTable,
 } from "../../legacy-archive/legacy-archive.types.js";
-import { sanitizeLegacyCardRow } from "../card-sanitizer.js";
+import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "../card-sanitizer.js";
 import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
 import { canonicalJson } from "../legacy-row.transformer.js";
 import { composePhysicalPayload } from "./m03.js";
@@ -69,11 +69,23 @@ export async function completeM03Record(
   return saved;
 }
 
-export function assertM03Projection(table: LegacyArchiveSourceTable, payload: unknown, version: string): asserts payload is Readonly<Record<string, unknown>> {
+function assertM03Projection(table: LegacyArchiveSourceTable, payload: unknown, version: string): asserts payload is Readonly<Record<string, unknown>> {
   try {
     assertLegacyArchiveProjection(table, payload, version);
   } catch (error) {
     if (error instanceof LegacyArchiveProjectionError) throw new Error("legacy_m03_payload_invalid");
     throw error;
+  }
+}
+
+export function assertM03RecordImage(record: LegacyHistoricalRecordInput): void {
+  if (!isLegacyArchiveSourceTable(record.sourceTable)) throw new Error("legacy_m03_invalid_page");
+  assertM03Projection(record.sourceTable, record.payload, record.payloadSchemaVersion);
+  if (sanitizeLegacyCardRow(record.payload, record.sourceTable) !== record.payload
+    || isLegacyCardRedaction(record.sourceKey) || record.recordMaps.some((map) => isLegacyCardRedaction(map.sourceKey))) {
+    throw new Error("legacy_archive_sensitive_payload");
+  }
+  if (createHash("sha256").update(canonicalJson(record.payload), "utf8").digest("hex") !== record.integritySha256) {
+    throw new Error("legacy_m03_payload_hash_mismatch");
   }
 }

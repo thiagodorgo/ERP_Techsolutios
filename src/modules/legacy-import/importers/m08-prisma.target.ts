@@ -8,8 +8,7 @@ import type { PlannedParty } from "./m08.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { LegacyImportError } from "../legacy-import.types.js";
-import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "../card-sanitizer.js";
-import { completeM03Record } from "./m03-physical-record.js";
+import { assertM03RecordImage, completeM03Record } from "./m03-physical-record.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -312,10 +311,7 @@ export async function createPrismaM08PeopleTarget(
             const existingId = await resolveMap(record.sourceTable, record.sourceKey, "HistoricalRecord");
             const shared = record.sourceTable === "veiculos" || record.sourceTable === "veiculos_adicional" || record.sourceTable === "plataforma_pessoa";
             if (shared) {
-              if (sanitizeLegacyCardRow(record.payload, record.sourceTable) !== record.payload
-                || isLegacyCardRedaction(record.sourceKey) || record.recordMaps.some((map) => isLegacyCardRedaction(map.sourceKey))) {
-                throw new Error("legacy_archive_sensitive_payload");
-              }
+              assertM03RecordImage(record);
               const origin = await tx.historicalRecord.findFirst({
                 where: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey },
               });
