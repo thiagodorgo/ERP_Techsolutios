@@ -50,7 +50,8 @@ export function filterVehicles(items: readonly Vehicle[], filters: VehiclesFilte
   });
 }
 
-export function validateVehicle(input: VehicleCreatePayload): VehicleFieldError[] {
+// `requireBaseYard`: o cadastro (criar e editar) sempre exige o pátio de base.
+export function validateVehicle(input: VehicleCreatePayload, options: { readonly requireBaseYard?: boolean } = {}): VehicleFieldError[] {
   const errors: VehicleFieldError[] = [];
 
   const plate = (input.plate ?? "").trim();
@@ -60,6 +61,8 @@ export function validateVehicle(input: VehicleCreatePayload): VehicleFieldError[
   const model = (input.model ?? "").trim();
   if (!model) errors.push({ field: "model", message: "Modelo é obrigatório." });
   else if (model.length > MODEL_MAX) errors.push({ field: "model", message: `Modelo deve ter no máximo ${MODEL_MAX} caracteres.` });
+
+  if (options.requireBaseYard && !(input.baseYardId ?? "").trim()) errors.push({ field: "baseYardId", message: "Escolha o pátio de base." });
 
   const type = (input.type ?? "").trim();
   if (type && type.length > TYPE_MAX) errors.push({ field: "type", message: `Tipo deve ter no máximo ${TYPE_MAX} caracteres.` });
@@ -78,6 +81,20 @@ export function validateVehicle(input: VehicleCreatePayload): VehicleFieldError[
   if (notes.length > NOTES_MAX) errors.push({ field: "notes", message: `Observações devem ter no máximo ${NOTES_MAX} caracteres.` });
 
   return errors;
+}
+
+const VEHICLE_ERROR_MESSAGES: Record<string, string> = {
+  base_yard_required: "Escolha o pátio de base.",
+  base_yard_not_found: "Esse pátio não está disponível para você. Escolha outro.",
+  duplicate_plate: "Já existe uma viatura com esta placa.",
+  not_found: "Esta viatura não está mais disponível para você.",
+};
+
+export function describeVehicleError(error: unknown): string {
+  const reason = readRecord(error)?.reason;
+  const known = typeof reason === "string" ? VEHICLE_ERROR_MESSAGES[reason] : undefined;
+  if (known) return known;
+  return error instanceof Error ? error.message : "Não foi possível salvar a viatura.";
 }
 
 export function getVehicleStatusLabel(isActive: boolean): string {
@@ -133,6 +150,7 @@ function adaptVehicle(input: unknown): Vehicle | null {
     status: readString(item, ["status"]) ?? "active",
     notes: readNullableString(item, ["notes"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
+    baseYardId: readNullableString(item, ["baseYardId", "base_yard_id"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };

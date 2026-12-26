@@ -17,6 +17,8 @@ export type Vehicle = {
   readonly status: string;
   readonly notes?: string;
   readonly isActive: boolean;
+  /** Pátio de base; ausente só na viatura anterior à regra (vista por todos). */
+  readonly baseYardId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -29,6 +31,12 @@ export type ListVehiclesInput = {
   readonly search?: string;
   readonly limit: number;
   readonly offset: number;
+};
+
+/** Quem pede a leitura: o recorte por pátio de base é o dele. */
+export type VehicleReader = {
+  readonly tenantId: string;
+  readonly userId: string;
 };
 
 export type ListVehiclesResult = {
@@ -55,6 +63,7 @@ export type UpdateVehicleInput = Partial<
     | "status"
     | "notes"
     | "isActive"
+    | "baseYardId"
     | "updatedBy"
   >
 > & {

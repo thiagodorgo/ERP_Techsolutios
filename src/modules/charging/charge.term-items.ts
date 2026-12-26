@@ -14,6 +14,7 @@ import type { PrismaClient } from "@prisma/client";
 import { RlsPrismaServiceCatalogRepository } from "../service-catalog/service-catalog-prisma.repository.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
+import { maskRawPanInFreeText } from "./card-number-mask.js";
 import { RlsPrismaChargeRepository } from "./charge-prisma.repository.js";
 import { getMemoryChargeCommentListForTerm, PrismaCommentRepository } from "./charge.comments.js";
 import { formatHundredths, termHundredths, toHundredths } from "./charge.item-terms.js";
@@ -55,6 +56,8 @@ export type ChargeTermItemsInput = {
   readonly comments: readonly ChargeTermComment[];
   readonly catalog: ReadonlyMap<string, ChargeTermCatalogEntry>;
   readonly dailyItemCap: number;
+  // Identificadores do próprio processo, que a máscara de cartão da observação deixa como estão.
+  readonly processIdentifiers?: readonly string[];
 };
 
 // R-T4 — o vocabulário do velho, letra por letra.
@@ -223,7 +226,8 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
       if (text !== "") observationParts.push(text);
     }
   }
-  const observation = observationParts.join(" / ");
+  // Comentário antigo pode ter número de cartão gravado (append-only, não é regravado): a leitura mascara.
+  const observation = maskRawPanInFreeText(observationParts.join(" / "), input.processIdentifiers) ?? "";
 
   // R-T8 — a soma dos itens é o total do livro (todas as linhas); se não fechar, nada sai.
   const ledgerTotalCents = lines.reduce((acc, line) => acc + moneyToCents(line.totalAmount), 0);
@@ -253,7 +257,7 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
 }
 
 // ── O leitor ──────────────────────────────────────────────────────────────────────────────────────────────────
-export type ChargeTermItemsReader = (tenantId: string, processId: string, now: Date) => Promise<ChargeTermItems | undefined>;
+export type ChargeTermItemsReader = (tenantId: string, processId: string, now: Date, processIdentifiers?: readonly string[]) => Promise<ChargeTermItems | undefined>;
 
 export type ChargeTermItemsPorts = {
   // O livro e o teto do item diária (ChargeService.getTermLedger); undefined = o processo não existe na organização.
@@ -265,7 +269,7 @@ export type ChargeTermItemsPorts = {
 };
 
 export function createChargeTermItemsReader(ports: ChargeTermItemsPorts): ChargeTermItemsReader {
-  return async (tenantId, processId, now) => {
+  return async (tenantId, processId, now, processIdentifiers) => {
     // Uma fonte só para a organização e o processo: as três leituras usam o mesmo escopo.
     const scope = { tenantId, processId };
     const ledger = await ports.termLedger(scope.tenantId, scope.processId, now);
@@ -277,7 +281,7 @@ export function createChargeTermItemsReader(ports: ChargeTermItemsPorts): Charge
       if (item) catalog.set(serviceId, { name: item.name, quantityCap: item.quantityCap ?? null });
     }
     const comments = await ports.listComments(scope.tenantId, scope.processId);
-    return buildChargeTermItems({ lines: ledger.lines, comments, catalog, dailyItemCap: ledger.dailyItemCap });
+    return buildChargeTermItems({ lines: ledger.lines, comments, catalog, dailyItemCap: ledger.dailyItemCap, processIdentifiers });
   };
 }
 

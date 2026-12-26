@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
+import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
+import { ownProcessIdentifiers } from "../charging/charge.comments.js";
 import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
@@ -253,7 +255,7 @@ export class ReleaseService {
     // B-LEG-IMPRESSOS-F2c-srv (P-F2c-2 = A) — os itens cobrados: depois dos três portões e das leituras acima, pela
     // organização do ator (termTenantId), e antes do registro de acesso a dado pessoal (o 409 de livro que não fecha
     // não registra acesso nem devolve dado).
-    const charges = await termReaders.chargeTermItems(termTenantId, normalizedId, new Date());
+    const charges = await termReaders.chargeTermItems(termTenantId, normalizedId, new Date(), ownProcessIdentifiers(process));
     if (!charges) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }

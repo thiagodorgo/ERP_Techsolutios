@@ -1,10 +1,15 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
+import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
-import { VEHICLE_STATUS_OPTIONS, validateVehicle } from "../vehicles.adapter";
+import { useYards } from "../../../patios/yards/useYards";
+import type { YardsFilters } from "../../../patios/yards/yards.types";
+import { VEHICLE_STATUS_OPTIONS, describeVehicleError, validateVehicle } from "../vehicles.adapter";
 import { createVehicle, updateVehicle } from "../vehicles.service";
-import type { Vehicle, VehicleCreatePayload, VehicleField, VehiclesApiContext } from "../vehicles.types";
+import type { Vehicle, VehicleCreatePayload, VehicleField, VehicleUpdatePayload, VehiclesApiContext } from "../vehicles.types";
+
+const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
 const FIELD_ID: Record<string, string> = {
   plate: "vehicle-field-plate",
@@ -13,6 +18,7 @@ const FIELD_ID: Record<string, string> = {
   year: "vehicle-field-year",
   status: "vehicle-field-status",
   notes: "vehicle-field-notes",
+  baseYardId: "vehicle-field-base-yard",
 };
 
 const gridStyle: CSSProperties = {
@@ -45,6 +51,8 @@ export function VehicleFormModal({
   const [status, setStatus] = useState(vehicle?.status && VEHICLE_STATUS_OPTIONS.some((o) => o.value === vehicle.status) ? vehicle.status : "active");
   const [notes, setNotes] = useState(vehicle?.notes ?? "");
   const [isActive, setIsActive] = useState(vehicle?.isActive ?? true);
+  const [baseYardId, setBaseYardId] = useState(vehicle?.baseYardId ?? "");
+  const yards = useYards(STABLE_YARD_FILTERS);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<VehicleField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -58,15 +66,27 @@ export function VehicleFormModal({
       year: trimmedYear ? Number(trimmedYear) : undefined,
       status: status.trim() || undefined,
       notes: notes.trim() || undefined,
+      baseYardId: baseYardId || undefined,
     };
+  }
+
+  // Edição manda SÓ o que a pessoa mudou desde que abriu: reenviar o resto desfaria o que outra pessoa gravou.
+  const [opened] = useState(() => ({ ...buildPayload(), isActive }));
+
+  function buildPatch(): VehicleUpdatePayload {
+    const current = { ...buildPayload(), isActive };
+    return Object.fromEntries(
+      Object.entries(current).filter(([key, value]) => value !== opened[key as keyof typeof opened]),
+    ) as VehicleUpdatePayload;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (yards.error || yards.loading) return;
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateVehicle(payload);
+    const errors = validateVehicle(payload, { requireBaseYard: true });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<VehicleField, string>>);
       focusField(errors[0].field);
@@ -77,14 +97,14 @@ export function VehicleFormModal({
     setSaving(true);
     try {
       if (isEdit && vehicle) {
-        const updated = await updateVehicle(context, vehicle.id, { ...payload, isActive });
+        const updated = await updateVehicle(context, vehicle.id, buildPatch());
         onSaved(updated ?? undefined);
       } else {
         const created = await createVehicle(context, payload);
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Não foi possível salvar a viatura.");
+      setServerError(describeVehicleError(error));
     } finally {
       setSaving(false);
     }
@@ -104,6 +124,48 @@ export function VehicleFormModal({
           <Field id={FIELD_ID.model} label="Modelo" required value={model} onChange={setModel} error={fieldErrors.model} maxLength={120} autoComplete="off" />
           <Field id={FIELD_ID.type} label="Tipo" value={type} onChange={setType} error={fieldErrors.type} maxLength={60} />
           <Field id={FIELD_ID.year} label="Ano" value={year} onChange={setYear} error={fieldErrors.year} maxLength={4} inputMode="numeric" />
+          <div style={fullWidth}>
+            {yards.error ? (
+              <Alert title="Não foi possível carregar os pátios" tone="warning">
+                Sem os pátios não dá para salvar a viatura.{" "}
+                <Button type="button" size="sm" variant="secondary" onClick={() => void yards.refresh()}>
+                  Tentar de novo
+                </Button>
+              </Alert>
+            ) : (
+              <>
+                <Select
+                  id={FIELD_ID.baseYardId}
+                  label="Pátio de base *"
+                  value={baseYardId}
+                  disabled={yards.loading}
+                  required
+                  aria-required
+                  aria-invalid={fieldErrors.baseYardId ? true : undefined}
+                  aria-describedby={fieldErrors.baseYardId ? `${FIELD_ID.baseYardId}-error` : undefined}
+                  onChange={(event) => setBaseYardId(event.target.value)}
+                >
+                  <option value="">{yards.loading ? "Carregando pátios…" : "Escolha o pátio"}</option>
+                  {vehicle?.baseYardId && !yards.items.some((yard) => yard.id === vehicle.baseYardId) ? (
+                    <option value={vehicle.baseYardId}>Pátio atual</option>
+                  ) : null}
+                  {yards.items.filter((yard) => yard.active || yard.id === vehicle?.baseYardId).map((yard) => (
+                    <option key={yard.id} value={yard.id}>
+                      {yard.name}
+                    </option>
+                  ))}
+                </Select>
+                {fieldErrors.baseYardId ? (
+                  <small className="form-error" id={`${FIELD_ID.baseYardId}-error`}>
+                    {fieldErrors.baseYardId}
+                  </small>
+                ) : null}
+                {!yards.loading && yards.items.length === 0 ? (
+                  <small className="form-error">Nenhum pátio disponível para você. Cadastre um pátio ou peça acesso a quem administra.</small>
+                ) : null}
+              </>
+            )}
+          </div>
           <div>
             <Select
               id={FIELD_ID.status}
@@ -148,7 +210,7 @@ export function VehicleFormModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || yards.loading || Boolean(yards.error)}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar viatura"}
           </Button>
         </footer>

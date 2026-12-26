@@ -45,8 +45,11 @@ const LOTE_ESTOQUE = "/api/v1/mobile/sync/inventory-actions";
 const INSTANTANEO: Record<string, { classe: string; n: number }> = JSON.parse(
   fs.readFileSync(new URL("./fixtures/o6r07c-classificacao-vias.json", import.meta.url), "utf8"),
 );
+// B-REQUISITOS-DE-CRIACAO (F3): o pátio da OS é rota só do escritório — quem só tem papel de campo é recusado mesmo na
+// OS que é dele. Sai do laço genérico (lá o atribuído tem de passar) e tem teste próprio abaixo, com prova de efeito.
+const ROTA_PATIO = "ROTA PATCH /api/v1/work-orders/:workOrderId/yard";
 const ENTRADAS_G = Object.entries(INSTANTANEO)
-  .filter(([, v]) => v.classe === "OS·07a" || v.classe === "OS·07c-a")
+  .filter(([chave, v]) => (v.classe === "OS·07a" || v.classe === "OS·07c-a") && chave !== ROTA_PATIO)
   .map(([chave, v]) => ({ chave, classe: v.classe }))
   .sort((a, b) => a.chave.localeCompare(b.chave));
 
@@ -83,6 +86,35 @@ for (const entrada of ENTRADAS_G) {
     });
   });
 }
+
+test(`laço G [OS·07c-a] ${ROTA_PATIO} — só o escritório: papel de campo 403 sem gravar, atribuído ou não`, async () => {
+  assert.ok(INSTANTANEO[ROTA_PATIO], "a rota do pátio saiu do instantâneo");
+  await withApi(async (ctx) => {
+    const { seed } = ctx;
+    const { workOrderId } = await semear(ctx);
+    const url = `/api/v1/work-orders/${workOrderId}`;
+    const escritorio = ctx.h(seed.managerA, "manager");
+    const estado = async () => {
+      const os = await ctx.req(url, { headers: escritorio });
+      const eventos = await ctx.req(`${url}/timeline`, { headers: escritorio });
+      assert.deepEqual([os.status, eventos.status], [200, 200]);
+      return { os: os.body.data, eventos: eventos.body.data };
+    };
+    const body = { yard_id: randomUUID(), expected_yard_id: null, reason: "laço G" };
+    const antes = await estado();
+    for (const papel of ["field_technician", "technician"]) {
+      for (const tecnico of [seed.tecnicoA, seed.tecnicoB]) {
+        const r = await ctx.req(`${url}/yard`, { method: "PATCH", headers: ctx.h(tecnico, papel), body });
+        assert.deepEqual([r.status, r.body?.error?.reason], [403, "work_order_yard_office_only"], papel);
+      }
+    }
+    assert.deepEqual(await estado(), antes, "a recusa não grava na OS nem na linha do tempo");
+    // Controle: o mesmo corpo, pelo escritório, passa e muda a OS — a comparação acima enxerga a escrita.
+    const feito = await ctx.req(`${url}/yard`, { method: "PATCH", headers: escritorio, body });
+    assert.equal(feito.status, 200, JSON.stringify(feito.body));
+    assert.notDeepEqual(await estado(), antes);
+  });
+});
 
 // ------------------------------------------------------------------------------------------------
 // SEMÂNTICOS (07c-a.4)

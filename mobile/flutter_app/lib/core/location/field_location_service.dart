@@ -87,6 +87,12 @@ class FieldLocationSyncService {
     required String tenantId,
     required WorkOrder workOrder,
   }) async {
+    final consent = _consentSync;
+    if (consent != null && !await consent.claimBuffer(tenantId)) {
+      return FieldLocationCaptureResult.unavailable(
+        'Não foi possível preparar a localização neste aparelho.',
+      );
+    }
     final reading = await _deviceLocationProvider.currentLocation();
     if (!reading.isAvailable || reading.fix == null) {
       return FieldLocationCaptureResult.unavailable(

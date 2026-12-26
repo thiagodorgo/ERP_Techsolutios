@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1589** |
-| IDs distintos | 1573 |
-| **ABERTAS** | **1227** |
+| Cabecalhos `## P-` | **1591** |
+| IDs distintos | 1575 |
+| **ABERTAS** | **1229** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1166** |
+| — das quais **ativas nesta rodada** | **1168** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 358 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1589 cabecalhos para 1573 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1591 cabecalhos para 1575 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 473
+## ABERTAS · balde A — material — 475
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -547,6 +547,8 @@
 | `P-M10-01M-APP-INATIVO` | 19126 | MÉDIA | sim | P-M10-01M-APP-INATIVO (2026-12-13) — o app ainda não traduz o 403 `user_inactive` |
 | `P-M10-01P-TELA-FOTO` | 19138 | MÉDIA | sim | P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencia |
 | `P-08B-FINANCEIRO-APOS-F08` | 19161 | MÉDIA | sim | P-08B-FINANCEIRO-APOS-F08 (2026-12-12) — as fontes financeiras do acervo ficam fora da t |
+| `P-OS-SEM-PATIO-CARGA-TROCA-PADRAO` | 19233 | MÉDIA | sim | P-OS-SEM-PATIO-CARGA-TROCA-PADRAO (2026-12-25) — a carga do sistema antigo troca o pátio |
+| `P-OS-TROCA-PATIO-CHAMADO` | 19239 | MÉDIA | sim | P-OS-TROCA-PATIO-CHAMADO (2026-12-25) — o chamado do órgão mantém o pátio da abertura de |
 
 ## ABERTAS · balde B — processo/registro — 693
 

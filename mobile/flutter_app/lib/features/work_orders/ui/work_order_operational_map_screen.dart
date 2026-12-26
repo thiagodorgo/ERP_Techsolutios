@@ -8,7 +8,6 @@ import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/location/device_location_provider.dart';
 import '../../../core/location/field_location_models.dart';
-import '../../../core/location/field_location_service.dart';
 import '../../../core/location/location_consent_store.dart';
 import '../../../core/location/operational_map_projection.dart';
 import '../../../core/permissions/permission_resolver.dart';
@@ -122,8 +121,6 @@ class OperationalLocationCard extends ConsumerStatefulWidget {
 
 class _OperationalLocationCardState
     extends ConsumerState<OperationalLocationCard> {
-  bool _isSending = false;
-  String? _safeMessage;
   int _reloadKey = 0;
   DeviceLocationProvider? _statusProvider;
   int? _statusReloadKey;
@@ -133,7 +130,6 @@ class _OperationalLocationCardState
     await ref.read(locationConsentStoreProvider).acceptManualCapture();
     if (mounted) {
       setState(() {
-        _safeMessage = null;
         _reloadKey++;
       });
     }
@@ -148,37 +144,6 @@ class _OperationalLocationCardState
     }
   }
 
-  Future<void> _captureNow() async {
-    setState(() {
-      _isSending = true;
-      _safeMessage = null;
-    });
-    final service = ref.read(fieldLocationSyncServiceProvider);
-    try {
-      final result = await service.captureForWorkOrder(
-        tenantId: widget.session.activeTenant.tenantId,
-        workOrder: widget.workOrder,
-      );
-      if (result.status == FieldLocationCaptureStatus.unavailable) {
-        _safeMessage =
-            result.safeMessage ??
-            'Não foi possível obter a localização deste aparelho.';
-      } else {
-        await service.syncTenant(widget.session.activeTenant.tenantId);
-        _safeMessage = 'Localização operacional enfileirada para sync.';
-      }
-    } catch (_) {
-      _safeMessage = 'Não foi possível registrar a localização operacional.';
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          _reloadKey++;
-        });
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(fieldLocationStoreProvider);
@@ -187,10 +152,6 @@ class _OperationalLocationCardState
         locationProvider is DeviceLocationStatusReader
         ? locationProvider as DeviceLocationStatusReader
         : null;
-    final canSend = const PermissionResolver().has(
-      widget.session.permissions,
-      'field_location:send',
-    );
     return FutureBuilder<FieldLocationEvent?>(
       key: ValueKey(_reloadKey),
       future: store.latestForWorkOrder(
@@ -255,38 +216,19 @@ class _OperationalLocationCardState
                   if (latest.lastSafeError != null)
                     Text('Última falha: ${latest.lastSafeError}'),
                 ],
-                if (_safeMessage != null) ...[
-                  const SizedBox(height: 8),
-                  Text(_safeMessage!),
-                ],
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: !_isSending && canSend ? _captureNow : null,
-                        icon: _isSending
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator.adaptive(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.my_location_outlined),
-                        label: const Text('Enviar localização agora'),
-                      ),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
                     ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(minimumSize: Size(0, 44)),
-                      onPressed: () => context.push(
-                        '/field-map?workOrderId=${widget.workOrder.localId}',
-                      ),
-                      icon: const Icon(Icons.map_outlined),
-                      label: const Text('Abrir mapa'),
+                    onPressed: () => context.push(
+                      '/field-map?workOrderId=${widget.workOrder.localId}',
                     ),
-                  ],
+                    icon: const Icon(Icons.map_outlined),
+                    label: const Text('Abrir mapa'),
+                  ),
                 ),
               ],
             ),
