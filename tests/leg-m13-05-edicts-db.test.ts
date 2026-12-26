@@ -9,6 +9,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { PrismaNoticeEdictRepository } from "../src/modules/impound/impound.notification-edict.repository.js";
 import { PrismaNotificationEdictRepository } from "../src/modules/reports/notification-edict.repository.js";
 import type { NotificationEdictQuery } from "../src/modules/reports/notification-edict.types.js";
 import { NOTIFICATION_EDICT_KIND } from "../src/modules/reports/notification-edict.types.js";
@@ -286,6 +287,26 @@ if (!connectionString) {
       await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
     }
     await admin?.$disconnect();
+  });
+
+  test("T-02b T-02c edital mensal usa vencimento e estados elegiveis", async () => {
+    assert.ok(db && role);
+    const tenant = await seedTenant(db, "m0507");
+    const other = await seedTenant(db, "m0507-outro");
+    const profile = await seedProfile(db, tenant, "Perfil mensal");
+    const otherProfile = await seedProfile(db, other, "Perfil outro");
+    const dueAt = new Date("2026-11-15T12:00:00.000Z");
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0001", dueAt });
+    const issued = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0002", dueAt });
+    await db.$executeRaw`UPDATE process_notifications SET status = 'ISSUED', issued_at = '2026-12-02'::timestamptz, channel = 'EDICT' WHERE id = ${issued.notificationId}::uuid`;
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0003", dueAt, status: "WAIVED" });
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0004", dueAt, status: "FAILED" });
+    const outside = await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0005", dueAt: new Date("2026-12-15T12:00:00.000Z") });
+    await db.$executeRaw`UPDATE process_notifications SET status = 'ISSUED', issued_at = '2026-11-15'::timestamptz, channel = 'EDICT' WHERE id = ${outside.notificationId}::uuid`;
+    await seedVivo(db, { tenantId: other, profileId: otherProfile, plate: "BBB0001", dueAt });
+    const repository = new PrismaNoticeEdictRepository(role!.client);
+    const rows = await repository.list({ tenantId: tenant, month: "2026-11" });
+    assert.deepEqual(rows.map((row) => row.plate), ["AAA0001", "AAA0002"]);
   });
 
   test("T-ED-db-01 RLS isola três organizações (probe cru sem GUC enxerga 0; list(A) devolve só A)", async () => {
