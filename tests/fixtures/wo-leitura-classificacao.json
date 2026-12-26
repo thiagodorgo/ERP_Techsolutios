@@ -1183,6 +1183,12 @@
   "GET /api/v1/yard-cash-sessions/:cashSessionId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/yard-cash-sessions/cash-out-limit": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/yard-cash-sessions/cash-outs/pending": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/yard-cash-sessions/history": {
     "classe": "NAO-ALCANCADA"
   },

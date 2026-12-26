@@ -83,6 +83,7 @@ const ENTIDADES_ATTACHMENTS = [
   "branch",
   "custody_document",
   "damage",
+  "financial_cash_session",
   "fine",
   "impound_received_document",
   "insurance_policy",
@@ -313,7 +314,7 @@ test("T12 — as formas das duas críticas, injetadas no app real, são achadas 
   });
 });
 
-test("T13 — a rota polimórfica /attachments resolve exatamente as 10 entidades de hoje", async () => {
+test("T13 — a rota polimórfica /attachments resolve exatamente as 11 entidades de hoje", async () => {
   const { createDefaultAttachmentEntityResolver } = await import(
     "../src/modules/attachments/attachment-entity-resolver.js"
   );

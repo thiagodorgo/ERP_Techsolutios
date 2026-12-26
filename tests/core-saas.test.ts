@@ -91,6 +91,8 @@ const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
 // papel (inclusive os três administradores) e fora do censo de grants; só concessão individual vigente a entrega.
 const CHAVE_INDIVIDUAL_RETIRADA = "auction:pickup_authorization_revoke";
 const CHAVES_ADMIN_BLOQUEADAS = [
+  "charging:cash_out", // B-CAIXA-SAIDAS: a plataforma não registra nem autoriza saída da organização
+  "charging:cash_out_approve",
   ...CHAVES_DE_APRESENTACAO,
   ...FLEET_SCREEN_PERMISSION_KEYS,
   "impound:record_entry_inspection",
@@ -169,6 +171,8 @@ test("mantem catalogo de permissoes integro", () => {
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",
     "users:grant_organization_view",
+    "charging:cash_out",
+    "charging:cash_out_approve",
     "authority_removals:read",
     "authority_removals:receive",
   ]);
