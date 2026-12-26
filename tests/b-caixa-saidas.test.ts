@@ -45,3 +45,7 @@ test("gaveta aceita saldo exato e rejeita valor maior", () => {
 test("normaliza destino com espacos e quebras de linha", () => {
   assert.equal(normalizeDestinationKey("  Depósito\t\nCENTRAL "), "depósito central");
 });
+
+test("limite de gaveta rejeita excesso com saldo negativo", () => {
+  assert.throws(() => assertCashOutDrawerLimit(1, -1), (error: unknown) => error instanceof Error && (error as { reason?: string }).reason === "cash_out_insufficient_drawer");
+});
