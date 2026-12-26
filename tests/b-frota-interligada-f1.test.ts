@@ -36,7 +36,7 @@ function fixture() {
     unit, resolveVehicle: async () => true,
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
   });
-  return { service, titles, changes, periods, flags };
+  return { service, fuelLogs, titles, changes, periods, flags };
 }
 
 test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async () => {
@@ -187,4 +187,27 @@ test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota"
   });
   await assert.rejects(() => service.update(actor, created.fuelLog.id, { payment_mode: "on_account" }),
     (error: any) => error.statusCode === 409 && error.reason === "fuel_payment_mode_reserved");
+});
+
+test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência", async () => {
+  const { service, titles, periods } = fixture();
+  const first = await service.create(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  const updated = await service.update(actor, first.fuelLog.id, { fueled_at: "2026-08-12T12:00:00Z" });
+  assert.equal(updated.fuelLog.fueledAt.toISOString(), "2026-08-12T12:00:00.000Z");
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.equal(title?.issueDate.toISOString(), "2026-08-12T12:00:00.000Z");
+  assert.equal(title?.competencia, "2026-08");
+  assert.ok(periods.includes("2026-07") && periods.includes("2026-08"));
+});
+
+test("[FI-06] observação não cria retroativamente conta ausente", async () => {
+  const { service, fuelLogs, titles } = fixture();
+  const withoutFinance = new FuelLogService(fuelLogs, { resolveVehicle: async () => true });
+  const first = await withoutFinance.create(actor, {
+    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  await service.update(actor, first.fuelLog.id, { notes: "observação corrigida" });
+  assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"), undefined);
 });

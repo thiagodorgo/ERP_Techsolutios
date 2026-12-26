@@ -243,6 +243,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
                    THEN CASE WHEN paid_amount = ${input.amount ?? null}::numeric(12,2) THEN 'paid' ELSE 'partially_paid' END
                  ELSE status
                END,
+               issue_date = CASE WHEN ${input.issueDate !== undefined} THEN ${input.issueDate ?? null}::timestamptz ELSE issue_date END,
+               competencia = CASE WHEN ${input.competencia !== undefined} THEN ${input.competencia ?? null} ELSE competencia END,
                due_date = CASE WHEN ${input.dueDate !== undefined} THEN ${input.dueDate ?? null}::timestamptz ELSE due_date END,
                account_id = CASE WHEN ${input.accountId !== undefined} THEN ${input.accountId ?? null}::uuid ELSE account_id END,
                origin_category_id = CASE WHEN ${input.originCategoryId !== undefined} THEN ${input.originCategoryId ?? null}::uuid ELSE origin_category_id END,

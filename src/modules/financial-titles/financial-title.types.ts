@@ -195,6 +195,9 @@ export type UpdateFinancialTitleInput = {
   readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount?: number;
+  /** Uso interno da origem; o PATCH público não aceita emissão/competência. */
+  readonly issueDate?: Date;
+  readonly competencia?: string;
   readonly dueDate?: Date;
   readonly accountId?: string;
   // B-LEG-M04-02b (§3.6) — PATCH: ausente = não muda (não há "limpar").

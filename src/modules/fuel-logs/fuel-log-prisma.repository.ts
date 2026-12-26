@@ -96,6 +96,7 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
         operator_id: nullable(input.operatorId),
         work_order_id: nullable(input.workOrderId),
         fuel_type: input.fuelType,
+        fueled_at: input.fueledAt,
         liters: input.liters,
         total_value: input.totalValue,
         odometer: input.odometer,

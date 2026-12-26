@@ -21,15 +21,16 @@ export async function reconcileFleetCostInUnit(
   actor: FuelLogActorContext,
   log: FuelLog,
   supplierName: string | undefined,
-  options?: { readonly launchLegacy?: boolean; readonly yardId?: string },
+  options?: { readonly launchLegacy?: boolean; readonly yardId?: string; readonly skipMissing?: boolean },
 ): Promise<void> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, "fuel_log", log.id, "payable");
+  if (!current && options?.skipMissing) return;
   const wanted = shouldHaveTitle(log, current) || (!!options?.launchLegacy && log.paymentMode === "not_informed" && log.isActive && log.stationType === "external" && roundMoney(log.totalValue) > 0);
   const amount = roundMoney(log.totalValue);
   const dueDate = parseBusinessDate(log.paymentDueDate ?? log.fueledAt);
   const same = (title: FinancialTitle): boolean => wanted && title.amount === amount &&
     title.dueDate.getTime() === dueDate.getTime() && title.partyId === log.supplierId &&
-    title.partyType === (log.supplierId ? "supplier" : "other");
+    title.partyType === (log.supplierId ? "supplier" : "other") && title.issueDate.getTime() === log.fueledAt.getTime();
   if (!current && !wanted) return;
   if (current && same(current)) return;
 
@@ -51,9 +52,11 @@ export async function reconcileFleetCostInUnit(
       return;
     }
     const result = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, amount,
-      dueDate, partyType: log.supplierId ? "supplier" : "other", partyId: log.supplierId, partyName: supplierName ?? "Posto não informado", updatedBy: actor.userId });
+      dueDate, issueDate: log.fueledAt, competencia, partyType: log.supplierId ? "supplier" : "other", partyId: log.supplierId, partyName: supplierName ?? "Posto não informado", updatedBy: actor.userId });
     if (result.outcome !== "updated") throw costAlreadyPaid();
     const changes: Record<string, unknown> = {};
+    if (locked.issueDate.getTime() !== result.title.issueDate.getTime()) changes.issueDate = { from: locked.issueDate.toISOString(), to: result.title.issueDate.toISOString() };
+    if (locked.competencia !== result.title.competencia) changes.competencia = { from: locked.competencia, to: result.title.competencia };
     if (locked.amount !== result.title.amount) changes.amount = { from: locked.amount, to: result.title.amount };
     if (locked.dueDate.getTime() !== result.title.dueDate.getTime()) changes.dueDate = { from: locked.dueDate.toISOString(), to: result.title.dueDate.toISOString() };
     if (locked.partyId !== result.title.partyId) changes.partyId = { from: locked.partyId ?? null, to: result.title.partyId ?? null };

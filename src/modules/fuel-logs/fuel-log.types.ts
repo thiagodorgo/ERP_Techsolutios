@@ -141,6 +141,7 @@ export type UpdateFuelLogInput = Partial<
     | "operatorId"
     | "workOrderId"
     | "fuelType"
+    | "fueledAt"
     | "liters"
     | "totalValue"
     | "odometer"

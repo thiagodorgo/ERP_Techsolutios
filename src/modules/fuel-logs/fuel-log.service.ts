@@ -437,12 +437,15 @@ export class FuelLogService {
         ((effectiveStation === "external" && effectiveMode === "internal") || (effectiveStation === "internal" && effectiveMode !== "internal"))) {
       throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
     }
+    const rawFueledAt = body.fueled_at ?? body.fueledAt;
+    const changedFueledAt = rawFueledAt === undefined ? undefined : parseFueledAt(rawFueledAt);
     const input: UpdateFuelLogInput = {
       tenantId: actor.tenantId,
       fuelLogId: parseRequiredUuid(fuelLogId, "fuelLogId"),
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
       fuelType: parseOptionalFuelType(body.fuel_type ?? body.fuelType),
+      fueledAt: changedFueledAt,
       liters: parseOptionalLiters(body.liters),
       totalValue: parseOptionalTotalValue(body.total_value ?? body.totalValue),
       odometer,
@@ -450,8 +453,8 @@ export class FuelLogService {
       stationType,
       supplierId,
       paymentMode: (paymentMode ?? inferredMode) as import("./fuel-log.types.js").FuelPaymentMode | undefined,
-      paymentDueDate: effectiveMode === "paid_now" && (due !== undefined || paymentMode !== undefined)
-        ? deriveBusinessDate(existing.fueledAt) : due as string | undefined,
+      paymentDueDate: effectiveMode === "paid_now" && (due !== undefined || paymentMode !== undefined || changedFueledAt !== undefined)
+        ? deriveBusinessDate(changedFueledAt ?? existing.fueledAt) : due as string | undefined,
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
@@ -459,13 +462,19 @@ export class FuelLogService {
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
     const updated = await unitOfWork.run(actor, async (unit) => {
       // O período precede a linha do gasto nas alterações que podem afetar a conta.
-      if (unit.finance && (input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined)) {
+      const financialChange = input.fueledAt !== undefined || input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined;
+      const lockedPeriods = new Set<string>();
+      if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
-        if (activeTitle || (input.isActive === true && existing.paymentMode !== "not_informed" && existing.stationType === "external")) {
+        const mode = input.paymentMode ?? existing.paymentMode;
+        const couldCreate = (input.isActive ?? existing.isActive) && (input.stationType ?? existing.stationType) === "external" && mode !== "internal" && mode !== "expense_report" && mode !== "not_informed" && (input.totalValue ?? existing.totalValue) > 0;
+        if (activeTitle || couldCreate) {
           const { deriveCompetencia } = await import("../../config/business-time.js");
           const { periodClosedError } = await import("../financial-titles/financial-title.repository.js");
-          for (const period of [...new Set([deriveCompetencia(existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])])].sort())
+          for (const period of [...new Set([deriveCompetencia(existing.fueledAt), deriveCompetencia(input.fueledAt ?? existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])])].sort()) {
             await unit.finance.assertPeriodOpenShared(period, periodClosedError);
+            lockedPeriods.add(period);
+          }
         }
       }
       // Trava a linha antes de decidir: quem desativa e quem reativa ao mesmo tempo passam um de cada vez, e o segundo já
@@ -473,6 +482,10 @@ export class FuelLogService {
       // (Grava quem editou porque uma edição sem campo nenhum vira só leitura no Prisma, e leitura não trava.)
       const locked = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId: existing.id, updatedBy: actor.userId });
       if (!locked) return undefined;
+      if (unit.finance && lockedPeriods.size > 0) {
+        const { deriveCompetencia } = await import("../../config/business-time.js");
+        if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+      }
 
       // O combustível devolvido não volta a sair pelo mesmo abastecimento: reativar deixaria um lançamento ativo com o
       // combustível ainda no tanque. O caminho é lançar um novo abastecimento.
@@ -484,7 +497,7 @@ export class FuelLogService {
       if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
       if (saved && unit.finance) {
         const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name);
+        await reconcileFleetCostInUnit(unit.finance, actor, saved, supplier?.name, { skipMissing: !financialChange });
       }
       return saved;
     });
