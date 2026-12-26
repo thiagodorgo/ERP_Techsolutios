@@ -316,18 +316,21 @@ if (!connectionString) {
     const profile = await seedProfile(db, tenant, "Perfil mensal");
     const yardA = await seedYard(db, tenant, "Pátio A", null);
     const yardB = await seedYard(db, tenant, "Pátio B", null);
-    const unitA = await seedAuthorityUnit(db, tenant, "UOP", "Unidade A");
-    const unitB = await seedAuthorityUnit(db, tenant, "UOP", "Unidade B");
+    const unitA = await seedAuthorityUnit(db, tenant, "ORGAO", "Unidade A");
+    const unitB = await seedAuthorityUnit(db, tenant, "ORGAO", "Unidade B");
+    const child = await seedAuthorityUnit(db, tenant, "UOP", "Unidade filha", unitA);
     const osA = await seedWorkOrder(db, tenant, "M0507-A", "OS A", unitA);
     const osB = await seedWorkOrder(db, tenant, "M0507-B", "OS B", unitB);
+    const osChild = await seedWorkOrder(db, tenant, "M0507-C", "OS filha", child);
     const dueAt = new Date("2026-11-15T12:00:00Z");
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0001", dueAt, yardId: yardA, serviceOrderId: osA });
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "BBB0002", dueAt, yardId: yardB, serviceOrderId: osB });
+    await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "CCC0003", dueAt, yardId: yardB, serviceOrderId: osChild });
     const repository = new PrismaNoticeEdictRepository(role!.client);
     const yardRows = await repository.list({ tenantId: tenant, month: "2026-11", yardIds: [yardA], branchIds: [] });
     assert.deepEqual(yardRows.map((row) => row.plate), ["AAA0001"]);
-    const unitRows = await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [unitA] });
-    assert.deepEqual(unitRows.map((row) => row.plate), ["AAA0001"]);
+    const unitRows = await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [unitA, child] });
+    assert.deepEqual(unitRows.map((row) => row.plate), ["AAA0001", "CCC0003"]);
     assert.deepEqual(await repository.list({ tenantId: tenant, month: "2026-11", unitIds: [] }), []);
   });
 
