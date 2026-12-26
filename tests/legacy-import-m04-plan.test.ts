@@ -70,3 +70,18 @@ test("M04 projeta valor de conta em centavos sem alterar o original e retém suj
   assert.deepEqual(projectLegacyM04AccountAmount(""), { kind: "empty", original: "" });
   assert.deepEqual(projectLegacyM04AccountAmount("1,234"), { kind: "hold", reason: "invalid_money", original: "1,234" });
 });
+
+test("M04 lê conta sintética e projeta valor sem criar valor ausente", async () => {
+  const { projectLegacyM04AccountRow } = await import("../src/modules/legacy-import/importers/m04.js");
+  const plan = compileLegacyM04ColumnPlan(rows);
+  const valid = projectLegacyM04AccountRow(plan, { ct_id: "42", ct_valor: "12,34" });
+  assert.equal(valid.kind, "ready");
+  if (valid.kind === "ready") {
+    assert.equal(valid.values.ct_valor, "12,34");
+    assert.equal(valid.amount?.kind, "ready");
+  }
+  const missing = projectLegacyM04AccountRow(plan, { ct_id: "42" });
+  assert.equal(missing.kind, "ready");
+  if (missing.kind === "ready") assert.equal(missing.amount, undefined);
+  assert.equal(projectLegacyM04AccountRow(plan, { ct_valor: "1,234" }).kind, "hold");
+});
