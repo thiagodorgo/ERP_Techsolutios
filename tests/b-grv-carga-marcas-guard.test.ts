@@ -49,6 +49,12 @@ const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
  */
 const M04_ARCHIVE: readonly string[] = ["auto_socorro", "bancos", "centro_custo", "contas", "historico", "origem_conta", "veiculos_custo"];
 const M04_FILES: readonly string[] = ["m04.ts", "m04.import.ts"];
+/**
+ * O acervo do M03 (B-LEG-M03-11a) também só guarda: estas tabelas vão ao arquivo histórico, sem criar registro vivo.
+ * Outro importador que passe a ler uma delas continua derrubando a guarda.
+ */
+const M03_ARCHIVE: readonly string[] = ["auto_socorro_planilha", "contas", "itens_planilha", "itens_planilha_setor", "patios_planilha", "veiculos_custo", "veiculos_itens"];
+const M03_FILES: readonly string[] = ["m03.ts", "m03.import.ts"];
 
 const schema = (): readonly string[] => readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")
   .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";")).filter(([, column]) => MARK_COLUMN.test(column!))
@@ -69,10 +75,11 @@ function problems(marks: readonly LegacyDeletionMark[], columns: readonly string
     if (live !== (mark.importer !== undefined)) found.push(`importador_ausente_ou_sobrando:${keyOf(mark)}`);
     if (mark.alive.length === 0 || mark.alive.includes("S")) found.push(`valores_vivos:${keyOf(mark)}`);
     const m04 = M04_ARCHIVE.includes(mark.table);
-    if (mark.treatment !== "sem_importador" && !m04) continue;
+    const m03 = M03_ARCHIVE.includes(mark.table);
+    if (mark.treatment !== "sem_importador" && !m04 && !m03) continue;
     const cited = new RegExp(String.raw`["'\`]${mark.table}["'\`]|\b${mark.table}\s*:|\b${mark.column}\b`);
     for (const [name, source] of sources) {
-      const known = [...(HOMONYMS[mark.table] ?? []), ...(READ_FOR_SIGNALS[mark.table] ?? []), ...(m04 ? M04_FILES : [])];
+      const known = [...(HOMONYMS[mark.table] ?? []), ...(READ_FOR_SIGNALS[mark.table] ?? []), ...(m04 ? M04_FILES : []), ...(m03 ? M03_FILES : [])];
       if (!known.includes(name) && cited.test(source)) found.push(`importador_novo:${mark.table}:${name}`);
     }
   }
@@ -129,7 +136,7 @@ test("carga: toda marca de exclusao esta classificada e provada", async (t) => {
   await t.test("K-05: tabela nova no esquema e importador novo derrubam a guarda", () => {
     assert.deepEqual(problems(LEGACY_DELETION_MARKS, [...columns, "tabela_nova.tn_apagado"], importers()), ["sem_dono:tabela_nova.tn_apagado"]);
     for (const source of ['readTable("veiculos_itens")', "const rows = { veiculos_itens: [] };", "row.vei_valor && row.vei_apagado"]) {
-      assert.deepEqual(problems(LEGACY_DELETION_MARKS, columns, new Map([["m03.import.ts", source]])), ["importador_novo:veiculos_itens:m03.import.ts"]);
+      assert.deepEqual(problems(LEGACY_DELETION_MARKS, columns, new Map([["m99.import.ts", source]])), ["importador_novo:veiculos_itens:m99.import.ts"]);
     }
     assert.deepEqual(problems(LEGACY_DELETION_MARKS.slice(1), columns, new Map()), ["sem_dono:atendimento_seguradora.at_apagado"]);
   });
@@ -159,7 +166,7 @@ test("carga: toda marca de exclusao esta classificada e provada", async (t) => {
         { archive: async (record) => { saved.push(record); }, persistHold: async () => ({ issueId: "x", reused: false }) },
       );
       assert.deepEqual(saved.map((record) => [record.sourceTable, record.recordClass, (record.payload as Record<string, unknown>)[mark.column]]), [[`m04fin__${mark.table}`, "historical", "S"]], mark.table);
-      assert.deepEqual(problems(LEGACY_DELETION_MARKS, columns, new Map([["m03.import.ts", `readTable("${mark.table}")`]])), [`importador_novo:${mark.table}:m03.import.ts`]);
+      assert.deepEqual(problems(LEGACY_DELETION_MARKS, columns, new Map([["m99.import.ts", `readTable("${mark.table}")`]])), [`importador_novo:${mark.table}:m99.import.ts`]);
     }
   });
 

@@ -118,7 +118,7 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
         AND indexname = 'impound_presentations_tenant_id_legacy_source_key_key'`,
     );
     assert.equal(uniqueIndex.length, 1);
-    assert.match(uniqueIndex[0]!.indexdef, /^CREATE UNIQUE INDEX "impound_presentations_tenant_id_legacy_source_key_key" ON public\.impound_presentations USING btree \(tenant_id, legacy_source_key\)$/);
+    assert.match(uniqueIndex[0]!.indexdef, /^CREATE UNIQUE INDEX impound_presentations_tenant_id_legacy_source_key_key ON public\.impound_presentations USING btree \(tenant_id, legacy_source_key\)$/);
     const trigger = await drill.$queryRawUnsafe<Array<{ tgname: string }>>(
       `SELECT tgname FROM pg_trigger WHERE tgrelid = 'impound_presentations'::regclass AND NOT tgisinternal
         AND tgname = 'impound_presentations_lock_import_origin'`,

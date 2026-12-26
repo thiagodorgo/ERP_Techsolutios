@@ -29,7 +29,7 @@ export type LegacyDeletionMark = {
 export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "atendimento_seguradora", column: "at_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "auto_socorro", column: "as_apagado", alive: ["N"], treatment: "so_arquivo" },
-  { table: "auto_socorro_planilha", column: "asp_apagado", alive: ["N"], treatment: "sem_importador" },
+  { table: "auto_socorro_planilha", column: "asp_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "autoridades", column: "au_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m08" },
   { table: "autoridades", column: "au_apagado", alive: ["N"], treatment: "inativo", importer: "m09" },
   { table: "bancos", column: "bc_apagado", alive: ["N"], treatment: "so_arquivo" },
@@ -45,9 +45,9 @@ export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "fotos", column: "ft_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "historico", column: "ht_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "imobilizado_veiculos", column: "iv_apagado", alive: ["N"], treatment: "so_arquivo" },
-  // Do `itens_planilha` o arquivo guarda só duas colunas, sem a marca.
-  { table: "itens_planilha", column: "it_apagado", alive: ["N"], treatment: "sem_importador" },
-  { table: "itens_planilha_setor", column: "its_apagado", alive: ["N"], treatment: "sem_importador" },
+  // O acervo do M03 (B-LEG-M03-11a) guarda estas planilhas com a marca junto; nenhuma linha vira registro vivo.
+  { table: "itens_planilha", column: "it_apagado", alive: ["N"], treatment: "so_arquivo" },
+  { table: "itens_planilha_setor", column: "its_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "itens_planilha_setor_antiga", column: "its_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "itens_planilha_setor_split", column: "ips_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "leilao_classificacao", column: "lc_apagado", alive: ["N"], treatment: "so_arquivo" },
@@ -63,7 +63,7 @@ export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "patio_split", column: "ps_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "patios", column: "pa_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m05" },
   { table: "patios", column: "pa_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m08" },
-  { table: "patios_planilha", column: "pap_apagado", alive: ["N"], treatment: "sem_importador" },
+  { table: "patios_planilha", column: "pap_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "perfil", column: "pe_apagado", alive: ["N", null], treatment: "so_arquivo" },
   { table: "pessoas", column: "pe_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m08" },
   { table: "reboques", column: "rb_apagado", alive: ["N"], treatment: "inativo", importer: "m09" },
@@ -88,7 +88,7 @@ export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "veiculos_custo", column: "vc_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "veiculos_documentos", column: "vd_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m08" },
   { table: "veiculos_fotos", column: "vef_apagado", alive: ["N"], treatment: "sem_importador" },
-  { table: "veiculos_itens", column: "vei_apagado", alive: ["N"], treatment: "sem_importador" },
+  { table: "veiculos_itens", column: "vei_apagado", alive: ["N"], treatment: "so_arquivo" },
 ];
 
 const M08_MARK_COLUMN: ReadonlyMap<string, string> = new Map(

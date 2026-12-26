@@ -195,13 +195,13 @@ if (!connectionString) {
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'FOR_REPAIR', 'AUTHORIZED', $4::timestamptz, $5::timestamptz)`,
         releaseA2, tenantA, processA2, new Date("2026-12-05T14:00:00.000Z"), new Date("2027-01-15T14:00:00.000Z"),
       );
-      // 9100 projeta normal; 9001 (arquivo antigo, chave nova no mapa por lote) colide no unique da liberação.
-      await seedArchive(tenantA, batchD, "9100", payload29({ ve_id: "9100", ve_veic_placa: "CCC3C33", ve_data_saida: "2026-12-05" }), "c".repeat(64));
+      // 9000 vem antes na ordem da projeção e projeta normal; 9001 (arquivo antigo, chave nova no mapa por lote) colide no unique da liberação.
+      await seedArchive(tenantA, batchD, "9000", payload29({ ve_id: "9000", ve_veic_placa: "CCC3C33", ve_data_saida: "2026-12-05" }), "c".repeat(64));
       await admin.$executeRawUnsafe(
         `INSERT INTO historical_records
            (tenant_id, source_system, source_table, source_key, record_class, period_state, payload,
             payload_schema_version, integrity_sha256, import_batch_id)
-         VALUES ($1::uuid, 'legacy-erp', 'veiculos_apresentar', '9001', 'legacy', 'pre_cutover', $2::jsonb,
+         VALUES ($1::uuid, 'legacy-erp', 'veiculos_apresentar', '9001', 'historical', 'historical', $2::jsonb,
                  'veiculos_apresentar@1', $3, $4::uuid)
          ON CONFLICT (tenant_id, source_table, source_key) DO UPDATE SET integrity_sha256 = EXCLUDED.integrity_sha256`,
         tenantA, JSON.stringify(payload29({ ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05" })), "a".repeat(64), batchD,
@@ -209,15 +209,24 @@ if (!connectionString) {
       // O replay de 9001 é idêntico (mesmo hash) → não colide; para forçar o erro técnico no FIM, semeia uma
       // linha NOVA cuja liberação já está ocupada por obrigação operacional existente.
       const occupiedRelease = randomUUID();
+      const processA3 = randomUUID(); // processo próprio: impound_releases_active_release_key só admite uma liberação em curso por processo
+      await admin.$executeRawUnsafe(
+        `INSERT INTO impound_processes
+           (id, tenant_id, profile_id, yard_id, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color,
+            origin_authority, vehicle_unidentified, status, entered_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'EEE5E55', 'Marca', 'Modelo', 'Cinza',
+                 'Autoridade de teste', false, 'RELEASED_FOR_REPAIR', $5::timestamptz)`,
+        processA3, tenantA, profileA, yardA, new Date("2026-12-01T12:00:00.000Z"),
+      );
       await admin.$executeRawUnsafe(
         `INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'FOR_REPAIR', 'AUTHORIZED', $4::timestamptz, $5::timestamptz)`,
-        occupiedRelease, tenantA, processA2, new Date("2026-12-05T14:00:00.000Z"), new Date("2027-01-15T14:00:00.000Z"),
+        occupiedRelease, tenantA, processA3, new Date("2026-12-05T14:00:00.000Z"), new Date("2027-01-15T14:00:00.000Z"),
       );
       await admin.$executeRawUnsafe(
         `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz)`,
-        tenantA, processA2, occupiedRelease, new Date("2027-01-15T14:00:00.000Z"),
+        tenantA, processA3, occupiedRelease, new Date("2027-01-15T14:00:00.000Z"),
       );
       // Erro técnico no FIM da projeção: origem alterada em replay (hash do arquivo mudou após a projeção
       // confirmada) → falha fechada que aborta o tx inteiro (âncora M23: nada de confirmação parcial).
@@ -241,22 +250,22 @@ if (!connectionString) {
         },
         /legacy_m05_presentation_projection_failed/,
       );
-      // Nada mudou: 9100 NÃO foi projetado (o erro aborta o tx inteiro), nenhuma espera nova confirmada,
+      // Nada mudou: 9000 NÃO foi projetado (o erro aborta o tx inteiro), nenhuma espera nova confirmada,
       // mapas e obrigações preservados, arquivo íntegro.
       const afterFailure = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         "SELECT count(*)::int AS n FROM impound_presentations WHERE tenant_id = $1::uuid", tenantA,
       );
       assert.equal(afterFailure[0]!.n, 2, "só a obrigação antiga + a projetada antes da falha");
-      const mapsFor9100 = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+      const mapsFor9000 = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM legacy_record_maps
-          WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND source_key = '9100'`, tenantA,
+          WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND source_key = '9000'`, tenantA,
       );
-      assert.equal(mapsFor9100[0]!.n, 0, "a falha no fim reverte a projeção inteira");
-      const issuesFor9100 = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+      assert.equal(mapsFor9000[0]!.n, 0, "a falha no fim reverte a projeção inteira");
+      const issuesFor9000 = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM legacy_import_issues
           WHERE tenant_id = $1::uuid AND import_batch_id = $2::uuid`, tenantA, batchD,
       );
-      assert.equal(issuesFor9100[0]!.n, 0, "espera de domínio também não confirma em tx abortado");
+      assert.equal(issuesFor9000[0]!.n, 0, "espera de domínio também não confirma em tx abortado");
       const archiveIntact = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM historical_records
           WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND integrity_sha256 = $2`, tenantA, "a".repeat(64),
