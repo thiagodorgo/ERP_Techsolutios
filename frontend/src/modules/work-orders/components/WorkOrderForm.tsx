@@ -212,7 +212,7 @@ export function WorkOrderForm({
   const requiresDestination = selectedService?.requiresDestination ?? false;
   const serviceType = selectedService?.serviceType ?? null;
   const opensCustody = Boolean(selectedService?.custodyProfileId);
-  const requiresVehicle = serviceType === "reboque" || opensCustody;
+  const requiresVehicle = serviceType === "reboque" || opensCustody || !serviceType;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -228,7 +228,7 @@ export function WorkOrderForm({
     if (nextErrors.length > 0) return;
 
     // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado, só valores preenchidos.
-    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state, opensCustody));
+    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state, requiresVehicle));
 
     const outcome = await onSubmit({
       yard_id: yard.yardId || undefined,
