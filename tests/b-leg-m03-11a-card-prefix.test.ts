@@ -16,6 +16,7 @@ test("a neutral text carrier masks a valid 36-prefix card candidate", () => {
   const occurrences: Array<{ table: string; column: string }> = [];
   const result = sanitizeLegacyCardRow({ neutral: valid }, "contas", occurrences);
   assert.equal(result.neutral === valid, false);
+  assert.equal(result.neutral, `************${valid.slice(-4)}`);
   assert.equal(occurrences.length, 1);
 });
 
@@ -33,5 +34,6 @@ test("a neutral text carrier masks a valid 38-prefix card candidate", () => {
   const occurrences: Array<{ table: string; column: string }> = [];
   const result = sanitizeLegacyCardRow({ neutral: valid }, "contas", occurrences);
   assert.equal(result.neutral === valid, false);
+  assert.equal(result.neutral, `************${valid.slice(-4)}`);
   assert.equal(occurrences.length, 1);
 });
