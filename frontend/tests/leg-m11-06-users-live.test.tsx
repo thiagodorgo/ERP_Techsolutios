@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { elements, hasClass, installMiniDom, propsOf, serialize, text, MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // B-LEG-M11-06 — VOLTA do PR #714 (conf-pr714-seg-1-90; estudo estudo-falha-pr714-2). Usuários REAL (`UsersPage`) montada
 // com os provedores reais e o hook real (`useUsers` → `listUsersFromApi` → `fetch`), no DOM mínimo da trilha. A rede é o
@@ -16,6 +16,7 @@ import { elements, hasClass, installMiniDom, propsOf, serialize, text, type Mini
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
+Object.assign(globalThis, { HTMLElement: MiniDomElement });
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
@@ -69,15 +70,20 @@ const USERS_DTO = [
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 let usersMode: "ok" | "fail" | "forbidden" = "ok";
 let usersPayload = USERS_DTO;
+let grantRequests: Array<(response: Response) => void> = [];
 const calls: string[] = [];
 
 function installFetch() {
   calls.length = 0;
   usersMode = "ok";
   usersPayload = USERS_DTO;
+  grantRequests = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (/^\/users\/[^/]+\/permission-grants$/.test(url)) {
+      return new Promise<Response>((resolve) => grantRequests.push(resolve));
+    }
     if (/^\/users(\?|$)/.test(url)) {
       if (usersMode === "fail") return json(500, { error: { code: "INTERNAL", reason: "internal", message: "falha simulada" } });
       if (usersMode === "forbidden") return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } });
@@ -164,6 +170,38 @@ test("controle de chamado aparece somente para administrador nas três aparênci
         assert.equal(buttons.length, role === "tenant_admin" ? 1 : 0, `${appearance}: ${role}`);
       } finally { await page.unmount(); }
     }
+  }
+});
+
+test("diálogo de chamado trata carga, erro, 403, repetição e resposta tardia nas três aparências", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    const page = await mount(appearance, ["tenant_admin"]);
+    try {
+      await key(rowOf(page.container, "Ana Gestora"), "Enter");
+      const open = () => press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Inserir chamado")[0]);
+      await open();
+      assert.match(text(page.container), /Consultando liberação/);
+      assert.equal(grantRequests.length, 1);
+      await act(async () => grantRequests.shift()!(json(500, { error: { code: "INTERNAL", message: "falha" } })));
+      await settle();
+      assert.match(text(page.container), /Não foi possível consultar a liberação/);
+      await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Tentar novamente")[0]);
+      assert.match(text(page.container), /Consultando liberação/);
+      await act(async () => grantRequests.shift()!(json(403, { error: { code: "FORBIDDEN", message: "sem permissão" } })));
+      await settle();
+      assert.match(text(page.container), /Não foi possível consultar a liberação/);
+      await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Tentar novamente")[0]);
+      const oldResponse = grantRequests.shift()!;
+      await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Fechar")[0]);
+      await open();
+      assert.equal(grantRequests.length, 1);
+      await act(async () => oldResponse(json(200, { data: [] })));
+      await settle();
+      assert.match(text(page.container), /Consultando liberação/, "resposta do diálogo fechado não altera o novo");
+      await act(async () => grantRequests.shift()!(json(200, { data: [] })));
+      await settle();
+      assert.match(text(page.container), /Acesso efetivo:/);
+    } finally { await page.unmount(); }
   }
 });
 
