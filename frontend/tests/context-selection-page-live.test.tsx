@@ -513,7 +513,7 @@ test("[K4] ativar a própria organização da sessão navega para a primeira rot
   });
 
   assert.equal(res.calls.includes("POST /auth/active-tenant"), false, "não chama POST /auth/active-tenant quando context.tenantId === session.tenant.id");
-  assert.deepEqual(res.calls, ["GET /me/tenants"]);
+  assert.deepEqual(res.calls, ["GET /me/tenants", "GET /me/preferences"]); // a tela inicial escolhida pela pessoa
   assert.equal(res.path, "/work-orders", "navega para /work-orders a partir das permissões da sessão atual");
   assert.ok(res.activeContext, "activeContext gravado no localStorage");
   assert.equal(res.activeContext.tenantId, "org-um");

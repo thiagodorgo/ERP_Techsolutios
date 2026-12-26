@@ -1,8 +1,9 @@
 // B-CONFIGURACOES-USUARIO (F4) — "Minhas configurações": o que é SÓ da pessoa. Não pede permissão: todo usuário entra.
 // Tela-modelo: modules/settings/pages/TenantSettingsPage.tsx (cabeçalho, estados e cartões); o desenho é o da maquete
 // aprovada em 22/12. Só as seções que funcionam aparecem.
-import { CircleUserRound, Palette, type LucideIcon } from "lucide-react";
+import { CircleHelp, CircleUserRound, Palette, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Modal, Skeleton } from "../../../components/ui";
@@ -19,16 +20,22 @@ import {
   type ThemeColor,
 } from "../../appearance/theme.storage";
 import { ACCOUNT_PAGE_TITLE, LOCAL_ONLY_SCHEME_NOTICE, SAVED_NOTICE } from "../account.labels";
-import { announceAccountChanged, patchAccountPreferences, saveColorScheme, type SidebarStart } from "../account.service";
+import { announceAccountChanged, patchAccountPreferences, saveColorScheme, type PageSize, type SidebarStart } from "../account.service";
 import { AppearanceSection } from "../components/AppearanceSection";
+import { HelpSection } from "../components/HelpSection";
 import { ProfileSection } from "../components/ProfileSection";
+import { SecuritySection } from "../components/SecuritySection";
+import { WorkSection } from "../components/WorkSection";
 import { useAccount } from "../useAccount";
 
-export type AccountSection = "perfil" | "aparencia";
+export type AccountSection = "perfil" | "aparencia" | "seguranca" | "trabalho" | "ajuda";
 
 const SECTIONS: readonly (readonly [AccountSection, string, LucideIcon])[] = [
   ["perfil", "Meu perfil", CircleUserRound],
   ["aparencia", "Aparência", Palette],
+  ["seguranca", "Segurança", ShieldCheck],
+  ["trabalho", "Preferências de trabalho", SlidersHorizontal],
+  ["ajuda", "Ajuda", CircleHelp],
 ];
 
 export type AccountScope = "tenant" | "platform";
@@ -36,8 +43,12 @@ export type AccountScope = "tenant" | "platform";
 export function AccountSettingsPage({ scope = "tenant", initialSection = "perfil" }: { readonly scope?: AccountScope; readonly initialSection?: AccountSection }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  const location = useLocation();
+  // Quem volta da troca de senha cai de novo em Segurança.
+  const returning = (location.state as { readonly secao?: unknown } | null)?.secao;
+  const section = returning === "seguranca" ? "seguranca" : initialSection;
   // Outra pessoa ou outra organização: a tela recomeça, sem rascunho da anterior.
-  return <AccountSettings key={`${session?.user?.id}:${activeContext?.tenantId}`} scope={scope} initialSection={initialSection} />;
+  return <AccountSettings key={`${session?.user?.id}:${activeContext?.tenantId}`} scope={scope} initialSection={section} />;
 }
 
 function AccountSettings({ scope, initialSection }: { readonly scope: AccountScope; readonly initialSection: AccountSection }) {
@@ -48,6 +59,9 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   const [nicknameDraft, setNicknameDraft] = useState<string | null>(null);
   const [schemeDraft, setSchemeDraft] = useState<ThemeColor | null>(null);
   const [startDraft, setStartDraft] = useState<SidebarStart | null>(null);
+  // `""` é "a mais indicada para o meu perfil".
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
+  const [sizeDraft, setSizeDraft] = useState<PageSize | null>(null);
   const [saving, setSaving] = useState(false);
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -62,7 +76,16 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   const nickname = nicknameDraft ?? savedNickname;
   const scheme = schemeDraft ?? savedScheme;
   const sidebarStart = startDraft ?? savedStart;
-  const dirty = section === "perfil" ? nickname.trim() !== savedNickname : scheme !== savedScheme || sidebarStart !== savedStart;
+  const savedPage = preferences?.startPage ?? "";
+  const savedSize = preferences?.pageSize ?? 20;
+  const startPage = pageDraft ?? savedPage;
+  const pageSize = sizeDraft ?? savedSize;
+  const dirty =
+    (section === "perfil" && nickname.trim() !== savedNickname) ||
+    (section === "aparencia" && (scheme !== savedScheme || sidebarStart !== savedStart)) ||
+    (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize));
+  // O console da plataforma não tem listas com itens por página nem a tela inicial da organização.
+  const sections = SECTIONS.filter(([key]) => scope !== "platform" || key !== "trabalho");
 
   // Saiu da tela com a prévia na tela: a cor volta à guardada.
   const revert = useRef<ThemeColor | null>(null);
@@ -85,6 +108,8 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
     setNicknameDraft(null);
     setSchemeDraft(null);
     setStartDraft(null);
+    setPageDraft(null);
+    setSizeDraft(null);
     setNicknameError(null);
     setSaveError(null);
   }
@@ -103,6 +128,11 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
     try {
       if (section === "perfil") {
         await patchAccountPreferences(context, { nickname: trimmed || null });
+      } else if (section === "trabalho") {
+        await patchAccountPreferences(context, {
+          ...(startPage !== savedPage ? { startPage: startPage || null } : {}),
+          ...(pageSize !== savedSize ? { pageSize } : {}),
+        });
       } else {
         if (sidebarStart !== savedStart) await patchAccountPreferences(context, { sidebarStart });
         if (scheme !== savedScheme) {
@@ -116,6 +146,8 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
       setNicknameDraft(null);
       setSchemeDraft(null);
       setStartDraft(null);
+      setPageDraft(null);
+      setSizeDraft(null);
       setNotice(message);
       return true;
     } catch (error) {
@@ -170,7 +202,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
           {failure ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}
           <div className="cfg">
             <nav className="cfg__menu" aria-label="Seções das configurações">
-              {SECTIONS.map(([key, label, Icon]) => (
+              {sections.map(([key, label, Icon]) => (
                 <button key={key} type="button" aria-current={section === key ? "true" : undefined} onClick={() => goTo(key)}>
                   <Icon size={18} aria-hidden="true" />
                   {label}
@@ -193,7 +225,24 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
                     setNicknameDraft(value);
                   }}
                 />
-              ) : (
+              ) : null}
+              {section === "seguranca" ? <SecuritySection context={context} scope={scope} /> : null}
+              {section === "trabalho" ? (
+                <WorkSection
+                  startPage={startPage}
+                  pageSize={pageSize}
+                  onStartPageChange={(value) => {
+                    setNotice(null);
+                    setPageDraft(value);
+                  }}
+                  onPageSizeChange={(value) => {
+                    setNotice(null);
+                    setSizeDraft(value);
+                  }}
+                />
+              ) : null}
+              {section === "ajuda" ? <HelpSection context={context} showFaq={scope !== "platform"} /> : null}
+              {section === "aparencia" ? (
                 <AppearanceSection
                   scheme={scheme}
                   sidebarStart={sidebarStart}
@@ -203,7 +252,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
                     setStartDraft(value);
                   }}
                 />
-              )}
+              ) : null}
               {saveError ? <p className="cfg__erro" role="alert">{saveError}</p> : null}
               {notice ? <p className="cfg__aviso" role="status">{notice}</p> : null}
               {dirty ? (

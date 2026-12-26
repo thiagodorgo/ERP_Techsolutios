@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
+import { ACCOUNT_PATH, PLATFORM_ACCOUNT_PATH } from "../modules/account/account.labels";
 import { useScreenAppearance, type Appearance } from "../modules/appearance";
 import {
   newPasswordRuleChecks,
@@ -9,6 +10,7 @@ import {
   PasswordChangeError,
   type PasswordChangeFailure,
 } from "../modules/auth/auth.adapter";
+import { getAccountSecurity } from "../modules/account/account.service";
 import { changeOwnPassword } from "../modules/auth/auth.service";
 import { useAuth } from "../providers/AuthProvider";
 import {
@@ -76,6 +78,14 @@ const EMPTY_VALUES: Readonly<Record<ChangePasswordField, string>> = { current: "
 /** Acesso não permitido (T.1): tentar de novo não resolve, o formulário trava e fica só "Sair". */
 const LOCKING_FAILURES: ReadonlySet<PasswordChangeFailure> = new Set(["user_inactive", "credential_unavailable"]);
 
+/** Troca pedida em Minhas configurações (sessão inteira): os mesmos erros, sem falar em senha provisória. */
+const VOLUNTARY_MESSAGES: Readonly<Record<string, string>> = {
+  [PASSWORD_CHANGE_MESSAGES.invalid_new_password]:
+    "A nova senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail e da senha atual.",
+  [PASSWORD_CHANGE_MESSAGES.invalid_credentials]: "A senha atual não confere.",
+  [PASSWORD_CHANGE_MESSAGES.session_expired]: "Sua sessão expirou. Entre de novo.",
+};
+
 export type ChangePasswordFormModel = ChangePasswordViewModel & {
   /** Aviso que o login mostra quando a sessão some no fim da troca (200 ou sessão vencida). */
   readonly exitNotice: LoginNotice | null;
@@ -88,7 +98,11 @@ export type ChangePasswordFormModel = ChangePasswordViewModel & {
  * sessão" e é esse redirecionamento que tem de levar o aviso, marcado no MESMO passo em que a sessão some (medido no
  * `troca-senha-live`, W5: com o aviso marcado depois do `await`, o login abria sem ele).
  */
-export function useChangePasswordForm(email: string, appearance: Appearance): ChangePasswordFormModel {
+export function useChangePasswordForm(
+  email: string,
+  appearance: Appearance,
+  voluntary?: { readonly onBack: () => void; readonly beforeSubmit: () => Promise<unknown> },
+): ChangePasswordFormModel {
   const { signOut } = useAuth();
   const [values, setValues] = useState<Readonly<Record<ChangePasswordField, string>>>(EMPTY_VALUES);
   const [state, setState] = useState<FormState>({ status: "idle" });
@@ -116,6 +130,8 @@ export function useChangePasswordForm(email: string, appearance: Appearance): Ch
     setState({ status: "submitting" });
 
     try {
+      // Sessão inteira parada na tela: uma leitura renova o acesso vencido antes da troca.
+      await voluntary?.beforeSubmit().catch(() => undefined);
       // O aviso é marcado no mesmo passo em que a sessão some (dentro do serviço), para sair junto no redirecionamento.
       await changeOwnPassword({ currentPassword: values.current, newPassword: values.next }, { onChanged: () => setExitNotice("senha-alterada") });
     } catch (error) {
@@ -141,7 +157,7 @@ export function useChangePasswordForm(email: string, appearance: Appearance): Ch
     } finally {
       inFlight.current = false;
     }
-  }, [requestFocus, signOut, values.current, values.next]);
+  }, [requestFocus, signOut, values.current, values.next, voluntary]);
 
   const onSubmit = useCallback(() => {
     if (inFlight.current || submitting || locked) return;
@@ -178,8 +194,10 @@ export function useChangePasswordForm(email: string, appearance: Appearance): Ch
 
   const onSignOut = useCallback(() => {
     if (inFlight.current) return;
+    if (voluntary) return voluntary.onBack();
     signOut();
-  }, [signOut]);
+  }, [signOut, voluntary]);
+  const banner = state.status === "rejected" || state.status === "failed" ? state.message : null;
 
   return {
     email,
@@ -189,7 +207,8 @@ export function useChangePasswordForm(email: string, appearance: Appearance): Ch
     onSignOut,
     submitting,
     locked,
-    banner: state.status === "rejected" || state.status === "failed" ? state.message : null,
+    banner: banner && voluntary ? (VOLUNTARY_MESSAGES[banner] ?? banner) : banner,
+    voluntary: Boolean(voluntary),
     invalidCurrent,
     attempted,
     step,
@@ -208,14 +227,29 @@ export function ChangePasswordView({ appearance, model }: { readonly appearance:
 export function ChangePasswordPage() {
   const { session, isLoading, passwordChangeRequired } = useAuth();
   const { appearance: preferred } = useScreenAppearance(CHANGE_PASSWORD_APPEARANCE_KEY);
-  const appearance = resolveChangePasswordAppearance(passwordChangeRequired, preferred);
-  const model = useChangePasswordForm(session?.user.email ?? "", appearance);
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Vinda de Minhas configurações: a sessão é inteira e a tela volta para lá. Sempre na A (a tela tem uma aparência só).
+  const back = (location.state as { readonly voltarPara?: unknown } | null)?.voltarPara;
+  const backPath = back === PLATFORM_ACCOUNT_PATH || back === ACCOUNT_PATH ? back : null;
+  const appearance = resolveChangePasswordAppearance(passwordChangeRequired || backPath !== null, preferred);
+  const voluntary = useMemo(
+    () =>
+      backPath && session
+        ? {
+            onBack: () => navigate(backPath, { state: { secao: "seguranca" } }),
+            beforeSubmit: () => getAccountSecurity({ tenantId: session.tenant?.id }),
+          }
+        : undefined,
+    [backPath, navigate, session],
+  );
+  const model = useChangePasswordForm(session?.user.email ?? "", appearance, voluntary);
 
   if (isLoading) return null;
   // Sem sessão → login (com o aviso, quando a troca terminou aqui); sessão INTEIRA → o início (T.2). O mesmo teste
   // `=== true` do desvio do login (RQ-1).
   if (!session) return <Navigate to="/login" replace state={model.exitNotice ? { aviso: model.exitNotice } : undefined} />;
-  if (session.mustChangePassword !== true) return <Navigate to="/select-context" replace />;
+  if (session.mustChangePassword !== true && !backPath) return <Navigate to="/select-context" replace />;
 
   return <ChangePasswordView appearance={appearance} model={model} />;
 }

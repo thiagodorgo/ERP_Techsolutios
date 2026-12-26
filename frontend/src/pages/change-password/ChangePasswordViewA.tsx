@@ -40,6 +40,8 @@ export type ChangePasswordViewModel = {
   readonly step: 1 | 2;
   readonly onEditCurrent: () => void;
   readonly focusRequest: ChangePasswordFocusRequest | null;
+  /** Troca pedida em Minhas configurações: "Senha atual" e "Voltar" no lugar da provisória e do "Sair". */
+  readonly voluntary?: boolean;
 };
 
 export type ChangePasswordViewProps = {
@@ -168,12 +170,16 @@ export function ChangePasswordCard({
       <BrandMark />
       <div className="lg-card">
         <h1 className="lg-titulo" id={titleId}>
-          {CHANGE_PASSWORD_TITLE}
+          {model.voluntary ? "Trocar senha" : CHANGE_PASSWORD_TITLE}
         </h1>
-        <p className={model.email ? "lg-apoio lg-apoio--conta" : "lg-apoio"}>{CHANGE_PASSWORD_SUPPORT}</p>
+        <p className={model.email ? "lg-apoio lg-apoio--conta" : "lg-apoio"}>
+          {model.voluntary
+            ? "A senha nova vale em todas as suas organizações. Ao concluir, você sai de todos os aparelhos, inclusive deste."
+            : CHANGE_PASSWORD_SUPPORT}
+        </p>
         {model.email ? (
           <p className="lg-conta" id={accountId} data-conta="">
-            Entrando como <b>{model.email}</b>
+            {model.voluntary ? "Conta" : "Entrando como"} <b>{model.email}</b>
           </p>
         ) : null}
         {model.banner ? <ChangePasswordErrorBanner text={model.banner} /> : null}
@@ -191,7 +197,7 @@ export function ChangePasswordCard({
           {children}
         </form>
         <button type="button" className="lg-btn2" disabled={model.submitting} onClick={model.onSignOut}>
-          Sair
+          {model.voluntary ? "Voltar" : "Sair"}
         </button>
       </div>
     </div>
@@ -219,7 +225,7 @@ export function ChangePasswordField({
 }) {
   return (
     <PasswordInput
-      label={FIELD_LABELS[field]}
+      label={model.voluntary && field === "current" ? "Senha atual" : FIELD_LABELS[field]}
       className="lg-input"
       id={`${idPrefix}-${field}`}
       name={field}
@@ -263,10 +269,10 @@ export function ChangePasswordFieldBlock({
 }
 
 /** A dica de T.1, igual nas 3 aparências. */
-export function ChangePasswordHint({ id, className = "lg-dica" }: { readonly id: string; readonly className?: string }) {
+export function ChangePasswordHint({ id, className = "lg-dica", voluntary = false }: { readonly id: string; readonly className?: string; readonly voluntary?: boolean }) {
   return (
     <p className={className} id={id}>
-      Use pelo menos 8 caracteres, diferente do seu <span className="nw">e-mail</span> e da senha provisória.
+      Use pelo menos 8 caracteres, diferente do seu <span className="nw">e-mail</span> e {voluntary ? "da senha atual" : "da senha provisória"}.
     </p>
   );
 }
@@ -296,7 +302,7 @@ export function ChangePasswordViewA({ model }: ChangePasswordViewProps) {
         <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="current" invalid={model.invalidCurrent} />
         <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="next" describedBy={`${prefix}-dica`} />
         <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="confirm" last />
-        <ChangePasswordHint id={`${prefix}-dica`} />
+        <ChangePasswordHint id={`${prefix}-dica`} voluntary={model.voluntary} />
         <ChangePasswordSubmit model={model} />
       </ChangePasswordCard>
     </main>

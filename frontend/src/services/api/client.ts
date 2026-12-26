@@ -200,6 +200,8 @@ type RequestOptions = {
   branchId?: string;
   role?: string;
   permissions?: string[];
+  /** `false`: o 401 é a resposta da própria ação (senha ou código errados), sem renovar a sessão nem repetir o pedido. */
+  retryOnUnauthorized?: boolean;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -269,7 +271,7 @@ async function fetchWithAuthRetry(
   };
   const response = await send(false);
 
-  if (response.status !== 401 || !shouldAttemptRefresh(path, options)) {
+  if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
     return response;
   }
