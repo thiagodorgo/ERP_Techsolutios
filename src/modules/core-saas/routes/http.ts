@@ -53,6 +53,7 @@ export function sendRouteError(response: Response, error: unknown): void {
         reason: error.reason,
         message: publicText(error.message, UNEXPECTED_ERROR_MESSAGE),
         ...(error.field ? { field: error.field } : {}),
+        ...(error.existingIdentityId ? { existingIdentityId: error.existingIdentityId } : {}),
       },
     });
     return;
@@ -130,6 +131,7 @@ function isRouteError(error: unknown): error is {
   readonly reason: string;
   readonly message: string;
   readonly field?: string;
+  readonly existingIdentityId?: string;
 } {
   return (
     typeof error === "object" &&

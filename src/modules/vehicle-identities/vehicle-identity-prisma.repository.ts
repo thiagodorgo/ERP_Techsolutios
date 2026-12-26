@@ -28,6 +28,15 @@ export class PrismaVehicleIdentityRepository implements VehicleIdentityRepositor
 
   async createIdentity(input: CreateVehicleIdentityInput): Promise<VehicleIdentity> {
     try {
+      if (!input.unidentified && input.plateKey) {
+        await this.client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.tenantId}), hashtext(${input.plateKey}))`;
+        const existing = await this.client.thirdPartyVehicleIdentity.findFirst({
+          where: { tenant_id: input.tenantId, plate_key: input.plateKey, unidentified: false, confidence: { not: "MERGED" }, canonical_identity_id: null },
+          orderBy: { created_at: "asc" },
+          select: { id: true },
+        });
+        if (existing) throw new VehicleIdentityError(409, "VEHICLE_IDENTITY_CONFLICT", "identity_duplicate", "Já existe uma identidade para esta placa.", existing.id);
+      }
       const created = await this.client.thirdPartyVehicleIdentity.create({
         data: {
           tenant_id: input.tenantId,

@@ -179,6 +179,7 @@ export class VehicleIdentityError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly existingIdentityId?: string,
   ) {
     super(message);
     this.name = "VehicleIdentityError";

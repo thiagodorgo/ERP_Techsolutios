@@ -62,6 +62,10 @@ export class InMemoryVehicleIdentityRepository implements VehicleIdentityReposit
   }> = [];
 
   async createIdentity(input: CreateVehicleIdentityInput): Promise<VehicleIdentity> {
+    if (!input.unidentified && input.plateKey) {
+      const existing = [...this.identities.values()].find((identity) => identity.tenantId === input.tenantId && identity.plateKey === input.plateKey && !identity.unidentified && identity.confidence !== "MERGED" && !identity.canonicalIdentityId);
+      if (existing) throw new VehicleIdentityError(409, "VEHICLE_IDENTITY_CONFLICT", "identity_duplicate", "Já existe uma identidade para esta placa.", existing.id);
+    }
     const now = new Date();
     const identity: VehicleIdentity = {
       id: randomUUID(),
