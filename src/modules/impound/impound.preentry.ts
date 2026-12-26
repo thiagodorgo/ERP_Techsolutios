@@ -1,4 +1,5 @@
 import { ImpoundError } from "./impound.types.js";
+import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 
 export const SIMPLE_PREENTRY_MODE = "simple_preentry";
 
@@ -35,7 +36,7 @@ export function normalizeSimplePreentry(body: Record<string, unknown>): Record<s
     throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "vehicleUnidentified is required.", "vehicleUnidentified");
   }
   // D-DONO-2412-RECIBO-CRITERIOS: o processo só abre com proprietário, placa, modelo e cor. A resposta diz tudo o que falta de uma vez.
-  const missing = REQUIRED_AT_OPENING.filter((field) => typeof body[field] !== "string" || (body[field] as string).trim() === ""); // PREENTRY_CRITERIA
+  const missing = REQUIRED_AT_OPENING.filter((field) => typeof body[field] !== "string" || (field === "vehicle_plate" ? normalizePlateKey(body[field] as string) === "" : (body[field] as string).trim() === "")); // PREENTRY_CRITERIA
   if (missing.length > 0) {
     throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", missing[0], { missing });
   }

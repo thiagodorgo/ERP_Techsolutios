@@ -268,3 +268,17 @@ test("corrida em memoria pela mesma OS grava em um unico processo", async () => 
   const events = await Promise.all([f.repository.listEvents(f.tenantId, p1.id), f.repository.listEvents(f.tenantId, p2.id)]);
   assert.deepEqual(events.map((items) => items.length).sort(), [1, 2]);
 });
+
+test("preentrada exige placa com conteudo normalizado mesmo com chassi", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
+  const full = { entry_mode: "simple_preentry", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_chassis: "9BWZZZ377VT004251", vehicle_model: "Modelo", vehicle_color: "Preta", owner_name: "Pessoa Teste" };
+  for (const plate of ["", "  ", "---", ". / !"]) {
+    await assert.rejects(() => service.create(actor, { ...full, vehicle_plate: plate }), (error: unknown) =>
+      error instanceof ImpoundError && error.statusCode === 422 && error.reason === "creation_requirement_missing" && error.field === "vehicle_plate", plate);
+  }
+  await assert.rejects(() => service.create(actor, { ...full, vehicle_plate: "---", vehicle_unidentified: true, unidentified_reason: "Sem identificação" }), (error: unknown) =>
+    error instanceof ImpoundError && error.statusCode === 422 && error.reason === "creation_requirement_missing" && error.field === "vehicle_plate");
+  assert.equal((await service.list(actor, {})).total, 0);
+});

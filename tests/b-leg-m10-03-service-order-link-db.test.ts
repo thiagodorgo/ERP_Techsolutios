@@ -18,7 +18,7 @@ if (!databaseUrl) {
   let h: SessaoRealHarness | undefined;
   after(async () => { if (h) await desmontarSessaoReal(h); });
 
-  test("T-B-DB05: vinculo de OS respeita tenant patio estado e unique", async () => {
+  test("T-B-DB05: vinculo de OS respeita tenant patio estado e unique", async (t) => {
     h = await montarSessaoReal(databaseUrl);
     const admin = h.admin;
     const posture = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
@@ -40,7 +40,7 @@ if (!databaseUrl) {
     const catalog = await admin.serviceCatalog.create({ data: { tenant_id: a.tenantId, name: "Remoção", custody_profile_id: profile.id } });
     const os = async (yardId: string | null, tenant = a.tenantId) => admin.workOrder.create({ data: { tenant_id: tenant, code: randomUUID(), title: "Remoção", status: "completed", yard_id: yardId, ...(tenant === a.tenantId ? { service_catalog_id: catalog.id } : {}) } });
     const process = async (yardId: string | null, status = "IN_REMOVAL") => admin.impoundProcess.create({ data: {
-      tenant_id: a.tenantId, yard_id: yardId, profile_id: profile.id, origin_authority: "Autoridade", status,
+      tenant_id: a.tenantId, yard_id: yardId, profile_id: profile.id, origin_authority: "Autoridade", vehicle_plate: "ABC1D23", status,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
       regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     } });
@@ -51,6 +51,18 @@ if (!databaseUrl) {
       process(yard1.id), process(yard1.id), process(yard1.id, "ACTIVE_CUSTODY"), process(yard2.id), process(null),
       os(yard1.id), os(yard1.id), os(yard2.id), os(null), os(null, b.tenantId),
     ]);
+    await t.test("usuario com impound:update vincula no proprio patio e recebe 404 no outro patio", async () => {
+      const [dentro, fora, ordemDentro, ordemFora] = await Promise.all([
+        process(yard1.id), process(yard2.id), os(yard1.id), os(yard2.id),
+      ]);
+      const negado = await put(tokenYard, fora.id, ordemFora.id);
+      assert.equal(negado.status, 404, JSON.stringify(negado.body));
+      assert.equal(negado.body.error?.reason, "not_found");
+      assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: fora.id } })).service_order_id, null);
+      const permitido = await put(tokenYard, dentro.id, ordemDentro.id);
+      assert.equal(permitido.status, 200, JSON.stringify(permitido.body));
+      assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: dentro.id } })).service_order_id, ordemDentro.id);
+    });
     const notFound = async (processId: string, orderId: string) => {
       const result = await put(tokenYard, processId, orderId);
       assert.equal(result.status, 404);
@@ -90,7 +102,7 @@ if (!databaseUrl) {
     try {
       await admin.$executeRawUnsafe("CREATE TRIGGER n4vincos3_db05_fail_event BEFORE INSERT ON custody_events FOR EACH ROW EXECUTE FUNCTION n4vincos3_db05_fail_event()");
       const failure = await put(tokenYard, rollbackProcess.id, rollbackOrder.id);
-      assert.ok(failure.status >= 500, JSON.stringify(failure.body));
+      assert.equal(failure.status, 400, JSON.stringify(failure.body));
       const unchanged = await admin.impoundProcess.findUniqueOrThrow({ where: { id: rollbackProcess.id } });
       assert.equal(unchanged.service_order_id, null);
       assert.equal(unchanged.custody_seq_head, 0);
