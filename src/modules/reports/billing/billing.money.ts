@@ -11,7 +11,7 @@ export interface CanonicalMoneyTotal {
   average: string;
 }
 
-function parseCents(value: string): bigint {
+export function parseCents(value: string): bigint {
   if (!/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value)) throw new Error("INVALID_MONEY");
   const negative = value.startsWith("-");
   const digits = negative ? value.slice(1) : value;
@@ -20,7 +20,7 @@ function parseCents(value: string): bigint {
   return negative ? -cents : cents;
 }
 
-function formatCents(cents: bigint): string {
+export function formatCents(cents: bigint): string {
   const sign = cents < 0n ? "-" : "";
   const magnitude = cents < 0n ? -cents : cents;
   return `${sign}${magnitude / 100n}.${(magnitude % 100n).toString().padStart(2, "0")}`;
