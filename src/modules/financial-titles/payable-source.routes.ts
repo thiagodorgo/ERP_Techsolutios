@@ -62,7 +62,7 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
       const body = (request.body ?? {}) as Record<string, unknown>;
 
       const title = options.launchPayable
-        ? await options.launchPayable(service, actor, sourceId, parseAmount(body.amount), parseDueDate(body.due_date ?? body.dueDate), readRequestedYard(body))
+        ? await options.launchPayable(service, actor, sourceId, parseAmount(body.amount), parseDueDate(body.due_date ?? body.dueDate), readRequestedYard(body) ?? undefined)
         : await service.createForSource(actor, {
         sourceType,
         sourceId,
