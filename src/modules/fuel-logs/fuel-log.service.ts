@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
 import { env } from "../../config/env.js";
@@ -827,6 +828,10 @@ function bodyHasField(body: RawRecord, ...keys: string[]): boolean {
 }
 
 const memoryRepository = new InMemoryFuelLogRepository();
+registerMemoryFuelOwnerReader(async (tenantId, sourceId) => {
+  const fuel = await memoryRepository.findById(tenantId, sourceId);
+  return !!fuel && fuel.isActive && fuel.paymentMode !== undefined && fuel.paymentMode !== "not_informed";
+});
 let defaultServicePromise: Promise<FuelLogService> | undefined;
 
 export function createMemoryFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): FuelLogService {

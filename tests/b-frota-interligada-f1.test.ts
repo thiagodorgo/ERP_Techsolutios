@@ -267,3 +267,9 @@ test("[FI-05] rollback em memória não apaga outro abastecimento da organizaç�
   assert.equal((await fuelLogs.findById(actor.tenantId, original.id))?.totalValue, 100);
   assert.ok(await fuelLogs.findById(actor.tenantId, otherId), "operação alheia não pode ser apagada");
 });
+
+test("[FI-08] unidade financeira de memória não importa o serviço da Frota", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/modules/financial-uow/financial-uow.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /import\(["'][^"']*fuel-logs\/fuel-log\.service\.js["']\)/);
+});

@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { readMemoryFuelOwner } from "../fleet-finance/fleet-cost-owner.js";
 import type {
   ChequeRepository,
   InMemoryChequeRepository,
@@ -166,11 +167,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
       const ctx: FinancialUowContext = {
-        isFleetManagedFuelLog: async (sourceId) => {
-          const { getMemoryFuelLogRepositoryForTests } = await import("../fuel-logs/fuel-log.service.js");
-          const fuel = await getMemoryFuelLogRepositoryForTests().findById(tenantId, sourceId);
-          return !!fuel && fuel.isActive && fuel.paymentMode !== undefined && fuel.paymentMode !== "not_informed";
-        },
+        isFleetManagedFuelLog: (sourceId) => readMemoryFuelOwner(tenantId, sourceId),
         titles: journaledTitles(this.deps.titles, titleJournal),
         launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
         titleChanges:
