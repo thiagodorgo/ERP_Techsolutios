@@ -13,7 +13,7 @@ import { workOrderServiceLine } from "../work-orders/work-orders-row.logic";
 import type { WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../work-orders/work-orders.types";
 import { adaptFieldOperators, summarizeFieldOperatorStatuses } from "./field-operators.adapter";
 import type { FieldOperatorStatusTone } from "./field-operators.types";
-import type { ConsoleSourceResult, ConsoleWorkOrders } from "./dispatch-console.service";
+import type { AuthorityRemovalCall, ConsoleSourceResult, ConsoleWorkOrders } from "./dispatch-console.service";
 
 // B-SAN3-06a (D-TELAS-SAN3-06a) — o núcleo PURO do Console Dispatcher, testável sem React (espelho de
 // `work-orders/work-orders.state.ts`, a regra da tela-modelo). Dois papéis:
@@ -99,6 +99,19 @@ export function isSummaryEmpty(model: DashboardSummaryModel): boolean {
 /** Nenhum técnico com posição registrada → bloco "vazio". */
 export function isLocationsEmpty(locations: readonly FieldLocationItem[]): boolean {
   return locations.length === 0;
+}
+
+export function isRemovalCallsEmpty(calls: readonly AuthorityRemovalCall[]): boolean {
+  return calls.length === 0;
+}
+
+export function findNewOpenCallIds(previousIds: ReadonlySet<string>, calls: readonly AuthorityRemovalCall[]): string[] {
+  return calls.filter((call) => call.status === "OPEN" && !previousIds.has(call.id)).map((call) => call.id);
+}
+
+export function shouldPlayRemovalAlarm(alarmEnabled: boolean, newIds: readonly string[]): boolean {
+  const hasNewCall = newIds.length > 0;
+  return alarmEnabled && hasNewCall;
 }
 
 /** Técnicos disponíveis: a MESMA partição da tela Operadores de Campo (`summarizeFieldOperatorStatuses`). */
