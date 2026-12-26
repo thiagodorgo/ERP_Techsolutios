@@ -59,6 +59,11 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
+    const saved = await service.create(actor, { name: `${tag}-patio`, scope: "PUBLIC_AGREEMENT", yardIds: [yards[0]!.id] });
+    assert.equal(saved.appliesToAllYards, false);
+    assert.deepEqual(saved.yardIds, [yards[0]!.id]);
+    const persisted = await db.$queryRaw<Array<{ yard_id: string }>>`SELECT yard_id::text FROM jurisdiction_profile_yards WHERE tenant_id = ${tenantId}::uuid AND profile_id = ${saved.id}::uuid`;
+    assert.deepEqual(persisted.map((row) => row.yard_id), [yards[0]!.id]);
   } finally {
     await db.$disconnect();
   }
