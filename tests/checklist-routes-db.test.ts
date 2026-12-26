@@ -30,6 +30,17 @@ if (!connectionString) {
 } else {
   const connection = connectionString;
 
+  test("F21: modelo manual grava autor e recusa outro nome ativo igual", async () => {
+    await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
+      const body = { name: `Vistoria F21 ${suffix()}`, type: "custom", schema: {}, components: [] };
+      const first = await requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body });
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      assert.ok(first.body.data.createdBy);
+      const duplicate = await requestJson(baseUrl, "/api/v1/tenant/checklists", { method: "POST", headers, body });
+      assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
+      assert.equal(duplicate.body.error.reason, "template_name_exists");
+    });
+  });
   test("checklist P1 PR-03 (Postgres): os 10 tipos de componente sobrevivem ao banco", async () => {
     await withPostgresChecklistApi(connection, async ({ baseUrl, headers }) => {
       // O CHECK da tabela é uma allowlist de tipos. Criar um modelo com TODOS eles é o que teria pego o
