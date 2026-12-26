@@ -79,6 +79,14 @@ export class TariffService {
 
   async create(actor: TariffActorContext, body: RawRecord): Promise<Tariff> {
     const priceTableId = parseRequiredUuid(body.price_table_id ?? body.priceTableId, "priceTableId");
+    const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode);
+    if (!billingMode) {
+      throw new TariffError(422, "TARIFF_INVALID", "billing_mode_required_on_create", "billingMode is required.");
+    }
+    const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom");
+    if (!validFrom) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "validFrom is required.");
+    }
     const serviceCatalogId = parseOptionalUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
     const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
     // RN-TAR-01 ponto (ii) — antes de persistir: inserir este (serviço,cliente) na tabela (se publicada) não pode
@@ -94,8 +102,8 @@ export class TariffService {
       currency: parseCurrency(body.currency),
       origin: parseOrigin(body.origin),
       rule: parseOptionalRule(body.rule),
-      billingMode: parseOptionalBillingMode(body.billing_mode ?? body.billingMode),
-      validFrom: parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom"),
+      billingMode,
+      validFrom,
       validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
       // Sem máquina de estado (RN-CAD-009): status é campo livre; default "active".
       status: parseOptionalStatus(body.status) ?? "active",
