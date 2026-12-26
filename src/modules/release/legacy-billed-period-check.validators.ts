@@ -6,11 +6,18 @@ import { ReleaseError } from "./release.types.js";
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — o que a pessoa informa ao conferir o que o sistema antigo já cobrou. Aqui ficam o
 // formato do corpo (antes de qualquer transação) e o limite do último dia (sob a trava, porque a entrada pode mudar).
 
-export type LegacyOtherChargeItem = {
+export type LegacyTypedChargeItem = {
   readonly kind: "REMOVAL" | "ADDITIONAL";
   readonly description: string;
   readonly amount: string; // "0.00"
 };
+
+export type LegacyCatalogChargeItem = {
+  readonly serviceCatalogId: string;
+  readonly quantity: string;
+  readonly seenUnitPriceCents: number;
+};
+export type LegacyOtherChargeItem = LegacyTypedChargeItem | LegacyCatalogChargeItem;
 
 export type LegacyOtherChargesAnswer = {
   readonly answer: "none" | "posted";
@@ -30,6 +37,7 @@ export type LegacyCheckBody = {
 const BODY_KEYS = new Set(["status", "legacy_billed_through", "nothing_billed", "prepaid", "other_charges", "note", "expected_check_id"]);
 const OTHER_KEYS = new Set(["answer", "new_items", "existing_charge_ids"]);
 const ITEM_KEYS = new Set(["kind", "description", "amount"]);
+const CATALOG_ITEM_KEYS = new Set(["service_catalog_id", "quantity", "seen_unit_price_cents"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AMOUNT = /^\d{1,10}(\.\d{1,2})?$/;
 const MAX_NOTE = 500;
@@ -153,9 +161,10 @@ function parseOtherCharges(raw: unknown): LegacyOtherChargesAnswer {
   }
   if (value.answer !== "posted") throw otherChargesRequiredError();
   if (newItems.length + existingChargeIds.length === 0) throw invalid("other_charges_empty", "Lance ou marque ao menos uma cobrança em aberto.");
-  if (newItems.filter((item) => item.kind === "REMOVAL").length > 1) throw invalid("removal_repeated", "Só cabe um reboque por veículo.");
+  const typedItems = newItems.filter((item): item is LegacyTypedChargeItem => !("serviceCatalogId" in item));
+  if (typedItems.filter((item) => item.kind === "REMOVAL").length > 1) throw invalid("removal_repeated", "Só cabe um reboque por veículo.");
   // Linha repetida no mesmo envio é a mesma cobrança digitada duas vezes: quem tem duas iguais descreve cada uma.
-  if (new Set(newItems.map((item) => normalizeChargeDescription(item.description))).size !== newItems.length) {
+  if (new Set(typedItems.map((item) => normalizeChargeDescription(item.description))).size !== typedItems.length) {
     throw invalid("other_charges_repeated", "Há cobranças com a mesma descrição. Descreva cada uma de forma diferente.");
   }
   return { answer: "posted", newItems, existingChargeIds };
@@ -163,6 +172,18 @@ function parseOtherCharges(raw: unknown): LegacyOtherChargesAnswer {
 
 function parseItem(raw: unknown): LegacyOtherChargeItem {
   const item = record(raw, "new_items");
+  if ("service_catalog_id" in item) {
+    onlyKeys(item, CATALOG_ITEM_KEYS);
+    const serviceCatalogId = uuid(item.service_catalog_id).toLowerCase();
+    const quantity = typeof item.quantity === "string" ? item.quantity.trim() : typeof item.quantity === "number" ? String(item.quantity) : "";
+    if (!/^\d{1,10}(\.\d{1,2})?$/.test(quantity) || !/[1-9]/.test(quantity)) {
+      throw invalid("invalid_quantity", "Informe quantidade positiva com até duas casas.");
+    }
+    if (typeof item.seen_unit_price_cents !== "number" || !Number.isSafeInteger(item.seen_unit_price_cents) || item.seen_unit_price_cents < 0) {
+      throw invalid("invalid_seen_price", "Informe o preço visto em centavos inteiros.");
+    }
+    return { serviceCatalogId, quantity, seenUnitPriceCents: item.seen_unit_price_cents };
+  }
   onlyKeys(item, ITEM_KEYS);
   if (item.kind !== "REMOVAL" && item.kind !== "ADDITIONAL") throw invalid("invalid_kind", "A cobrança tem de ser reboque ou adicional.");
   const description = typeof item.description === "string" ? maskRawPanInFreeText(item.description.trim()) ?? "" : "";

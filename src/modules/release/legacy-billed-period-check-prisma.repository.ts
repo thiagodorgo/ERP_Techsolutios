@@ -33,7 +33,7 @@ import {
   normalizeChargeDescription,
   noteRequiredError,
   type LegacyCheckBody,
-  type LegacyOtherChargeItem,
+  type LegacyTypedChargeItem,
   type LegacyOtherChargesAnswer,
 } from "./legacy-billed-period-check.validators.js";
 import {
@@ -102,7 +102,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   const charges = new PrismaChargeRepository(tx);
   const locked = await readProcessForCheck(tx, input.tenantId, input.processId, { forUpdate: true }); // LEGACY_CHECK_LOCK
   await assertChargeProcessInScopeInTx(tx, input.actor, locked); // LEGACY_CHECK_SCOPE
-  const postsTypedItems = (input.otherCharges?.newItems.length ?? 0) > 0; // TYPED_AMOUNT_UNDER_LOCK
+  const postsTypedItems = input.otherCharges?.newItems.some((item) => !("serviceCatalogId" in item)) ?? false; // TYPED_AMOUNT_UNDER_LOCK
   if (postsTypedItems) await assertOrganizationWideTx(tx, input.actor);
 
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
@@ -220,7 +220,10 @@ async function settleOtherCharges(
   }
   assertOtherChargesAreNew(answer, standing);
   const postedIds: string[] = [];
-  for (const item of answer.newItems) postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+  for (const item of answer.newItems) {
+    if ("serviceCatalogId" in item) throw invalid("catalog_item_unavailable", "O lançamento por tabela ainda não está disponível.");
+    postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+  }
   return [...new Set([...stillOpen, ...answer.existingChargeIds, ...postedIds])];
 }
 
@@ -230,7 +233,7 @@ function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: re
     throw invalid("existing_charge_invalid", "Marque só cobranças deste processo que ainda estão valendo: reboque ou adicional, com valor maior que zero.");
   }
   const taken = new Set(standing.map((line) => (line.kind === "REMOVAL" ? "reboque" : normalizeChargeDescription(line.description))));
-  if (answer.newItems.some((item) => item.kind === "ADDITIONAL" && taken.has(normalizeChargeDescription(item.description)))) {
+  if (answer.newItems.some((item) => !("serviceCatalogId" in item) && item.kind === "ADDITIONAL" && taken.has(normalizeChargeDescription(item.description)))) {
     throw conflict(
       "legacy_other_charge_already_posted",
       "Esta cobrança já está lançada no processo. Marque-a na lista das já lançadas; se for outra, use uma descrição diferente.",
@@ -238,7 +241,7 @@ function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: re
   }
 }
 
-function toManualCharge(item: LegacyOtherChargeItem, input: RegisterLegacyCheckInput): CreateManualChargeInput {
+function toManualCharge(item: LegacyTypedChargeItem, input: RegisterLegacyCheckInput): CreateManualChargeInput {
   return {
     tenantId: input.tenantId,
     processId: input.processId,

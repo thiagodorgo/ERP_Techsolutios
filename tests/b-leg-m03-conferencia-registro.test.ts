@@ -108,6 +108,30 @@ const ROUTES = [
   ["GET", "/impound-processes/legacy-billed-periods/queue", undefined],
 ] as const;
 
+test("conferencia aceita item de catalogo sem permitir valor digitado", async () => {
+  const { service, calls } = fakeService({ scope: "YARD" });
+  const body = confirmed({ other_charges: { answer: "posted", new_items: [
+    { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 },
+  ] } });
+  await withApi(service, async (call) => {
+    const response = await call("POST", `/impound-processes/${PROCESS}/release/legacy-billed-period`, headers("manager", "charging:settle,release:process"), body);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("catalogo: valor digitado no novo formato e recusado", () => {
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [
+    { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500, amount: "1.00" },
+  ] } })), reasonIs("unexpected_field", 422));
+});
+
+test("catalogo: preco visto deve ser inteiro em centavos", () => {
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: [
+    { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 45.5 },
+  ] } })), (error: unknown) => (error as { statusCode?: number }).statusCode === 422);
+});
+
 test("registro: duas chaves e organizacao inteira", async () => {
   const whole = fakeService();
   await withApi(whole.service, async (call) => {
@@ -346,3 +370,9 @@ test("registro: liberacao aberta ou processo encerrado recusa", async () => {
   // Fora para reparo, a custódia não acabou: a conferência continua possível.
   assert.equal((await fakeTx({ status: "RELEASED_FOR_REPAIR" }).register(confirmed())).status, "confirmed");
 });
+
+
+
+
+
+
