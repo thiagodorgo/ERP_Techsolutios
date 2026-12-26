@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15b-fix-placement-db.test.ts",
+  "destination": "postgres",
+  "reason": "Contadores de midia M02 por dono e por origem, vinculo record_yard e isolamento de 3 organizacoes exigem PostgreSQL com RLS e papel NOSUPERUSER NOBYPASSRLS."
+}

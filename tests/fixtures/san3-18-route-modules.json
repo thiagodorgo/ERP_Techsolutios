@@ -216,6 +216,7 @@
  "GET /api/v1/jurisdiction-profiles": "{patios}",
  "GET /api/v1/jurisdiction-profiles/:profileId": "{patios}",
  "GET /api/v1/legacy-archive/export": "NUCLEO",
+ "GET /api/v1/legacy-archive/media-counters": "NUCLEO",
  "GET /api/v1/legacy-archive/records": "NUCLEO",
  "GET /api/v1/legacy-archive/records/:recordId": "NUCLEO",
  "GET /api/v1/legacy-archive/records/:recordId/attachments": "NUCLEO",
