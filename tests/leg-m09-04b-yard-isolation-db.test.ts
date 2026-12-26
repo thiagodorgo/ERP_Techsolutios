@@ -97,13 +97,14 @@ if (!connectionString) {
 async function seedTenant(admin: PrismaClient, label: string, divergent: boolean) {
   const suffix = randomUUID().slice(0, 8);
   const tenant = await admin.tenant.create({ data: { name: `M09 ${label} ${suffix}`, slug: `m09-${label}-${suffix}` } });
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
   return withTenantRls(admin, tenant.id, async (tx) => {
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES (${tenant.id}::uuid,${`Perfil ${label}`},'PUBLIC_AGREEMENT') RETURNING id
     `;
     const yards = await tx.$queryRaw<Array<{ id: string; name: string }>>`
-      INSERT INTO yards (tenant_id,name,address) VALUES
-        (${tenant.id}::uuid,'Y1','Rua 1'),(${tenant.id}::uuid,'Y2','Rua 2'),(${tenant.id}::uuid,'Y3','Rua 3') RETURNING id,name
+      INSERT INTO yards (tenant_id,branch_id,name,address) VALUES
+        (${tenant.id}::uuid,${branchId}::uuid,'Y1','Rua 1'),(${tenant.id}::uuid,${branchId}::uuid,'Y2','Rua 2'),(${tenant.id}::uuid,${branchId}::uuid,'Y3','Rua 3') RETURNING id,name
     `;
     const y1 = yards.find((yard) => yard.name === "Y1")!.id;
     const y2 = yards.find((yard) => yard.name === "Y2")!.id;
@@ -159,6 +160,7 @@ async function cleanup(admin: PrismaClient, tenantId: string): Promise<void> {
   await admin.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
   await admin.user.deleteMany({ where: { tenant_id: tenantId } });
   await admin.yard.deleteMany({ where: { tenant_id: tenantId } });
+  await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
   await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
   await admin.tenant.delete({ where: { id: tenantId } });
 }

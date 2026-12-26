@@ -79,6 +79,7 @@ if (!connectionString) {
 async function seed(admin: PrismaClient) {
   const suffix = randomUUID().slice(0, 8);
   const tenant = await admin.tenant.create({ data: { name: `M09 04b ${suffix}`, slug: `m09-04b-${suffix}` } });
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
   return withTenantRls(admin, tenant.id, async (tx) => {
     const [user] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO users (tenant_id,name,email,ui_preferences)
@@ -90,7 +91,7 @@ async function seed(admin: PrismaClient) {
       VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
     `;
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id,name,address,active) VALUES (${tenant.id}::uuid,'Pátio 04b','Rua Teste',true) RETURNING id
+      INSERT INTO yards (tenant_id,branch_id,name,address,active) VALUES (${tenant.id}::uuid,${branchId}::uuid,'Pátio 04b','Rua Teste',true) RETURNING id
     `;
     const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash)
@@ -116,6 +117,7 @@ async function cleanup(admin: PrismaClient, tenantId: string): Promise<void> {
     await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
     await tx.user.deleteMany({ where: { tenant_id: tenantId } });
   });
   await admin.tenant.delete({ where: { id: tenantId } });

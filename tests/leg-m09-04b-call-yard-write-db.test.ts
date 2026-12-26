@@ -20,13 +20,15 @@ if (!connectionString) {
     const suffix = randomUUID().slice(0, 8);
     const tenantA = await admin.tenant.create({ data: { name: `M09 A ${suffix}`, slug: `m09-a-${suffix}` } });
     const tenantB = await admin.tenant.create({ data: { name: `M09 B ${suffix}`, slug: `m09-b-${suffix}` } });
+    const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA.id);
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
     const seed = await withTenantRls(admin, tenantA.id, async (tx) => {
       const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash) VALUES (${tenantA.id}::uuid,'Órgão A',${`a-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
       `;
       const yards = await tx.$queryRaw<Array<{ id: string; active: boolean }>>`
-        INSERT INTO yards (tenant_id,name,address,active) VALUES
-          (${tenantA.id}::uuid,'Ativo','Rua A',true),(${tenantA.id}::uuid,'Inativo','Rua I',false)
+        INSERT INTO yards (tenant_id,branch_id,name,address,active) VALUES
+          (${tenantA.id}::uuid,${branchA}::uuid,'Ativo','Rua A',true),(${tenantA.id}::uuid,${branchA}::uuid,'Inativo','Rua I',false)
         RETURNING id,active
       `;
       const [service] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -35,7 +37,7 @@ if (!connectionString) {
       return { serviceId: service.id, credentialId: credential.id, active: yards.find((y) => y.active)!.id, inactive: yards.find((y) => !y.active)!.id };
     });
     const [yardB] = await withTenantRls(admin, tenantB.id, (tx) => tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id,name,address,active) VALUES (${tenantB.id}::uuid,'Outro','Rua B',true) RETURNING id
+      INSERT INTO yards (tenant_id,branch_id,name,address,active) VALUES (${tenantB.id}::uuid,${branchB}::uuid,'Outro','Rua B',true) RETURNING id
     `);
     const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 2 }));
     try {
@@ -73,6 +75,7 @@ async function cleanTenant(admin: PrismaClient, tenantId: string): Promise<void>
     await tx.serviceCatalog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
   });
   await admin.tenant.delete({ where: { id: tenantId } });
 }

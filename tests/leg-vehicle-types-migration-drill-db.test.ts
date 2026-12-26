@@ -178,9 +178,10 @@ if (!connectionString) {
     const tenants = (await db.$queryRawUnsafe(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug)) as Array<{ id: string }>;
     const tenantId = tenants[0]!.id;
 
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantId);
     const yards = (await db.$queryRawUnsafe(
-      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio drill', 'Rua X') RETURNING id`,
-      tenantId,
+      `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio drill', 'Rua X') RETURNING id`,
+      tenantId, branchId,
     )) as Array<{ id: string }>;
     const yardId = yards[0]!.id;
 
@@ -220,9 +221,10 @@ if (!connectionString) {
     )) as Array<{ id: string }>;
     const tenantId = tenants[0]!.id;
 
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantId);
     const yards = (await db.$queryRawUnsafe(
-      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio drill RLS', 'Rua Y') RETURNING id`,
-      tenantId,
+      `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio drill RLS', 'Rua Y') RETURNING id`,
+      tenantId, branchId,
     )) as Array<{ id: string }>;
     const yardId = yards[0]!.id;
     const areas = (await db.$queryRawUnsafe(
