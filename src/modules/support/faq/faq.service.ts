@@ -1,7 +1,7 @@
 import { assertCreationRequirements } from "../../creation-requirements/creation-requirements.js";
 import { env } from "../../../config/env.js";
 import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
-import { InMemoryFaqRepository, type FaqRepository } from "./faq.repository.js";
+import { InMemoryFaqRepository, type FaqRepository, type FaqTopicRepository } from "./faq.repository.js";
 import type {
   CreateFaqInput,
   FaqActorContext,
@@ -78,7 +78,7 @@ export class FaqService {
     };
     assertCreationRequirements("faqItem", input);
     return this.writeTopic(actor.tenantId, input.tenantId, async (repository) => {
-      if (input.isActive) await this.assertTopicAvailable(repository, actor.tenantId, input.tenantId, input.topic);
+      if (input.isActive) await this.assertTopicAvailable(repository, input.tenantId, input.topic);
       return repository.create(input);
     });
   }
@@ -111,7 +111,7 @@ export class FaqService {
       if (!current) throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
       const topic = input.topic ?? current.topic;
       if ((input.isActive ?? current.isActive) && (!current.isActive || topic !== current.topic)) {
-        await this.assertTopicAvailable(repository, actor.tenantId, current.tenantId, topic, current.id);
+        await this.assertTopicAvailable(repository, current.tenantId, topic, current.id);
       }
       const updated = await repository.update(input);
       if (!updated) throw new FaqError(404, "FAQ_NOT_FOUND", "not_found", "FAQ item was not found.");
@@ -119,23 +119,17 @@ export class FaqService {
     });
   }
 
-  private async writeTopic<T>(tenantId: string, owner: string | null, write: (repository: FaqRepository) => Promise<T>): Promise<T> {
+  private async writeTopic<T>(tenantId: string, owner: string | null, write: (repository: FaqTopicRepository) => Promise<T>): Promise<T> {
     try {
-      return await (this.repository.withTopicWrite?.(tenantId, owner, write) ?? write(this.repository));
+      return await this.repository.withTopicWrite(tenantId, owner, write);
     } catch (error) {
       this.mapTopicConflict(error);
     }
   }
 
-  private async assertTopicAvailable(repository: FaqRepository, visibleTenant: string, owner: string | null, topic: string, exceptId?: string): Promise<void> {
-    let offset = 0;
-    for (;;) {
-      const page = await repository.list({ tenantId: visibleTenant, topic, isActive: true, limit: 100, offset });
-      if (page.items.some(item => item.tenantId === owner && item.topic === topic && item.id !== exceptId)) {
-        throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
-      }
-      offset += page.items.length;
-      if (!page.items.length || offset >= page.total) return;
+  private async assertTopicAvailable(repository: FaqTopicRepository, owner: string | null, topic: string, exceptId?: string): Promise<void> {
+    if (await repository.hasActiveTopic(owner, topic, exceptId)) {
+      throw new FaqError(409, "FAQ_CONFLICT", "faq_topic_exists", "Já existe FAQ ativo com este tópico.");
     }
   }
   private mapTopicConflict(error: unknown): never {

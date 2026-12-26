@@ -2,12 +2,12 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { withTenantRls } from "../../../database/rls.js";
-import type { FaqRepository } from "./faq.repository.js";
+import type { FaqRepository, FaqTopicRepository } from "./faq.repository.js";
 import type { CreateFaqInput, FaqItem, ListFaqInput, ListFaqResult, UpdateFaqInput } from "./faq.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-export class PrismaFaqRepository implements FaqRepository {
+export class PrismaFaqRepository implements FaqTopicRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFaqInput): Promise<FaqItem> {
@@ -23,6 +23,14 @@ export class PrismaFaqRepository implements FaqRepository {
       },
     });
     return mapFaqRecord(item);
+  }
+
+  async hasActiveTopic(owner: string | null, topic: string, exceptId?: string): Promise<boolean> {
+    const duplicate = await this.client.faqItem.findFirst({
+      where: { tenant_id: owner, topic, is_active: true, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      select: { id: true },
+    });
+    return duplicate !== null;
   }
 
   async list(input: ListFaqInput): Promise<ListFaqResult> {
@@ -64,11 +72,15 @@ export class PrismaFaqRepository implements FaqRepository {
 export class RlsPrismaFaqRepository implements FaqRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  withTopicWrite<T>(tenantId: string, owner: string | null, write: (repository: FaqRepository) => Promise<T>): Promise<T> {
-    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+  withTopicWrite<T>(tenantId: string, owner: string | null, write: (repository: FaqTopicRepository) => Promise<T>): Promise<T> {
+    const writeInTransaction = async (tx: Prisma.TransactionClient) => {
       await acquireNamedLockExclusive(tx, `faq_topic:${owner ?? "global"}`);
       return write(new PrismaFaqRepository(tx));
-    }, { isolationLevel: "ReadCommitted" });
+    };
+    const options = { isolationLevel: "ReadCommitted" } as const;
+    return owner === null
+      ? this.prismaClient.$transaction(writeInTransaction, options)
+      : withTenantRls(this.prismaClient, tenantId, writeInTransaction, options);
   }
 
   create(input: CreateFaqInput): Promise<FaqItem> {
