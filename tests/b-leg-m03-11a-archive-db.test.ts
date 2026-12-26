@@ -7,6 +7,7 @@ import test, { after } from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createLegacyArchiveService, LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
+import { parseLegacyArchiveListInput } from "../src/modules/legacy-archive/legacy-archive.validators.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -148,10 +149,14 @@ test("M03 archive route error rolls back archive map issue and checkpoint", { sk
   h.repository.projectM03Archive = (tenantId, input, lease) => commit(tenantId, {
     ...input,
     page: input.page.map((entry, i) => i === 0 ? entry : ({
-      ...entry, record: { ...entry.record, recordMaps: [{ sourceTable: "conta_corrente", sourceKey: "", relationType: "1:1" }] },
+      ...entry,
+      issues: [{
+        sourceTable: "conta_corrente", sourceKeyRef: "a".repeat(64), issueCode: "CREDENTIAL_REMOVED",
+        severity: "invalid-control" as "review", reason: "Sentinela sintética de rollback",
+      }],
     })),
   }, lease);
-  await assert.rejects(h.runner.run(h.input), { reason: "source_key_required" });
+  await assert.rejects(h.runner.run(h.input), /legacy_import_issues_severity_check|23514|check constraint/i);
   const where = { tenant_id: h.tenantId };
   assert.equal(await client!.historicalRecord.count({ where }), 0);
   assert.equal(await client!.legacyRecordMap.count({ where }), 0);
@@ -228,6 +233,7 @@ test("M03 financial archive reads only the actor yards and answers one 404 elsew
   const h = await setup({ patios_planilha: [
     row("patios_planilha", { pap_id: "1", pap_patio: "legacy-a", pap_descricao: "Tarifa A" }),
     row("patios_planilha", { pap_id: "2", pap_patio: "legacy-b", pap_descricao: "Tarifa B" }),
+    row("patios_planilha", { pap_id: "3", pap_patio: "legacy-a", pap_descricao: "Tarifa A segunda" }),
   ] });
   const yardA = await insertYardMapping(h, "legacy-a");
   await insertYardMapping(h, "legacy-b");
@@ -239,11 +245,16 @@ test("M03 financial archive reads only the actor yards and answers one 404 elsew
   const actor = financialActor(h.tenantId);
   const filter = { screen: "yard", sourceTable: "patios_planilha", limit: 1 } as const;
   const page = await service.list(actor, filter);
-  assert.equal(page.total, 1);
-  assert.equal(page.nextCursor, null);
-  assert.equal(page.records[0]?.payload.pap_descricao, "Tarifa A");
+  assert.equal(page.total, 2);
+  assert.ok(page.nextCursor);
+  const second = await service.list(actor, parseLegacyArchiveListInput({
+    screen: "yard", source_table: "patios_planilha", limit: 1, cursor: page.nextCursor,
+  }));
+  assert.equal(second.total, 2);
+  assert.equal(second.nextCursor, null);
+  assert.deepEqual([...page.records, ...second.records].map((record) => record.payload.pap_descricao).sort(), ["Tarifa A", "Tarifa A segunda"]);
   const own = await service.get(actor, page.records[0]!.id, filter);
-  assert.equal(own.payload.pap_descricao, "Tarifa A");
+  assert.equal(own.payload.pap_descricao, page.records[0]!.payload.pap_descricao);
   const other = await client!.historicalRecord.findFirstOrThrow({
     where: { tenant_id: h.tenantId, source_table: "patios_planilha", source_key: "2" },
   });
@@ -251,7 +262,7 @@ test("M03 financial archive reads only the actor yards and answers one 404 elsew
     await assert.rejects(service.get(actor, id, filter), { statusCode: 404, code: "LEGACY_ARCHIVE_NOT_FOUND", reason: "not_found" });
   }
   const summary = await service.summary(actor, { screen: "yard" });
-  assert.equal(summary.sources.find(({ key }) => key === "patios_planilha")?.total, 1);
+  assert.equal(summary.sources.find(({ key }) => key === "patios_planilha")?.total, 2);
   assert.equal(summary.sources.some(({ key }) => key === "itens_planilha"), false);
 });
 
