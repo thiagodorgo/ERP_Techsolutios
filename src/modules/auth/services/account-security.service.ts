@@ -255,8 +255,9 @@ export class AccountSecurityService {
     if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId, personKeys })) {
       throw new AccountSecurityError("delivery_rate_limited", 429);
     }
-    const token = sealActionToken(tenantId, user.email, this.rootSecret);
-    const expiresAt = new Date(this.clock().getTime() + INVITATION_TTL_MS);
+    const issuedAt = this.clock().getTime();
+    const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
+    const expiresAt = new Date(issuedAt + INVITATION_TTL_MS);
     await this.repository.replaceInvitation({
       tenantId,
       userId,
@@ -673,6 +674,11 @@ export class AccountSecurityService {
   ): Promise<PasswordConsumptionResult> {
     const routing = openActionToken(token, this.rootSecret);
     if (!routing) throw new AccountSecurityError("invalid_or_expired_token", 400);
+    // Convites sem emissão autenticada não passam ao cálculo de senha nem ao repositório.
+    if (kind === "invitation" && (routing.issuedAt === undefined || !Number.isFinite(routing.issuedAt)
+      || this.clock().getTime() >= routing.issuedAt + INVITATION_TTL_MS)) {
+      throw new AccountSecurityError("invalid_or_expired_token", 400);
+    }
     if (
       password.length < 8
       || password.length > 256
