@@ -235,6 +235,7 @@ export function UsersPage() {
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const canManage = can("users.manage");
+  const canManageWorkOrderGrant = session?.user.backendRoles?.includes("tenant_admin") === true;
   // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
@@ -529,7 +530,7 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
-              {activeContext?.role === "tenant_admin" && user.manageable !== false && rolesData.source === "api" ? (
+              {canManageWorkOrderGrant && activeContext && user.manageable !== false && rolesData.source === "api" ? (
                 <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
               ) : null}
               {canManage && user.manageable !== false ? (
@@ -828,7 +829,7 @@ export function UsersPage() {
 
       {revealed ? <TemporaryPasswordDialog userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
-      {workOrderTarget && activeContext?.role === "tenant_admin" && rolesData.source === "api" ? (
+      {workOrderTarget && activeContext && canManageWorkOrderGrant && rolesData.source === "api" ? (
         <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
           baseAllowed={rolesData.roles.some((definition) => workOrderTarget.roles.includes(definition.role) && definition.permissions.includes("work_orders:create"))}
           onClose={() => setWorkOrderTargetId(null)} />
