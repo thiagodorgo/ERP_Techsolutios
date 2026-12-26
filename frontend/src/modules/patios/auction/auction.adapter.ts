@@ -407,6 +407,7 @@ function adaptAttempt(input: unknown): AuctionAttemptDto | null {
     notes: readString(item, ["notes"]) ?? null,
     winnerRef: readString(item, ["winnerRef", "winner_ref"]) ?? null,
     soldAmount: readString(item, ["soldAmount", "sold_amount"]) ?? null,
+    saleOrigin: readString(item, ["saleOrigin", "sale_origin"]) ?? null,
     saleNoteReference: readString(item, ["saleNoteReference", "sale_note_reference"]) ?? null,
     defaultedSaleRound: readNumber(item, ["defaultedSaleRound", "defaulted_sale_round"]) ?? null,
     // §2.8 — recordedBy é UUID de ator interno: NÃO adaptado/renderizado (suprimido por design).
