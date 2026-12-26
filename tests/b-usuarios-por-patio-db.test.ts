@@ -284,7 +284,7 @@ if (!connectionString) {
     const doPatioA = ["adminA", "operadorA", "tecnicoA", "comEquipeA", "inativoA"];
     const dosDois = ["operadorAB", "inativoAB"];
     const daEmpresa = ["amplo", "gestorAmplo", "segundo", "inteiraComum"];
-    const doPatioB = ["operadorB", "inativoB"];
+    const doPatioB = ["operadorB", "inativoB", "controle-reset-password", "controle-reset-second-factor"];
     const todos = [...contas.keys()];
     const esperado: Record<string, { readonly mexe: readonly string[]; readonly ve: readonly string[] }> = {
       gestorA: { mexe: doPatioA, ve: ["gestorA", "gestorAB", "gestorFilial", "filialAntiga", ...dosDois, ...daEmpresa] },

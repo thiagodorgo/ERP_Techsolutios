@@ -1957,6 +1957,7 @@ if (!connectionString) {
       for (const roleKey of roleKeys) await permissaoNoPapel(h, org.tenantId, roleKey, key);
     }
     for (const key of options.concessoes ?? []) await concessaoNoPar(h, org.tenantId, user.id, key);
+    await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     const token = await signAccessToken({
       user_id: user.id,
