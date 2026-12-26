@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceiptInput, type MobileStageResult } from "./mobile-stage-receipt.js";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
@@ -225,6 +226,29 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
   // em que a transição foi validada: sob READ COMMITTED, quem chega depois espera a linha e reavalia o `where` sobre a
   // versão que o vencedor gravou — zero linhas, sem evento. Uma linha → o evento → o gancho (a atribuição da OS).
   async transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult> {
+    if (input.patch.kind === "status" && ["arrived", "in_service", "completed"].includes(input.patch.status)) {
+      const current = await this.client.fieldDispatch.findFirst({
+        where: { tenant_id: input.tenantId, id: input.dispatchId },
+        select: { work_order_id: true },
+      });
+      if (current) {
+        await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${current.work_order_id}::uuid FOR UPDATE`;
+        const cancelled = await this.client.authorityRemovalRequest.findFirst({
+          where: { tenant_id: input.tenantId, work_order_id: current.work_order_id, status: "CANCELLED" },
+          select: { id: true },
+        });
+        if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
+      }
+    }
+    if (input.validateOnly) {
+      const current = await this.client.fieldDispatch.findFirst({
+        where: { tenant_id: input.tenantId, id: input.dispatchId },
+        select: { status: true, operator_user_id: true },
+      });
+      if (!current) return { kind: "not_found" };
+      return current.status === input.expected.status && current.operator_user_id === input.expected.operatorUserId
+        ? { kind: "noop" } : { kind: "conflict" };
+    }
     if (input.patch.kind === "reassign" && input.patch.towVehicleId !== undefined) {
       await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId);
     }
@@ -386,6 +410,22 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
       },
       { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS },
     );
+  }
+
+  findMobileStageReceipt(input: MobileStageReceiptInput): Promise<MobileStageResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => findMobileStageReceipt(tx, input));
+  }
+
+  transitionMobileStage(input: TransitionFieldDispatchInput, receipt: MobileStageReceiptInput, workOrderId: string): Promise<MobileStageResult> {
+    return this.prismaClient.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, input.tenantId);
+      return withMobileStageReceipt(tx, receipt, async () => {
+        const result = await new PrismaFieldDispatchRepository(tx).transitionWithEvent(input);
+        if (result.kind === "not_found") throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
+        if (result.kind === "conflict") throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
+        return { dispatchId: input.dispatchId, workOrderId: result.kind === "ok" ? result.dispatch.workOrderId : workOrderId };
+      });
+    }, { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS });
   }
 
   list(input: ListFieldDispatchesInput): Promise<ListFieldDispatchesResult> {
