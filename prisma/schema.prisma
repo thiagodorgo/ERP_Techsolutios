@@ -3122,6 +3122,7 @@ model FinancialEntry {
   yard_id            String?          @db.Uuid // obrigatório para lançamentos novos; NULL somente legado
   settlement_batch_id String?         @db.Uuid
   cash_session_id    String?          @db.Uuid
+  cash_out_request_id String?         @db.Uuid
   direction          String // in|out (app-level)
   amount             Decimal          @db.Decimal(12, 2) // > 0
   currency           String           @default("BRL")
@@ -8674,4 +8675,32 @@ model TowDriver {
   @@index([tenant_id, usual_vehicle_id])
   @@index([tenant_id, yard_id])
   @@map("tow_drivers")
+}
+
+model CashOutRequest {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  yard_id         String    @db.Uuid
+  cash_session_id String    @db.Uuid
+  kind            String
+  amount          Decimal   @db.Decimal(12, 2)
+  destination     String    @db.VarChar(200)
+  responsible_name String?  @db.VarChar(120)
+  description     String?   @db.VarChar(200)
+  status          String
+  requested_by    String    @db.Uuid
+  requested_at    DateTime  @default(now()) @db.Timestamptz(6)
+  approved_by     String?   @db.Uuid
+  approved_at     DateTime? @db.Timestamptz(6)
+  reject_reason   String?   @db.VarChar(500)
+  entry_id        String?   @db.Uuid
+  receipt_id      String?   @db.Uuid
+  client_action_id String?  @db.Uuid
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  deleted_at      DateTime? @db.Timestamptz(6)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, yard_id, requested_at])
+  @@map("cash_out_requests")
 }
