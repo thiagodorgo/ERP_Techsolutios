@@ -22,7 +22,7 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
         tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [],
       } });
       const process = await tx.impoundProcess.create({ data: {
-        tenant_id: tenantId, profile_id: profile.id, origin_authority: "Autoridade",
+        tenant_id: tenantId, profile_id: profile.id, origin_authority: "Autoridade", vehicle_plate: "TST1A23",
         status: "ACTIVE_CUSTODY", regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10,
         regime_notice_edict_day: 30, regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
         regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],

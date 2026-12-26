@@ -139,13 +139,21 @@ export function assertM03Inventory(columnIds: readonly string[]): void {
   }
 }
 
+/** A mesma coluna chegou com outro valor: a linha mudou no sistema antigo. */
+export class LegacyM03RowChangedError extends Error {
+  constructor() {
+    super("legacy_m03_payload_conflict");
+    this.name = "LegacyM03RowChangedError";
+  }
+}
+
 /** União de fatias já sanitizadas; colisões divergentes nunca são sobrescritas. */
 export function composePhysicalPayload(slices: readonly Readonly<Record<string, unknown>>[]): Record<string, unknown> {
   const result: Record<string, unknown> = Object.create(null);
   for (const slice of slices) {
     for (const [key, value] of Object.entries(slice)) {
       if (Object.hasOwn(result, key) && !isDeepStrictEqual(result[key], value)) {
-        throw new Error("legacy_m03_payload_conflict");
+        throw new LegacyM03RowChangedError();
       }
       Object.defineProperty(result, key, { value, enumerable: true, configurable: true, writable: true });
     }

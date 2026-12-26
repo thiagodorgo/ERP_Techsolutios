@@ -29,7 +29,7 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
   await t.test("T-06: mapa, processo, histórico, espera e soma por situação e pátio", async () => {
     assert.equal(batch.id, a.batchId);
     assert.deepEqual([checkpoint.total, checkpoint.projected, checkpoint.held], [4, 2, 2]);
-    assert.deepEqual(checkpoint.pendingByReason, { "dependencia_bloqueada:M06": 1, patio_nao_mapeado: 1 });
+    assert.deepEqual(checkpoint.pendingByReason, { leiloado_no_antigo_aguarda_ato_de_venda: 1, patio_nao_mapeado: 1 });
     assert.deepEqual(maps.map((map) => map.source_key).sort(), ["5", "6"]);
     assert.equal(saved.processes.length, 2);
     const active = process("5");
@@ -48,7 +48,7 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
     assert.equal(saved.inspections.length, 2);
     const { report } = reconcile(a, input, saved);
     const vehicleCounts = report.keys.counts.tables.find((table) => table.sourceTable === "veiculos");
-    assert.deepEqual([vehicleCounts?.preservedCount, vehicleCounts?.heldCount], [3, 1]);
+    assert.deepEqual([vehicleCounts?.preservedCount, vehicleCounts?.heldCount], [2, 2]);
     assert.deepEqual(report.declaredValue.map((row) => [row.statusRef, row.sourceCents, row.targetCents]),
       [["5", "1501", "1501"], ["6", "2499", "2499"]]);
     assert.deepEqual(report.dimensions.filter((row) => row.axis === "status").map((row) => [row.ref, row.targetCount]),
@@ -87,17 +87,17 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
     });
   });
 
-  await t.test("M01-12b: sv 8 fica travado no M06, venda não desfeita", () => {
+  await t.test("M01-12b: sv 8 espera o ato de venda, venda não desfeita", () => {
     const decision = input.decisions.find((row) => row.sourceKey === "8");
-    assert.equal(decision?.kind, "work");
-    assert.equal(decision.dependency, "M06");
-    assert.equal(decision.materialization, "blocked_dependency");
+    // B-GRV-CARGA-EXCLUIDOS: a situação 8 não vira custódia nem venda por suposição; fica em espera com motivo próprio.
+    assert.equal(decision?.kind, "hold");
+    assert.equal(decision.reason, "leiloado_no_antigo_aguarda_ato_de_venda");
     const sale = saved.records.find((row) => row.source_table === "veiculos" && row.source_key === "8");
     const extra = saved.records.find((row) => row.source_table === "veiculos_adicional" && row.source_key === "81");
     assert.equal((sale?.payload as { ve_status: string }).ve_status, "8");
     assert.deepEqual(extra?.payload, additional[0]);
     assert.equal(maps.some((map) => map.source_key === "8"), false);
-    assert.ok(issues("8").some((issue) => issue.reason === "dependencia_bloqueada:M06" && issue.state === "open"));
+    assert.ok(issues("8").some((issue) => issue.reason === "leiloado_no_antigo_aguarda_ato_de_venda" && issue.state === "open"));
   });
 
   await t.test("M01-12b: pátio de outra organização vai à espera", async () => {

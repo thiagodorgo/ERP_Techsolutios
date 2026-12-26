@@ -9,6 +9,7 @@ import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gat
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { LegacyImportError } from "../legacy-import.types.js";
 import { assertM03RecordImage, completeM03Record } from "./m03-physical-record.js";
+import { LegacyM03RowChangedError } from "./m03.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -318,7 +319,14 @@ export async function createPrismaM08PeopleTarget(
               if (existingId && existingId !== origin?.id) throw new Error("legacy_m03_origin_conflict");
               if (origin) {
                 if (archivedInThisRun.has(origin.id)) return;
-                const saved = await completeM03Record(tx, tenantId, batch, origin, record);
+                // A carga de pessoas diz QUAL linha mudou no antigo (referência opaca), sem mostrar o dado.
+                const saved = await completeM03Record(tx, tenantId, batch, origin, record).catch((error: unknown) => {
+                  if (!(error instanceof LegacyM03RowChangedError)) throw error;
+                  throw new LegacyImportError(
+                    "legacy_import_checkpoint_identity_mismatch",
+                    `source_record_changed:${record.sourceTable}:${legacyIssueKeyRef(record.sourceSystem, record.sourceTable, record.sourceKey)}`,
+                  );
+                });
                 await putMap({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, targetModel: "HistoricalRecord", targetId: saved.id, relationType: "1:1" });
                 for (const map of record.recordMaps) {
                   await putMap({ sourceTable: map.sourceTable, sourceKey: map.sourceKey, targetModel: "HistoricalRecord", targetId: saved.id, relationType: map.relationType });

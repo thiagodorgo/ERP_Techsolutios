@@ -18,15 +18,13 @@ const context = {
   cutoverDate: "2026-11-18",
 };
 
-test("M01-12b: situação 8 permanece bloqueada pela dependência M06", () => {
+test("M01-12b: situação 8 fica em espera até o ato de venda", () => {
   const decision = decideM01VehicleRow({ sourceKey: "8", deletionMark: "N", status: "8", confirmed: "S", entryDate: "2026-03-10", yardKey: "P1", companyKey: "E1" }, context);
-  assert.equal(decision.kind, "work");
-  if (decision.kind !== "work") return;
-  assert.equal(decision.dependency, "M06");
-  assert.equal(decision.materialization, "blocked_dependency");
+  assert.equal(decision.kind, "hold");
+  assert.equal(decision.kind === "hold" && decision.reason, "leiloado_no_antigo_aguarda_ato_de_venda");
   const steps = planM01Projection([{ sourceKey: "8", ve_apagado: "N", ve_status: "8", ve_confirmado: "S", ve_data_entrada: "2026-03-10", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1" }], context);
   assert.equal(steps[0]?.kind, "hold");
-  assert.equal(steps[0]?.kind === "hold" && steps[0].reason, "dependencia_bloqueada:M06");
+  assert.equal(steps[0]?.kind === "hold" && steps[0].reason, "leiloado_no_antigo_aguarda_ato_de_venda");
 });
 
 test("M01-12b: pátio ausente do mapa gera espera", () => {
@@ -43,7 +41,7 @@ test("M01-12b: fixture distingue processo, histórico e as duas esperas", async 
     profileByYardMap: new Map([["P1", "profile-a"], ["P2", "profile-y"]]),
   });
   assert.deepEqual(steps.map((step) => step.kind === "process" ? step.status : step.kind === "hold" ? step.reason : step.kind),
-    ["ACTIVE_CUSTODY", "CLOSED", "dependencia_bloqueada:M06", "patio_nao_mapeado"]);
+    ["ACTIVE_CUSTODY", "CLOSED", "leiloado_no_antigo_aguarda_ato_de_venda", "patio_nao_mapeado"]);
   assert.equal(additional[0].vea_id_veic, vehicles[2].ve_id);
   assert.equal(additional[0].vea_bloqueio, "S");
   assert.deepEqual([patios[0].pa_s2p_token, patios[0].pa_s2p_secretkey], sentinels);
