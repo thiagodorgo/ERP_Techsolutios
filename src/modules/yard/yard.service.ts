@@ -80,6 +80,16 @@ export class YardService {
     const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
     // B-CADASTROS-COMPLETOS (F3) — grupo ATIVO da organização DEPOIS da filial. Em memória (sem resolver) não trava.
     const yardGroupId = await this.requireYardGroup(actor, scope, body.yard_group_id ?? body.yardGroupId);
+    for (const [field, value] of [
+      ["financial_account_id", rawFinancialAccount(body)],
+      ["city_ibge_code", body.city_ibge_code ?? body.cityIbgeCode],
+      ["zip_code", body.zip_code ?? body.zipCode],
+      ["timezone", body.timezone],
+    ] as const) {
+      if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
+        throw new YardError(422, "YARD_INCOMPLETE", "yard_incomplete", `${field} is required.`);
+      }
+    }
     const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
