@@ -1978,6 +1978,22 @@ sync não declaram `requirePermission` no router (autorização resolvida no ser
 | POST | `/mobile/evidence-uploads` | Autenticado | Upload de evidência (multipart); contrato `mobile_evidence_file_upload@2026-06-18.b108`. **B-EVIDENCIA-DURAVEL:** a foto grava pelo provedor da D-014 (o mesmo dos anexos de OS; S3 em produção), na chave da organização do ator, e `stored` só sai depois de o provedor confirmar. Produção sem armazenamento durável, ou falha do provedor, responde `503 SERVICE_UNAVAILABLE / evidence_storage_unavailable` (mensagem fixa), e o app preserva a foto. **B-EVIDENCIA-INDICE (§3.5.3):** o upload liga o arquivo à linha do índice; o ramo do reenvio entra DEPOIS do portão e do antivírus e ANTES do `provider.save` — linha já `stored` com o MESMO SHA-256 responde **201 `stored` com os dados da LINHA** (zero objeto novo; evento `evidence.upload.replayed`), SHA-256 diferente responde `409 MOBILE_EVIDENCE_CONFLICT / evidence_file_already_stored` e evidência que não espera arquivo (observação) responde `409 MOBILE_EVIDENCE_CONFLICT / evidence_file_not_expected`. Falha do banco ao ligar o arquivo à linha → `503 evidence_storage_unavailable` (mensagem fixa; evento `evidence.upload.index_failed`), e o app preserva a foto e reenvia. A evidência guardada é lida por OS em `GET /work-orders/:id/evidences` (+ `/download`). |
 | POST | `/mobile/telemetry` | Autenticado (consent-gate LGPD) | Ingestão de heartbeat/km/recusas de telemetria. |
 
+
+**B-LEG-M09-04d — etapa offline do despacho:** no envelope acima, o item
+`field_dispatch.status_change` recebe `{ "dispatch_id": "<uuid>", "status": "arrived|in_service|completed" }`.
+Cada item exige `field_dispatch:update`; a organização e o alcance do despacho são verificados no servidor.
+A máquina de estados existente decide as transições; outro técnico ou transição inválida retorna `conflicts[]`.
+A etapa, seu evento (hora e autor) e o recibo durável são gravados juntos. Reenvio idêntico pela mesma pessoa
+é `already_applied`, inclusive após reinício; uso da chave por outra pessoa ou com outro conteúdo retorna
+`idempotency_payload_mismatch`, sem devolver dados alheios. A etapa de um chamado cancelado retorna conflito
+`call_cancelled`; cancelar a OS cancela o chamado vinculado na mesma transação. Sem repositório durável, a ação
+é recusada com `stage_sync_unavailable`.
+
+Quilometragem incorporada nesta ação ainda não é suportada: `mileage_start` ou `mileage_end` retornam
+`stage_mileage_not_supported`, sem gravar a etapa; sincronize-os pela ação existente `work_order.mileage`.
+O cálculo derivado de km e o read model de entrega não fazem parte desta fatia.
+
+
 **B-LEG-M10-01a — canal e telas do app do guincho (`access.version = "2026-12-05.m10-01"`).** O caminho `/mobile`
 passa pelo resolvedor de RBAC do banco (`createPersistentRbacContextMiddleware`), como os outros roteadores: o ajuste de
 perfil da organização e a negação individual (`deny` vigente) valem no app como na web. O bootstrap devolve, logo depois

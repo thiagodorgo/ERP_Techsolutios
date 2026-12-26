@@ -285,7 +285,7 @@ async function processAction(
       const outcome = await dispatches.changeStageFromMobile(actor, {
         clientActionId: action.client_action_id, dispatchId,
         status: action.payload.status as "arrived" | "in_service" | "completed",
-        fingerprint: fingerprintAction(action),
+        fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
       });
       return { client_action_id: action.client_action_id, type: action.type, status: outcome.kind, work_order_id: outcome.workOrderId };
     }
