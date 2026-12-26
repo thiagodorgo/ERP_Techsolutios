@@ -6,7 +6,7 @@ import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.imp
 const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8").split(/\r?\n/).map(line => line.split(";"))
   .filter(([t, , m]) => m === "M06" && ["leilao_nome", "leilao_classificacao", "leilao_veiculos", "classificacao_veiculos"].includes(t!))
   .map(([t, c]) => ({ itemId: `${t}.${c}`, description: "", usage: "" }));
-const event = (id: string, date: string | null) => ({ ...Object.fromEntries(inventory.filter(x => x.itemId.startsWith("leilao_nome.")).map(x => [x.itemId.split(".")[1]!, null])), le_id: id, le_empresa: "1", le_nome: "Leilão", le_data: date });
+const event = (id: string, date: string | null) => ({ ...Object.fromEntries(inventory.filter(x => x.itemId.startsWith("leilao_nome.")).map(x => [x.itemId.split(".")[1]!, null])), le_id: id, le_empresa: "1", le_nome: "Leilão", le_data: date, le_apagado: "N" });
 
 test("M06 projeta evento válido uma vez e data vazia fica na espera", async () => {
   const events = new Map<string, unknown>();

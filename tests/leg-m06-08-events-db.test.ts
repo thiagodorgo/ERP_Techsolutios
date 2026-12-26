@@ -22,7 +22,7 @@ test("M06 grava evento DRAFT com mapa e replay preserva o id", async () => {
   const actor = randomUUID();
   const sourceSystem = `m06-${randomUUID()}`;
   const inventory = LEGACY_M06_TABLES.flatMap(table => LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].payloadFields.map(column => ({ itemId: `${table}.${column}`, description: "", usage: "" })));
-  const row = (id: string, date: string | null) => ({ ...Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.leilao_nome.payloadFields.map(field => [field, null])), le_id: id, le_empresa: "1", le_nome: "Leilão", le_data: date });
+  const row = (id: string, date: string | null) => ({ ...Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.leilao_nome.payloadFields.map(field => [field, null])), le_id: id, le_empresa: "1", le_nome: "Leilão", le_data: date, le_apagado: "N" });
   const input = { sourceSystem, importBatchId: batchId, actorUserId: actor, inventory, sourceOrganizationMap: { "1": branchId }, rows: { leilao_nome: [...Array.from({ length: 55 }, (_, i) => row(String(i + 1), "2026-01-02")), row("56", null)] } };
   try {
     const flags = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=$1", role.roleName);

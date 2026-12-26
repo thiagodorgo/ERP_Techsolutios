@@ -78,7 +78,8 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
       const record: LegacyHistoricalRecordInput = { ...transformed.record, payload, integritySha256, branchId,
         recordMaps: [{ sourceTable: table, sourceKey, relationType: "1:1" }, ...transformed.record.recordMaps] };
       if (await target.archive(record)) archived += 1;
-      if (table === "leilao_nome" && branchId && record.businessDate && target.projectEvent) {
+      // Leilão excluído no antigo (só `N` é vivo) fica apenas no arquivo: não volta como evento.
+      if (table === "leilao_nome" && row.le_apagado === "N" && branchId && record.businessDate && target.projectEvent) {
         const name = typeof row.le_nome === "string" ? row.le_nome.trim() : "";
         if (!name || [...name].length > 50) {
           issue("UNKNOWN_CODE", "Nome do leilão ausente ou incompatível com o cadastro.");
