@@ -6,6 +6,9 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { formatMoney } from "../../charges/charges.adapter";
+import { YardFormModal } from "../../yards/components/YardFormModal";
+import { getYard } from "../../yards/yards.service";
+import type { YardItem } from "../../yards/yards.types";
 import type { ReleaseApiContext } from "../release.types";
 import { CaixaPatioModal } from "./CaixaPatioModal";
 import { cashDay, cashMoment, cashRefusalMessage, isOtherDay } from "./yard-cash-session.adapter";
@@ -19,7 +22,7 @@ import { useYardCashBoard } from "./useYardCashSession";
 /** Até este número de pátios, um cartão para cada; acima dele, um seletor. */
 const MAX_CARDS = 3;
 
-function CashCard({ line, onOpen }: { readonly line: YardCashLine; readonly onOpen: () => void }) {
+function CashCard({ line, onOpen, onComplete }: { readonly line: YardCashLine; readonly onOpen: () => void; readonly onComplete?: () => void }) {
   const { current, problem } = line;
   const now = new Date();
   // Conta com problema não impede fechar o caixa que já está aberto.
@@ -31,6 +34,11 @@ function CashCard({ line, onOpen }: { readonly line: YardCashLine; readonly onOp
           <span className="caixa-patio__patio">{line.yardName}</span>
           <span className="caixa-patio__detalhe">{cashRefusalMessage(problem, 422)}</span>
         </span>
+        {onComplete && (problem === "yard_account_missing" || problem === "yard_account_inactive") ? (
+          <Button type="button" size="sm" variant="secondary" onClick={onComplete}>
+            Completar pátio agora
+          </Button>
+        ) : null}
       </div>
     );
   }
@@ -67,6 +75,16 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
   const { lines, error, refresh } = useYardCashBoard(context, true);
   const [chosenYard, setChosenYard] = useState("");
   const [opened, setOpened] = useState<YardCashLine | null>(null);
+  // B-CADSEM (F16) — completar o cadastro do pátio daqui mesmo e voltar ao caixa.
+  const { can } = usePermissions();
+  const [completing, setCompleting] = useState<YardItem | null>(null);
+  const [completeError, setCompleteError] = useState(false);
+  async function completeYard(yardId: string) {
+    setCompleteError(false);
+    const yard = await getYard(context, yardId).catch(() => null);
+    if (yard) setCompleting(yard);
+    else setCompleteError(true);
+  }
 
   const many = lines !== null && lines.length > MAX_CARDS;
   // Com muitos pátios, começa por um que tenha caixa aberto: é o que pede conferência.
@@ -105,11 +123,28 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
         ) : (
           <div className="caixa-patio__cartoes">
             {shown.map((line) => (
-              <CashCard key={line.yardId} line={line} onOpen={() => setOpened(line)} />
+              <CashCard key={line.yardId} line={line} onOpen={() => setOpened(line)} onComplete={can("yard:update") ? () => void completeYard(line.yardId) : undefined} />
             ))}
           </div>
         )}
+        {completeError ? (
+          <Alert title="Não foi possível abrir o cadastro do pátio" tone="warning">
+            Tente de novo em instantes.
+          </Alert>
+        ) : null}
       </Card>
+      {completing ? (
+        <YardFormModal
+          key={completing.id}
+          yard={completing}
+          context={context}
+          onClose={() => setCompleting(null)}
+          onSaved={() => {
+            setCompleting(null);
+            void refresh();
+          }}
+        />
+      ) : null}
       {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
     </div>
   );

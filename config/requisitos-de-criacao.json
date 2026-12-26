@@ -27,6 +27,7 @@
     "branch_id": "Filial",
     "category": "Categoria",
     "classification": "Classificação",
+    "city_ibge_code": "Código IBGE do município",
     "company_document": "CNPJ da empresa",
     "contact": "Contato",
     "cost_center": "Centro de custo",
@@ -84,7 +85,9 @@
     "vehicle_id": "Veículo",
     "work_order_id": "Ordem de serviço",
     "yard_group_id": "Grupo de pátios",
-    "yard_id": "Pátio"
+    "yard_id": "Pátio",
+    "zip_code": "CEP",
+    "timezone": "Fuso horário"
   },
   "cadastros": {
     "impoundRelease": {
@@ -210,25 +213,25 @@
       "exige": [
         "branch_id",
         "yard_group_id",
-        "financial_account_id"
+        "financial_account_id",
+        "city_ibge_code",
+        "zip_code",
+        "timezone"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/yard/yard.service.ts",
         "funcao": "create"
       },
       "tela": "frontend/src/modules/patios/yards/components/YardFormModal.tsx",
-      "teste": "tests/b-cad-yard-grupo-422-db.test.ts",
+      "teste": "tests/b-cadsem-patio-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yards"
       ],
       "falta": {
         "bloco": "F3",
-        "nota": "grupo (F3) e conta financeira (F13); ainda não cobrados pelo servidor: yard_group_id, financial_account_id"
+        "nota": "Grupo, conta e dados de localização são cobrados no cadastro."
       },
-      "naoCobrados": [
-        "yard_group_id",
-        "financial_account_id"
-      ]
+      "naoCobrados": []
     },
     "yardArea": {
       "classe": "FILHO",

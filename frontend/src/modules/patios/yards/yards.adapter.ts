@@ -3,6 +3,7 @@ import type {
   YardAreaItem,
   YardAreaKind,
   YardCreatePayload,
+  YardField,
   YardFieldError,
   YardFormDraft,
   YardGroup,
@@ -299,11 +300,54 @@ export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): Y
   return patch as YardUpdatePayload;
 }
 
+// B-CADSEM (F16) — o pátio nasce com conta financeira, município (IBGE), CEP e fuso.
+const CITY_IBGE_INVALID = "O código IBGE do município tem 7 dígitos.";
+const REGISTRATION_FIELDS = [
+  ["financialAccountId", "Informe a conta financeira do pátio.", "A conta financeira não pode ficar em branco. Escolha outra conta."],
+  ["cityIbgeCode", "Informe o código IBGE do município.", "O município não pode ficar em branco."],
+  ["zipCode", "Informe o CEP do pátio.", "O CEP não pode ficar em branco."],
+  ["timezone", "Informe o fuso horário.", "O fuso horário não pode ficar em branco."],
+] as const;
+
+export type YardRegistrationDraft = Readonly<Record<(typeof REGISTRATION_FIELDS)[number][0], string>>;
+
+/**
+ * Pátio novo (`current` nulo): os quatro dados são obrigatórios. Na edição, o que já está preenchido não pode ser
+ * apagado; o que o cadastro antigo nunca teve não trava o salvar (ele aparece no filtro "Falta completar").
+ */
+export function validateYardRegistration(draft: YardRegistrationDraft, current: YardItem | null): YardFieldError[] {
+  const errors: YardFieldError[] = [];
+  for (const [field, missing, cleared] of REGISTRATION_FIELDS) {
+    const value = draft[field].trim();
+    const before = (current?.[field] ?? "").trim();
+    if (!value) {
+      if (!current) errors.push({ field, message: missing });
+      else if (before) errors.push({ field, message: cleared });
+    } else if (field === "cityIbgeCode" && value !== before && !/^\d{7}$/.test(value)) {
+      errors.push({ field, message: CITY_IBGE_INVALID });
+    }
+  }
+  return errors;
+}
+
+/** Campo do formulário a que a recusa do servidor pertence; `undefined` = não é de um campo só. */
+export function yardRefusalField(reason: string | undefined, serverField?: string): YardField | undefined {
+  if (isYardAccountRefusal(reason)) return "financialAccountId";
+  if (reason === "invalid_city_ibge_code") return "cityIbgeCode";
+  if (reason === "invalid_zip_code") return "zipCode";
+  if (reason === "invalid_timezone") return "timezone";
+  if (reason !== "yard_incomplete") return undefined;
+  const fields: Readonly<Record<string, YardField>> = { financial_account_id: "financialAccountId", city_ibge_code: "cityIbgeCode", zip_code: "zipCode", timezone: "timezone" };
+  return serverField ? fields[serverField] : undefined;
+}
+
 // B-GRV-PATIO-CONTA-ALHEIA — frases da conta do pátio.
 const ACCOUNT_NOT_ALLOWED = "Você não pode usar esta conta. Peça a quem vê a empresa inteira para ligá-la ao pátio.";
 const ACCOUNT_REMOVAL_FORBIDDEN = "Só quem vê a empresa inteira pode retirar a conta do pátio.";
 const ACCOUNT_INACTIVE = "Esta conta está inativa.";
+const ACCOUNT_IN_USE = "Esta conta está em uso por um caixa aberto, uma cobrança ou uma liquidação do pátio. Encerre o que está em aberto antes de trocar ou retirar a conta.";
 const ACCOUNT_REASONS: ReadonlySet<string> = new Set([
+  "yard_account_in_use",
   "invalid_financial_account_reference",
   "account_link_forbidden",
   "financial_account_inactive",
@@ -345,6 +389,11 @@ export function describeYardSaveError(status: number, reason: string | undefined
   if (reason === "invalid_financial_account_reference") return ACCOUNT_NOT_ALLOWED;
   if (reason === "account_link_forbidden") return ACCOUNT_REMOVAL_FORBIDDEN;
   if (reason === "financial_account_inactive") return ACCOUNT_INACTIVE;
+  if (reason === "yard_account_in_use") return ACCOUNT_IN_USE;
+  if (reason === "invalid_city_ibge_code") return CITY_IBGE_INVALID;
+  if (reason === "invalid_zip_code") return "CEP deve ter 8 dígitos.";
+  if (reason === "invalid_timezone") return "Escolha um fuso horário da lista.";
+  if (reason === "yard_incomplete") return "Falta preencher um dado obrigatório do pátio: conta financeira, município, CEP ou fuso horário.";
   if (reason === "shared_account_confirmation_required") return sharedAccountQuestion(undefined);
   if (reason === "yard_serves_authority_units") return "Este pátio atende unidades de órgãos com acesso ativo. Troque o pátio delas ou suspenda as credenciais em Credenciais da autoridade antes de desativar.";
   if (status === 404) return "Pátio não encontrado.";
@@ -503,6 +552,7 @@ function adaptArea(input: unknown): YardAreaItem | null {
     covered: readBoolean(item, ["covered"]) ?? false,
     vehicleClass,
     vehicleClassLabel: readString(item, ["vehicleClassLabel"]) ?? getVehicleClassLabel(vehicleClass),
+    duplicateTopName: readBoolean(item, ["duplicateTopName"]) === true,
   };
 }
 

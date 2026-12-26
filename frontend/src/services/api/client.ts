@@ -156,6 +156,12 @@ function readReleaseConflict(status: number, reason: unknown, details: unknown):
   return { currentVersion, changedFields: changedFields.filter((name): name is string => typeof name === "string" && RELEASE_CONTENT_FIELDS.has(name)) };
 }
 
+// Leitura fechada: o 422 do pátio incompleto diz o campo só no texto; dele sai só o nome, de uma lista fixa.
+function readYardIncompleteField(reason: unknown, message: unknown): string | undefined {
+  if (reason !== "yard_incomplete" || typeof message !== "string") return undefined;
+  return /^(financial_account_id|city_ibge_code|zip_code|timezone) is required\.$/.exec(message)?.[1];
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -180,7 +186,7 @@ async function readErrorEnvelope(response: Response): Promise<{
         return {
           code: safeCode,
           reason: typeof reason === "string" ? reason : undefined,
-          field: typeof field === "string" && FIELD_NAME.test(field) ? field : undefined,
+          field: typeof field === "string" && FIELD_NAME.test(field) ? field : readYardIncompleteField(reason, (error as { message?: unknown }).message),
           details: readEntryItemDetails(envelope.details),
           sharedAccount: readSharedAccount(response.status, code, details),
           processes: readErrorProcesses(response.status, reason, details),

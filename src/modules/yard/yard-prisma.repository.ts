@@ -432,6 +432,19 @@ async function checkAccountLink(
   if (!scope.organizationWide) {
     if (accountId === null) throw accountLinkForbidden(); // retirar a conta
   }
+  if (accountId === null && current.id && current.financial_account_id) {
+    await tx.$queryRaw`
+      SELECT id FROM financial_accounts
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${current.financial_account_id}::uuid
+      FOR NO KEY UPDATE /* patio-conta account-lock */
+    `;
+    const openCash = await tx.financialCashSession.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, account_id: current.financial_account_id, status: "open" }, select: { id: true } });
+    if (openCash) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por um caixa aberto.");
+    const openCharge = await tx.processCharge.findFirst({ where: { tenant_id: tenantId, settled_at: null, process: { yard_id: current.id } }, select: { id: true } });
+    if (openCharge) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por uma cobrança aberta.");
+    const settlement = await tx.financialEntry.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, account_id: current.financial_account_id, deleted_at: null, OR: [{ title_id: { not: null } }, { settlement_batch_id: { not: null } }] }, select: { id: true } });
+    if (settlement) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por uma liquidação.");
+  }
   if (accountId === null) return { ...change, shared: false };
 
   const accounts = await tx.$queryRaw<Array<{ status: string; is_active: boolean }>>`
@@ -648,6 +661,14 @@ function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
       ],
     });
   }
+  if (input.missingComplete) {
+    conditions.push({ OR: [
+      { financial_account_id: null },
+      { city_ibge_code: null }, { city_ibge_code: "" },
+      { zip_code: null }, { zip_code: "" },
+      { timezone: "" },
+    ] });
+  }
   if (input.search) {
     conditions.push({
       OR: [
@@ -813,7 +834,7 @@ function translateYardError(error: unknown): unknown {
     if (target.includes("code")) {
       return new YardError(409, "YARD_SPOT_CONFLICT", "duplicate_spot_code", "A spot with this code already exists in the area.");
     }
-    if (target.includes("name") || target.includes("parent")) {
+    if (target.includes("name") || target.includes("parent") || errorConstraintText(error).includes("yard_areas_parent_name_unique")) {
       return new YardError(409, "YARD_AREA_CONFLICT", "duplicate_area", "An area with this name already exists under the same parent.");
     }
     if (target.includes("current_process")) {

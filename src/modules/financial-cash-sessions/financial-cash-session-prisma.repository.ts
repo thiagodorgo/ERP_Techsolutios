@@ -237,6 +237,14 @@ class PrismaCashSessionRepository {
       canAccessYard: async (tenantId, userId, yardId) =>
         canAccessRequiredYard(await readEffectiveReachInTx(this.tx, { tenantId, userId }), yardId),
       findLinkedAccount: async (tenantId, accountId, yardId) => {
+        await this.tx.$queryRaw`
+          SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid
+          FOR NO KEY UPDATE /* cash-yard yard-lock */
+        `;
+        await this.tx.$queryRaw`
+          SELECT id FROM financial_accounts WHERE tenant_id = ${tenantId}::uuid AND id = ${accountId}::uuid
+          FOR NO KEY UPDATE /* cash-yard account-lock */
+        `;
         if (!(await linkedYardIdsTx(this.tx, tenantId, accountId)).includes(yardId)) return undefined;
         const account = await this.tx.financialAccount.findFirst({ where: { tenant_id: tenantId, id: accountId }, select: { is_active: true } });
         return account ? { isActive: account.is_active } : undefined;

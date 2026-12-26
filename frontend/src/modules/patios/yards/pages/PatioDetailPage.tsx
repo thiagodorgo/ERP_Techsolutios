@@ -380,6 +380,13 @@ export function PatioDetailPage() {
               <EmptyState title="Nenhuma área cadastrada" detail="Cadastre a primeira área (quadra, corredor ou fileira) para organizar as vagas do pátio." />
             ) : (
               <div>
+                {areas.some((area) => area.duplicateTopName) ? (
+                  <div role="status">
+                    <Alert title="Há áreas com o mesmo nome" tone="warning">
+                      Renomeie uma das áreas marcadas como "Nome repetido" para não confundir as vagas.
+                    </Alert>
+                  </div>
+                ) : null}
                 {tree.map(({ area, depth }) => (
                   <div key={area.id} style={{ ...rowStyle, paddingLeft: 4 + depth * 20 }}>
                     <button
@@ -402,6 +409,7 @@ export function PatioDetailPage() {
                       <span>{area.name}</span>
                       <span style={mutedStyle}>· {area.vehicleClassLabel}</span>
                       {area.covered ? <span style={mutedStyle}>· Coberta</span> : null}
+                      {area.duplicateTopName ? <Chip tone="warning">Nome repetido</Chip> : null}
                     </button>
                     {canUpdate ? (
                       <Button type="button" size="sm" variant="ghost" aria-label={`Editar a área ${area.name}`} onClick={() => setAreaModal({ open: true, area })}>

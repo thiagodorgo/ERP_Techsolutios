@@ -128,7 +128,7 @@ export class YardCashSessionService {
       yard_id: yardId,
       account_id: accountId,
       opening_amount: raw.opening_amount,
-    });
+    }, true);
   }
 
   async close(
