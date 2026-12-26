@@ -490,6 +490,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "impound:transition"],
+    evidence: "tests/b-seg-recorte-f04a-auction-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/auction/eligibility",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
     reach: ["auction:pickup", "auction:pickup_authorization_revoke", "impound:read", "impound:transition"],
     evidence: "tests/b-leg-m06-05-auction-pickup-atomic-db.test.ts",
   }, [
@@ -673,7 +680,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "POST /impound-processes/:processId/auction/eligibility",
     "POST /impound-processes/:processId/auction/edicts",
     "POST /impound-processes/:processId/auction/reclassify-scrap",
     "POST /impound-processes/:processId/auction/reclassify-unrecoverable",
