@@ -9,6 +9,9 @@ function invalid(code: string): never {
 export class ProviderConnectionService {
   constructor(private readonly repository: Pick<ProviderConnectionRepository, "create">) {}
   async create(tenantId: string, input: Input): Promise<ProviderConnection> {
+    if (!input || typeof input !== "object" || Object.keys(input).some(key => !["provider", "kind", "label", "environment"].includes(key))) {
+      return invalid("invalid_input");
+    }
     if (typeof input.provider !== "string" || !Object.hasOwn(providerCatalog, input.provider)) return invalid("invalid_provider");
     const provider = providerCatalog[input.provider as keyof typeof providerCatalog];
     if (provider.kind !== input.kind) return invalid("provider_kind_mismatch");
@@ -19,4 +22,3 @@ export class ProviderConnectionService {
     return row;
   }
 }
-

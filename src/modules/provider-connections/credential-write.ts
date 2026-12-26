@@ -12,7 +12,8 @@ export function rejectWrite(code: string, status = 422): never {
 export function prepareCredential(connection: ProviderConnection, input: { kind: unknown; value: unknown },
   credentialConfigured: boolean, key: VaultKey | null) {
   if (connection.status === "retired") rejectWrite("connection_retired");
-  if (isProtectedCredentialChange({ ...connection, credentialConfigured })) rejectWrite("second_confirmation_required", 409);
+  if (isProtectedCredentialChange({ ...connection, credentialConfigured })) rejectWrite("second_confirmation_required", 422);
+  if (Object.keys(input).some(key => key !== "kind" && key !== "value")) rejectWrite("invalid_credential");
   const { kind, value } = input;
   const provider = connection.provider as keyof typeof providerCatalog;
   if ((kind !== "api_token" && kind !== "webhook_secret") || !providerCatalog[provider].credentialKinds.includes(kind)

@@ -1,4 +1,7 @@
 {
+  "GET /api/v1/provider-connections": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},
+  "POST /api/v1/provider-connections": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},
+  "PUT /api/v1/provider-connections/:connectionId/credentials": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},
   "DELETE /api/v1/attachments/:attachmentId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "DELETE /api/v1/auth/identity-links/:id": {"escopo":"NA","motivo":"SESSAO_PROPRIA: vínculos de identidade do próprio usuário autenticado pelo JWT"},
   "DELETE /api/v1/branches/:branchId/logo": {"escopo":"PATIO","prova":"src/modules/branches/branch.service.ts#canAccessScopedResource"},

@@ -1,6 +1,6 @@
+import { isTenantAssignableRole } from "../core-saas/permissions/catalog.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { setTenantRlsContext } from "../../database/rls.js";
-import { PLATFORM_ORGANIZATION_SLUG } from "../subscription-billing/economic-groups/economic-group-managers.repository.js";
+import { withTenantRls, setIdentityRlsContext } from "../../database/rls.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import { EnvVaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import { env } from "../../config/env.js";
@@ -15,30 +15,33 @@ type Live = { id: string; kind: string; last4: string | null; createdAt: Date };
 
 async function manager(tx: Tx, actor: Actor) {
   const day = new Date(todayBusinessDate(new Date()));
-  const member = await tx.economicGroupMember.findFirst({
+  const members = await tx.economicGroupMember.findMany({
     where: { tenant_id: actor.tenantId, valid_from: { lte: day }, OR: [{ valid_to: null }, { valid_to: { gt: day } }],
       group: { deleted_at: null } },
   });
-  if (!member) return false;
-  const link = await tx.authIdentityLink.findFirst({ where: { tenant_id: actor.tenantId, user_id: actor.userId } });
-  const platform = await tx.tenant.findUnique({ where: { slug: PLATFORM_ORGANIZATION_SLUG }, select: { id: true } });
-  if (!link || !platform) return false;
-  await setTenantRlsContext(tx, platform.id);
+  const [member] = members;
+  if (!member || members.length !== 1) return false;
+  const identityId = await setIdentityRlsContext(tx, actor);
+  if (!identityId) return false;
   const mark = await tx.economicGroupManager.findFirst({
-    where: { tenant_id: platform.id, identity_id: link.identity_id, group_id: member.group_id, revoked_at: null },
+    where: { identity_id: identityId, group_id: member.group_id, revoked_at: null },
     select: { id: true },
   });
-  await setTenantRlsContext(tx, actor.tenantId);
   return Boolean(mark);
 }
 
 export class ProviderStore {
-  constructor(private readonly client: PrismaClient, private readonly actor: Actor) {}
+  constructor(private readonly client: PrismaClient, private readonly actor: Actor, private readonly keys = new EnvVaultKeyProvider(env)) {}
 
   private run<T>(permission: "provider_connections:read" | "provider_connections:manage", work: (tx: Tx) => Promise<T>) {
     const actor = this.actor;
-    return this.client.$transaction(async tx => {
-      await setTenantRlsContext(tx, actor.tenantId);
+    return withTenantRls(this.client, actor.tenantId, async tx => {
+
+      const user = await tx.user.findFirst({
+        where: { id: actor.userId, tenant_id: actor.tenantId, status: "active" },
+        select: { id: true },
+      });
+      if (!user) rejectWrite("forbidden", 403);
       if (!await manager(tx, actor)) {
         const admin = actor.roles.includes("tenant_admin");
         const auditor = permission === "provider_connections:read" && actor.roles.includes("auditor");
@@ -53,7 +56,7 @@ export class ProviderStore {
           const scope = await tx.userAccessScope.findFirst({ where: {
             tenant_id: actor.tenantId, user_id: actor.userId, scope_type: "ORGANIZATION",
           } });
-          if (!grant || !scope || !actor.roles.some(role => role !== "super_admin" && role !== "platform_admin")) {
+          if (!grant || !scope || !actor.roles.some(isTenantAssignableRole)) {
             rejectWrite("forbidden", 403);
           }
         }
@@ -66,6 +69,7 @@ export class ProviderStore {
     await tx.auditLog.create({ data: {
       tenant_id: this.actor.tenantId, actor_user_id: this.actor.userId,
       entity: "provider_connection", entity_id: id, action,
+      metadata: { action, connectionId: id, actorRoles: [...this.actor.roles] },
     } });
   }
 
@@ -112,7 +116,7 @@ export class ProviderStore {
       const [old] = await tx.$queryRaw<Live[]>`
         SELECT id FROM provider_connection_credentials WHERE tenant_id = ${tenantId}::uuid
         AND connection_id = ${id}::uuid AND kind = ${input.kind} AND revoked_at IS NULL FOR UPDATE`;
-      const sealed = prepareCredential(row, input, Boolean(old), new EnvVaultKeyProvider(env).current());
+      const sealed = prepareCredential(row, input, Boolean(old), this.keys.current());
       if (old) await tx.$executeRaw`UPDATE provider_connection_credentials SET revoked_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${old.id}::uuid AND revoked_at IS NULL`;
       const [saved] = await tx.$queryRaw<Live[]>`INSERT INTO provider_connection_credentials
@@ -120,7 +124,7 @@ export class ProviderStore {
         VALUES (${sealed.rowId}::uuid,${tenantId}::uuid,${row.id}::uuid,${sealed.kind},${sealed.ciphertext},
           ${sealed.iv},${sealed.authTag},${sealed.keyVersion},${sealed.last4},${userId}::uuid,${old?.id ?? null}::uuid)
         RETURNING last4,created_at AS "createdAt"`;
-      await this.audit(tx, row.id, old ? "provider_credential.rotated" : "provider_credential.created");
+      await this.audit(tx, row.id, "provider_connection.credential_set");
       return credentialView(saved!);
     });
   }

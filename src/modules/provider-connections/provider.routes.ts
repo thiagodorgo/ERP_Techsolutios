@@ -6,6 +6,10 @@ import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { ProviderStore } from "./provider-store.js";
 
 async function execute(request: Request, response: Response, status: number, work: (store: ProviderStore) => Promise<unknown>) {
+  if (request.actor?.authType !== "jwt" || !request.tenantContext?.tenantId) {
+    response.status(403).json({ error: "forbidden" });
+    return;
+  }
   const actor = requireTenantContext(request);
   const { prisma } = await import("../../database/prisma.js");
   try {
@@ -31,6 +35,7 @@ export function createProviderRouter() {
     await execute(req, res, 201, store => store.create(req.body ?? {}));
   }));
   router.put("/provider-connections/:connectionId/credentials", handleAsyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     await execute(req, res, 200, store => store.rotate(readRouteParam(req.params.connectionId), req.body ?? {}));
   }));
   return router;

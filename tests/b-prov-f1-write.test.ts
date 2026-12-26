@@ -16,4 +16,3 @@ test("F1 valida ambiente e disponibilidade e cifra a primeira gravação", () =>
   assert.equal(result.last4, "7890");
   assert.ok(!JSON.stringify(result).includes(input.value));
 });
-
