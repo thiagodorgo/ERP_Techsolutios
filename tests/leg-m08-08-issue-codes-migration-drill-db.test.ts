@@ -32,6 +32,8 @@ const m05E07Codes = ["M05_E07"];
 const f12Codes = ["hold_missing_criteria"];
 // B-PATIO-FILIAL-OBRIGATORIA F2 — entra depois do M05_E07 (migração 20261226040100_add_patio_filial_issue_codes).
 const patioFilialCodes = ["PATIO_FILIAL_DIVERGENTE"];
+// B-LEG-M05-08b — seis códigos da projeção das apresentações antigas entram por último (migração 20261230120000).
+const m05PresentationCodes = ["M05_E08", "M05_E09", "M05_E10", "M05_E11", "M05_E12", "M05_E13"];
 const geographicIssueCodes = ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH"];
 const auctionIssueCodes = ["AUC_EVENT_SEM_ORGANIZACAO", "AUC_EVENT_SEM_DATA", "AUC_CLASSIFICACAO_SEM_MAPA", "AUC_LOTE_SEM_EVENTO", "AUC_LOTE_SEM_PROCESSO", "AUC_DATA_DIVERGENTE", "AUC_IDENTIDADE_LEILOEIRO_DIVERGE", "AUC_BLOQUEIO_SEM_FUNDAMENTO", "AUC_LEILAO_DE_OUTRA_ORGANIZACAO"];
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
@@ -46,7 +48,7 @@ test("T-M1 migração tem duas sentenças em BEGIN/COMMIT e rollback escrito", (
   assert.equal(statements.length, 2);
   assert.match(sql, /-- Rollback,/);
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME|DELETE)\b/i.test(executable), false);
-  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 43);
+  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 49);
 });
 
 const sourceUrl = process.env.DATABASE_URL;
@@ -140,7 +142,7 @@ test("T-M2 drill por prefixo preserva 12 códigos e aceita 10 novos por INSERT r
 });
 
 test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 28 códigos", async () => {
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...laterCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...f12Codes, ...patioFilialCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...laterCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes, ...f12Codes, ...patioFilialCodes, ...m05PresentationCodes]);
   const actual = await definition();
   const expected = await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`CREATE TEMP TABLE d0808f1_expected (issue_code text CONSTRAINT legacy_import_issues_issue_code_check ${checkSql([...oldCodes, ...newCodes])}) ON COMMIT DROP`);

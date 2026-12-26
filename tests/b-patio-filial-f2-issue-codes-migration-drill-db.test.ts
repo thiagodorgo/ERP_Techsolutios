@@ -23,18 +23,20 @@ const statements = executable.split(/;\s*\n/).map((part) => part.replace(/;\s*$/
   .filter((part) => part && !/^(BEGIN|COMMIT)$/i.test(part));
 const codes = [...executable.matchAll(/'([A-Za-z0-9_]+)'/g)].map((match) => match[1]!);
 const previous = codes.filter((code) => code !== "PATIO_FILIAL_DIVERGENTE");
+// B-LEG-M05-08b — seis códigos da projeção das apresentações antigas entram por último (migração 20261230120000).
+const m05PresentationCodes = ["M05_E08", "M05_E09", "M05_E10", "M05_E11", "M05_E12", "M05_E13"];
 
 test("T-F2-01 · CA-07/CA-08 · a migração aceita PATIO_FILIAL_DIVERGENTE e é a última recriação do CHECK", async () => {
   const lines = executable.trim().split("\n").map((line) => line.trim()).filter(Boolean);
   assert.deepEqual([lines[0], lines.at(-1), statements.length], ["BEGIN;", "COMMIT;", 2]);
-  assert.deepEqual(codes, [...LEGACY_IMPORT_ISSUE_CODES]);
+  assert.deepEqual([...codes, ...m05PresentationCodes], [...LEGACY_IMPORT_ISSUE_CODES]);
   assert.equal(codes.at(-1), "PATIO_FILIAL_DIVERGENTE");
   assert.deepEqual([codes.length, new Set(codes).size, previous.length], [43, 43, 42]);
   const recreations = readdirSync("prisma/migrations").sort().filter((name) => !name.endsWith(".toml") &&
     readFileSync(path.join("prisma/migrations", name, "migration.sql"), "utf8").split(/\r?\n/)
       .filter((line) => !line.trimStart().startsWith("--")).join("\n")
       .includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"'));
-  assert.equal(recreations.at(-1), MIGRATION);
+  assert.deepEqual(recreations.slice(-2), [MIGRATION, "20261230120000_add_m05_presentation_issue_codes"]);
 
   const sourceUrl = process.env.DATABASE_URL;
   assert.ok(sourceUrl, "T-F2-01 exige DATABASE_URL em Postgres próprio ou no backend-postgres do CI");
