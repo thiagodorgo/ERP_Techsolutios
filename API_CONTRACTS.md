@@ -2349,11 +2349,20 @@ Rotas tenant-scoped; a organização e o usuário vêm somente do ator autentica
 | Método | Caminho | Permissões | Descrição |
 |---|---|---|---|
 | GET | `/api/v1/reports/scopes` | `reports:read` | Opções de filial, pátio e autoridade já reduzidas ao escopo do usuário. |
+| GET | `/api/v1/reports/cash-flow-projection` | `reports:read` + `reports:money:read` | Série diária de fluxo de caixa previsto e realizado. |
 | GET | `/api/v1/reports/financial-titles` | `reports:read` + `reports:money:read` | Lista paginada e totais das quatro visões (a receber, recebidas, a pagar, pagas). |
 | GET | `/api/v1/reports/financial-titles/export` | anteriores + `reports:export` | CSV/XLSX da mesma consulta; acima de 10 mil linhas responde 202 com job. |
 | GET | `/api/v1/reports/exports/:exportJobId` | `reports:read` + `reports:money:read` + `reports:export` | Consulta/baixa do job pelo mesmo usuário e organização. |
 
 Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
+
+#### Projeção diária de fluxo de caixa (B-LEG-M04-06a)
+
+`GET /api/v1/reports/cash-flow-projection` recebe `from` e `to` obrigatórios (`YYYY-MM-DD`, inclusivos, no máximo 366 dias), `branch_id` e `yard_id` opcionais (UUID) e `currency` opcional (padrão `BRL`). A organização vem do ator; `tenant_id` na query é ignorado. Filtro inválido: `400 REPORT_INVALID_REQUEST`; filtro fora do escopo: `403 scope_forbidden`; moedas incompatíveis: `409 REPORT_CURRENCY_MISMATCH`. A data-base é o dia atual no fuso de negócio `America/Sao_Paulo`; `from` anterior a ela retorna `422 projection_from_in_past`, sem inventar saldo histórico.
+
+Resposta `data`: `period {from,to,timezone}`, `currency`, `consolidated`, `openingConfirmedBalance`, `totals {confirmedIn,confirmedOut,forecastIn,forecastOut}`, `overdueOpen {receivable,payable,count}` e `days[] {date,confirmedIn,confirmedOut,forecastIn,forecastOut,confirmedBalance,projectedBalance}`. Valores monetários são strings decimais de duas casas; saldos podem ser `null`. Totais cobrem só o intervalo exibido. Dias sem movimento aparecem com zero.
+
+Confirmado usa lançamentos não excluídos por `occurred_at`; previsto usa o saldo aberto não negativo dos títulos não pagos/não cancelados por `due_date`. O saldo projetado começa no saldo atual das contas e acumula previsão de **hoje** até cada dia, inclusive os dias anteriores ao `from` futuro. Vencidos abertos ficam apenas em `overdueOpen` e não integram o saldo projetado. `confirmedBalance` só aparece na data-base. A consulta reduz organização e pátios no servidor, usando snapshot consistente; quando uma conta selecionada também atende pátio fora do alcance do usuário, nenhum saldo dessa conta entra na soma e o saldo do conjunto é `null`, `consolidated: false`; lançamentos e previsões dos pátios permitidos continuam no recorte. A rota de detalhe dos itens não faz parte deste corte.
 
 ### 4.2 Estoque em custódia (B-LEG-M13-03)
 
