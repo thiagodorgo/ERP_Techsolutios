@@ -229,7 +229,7 @@ if (!connectionString) {
       );
       const [recebido, trocado] = await Promise.all(emVoo);
       assert.equal((trocado as { status: number }).status, 200, `volta ${volta}: a troca conclui`);
-      assert.equal((recebido as { kind: string }).kind, "received", `volta ${volta}: o atendimento conclui`);
+      assert.equal((recebido as { status: string }).status, "RECEIVED", `volta ${volta}: o atendimento conclui`);
 
       const [chamadoFinal] = await admin.$queryRawUnsafe<Array<{ status: string; yard_id: string | null; received_by: string | null }>>(
         "SELECT status, yard_id::text, received_by::text FROM authority_removal_requests WHERE tenant_id=$1::uuid AND id=$2::uuid",
