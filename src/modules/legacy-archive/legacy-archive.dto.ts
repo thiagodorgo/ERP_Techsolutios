@@ -7,6 +7,7 @@ import {
   type LegacyArchiveSourceTable,
   payloadSchemaVersion,
 } from "./legacy-archive.types.js";
+import type { LegacyM02MediaCounterRow } from "./legacy-archive-prisma.repository.js";
 
 export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
 
@@ -67,6 +68,30 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
     payloadSchemaVersion: expectedVersion,
     payload,
     importedAt: requireDate(source.imported_at, "imported_at_invalid").toISOString(),
+  };
+}
+
+// B-LEG-M02-15b-fix (PR-2) — allowlist da 13ª rota: o par declarado × achado e a diferença. Sem tenant,
+// vínculo de armazenamento, chave interna ou binário.
+export type LegacyM02MediaCounterDto = {
+  readonly source_system: string;
+  readonly source_table: string;
+  readonly source_key: string;
+  readonly counter_column: string;
+  readonly declared: number;
+  readonly found: number;
+  readonly difference: number;
+};
+
+export function toLegacyM02MediaCounterDto(source: LegacyM02MediaCounterRow): LegacyM02MediaCounterDto {
+  return {
+    source_system: source.source_system,
+    source_table: source.source_table,
+    source_key: source.source_key,
+    counter_column: source.counter_column,
+    declared: source.declared_count,
+    found: source.found_count,
+    difference: source.declared_count - source.found_count,
   };
 }
 

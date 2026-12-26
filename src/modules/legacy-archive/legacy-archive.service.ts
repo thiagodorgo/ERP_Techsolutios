@@ -10,10 +10,11 @@ import type { ApprovalService } from "../work-orders/approval.service.js";
 import { createDefaultApprovalService } from "../work-orders/approval.service.js";
 import {
   resolveActorAccessScope,
+  type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
-import { toLegacyArchiveRecordDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
+import { toLegacyArchiveRecordDto, toLegacyM02MediaCounterDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
 import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import type {
@@ -27,6 +28,7 @@ import {
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
   type LegacyArchiveScreen,
+  type LegacyM02MediaCounterQuery,
 } from "./legacy-archive.validators.js";
 
 const EXPORT_APPROVAL_HOURS = 24;
@@ -106,6 +108,15 @@ export class LegacyArchiveService {
     const record = await this.repository.findById(actor.tenantId, recordId, filters.sourceTable, scope);
     if (!record) throw legacyArchiveNotFound();
     return toLegacyArchiveRecordDto(record);
+  }
+
+  // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem exata, no recorte do ator, sem paginação.
+  async mediaCounters(actor: AuthenticatedActor, input: LegacyM02MediaCounterQuery) {
+    this.assertTenantActor(actor);
+    const scope = await this.resolveCounterScope(actor);
+    const counters = await this.repository.mediaCounters(actor.tenantId, input, scope);
+    if (counters.length === 0) throw legacyArchiveNotFound();
+    return counters.map(toLegacyM02MediaCounterDto);
   }
 
   async listAttachments(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters) {
@@ -227,6 +238,13 @@ export class LegacyArchiveService {
     return { organizationWide: false, branchIds: [...branchIds] };
   }
 
+  // B-LEG-M02-15b-fix (PR-2) — o recorte do ator com pátio e órgão (o contrato PR-2 não deriva filial do
+  // pátio). Sem leitor injetado, a 13ª rota fica indisponível (503), nunca vaza para organização inteira.
+  private async resolveCounterScope(actor: AuthenticatedActor): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) throw legacyArchiveScopeUnavailable();
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+
   private assertFinancialAccess(actor: AuthenticatedActor, filters: LegacyArchiveFilters): void {
     if (FINANCIAL_LEGACY_SOURCES.includes(filters.sourceTable) && !actor.permissions.includes("legacy_archive:read_financial")) {
       throw new LegacyArchiveError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
@@ -316,6 +334,10 @@ export class LegacyArchiveError extends Error {
 
 export function legacyArchiveNotFound(): LegacyArchiveError {
   return new LegacyArchiveError(404, "LEGACY_ARCHIVE_NOT_FOUND", "not_found", "Registro não encontrado.");
+}
+
+export function legacyArchiveScopeUnavailable(): LegacyArchiveError {
+  return new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "scope_reader_unavailable", "Acervo temporariamente indisponível.");
 }
 
 function exportApprovalRequired(): LegacyArchiveError {
