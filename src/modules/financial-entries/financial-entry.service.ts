@@ -48,6 +48,8 @@ import {
   accountNotFoundError,
   alreadyReversedError,
   cashSessionClosedError,
+  cashOutEntryImmutableError,
+  cashOutReverseBlockedError,
   chequeEntryImmutableError,
   clientActionConflictError,
   reversalPairImmutableError,
@@ -350,6 +352,7 @@ const UNDO_EXTRA_DETECTORS = {
     delete: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
     reverse: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
   },
+  cash_out: { delete: noUndoExtra, reverse: noUndoExtra },
   yard_settlement: {
     delete: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
     reverse: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
@@ -387,6 +390,8 @@ export class FinancialEntryService {
     settlementEntryImmutable: settlementEntryImmutableError,
     chequeEntryImmutable: chequeEntryImmutableError,
     yardSettlementEntryImmutable: yardSettlementEntryImmutableError,
+    cashOutEntryImmutable: cashOutEntryImmutableError,
+    cashOutReverseBlocked: cashOutReverseBlockedError,
   });
 
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
@@ -575,15 +580,16 @@ export class FinancialEntryService {
   }
 
   async delete(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
-    const undoReason = parseOptionalUndoReason(body.reason);
     const current = await this.getWritable(actor, financialEntryId);
+    if (entryHasOwnerField("cash_out", current)) throw cashOutEntryImmutableError();
+    const undoReason = parseOptionalUndoReason(body.reason);
     this.assertMutable(current);
     // B-O6R-02 ciclo 3 · C2 (P5) — os guards de VÍNCULO DE AGREGADO deixaram de ser uma sequência de
     // ifs escrita à mão e passaram a ser a ORDEM `DELETE_UNDO_ORDER` percorrida contra a tabela de
     // políticas. Mesmas razões, mesma precedência, mesmos códigos — o que muda é que dono novo sem
     // política declarada não COMPILA, em vez de nascer permitido no silêncio entre dois ifs.
     // Precedência integral desta rota:
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
+    // 404 → cash_out → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
     // settlement_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
     //
     // B-O6R-02 ciclo 4 · C1 (P9, Ω6R-DIN-002) — FAST-FAIL fora da unidade: estes pré-checks produzem a
@@ -619,6 +625,10 @@ export class FinancialEntryService {
       // fechamento, então ou a exclusão entra antes e o fechamento não a soma, ou ela espera e é recusada.
       if (locked.cashSessionId !== undefined && !(await ctx.lockCashSessionIfOpen(locked.cashSessionId))) throw cashSessionClosedError(); // exclusao no caixa
 
+      if (locked.cashSessionId !== undefined && locked.direction === "in" && locked.paymentMethod === "cash") {
+        await ctx.assertCashDrawerBalance(locked.cashSessionId, locked.amount);
+      }
+
       // F2 — o motivo fica na própria linha excluída, na mesma transação (a auditoria grava depois, fora dela).
       if (undoReason !== undefined) {
         await ctx.entries.update({
@@ -646,8 +656,9 @@ export class FinancialEntryService {
   // ativa (na mesma tx) o mata; o índice parcial financial_entries_reversal_of_active_key é backstop.
   // O contra-lançamento nasce SEM title_id (não duplica contagem da liquidação).
   async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
-    const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
+    if (entryHasOwnerField("cash_out", original)) throw cashOutReverseBlockedError();
+    const undoReason = parseOptionalUndoReason(body.reason);
     if (original.titleId != null) {
       const titleService = await this.resolveTitleService();
       await titleService.get(this.toTitleActor(actor), original.titleId);
@@ -663,7 +674,7 @@ export class FinancialEntryService {
     // não a unifica. E `title_settlement` é `allow` aqui — `reverse` É o fluxo do agregado título —,
     // o que antes era a AUSÊNCIA de um if e agora é uma linha assinada.
     // Precedência integral desta rota:
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable
+    // 404 → cash_out → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable
     // → already_reversed → period_closed (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele).
     await this.assertUndoAllowed("reverse", REVERSE_UNDO_ORDER, actor, original, this.poolUndoReaders());
     // FAST-FAIL (precedência de erros preservada); a defesa que decide é o re-check DENTRO da unidade.
@@ -1493,6 +1504,8 @@ export type ReverseEntryInUnitInput = {
   readonly competencia: string;
   readonly description?: string;
   readonly undo?: { readonly reason: string | undefined };
+  readonly reserved?: { readonly cashSessionId?: string; readonly accountsReserved: true };
+  readonly withoutCashSession?: boolean;
 };
 
 /**
@@ -1516,9 +1529,12 @@ export async function reverseEntryInUnit(
     throw alreadyReversedError();
   }
 
+  // Saída estornada depois do fechamento não pertence a um novo caixa da mesma conta.
+  if (input.withoutCashSession) await ctx.reserveLedgerAccounts([locked.accountId]);
   const counter = await ctx.entries.create({
     tenantId: input.tenantId,
     accountId: locked.accountId,
+    reserved: input.withoutCashSession ? { accountsReserved: true } : input.reserved,
     // B-J4 (ET-3 d) — o pátio é o do original e o caixa é o aberto AGORA (o do original pode já ter fechado).
     // Lançamento antigo sem pátio estorna sem caixa: o dinheiro dele nunca passou por caixa nenhum.
     yardId: locked.yardId,

@@ -668,6 +668,13 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       // B-PAGINA-DO-CAIXA F1 — movimento do dia e histórico; na F2 saem daqui e entram só no patios.cash.
       "GET /api/v1/yard-cash-sessions/movements",
       "GET /api/v1/yard-cash-sessions/history",
+      "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
+      "GET /api/v1/yard-cash-sessions/cash-outs/pending",
+      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
+      "GET /api/v1/yard-cash-sessions/cash-out-limit",
+      "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
     ],
   },
   // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada

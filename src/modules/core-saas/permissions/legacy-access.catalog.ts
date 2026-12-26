@@ -279,6 +279,8 @@ const UNIT_MANAGEMENT = [
   "charging:reverse_settlement",
   "charging:entry_items", // B-J5-PERM-OPERADOR gestores de unidade
   "charging:settle",
+  "charging:cash_out",
+  "charging:cash_out_approve",
   "financial_accounts:read",
   "financial_accounts:create",
   "financial_accounts:update",
@@ -375,6 +377,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "charging:entry_items", // B-J5-PERM-OPERADOR Liberação
       "charging:online_payment",
       "charging:settle",
+      "charging:cash_out",
       "impound_payments:read",
       // Quem quita no balcão entrega o recibo. Fora de YARD_WORK de propósito: o Operador de pátio não o recebe.
       "screen:financial_receipt_detail",
@@ -400,6 +403,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "charging:project",
       "charging:reverse_settlement",
       "charging:settle",
+      "charging:cash_out",
+      "charging:cash_out_approve",
       "impound_payments:cancel",
       "impound_payments:read",
       "impound_payments:requery",
@@ -430,6 +435,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
         "charging:online_payment",
         "charging:reverse_settlement",
         "charging:settle",
+        "charging:cash_out",
+        "charging:cash_out_approve",
         "impound_payments:cancel",
         "screen:impound_online_payment",
         "screen:impound_settlement",

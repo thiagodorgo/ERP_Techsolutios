@@ -49,6 +49,8 @@ const errorFactories = {
   settlementEntryImmutable: () => new FinancialEntryError(422, "X", "settlement_entry_immutable", "x"),
   chequeEntryImmutable: () => new FinancialEntryError(422, "X", "cheque_entry_immutable", "x"),
   yardSettlementEntryImmutable: () => new FinancialEntryError(422, "X", "yard_settlement_entry_immutable", "x"),
+  cashOutEntryImmutable: () => new FinancialEntryError(422, "X", "cash_out_entry_immutable", "x"),
+  cashOutReverseBlocked: () => new FinancialEntryError(409, "X", "cash_out_reverse_use_cashier", "x"),
 };
 
 test("[C2/P5-v2] UNDO_OWNER_FIELDS DERIVA de FINANCIAL_ENTRY_FIELD_CLASS: reversalOf→reversal_pair, titleId→title_settlement, cheque_link vazio", () => {
@@ -56,6 +58,9 @@ test("[C2/P5-v2] UNDO_OWNER_FIELDS DERIVA de FINANCIAL_ENTRY_FIELD_CLASS: revers
   assert.deepEqual([...UNDO_OWNER_FIELDS.title_settlement], ["titleId"]);
   assert.deepEqual([...UNDO_OWNER_FIELDS.cheque_link], []);
   assert.deepEqual([...UNDO_OWNER_FIELDS.yard_settlement], []);
+  assert.deepEqual([...UNDO_OWNER_FIELDS.cash_out], ["cashOutRequestId"]);
+  assert.equal(entryHasOwnerField("cash_out", entry({ cashOutRequestId: "out-1" })), true);
+  assert.equal(entryHasOwnerField("cash_out", entry()), false);
   // todo dono conhecido tem entrada (nunca undefined que o [owner] leria como buraco)
   for (const id of UNDO_OWNER_IDS) {
     assert.ok(Array.isArray(UNDO_OWNER_FIELDS[id]), `dono ${id} sem lista derivada`);
@@ -114,12 +119,14 @@ test("[C2/P5] buildUndoOwnerPolicies célula a célula: par/cheque recusam nas d
   assert.equal(table.cheque_link.reverse.kind, "refuse");
   assert.equal(table.yard_settlement.delete.kind, "refuse");
   assert.equal(table.yard_settlement.reverse.kind, "refuse");
+  assert.equal(table.cash_out.delete.kind, "refuse");
+  assert.equal(table.cash_out.reverse.kind, "refuse");
 });
 
 test("[C2/P5] a tabela REAL cobre toda recusa (não lança); DELETE_UNDO_ORDER e REVERSE_UNDO_ORDER conhecidos", () => {
   assert.doesNotThrow(() => assertUndoOrdersCoverEveryRefusal(buildUndoOwnerPolicies(errorFactories)));
-  assert.deepEqual([...DELETE_UNDO_ORDER], ["reversal_pair", "cheque_link", "yard_settlement", "title_settlement"]);
-  assert.deepEqual([...REVERSE_UNDO_ORDER], ["reversal_pair", "cheque_link", "yard_settlement"]);
+  assert.deepEqual([...DELETE_UNDO_ORDER], ["reversal_pair", "cheque_link", "yard_settlement", "cash_out", "title_settlement"]);
+  assert.deepEqual([...REVERSE_UNDO_ORDER], ["reversal_pair", "cheque_link", "yard_settlement", "cash_out"]);
 });
 
 test("[C2/P5][parecer #2] dono que RECUSA numa rota mas está FORA da ordem dela → assertUndoOrdersCoverEveryRefusal LANÇA", () => {

@@ -308,6 +308,22 @@ export function yardSettlementEntryImmutableError(): FinancialEntryError {
   );
 }
 
+export function cashOutEntryImmutableError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_entry_immutable", "Estorne esta saída pelo próprio caixa.");
+}
+
+export function cashOutReverseBlockedError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_reverse_use_cashier", "Estorne esta saída pelo próprio caixa.");
+}
+
+export function cashDrawerInsufficientError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_drawer_insufficient", "Saldo insuficiente no caixa para esta operação.");
+}
+
+export function cashOutReasonInvalidError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "cash_out_reason_invalid", "A cash-out reversal requires a reason of 3 to 500 characters.");
+}
+
 // B-SAN3-12a (§4.6) — o estado de conciliação mudou entre a leitura do cliente e a gravação (CAS de 0 linhas).
 export function reconciliationStaleError(): FinancialEntryError {
   return new FinancialEntryError(

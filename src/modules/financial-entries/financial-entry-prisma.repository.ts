@@ -25,6 +25,7 @@ import {
   duplicatePaymentError,
   requiresOpenCashSession,
   accountInactiveError,
+  cashDrawerInsufficientError,
   currencyMismatchError,
   invalidAccountReferenceError,
   periodClosedError,
@@ -65,6 +66,19 @@ export async function lockOpenCashSessionsTx(
   const byAccount = new Map(rows.map((row) => [row.account_id, row.id]));
   if (required && accountIds.some((accountId) => !byAccount.has(accountId))) throw cashSessionRequiredError();
   return byAccount;
+}
+
+/** A sessão deve estar travada pela transação antes desta leitura. */
+export async function assertCashDrawerBalanceTx(client: PrismaExecutor, tenantId: string, sessionId: string, amount: number): Promise<void> {
+  const rows = await client.$queryRaw<Array<{ insufficient: boolean }>>`
+    SELECT s.opening_amount + COALESCE(SUM(CASE WHEN e.direction = 'in' THEN e.amount ELSE -e.amount END), 0) < ${amount}::numeric AS insufficient
+      FROM financial_cash_sessions s
+      LEFT JOIN financial_entries e ON e.tenant_id = s.tenant_id AND e.cash_session_id = s.id
+        AND e.payment_method = 'cash' AND e.deleted_at IS NULL
+     WHERE s.tenant_id = ${tenantId}::uuid AND s.id = ${sessionId}::uuid
+     GROUP BY s.id, s.opening_amount
+  `;
+  if (rows.length !== 1 || rows[0]!.insufficient) throw cashDrawerInsufficientError();
 }
 
 /** A conta como a reserva a leu, já travada. */
@@ -134,6 +148,9 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
         : input.paymentMethod === "cash" && input.yardId !== undefined
           ? (await lockOpenCashSessionsTx(this.client, input.tenantId, input.yardId, [input.accountId], required)).get(input.accountId)
           : undefined;
+    if (cashSessionId !== undefined && input.direction === "out" && input.paymentMethod === "cash") {
+      await assertCashDrawerBalanceTx(this.client, input.tenantId, cashSessionId, input.amount);
+    }
     try {
       if (input.reserveAccount || input.undo) {
         const [account] = await this.reserveLedgerAccounts(input.tenantId, [input.accountId]);
@@ -150,6 +167,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
           yard_id: input.yardId ?? null,
           settlement_batch_id: input.settlementBatchId ?? null,
           cash_session_id: cashSessionId ?? null,
+          cash_out_request_id: input.cashOutRequestId ?? null,
           direction: input.direction,
           amount: input.amount,
           currency: input.currency,
@@ -400,6 +418,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
       readonly yard_id: string | null;
       readonly settlement_batch_id: string | null;
       readonly cash_session_id: string | null;
+      readonly cash_out_request_id: string | null;
       readonly direction: string;
       readonly amount: string;
       readonly currency: string;
@@ -430,7 +449,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     const [rows, totalsRows, accountRows] = await Promise.all([
       this.client.$queryRaw<StatementRow[]>`
         SELECT w.id, w.tenant_id, w.account_id, w.title_id, w.yard_id, w.settlement_batch_id,
-               w.cash_session_id, w.direction, w.amount::text AS amount,
+               w.cash_session_id, w.cash_out_request_id, w.direction, w.amount::text AS amount,
                w.currency, w.payment_method, w.category, w.financial_category_id, w.occurred_at,
                w.competencia, w.description, w.reversal_of, w.reconciled, w.divergence_type,
                w.reconciliation_ref, w.reconciled_at, w.reconciled_by, w.client_action_id, w.created_by,
@@ -698,6 +717,7 @@ function mapRecord(record: {
   readonly yard_id: string | null;
   readonly settlement_batch_id: string | null;
   readonly cash_session_id: string | null;
+  readonly cash_out_request_id: string | null;
   readonly direction: string;
   readonly amount: Prisma.Decimal | string;
   readonly currency: string;
@@ -728,6 +748,7 @@ function mapRecord(record: {
     yardId: record.yard_id ?? undefined,
     settlementBatchId: record.settlement_batch_id ?? undefined,
     cashSessionId: record.cash_session_id ?? undefined,
+    cashOutRequestId: record.cash_out_request_id ?? undefined,
     direction: record.direction,
     amount: Number(record.amount),
     currency: record.currency,

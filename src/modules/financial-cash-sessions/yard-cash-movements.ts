@@ -124,6 +124,10 @@ export type YardCashMovementItem = {
   readonly processId: string | null;
   readonly receiptId: string | null;
   readonly vehicle: { readonly plate: string; readonly model: string | null } | null;
+  readonly cashOutRequestId?: string;
+  readonly cashOutKind?: string;
+  readonly destination?: string;
+  readonly registeredBy?: string;
 };
 
 export type YardCashHistoryResponse = {
@@ -164,7 +168,7 @@ export async function mountMovements(
   const yardIds = yardId !== undefined ? [yardId] : scope.organizationWide ? null : [...scope.yardIds];
   const totals = await ctx.sumDayByMethod(actor.tenantId, yardIds, start, end); // WHOLE_DAY_TOTALS
   const page = await ctx.findDayRows(actor.tenantId, yardIds, start, end, { method, search }, limit, offset);
-  const names = await ctx.findUserNames(actor.tenantId, page.rows.map((row) => row.createdBy));
+  const names = await ctx.findUserNames(actor.tenantId, page.rows.flatMap((row) => [row.createdBy, ...(row.requestedBy ? [row.requestedBy] : [])]));
   const nameOf = (id: string): string => names.get(id) ?? REMOVED_USER_LABEL;
   const byMethod: Record<string, string> = {};
   let receivedCents = 0n;
@@ -186,7 +190,11 @@ export async function mountMovements(
         yardId: row.yardId,
         method: row.method,
         amount: money(row.amountCents),
-        receivedBy: row.kind === "other_out" ? null : nameOf(row.createdBy), // OUTFLOW_IS_ANONYMOUS
+        receivedBy: row.kind === "other_out" && row.cashOutRequestId === undefined ? null : nameOf(row.createdBy), // OUTFLOW_ANONYMOUS_UNLESS_COUNTER
+        ...(row.cashOutRequestId === undefined ? {} : {
+          cashOutRequestId: row.cashOutRequestId, cashOutKind: row.cashOutKind, destination: row.destination,
+          registeredBy: nameOf(row.requestedBy ?? row.createdBy),
+        }),
         inDrawer: row.inDrawer,
         paidOn: row.paidOn?.toISOString() ?? null,
         processId: row.kind === "settlement" && showVehicle ? row.processId : null,

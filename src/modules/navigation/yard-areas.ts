@@ -109,6 +109,21 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /yard-cash-sessions/history",
   ]),
 
+  // Saídas do caixa: escopo validado pelo serviço na mesma transação.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/b-caixa-saidas-db.test.ts",
+  }, [
+    "POST /yard-cash-sessions/:cashSessionId/cash-outs",
+    "GET /yard-cash-sessions/cash-outs/pending",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/approve",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/reject",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/reverse",
+    "GET /yard-cash-sessions/cash-out-limit",
+    "PATCH /yard-cash-sessions/cash-out-limit",
+  ]),
+
   // Títulos e cheques (B-SEG-FINANCEIRO-PATIO, parte A): lista, totais, detalhe e escrita pelo pátio gravado na linha.
   ...area({
     area: "titulos-do-patio", class: "SEPARA", owner: null,
