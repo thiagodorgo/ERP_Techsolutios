@@ -58,6 +58,18 @@ export function legacyM04MoneyToCents(value: string | null | undefined): bigint 
   return match[1] === "-" ? -cents : cents;
 }
 
+/** Agrega somente valores presentes, sem arredondamento nem linhas de teste. */
+export function sumLegacyM04ByTable(rows: readonly { readonly table: string; readonly amount: string | null; readonly isTest: boolean }[]): Readonly<Record<string, string>> {
+  const totals = new Map<string, bigint>();
+  for (const row of rows) {
+    if (!Object.hasOwn(COUNTS, row.table)) throw new Error(`legacy_m04_table_invalid:${row.table}`);
+    if (row.isTest) continue;
+    const cents = legacyM04MoneyToCents(row.amount);
+    if (cents !== null) totals.set(row.table, (totals.get(row.table) ?? 0n) + cents);
+  }
+  return Object.freeze(Object.fromEntries([...totals].map(([table, cents]) => [table, cents.toString()])));
+}
+
 export type LegacyM04ReadResult =
   | { readonly kind: "ready"; readonly values: Readonly<Record<string, string | null>> }
   | { readonly kind: "hold"; readonly reason: "unknown_table" | "unknown_column" | "invalid_value" | "unexpected_structural_value" };

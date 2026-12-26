@@ -113,3 +113,15 @@ test("M04 destinos apontam a modelos existentes no esquema Prisma", () => {
     }
   }
 });
+
+test("M04 soma por tabela em centavos sem arredondamento e exclui linhas de teste", async () => {
+  const { sumLegacyM04ByTable } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.deepEqual(sumLegacyM04ByTable([
+    { table: "contas", amount: "9007199254740993,21", isTest: false },
+    { table: "contas", amount: "-0,01", isTest: false },
+    { table: "contas", amount: "999,99", isTest: true },
+    { table: "veiculos_custo", amount: "3,25", isTest: false },
+    { table: "veiculos_custo", amount: "", isTest: false },
+  ]), { contas: "900719925474099320", veiculos_custo: "325" });
+  assert.throws(() => sumLegacyM04ByTable([{ table: "contas", amount: "1,001", isTest: false }]), /legacy_m04_money_invalid/);
+});
