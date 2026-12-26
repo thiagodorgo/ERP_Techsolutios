@@ -132,3 +132,32 @@ export type LegacyReconciliationReport = {
   readonly blockers: readonly LegacyReconciliationBlocker[];
   readonly integritySha256: string;
 };
+
+/** Receipt emitted by a capability owner; integer values remain exact decimal strings. */
+export type LegacyCutoverCapabilityReceipt = {
+  readonly module: string;
+  readonly capability_id: string;
+  readonly contract_version: string;
+  readonly approved_head: string;
+  readonly transformer_version: string;
+  readonly test_run: string;
+  readonly ci_run: string;
+  readonly source_count: string;
+  readonly target_count: string;
+  readonly held_count: string;
+  readonly structure_only_count: string;
+  readonly money_difference_cents: string;
+  readonly blocking_issues: number;
+  readonly decision_refs: readonly string[];
+  readonly integrity_sha256: string;
+  readonly snapshot_sha256: string;
+  readonly kind: "technical_provisional" | "acceptance";
+  readonly status: "passed" | "blocked";
+  readonly head_reachable: boolean;
+  readonly current: boolean;
+};
+
+export type LegacyCutoverReadinessReport = {
+  readonly status: "ready" | "blocked";
+  readonly blockers: readonly string[];
+};
