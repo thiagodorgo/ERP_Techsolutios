@@ -140,3 +140,32 @@ test("legacy money conversion rejects unsafe JSON numbers and keeps exact decima
   assert.equal(decimalToCents(-5, "x"), "-500");
   assert.equal(decimalToCents("9007199254740993", "x"), "900719925474099300");
 });
+
+test("M03 gateway payload cannot be attached and webhook storage receives the screened body", async () => {
+  const { LegacyMediaIngestor } = await import("../src/modules/legacy-import/media/ingest.js");
+  const pan = ["4111", "1111", "1111", "1111"].join("");
+  let stored: Buffer | undefined;
+  let attachmentWrites = 0;
+  const ingestor = new LegacyMediaIngestor({
+    storeVerified: async () => { throw new Error("unexpected-media-write"); },
+    storeEncrypted: async ({ plaintext }) => {
+      stored = plaintext;
+      return { storageProvider: "local", storageKey: "synthetic-key", checksumSha256: "synthetic-checksum", sizeBytes: plaintext.byteLength };
+    },
+  }, {
+    storeAttachment: async () => { attachmentWrites++; return { id: "synthetic-attachment" }; },
+  });
+  const identity = { tenantId: "synthetic-tenant", importBatchId: "synthetic-batch", historicalRecordId: "synthetic-record", manifestRef: "synthetic-ref" };
+  const contents = JSON.stringify({ note: pan, cvv: 839 });
+  await assert.rejects(ingestor.ingestBase64({
+    ...identity, sourceTable: "conta_corrente", sourceColumn: "cc_json", kind: "photo",
+    base64: Buffer.from(contents).toString("base64"),
+  }), { reason: "legacy_card_carrier_not_attachable" });
+  assert.equal(attachmentWrites, 0);
+  await ingestor.archiveWebhookBody({ ...identity, body: contents });
+  assert.equal(attachmentWrites, 1);
+  const safe = stored?.toString("utf8") ?? "";
+  assert.equal(safe.includes(pan), false);
+  assert.equal(safe.includes("839"), false);
+  assert.equal(safe.includes("************1111"), true);
+});
