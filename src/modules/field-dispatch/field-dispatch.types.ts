@@ -233,6 +233,7 @@ export type TransitionFieldDispatchInput = {
   readonly patch: FieldDispatchTransitionPatch;
   readonly event: FieldDispatchEventDraft;
   readonly validateOnly?: boolean;
+  readonly mileage?: { readonly start?: number; readonly end?: number };
 };
 
 export type FieldDispatchTransitionResult =

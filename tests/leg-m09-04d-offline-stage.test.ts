@@ -56,9 +56,9 @@ test("sync de etapa rejeita status que não é texto", async () => {
   assert.equal(result.rejected[0]?.error?.reason, "invalid_stage");
 });
 
-test("quilometragem na etapa não é descartada silenciosamente", async () => {
+test("quilometragem em etapa que não é conclusão continua recusada", async () => {
   const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
-  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "km", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: "completed", mileage_end: 20 } }] }, async () => ({} as never));
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "km", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: "arrived", mileage_end: 20 } }] }, async () => ({} as never));
   assert.equal(result.rejected[0]?.error?.reason, "stage_mileage_not_supported");
 });
 
@@ -152,4 +152,30 @@ test("etapa aceita UUID em maiúsculas e usa identidade canônica no recibo", as
   const body = { actions: [{ client_action_id: "uuid-maiusculo", type: "field_dispatch.status_change", payload: { dispatch_id: id.toUpperCase(), status: "arrived" } }] };
   const result = await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), { dispatches: async () => svc });
   assert.equal(result.summary.accepted, 1);
+});
+
+
+test("conclusão offline aceita km e repassa os dois valores ao serviço", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  let captured: any;
+  const deps = { dispatches: async () => ({ changeStageFromMobile: async (_actor: unknown, input: unknown) => { captured = input; return { kind: "accepted", dispatchId: "d", workOrderId: "os" }; } }) };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "km-complete", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: "completed", mileage_start: 10, mileage_end: 52 } }] }, async () => ({} as never), deps as never);
+  assert.equal(result.summary.accepted, 1);
+  assert.deepEqual([captured.mileageStart, captured.mileageEnd], [10, 52]);
+});
+
+test("serviço transmite km normalizado à transação da conclusão", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const id = "00000000-0000-4000-8000-000000000001";
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  let captured: any;
+  const repo = {
+    findById: async () => ({ id, tenantId: "org", workOrderId: "os", operatorUserId: "ator", status: "in_service" }),
+    findMobileStageReceipt: async () => undefined,
+    transitionMobileStage: async (input: unknown) => { captured = input; return { kind: "accepted", dispatchId: id, workOrderId: "os" }; },
+  };
+  const service = new FieldDispatchService(repo as never, {} as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const result = await service.changeStageFromMobile(actor as never, { clientActionId: "act", dispatchId: id, status: "completed", fingerprint: "fp", mileageStart: "10", mileageEnd: 52 });
+  assert.equal(result.kind, "accepted");
+  assert.deepEqual(captured.mileage, { start: 10, end: 52 });
 });
