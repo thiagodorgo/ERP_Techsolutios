@@ -95,6 +95,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
   calls.push({ method, url, body });
+  if (url.includes("/geo/cep/")) return json(200, { data: { cep: "01001-000", logradouro: "Praça da Sé", complemento: "", bairro: "Sé", cidade: "São Paulo", uf: "SP", ibge: "3550308" } });
   if (url.includes(`/authority-removals/${CALL}/options`)) return json(200, { data: { yards: [{ id: YARD, name: "Pátio Norte" }], services: [{ id: SERVICE, name: "Remoção leve" }] } });
   if (url.includes(`/authority-removals/${CALL}/triage`)) {
     if (triageConflict) {
@@ -195,6 +196,25 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   assert.ok(calls.some((call) => call.method === "POST" && call.url.endsWith("/receive")));
   assert.match(text(container), /Pedido aceito/);
   await unmount();
+});
+
+test("CEP na triagem: endereço, cidade e UF entram juntos, e o que foi digitado fica", async () => {
+  const empty = await mountPage(READ_AND_RECEIVE);
+  await fire(rows(empty.container)[0]!, "onClick");
+  await fire(control(empty.container, /^CEP/), "onChange", "01001000");
+  assert.equal(propsOf(control(empty.container, /^Endereço da remoção/)).value, "Praça da Sé, Sé");
+  assert.equal(propsOf(control(empty.container, /^Cidade/)).value, "São Paulo");
+  assert.equal(propsOf(control(empty.container, /^UF/)).value, "SP");
+  await empty.unmount();
+
+  const typed = await mountPage(READ_AND_RECEIVE);
+  await fire(rows(typed.container)[0]!, "onClick");
+  await fire(control(typed.container, /^Cidade/), "onChange", "Cidade digitada");
+  await fire(control(typed.container, /^CEP/), "onChange", "01001000");
+  assert.equal(propsOf(control(typed.container, /^Endereço da remoção/)).value, "Praça da Sé, Sé");
+  assert.equal(propsOf(control(typed.container, /^Cidade/)).value, "Cidade digitada");
+  assert.equal(propsOf(control(typed.container, /^UF/)).value, "SP");
+  await typed.unmount();
 });
 
 test("permissão: quem só lê vê o detalhe sem formulário nem ações; 403 vira acesso não permitido; vazio de filtro", async () => {

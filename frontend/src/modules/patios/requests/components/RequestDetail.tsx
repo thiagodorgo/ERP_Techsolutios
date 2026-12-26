@@ -34,7 +34,7 @@ export function RequestDetail({
   readonly canReceive: boolean;
   readonly canOpenWorkOrder: boolean;
   readonly edits: TriageEdits;
-  readonly onEdits: (edits: TriageEdits) => void;
+  readonly onEdits: (update: (current: TriageEdits) => TriageEdits) => void;
   /** A fila mudou; `notice` aparece acima da lista (a linha pode sair do filtro). */
   readonly onChanged: (notice?: string) => void;
 }) {
@@ -97,7 +97,8 @@ export function RequestDetail({
   // Pedido que já nasceu com OS é aceito como está.
   const missing = editable ? missingIn(form) : [];
   const set = (key: keyof TriageForm) => (value: string) => {
-    onEdits({ ...edits, [key]: value });
+    // Atualização funcional: o CEP grava endereço, cidade e UF em seguida, e nenhuma gravação pode apagar a outra.
+    onEdits((current) => ({ ...current, [key]: value }));
     setMessage(null);
   };
 
@@ -110,7 +111,7 @@ export function RequestDetail({
       if (patch) {
         current = await saveTriage(context, detail.id, patch);
         saved = true;
-        onEdits({});
+        onEdits(() => ({}));
         setLoad({ detail: current, options, optionsFailed });
       }
       if (kind === "accept") {
@@ -269,7 +270,7 @@ export function RequestDetail({
           onClose={() => setMerging(false)}
           onDone={(target) => {
             setMerging(false);
-            onEdits({});
+            onEdits(() => ({}));
             onChanged(`Pedido juntado ao outro pedido${target.plate ? ` da placa ${target.plate}` : ""}.`);
           }}
           onStale={() => {

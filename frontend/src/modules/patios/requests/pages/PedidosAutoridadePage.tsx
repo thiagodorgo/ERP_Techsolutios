@@ -261,7 +261,7 @@ export function PedidosAutoridadePage() {
                     canReceive={can("authority_removals:receive")}
                     canOpenWorkOrder={can("work_orders:read")}
                     edits={edits[item.id] ?? {}}
-                    onEdits={(next) => setEdits((current) => ({ ...current, [item.id]: next }))}
+                    onEdits={(update) => setEdits((current) => ({ ...current, [item.id]: update(current[item.id] ?? {}) }))}
                     onChanged={(message) => {
                       if (message) setNotice(message);
                       void refresh(true);
