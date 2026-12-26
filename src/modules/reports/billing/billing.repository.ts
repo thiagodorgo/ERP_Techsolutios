@@ -123,6 +123,7 @@ const processDetailsSelect = {
   yard_id: true, branch_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true,
   yard: { select: { name: true } },
   branch: { select: { name: true } },
+  _count: { select: { charges: { where: { kind: "ADJUSTMENT" } }, settlement_reversals: true } },
   releases: {
     where: { status: "COMPLETED", released_at: { not: null } },
     select: { released_at: true },
@@ -149,6 +150,7 @@ function processDetails(process: Prisma.ImpoundProcessGetPayload<{ select: typeo
     plate: process.vehicle_plate, brand: process.vehicle_brand, model: process.vehicle_model,
     enteredAt: process.entered_at?.toISOString(),
     exitedAt: process.releases[0]?.released_at?.toISOString(),
+    adjusted: process._count.charges > 0 || process._count.settlement_reversals > 0,
   };
 }
 
@@ -157,7 +159,7 @@ function chargeDetails(charge: Prisma.ProcessChargeGetPayload<{ select: typeof c
   return {
     description: charge.description, serviceCatalogId: charge.service_catalog_id,
     chargeType: charge.billing_mode ?? charge.kind, quantity: charge.quantity.toString(),
-    unitAmount: charge.unit_amount.toFixed(2), adjusted: charge.kind === "ADJUSTMENT",
+    unitAmount: charge.unit_amount.toFixed(2),
     ...(numbers.length ? { publicDfeReference: [...new Set(numbers)] } : {}),
   };
 }
@@ -209,12 +211,13 @@ async function listCashEvents(
   const allocations = settlements.flatMap((receipt) => {
     if (!receipt.lines.length && serviceCatalogId) return [];
     const currency = receiptCurrency(receipt.receipt_snapshot);
+    const vehicle = processDetails(receipt.process);
     const lines = receipt.lines.map((line) => ({
       processId: receipt.process_id, yardId: receipt.process.yard_id, amount: line.amount.toFixed(2), currency,
       paidAt: receipt.paid_at, reversalAt: receipt.reversal?.occurred_at ?? null,
       details: {
-        ...processDetails(receipt.process), ...chargeDetails(line.charge),
-        adjusted: line.charge.kind === "ADJUSTMENT" || !!receipt.reversal,
+        ...vehicle, ...chargeDetails(line.charge),
+        adjusted: vehicle.adjusted,
       },
     }));
     if (!serviceCatalogId && sumCanonicalMoney(lines).total !== receipt.amount.toFixed(2)) {

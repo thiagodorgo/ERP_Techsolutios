@@ -39,3 +39,17 @@ test("histórico usa total armazenado, mantém marca de seleção e exige víncu
     ...item, payload: { ...item.payload, vei_apagado: "S" },
   }, vehicle), { kind: "excluded" });
 });
+
+test("histórico indeterminado e classe de teste ficam contados para conferência", () => {
+  assert.deepEqual(projectHistoricalBillingRecord({ ...item, periodState: "undetermined" }, vehicle), { kind: "pending_review" });
+  assert.deepEqual(projectHistoricalBillingRecord({ ...item, recordClass: "test" }, vehicle), { kind: "pending_review" });
+});
+
+test("decimais JSON preservam o valor do legado com duas casas", () => {
+  assert.deepEqual(projectHistoricalBillingRecord({
+    ...item, payload: { ...item.payload, vei_valunit: 0.2, vei_valtotal: 0.6 },
+  }, vehicle), {
+    kind: "included", paymentDate: "2026-01-04", amount: "0.60", unitAmount: "0.20",
+    quantity: "3", description: "Guarda", chargeType: "Por Hora", selected: false,
+  });
+});

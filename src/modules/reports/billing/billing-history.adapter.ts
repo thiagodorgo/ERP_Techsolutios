@@ -47,7 +47,7 @@ export function legacyCivilDate(value: unknown): string | null {
 }
 
 function legacyDecimal(value: unknown, scale: number, signed: boolean): string | null {
-  if (typeof value === "number" && !Number.isSafeInteger(value)) return null;
+  if (typeof value === "number" && (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER / 100)) return null;
   if (typeof value !== "string" && typeof value !== "number") return null;
   const decimal = String(value);
   const match = /^(-?)(\d{1,18})(?:\.(\d{1,8}))?$/.exec(decimal);
