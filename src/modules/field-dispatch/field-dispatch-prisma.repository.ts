@@ -225,6 +225,20 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
   // em que a transição foi validada: sob READ COMMITTED, quem chega depois espera a linha e reavalia o `where` sobre a
   // versão que o vencedor gravou — zero linhas, sem evento. Uma linha → o evento → o gancho (a atribuição da OS).
   async transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult> {
+    if (input.patch.kind === "status" && ["arrived", "in_service", "completed"].includes(input.patch.status)) {
+      const current = await this.client.fieldDispatch.findFirst({
+        where: { tenant_id: input.tenantId, id: input.dispatchId },
+        select: { work_order_id: true },
+      });
+      if (current) {
+        await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${current.work_order_id}::uuid FOR UPDATE`;
+        const cancelled = await this.client.authorityRemovalRequest.findFirst({
+          where: { tenant_id: input.tenantId, work_order_id: current.work_order_id, status: "CANCELLED" },
+          select: { id: true },
+        });
+        if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
+      }
+    }
     if (input.patch.kind === "reassign" && input.patch.towVehicleId !== undefined) {
       await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId);
     }

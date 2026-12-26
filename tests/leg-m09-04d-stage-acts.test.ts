@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PrismaFieldDispatchRepository } from "../src/modules/field-dispatch/field-dispatch-prisma.repository.js";
+
+test("etapa não avança quando o chamado vinculado está cancelado", async () => {
+  let escritas = 0;
+  const tx = {
+    $queryRaw: async () => [],
+    authorityRemovalRequest: { findFirst: async () => ({ id: "chamado" }) },
+    fieldDispatch: { findFirst: async () => ({ id: "despacho", work_order_id: "os" }), updateManyAndReturn: async () => { escritas++; return []; } },
+  };
+  const repo = new PrismaFieldDispatchRepository(tx as never);
+  await assert.rejects(repo.transitionWithEvent({
+    tenantId: "org", dispatchId: "despacho", expected: { status: "accepted", operatorUserId: "ator" },
+    patch: { kind: "status", status: "arrived", actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "chegada" },
+  } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
+  assert.equal(escritas, 0);
+});
