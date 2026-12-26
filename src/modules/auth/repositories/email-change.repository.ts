@@ -94,12 +94,20 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
   async confirm(input: Parameters<EmailChangeRepository["confirm"]>[0]): Promise<boolean> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(tenant_id::text || ':' || user_id::text || ':email-change', 0)) FROM user_email_changes WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash}`;
-      const seed = await tx.$queryRaw<Array<{ user_id: string }>>`SELECT user_id FROM user_email_changes WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL`;
+      const seed = await tx.$queryRaw<Array<{ user_id: string; requested_by: string }>>`SELECT user_id, requested_by FROM user_email_changes WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL`;
       if (!seed[0]) return false;
       const own: RecoveryPair = { tenantId: input.tenantId, userId: seed[0].user_id };
       // As MESMAS travas da conclusão de convite/recuperação, na MESMA ordem, ANTES de consumir o pedido.
       const family = await this.links.lockFamilyAndOpenLinks(tx, own);
-      const rows = await tx.$queryRaw<Array<{ user_id: string; new_email: string }>>`UPDATE user_email_changes SET used_at = ${input.now} WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${input.now} AND EXISTS (SELECT 1 FROM users account JOIN tenants organization ON organization.id = account.tenant_id WHERE account.id = user_email_changes.user_id AND account.tenant_id = user_email_changes.tenant_id AND account.status = 'active' AND organization.status = 'active') RETURNING user_id, new_email`;
+      // A confirmação confere DE NOVO se quem pediu ainda pode administrar aquela pessoa; se não pode, o pedido
+      // não vale e nada muda — nada foi escrito até aqui, e a recusa de autorização devolve "link inválido".
+      try {
+        await this.authorize(tx, input.tenantId, own.userId, seed[0].requested_by);
+      } catch (error) {
+        if (error instanceof CoreSaasError) return false;
+        throw error;
+      }
+      const rows = await tx.$queryRaw<Array<{ user_id: string; new_email: string; requested_by: string }>>`UPDATE user_email_changes SET used_at = ${input.now} WHERE tenant_id = ${input.tenantId}::uuid AND token_hash = ${input.tokenHash} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${input.now} AND EXISTS (SELECT 1 FROM users account JOIN tenants organization ON organization.id = account.tenant_id WHERE account.id = user_email_changes.user_id AND account.tenant_id = user_email_changes.tenant_id AND account.status = 'active' AND organization.status = 'active') RETURNING user_id, new_email, requested_by`;
       const row = rows[0];
       if (!row) return false;
       try {
