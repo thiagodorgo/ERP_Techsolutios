@@ -95,7 +95,7 @@ test("M03 removes card security codes and retains only masked card numbers acros
   await h.runner.run(h.input);
   const stored = await client!.historicalRecord.findFirstOrThrow({ where: { tenant_id: h.tenantId, source_table: "conta_corrente" } });
   const payload = stored.payload as Record<string, unknown>;
-  assert.equal(payload.card_last4, "************1111");
+  assert.equal(payload.card_last4 === "************1111", true, "card_last4 precisa conter somente a máscara esperada");
   for (const key of ["cc_json", "cc_cart_num", "cc_cart_token"]) assert.equal(Object.hasOwn(payload, key), false);
   assert.equal(JSON.stringify(payload).includes(pan), false);
   assert.equal(JSON.stringify(payload).includes("473"), false);

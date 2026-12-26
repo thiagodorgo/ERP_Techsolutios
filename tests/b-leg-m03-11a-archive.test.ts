@@ -111,7 +111,7 @@ test("CNPJ ambiguous with a card is held and an ordinary CNPJ is kept", () => {
   assert.ok(ordinary !== undefined);
   const occurrences: { table: string; column: string }[] = [];
   const safe = sanitizeLegacyCardRow({ ct_cpfcnpj: ambiguous }, "contas", occurrences);
-  assert.equal(safe.ct_cpfcnpj, "[REDACTED]");
+  assert.equal(safe.ct_cpfcnpj === "[REDACTED]", true, "documento ambíguo deve receber marcador");
   assert.deepEqual(occurrences, [{ table: "contas", column: "ct_cpfcnpj" }]);
   assert.equal(sanitizeLegacyCardRow({ ct_cpfcnpj: ordinary }, "contas").ct_cpfcnpj === ordinary, true);
 });
