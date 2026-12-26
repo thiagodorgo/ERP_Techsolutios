@@ -176,6 +176,7 @@ export const PERMISSION_CATALOG = [
   "impound:create",
   // Ω5P PR-07 — registrar REMOVAL/ADDITIONAL/ADJUSTMENT manual (gestão+admins, = impound:create).
   "charging:create",
+  "charging:entry_items",
   // Ω5P PR-10a (D-Ω5P-07) — registrar QUITAÇÃO (settled_* — ATO DE DINHEIRO; reconcilia por estorno + SETTLEMENT).
   // Distribuição gestão+admins (= charging:create); NUNCA altera amount (ledger amount-imutável).
   "charging:settle",
@@ -1028,9 +1029,10 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2631)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1238,6 +1240,7 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:create",
     "impound:create",
     "charging:create",
+    "charging:entry_items", // B-J5-PERM-OPERADOR gestor
     // Ω5P PR-10a — gestão registra a quitação (dinheiro) e conduz o dossiê/ato de liberação I5.
     "charging:settle",
     // B-PATIO-REC-01 — gerar a cobrança on-line da taxa de pátio (= charging:settle).

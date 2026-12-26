@@ -575,6 +575,9 @@ export class ChargeService {
       });
     }
     validateRequestedEntryShape(requested.length, exemptionReason);
+    if (exemptionReason && !actor.permissions.includes("charging:create")) {
+      throw new ChargeError(403, "CHARGE_FORBIDDEN", "entry_exemption_forbidden", "A isenção da entrada exige permissão específica.");
+    }
     const requestHash = canonicalEntryRequestHash({ clientActionId, items: requested, exemptionReason: exemptionReason ?? null });
     // B-LEG-M03-03r (E-5) — sem replay fora da unidade: o recibo só é lido DENTRO de registerEntryComposition do
     // repositório, depois da trava do processo e da guarda de pátio (tx-entry).
