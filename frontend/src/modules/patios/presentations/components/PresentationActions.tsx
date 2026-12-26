@@ -5,6 +5,7 @@ import { Alert, Input } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { NotificationActions } from "../../notifications/components/NotificationActions";
 import { dueAtFromBusinessDay, formatInstantDate } from "../presentations.adapter";
+import { PresentationProofField } from "./PresentationProofField";
 import { completePresentation, correctPresentation } from "../presentations.service";
 import type { PresentationItem, PresentationsApiContext } from "../presentations.types";
 
@@ -64,11 +65,17 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
   const [busy, setBusy] = useState(false);
   useReportBusy(busy, onBusy);
   const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [proofId, setProofId] = useState<string>();
+  const canSubmit = Boolean(context.token && reason.trim() && proofId && !busy);
   const confirm = async () => {
+    if (!canSubmit || !proofId) return;
     setBusy(true);
     setError(null);
     try {
-      await completePresentation(context, item.processId, item.id);
+      await completePresentation(context, item.processId, item.id, {
+        occurredAt: new Date().toISOString(), reason: reason.trim(), proofId,
+      });
       if (mounted.current) onDone();
     } catch (caught) {
       if (mounted.current) setError(presentationErrorText(caught));
@@ -79,8 +86,14 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
   return (
     <div className="pat-ab-detail-content">
       <p className="pat-ab-detail-note">Confirmar que o veículo foi apresentado? A obrigação fica encerrada e não volta.</p>
+      <label className="ui-field">
+        <span>Motivo</span>
+        <textarea className="ui-input" rows={2} maxLength={REASON_MAX} value={reason} onChange={event => setReason(event.target.value)} required />
+      </label>
+      <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id}
+        disabled={busy || !context.token} onProof={setProofId} />
       <div className="pat-ab-detail-actions">
-        <button type="button" className="pat-btn pat-btn--primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void confirm()}>
+        <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void confirm()}>
           <Check size={14} aria-hidden="true" />
           Confirmar
         </button>
@@ -157,13 +170,12 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
 export function PresentationActions({ item, context, onDone }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onDone: () => void }) {
   const permissions = context.permissions ?? [];
   const canManage = permissions.includes("presentation:manage");
-  const canNotify = permissions.includes("impound:notify");
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
-  const open = item.state === "OPEN" || item.state === "OVERDUE";
+  const open = item.state === "OPEN" || item.state === "OVERDUE" || item.state === "NOTIFIED";
   const showComplete = canManage && open;
   const showCorrect = canManage && open && item.version !== null;
-  const showNotify = canNotify && open && item.notification !== null && item.notification.status === "DUE";
+  const showNotify = canManage && open && item.overdue && item.notification !== null && item.notification.status === "DUE";
   if (!showComplete && !showCorrect && !showNotify) return null;
 
   const toggle = (next: Exclude<Mode, null>) => setMode((current) => (current === next ? null : next));
@@ -190,10 +202,10 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
           ) : null}
         </div>
       ) : null}
-      {mode === "complete" && showComplete ? <CompleteConfirm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
+      {mode === "complete" && showComplete ? <CompleteConfirm key={`${context.tenantId}:${item.id}`} item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
       {mode === "correct" && showCorrect ? <CorrectionForm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
       {showNotify && item.notification !== null ? (
-        <NotificationActions context={context} processId={item.processId} notificationId={item.notification.id} kind="REPAIR_PRESENTATION_OVERDUE" onDone={onDone} />
+        <NotificationActions context={context} processId={item.processId} notificationId={item.notification.id} presentationId={item.id} kind="REPAIR_PRESENTATION_OVERDUE" onDone={onDone} />
       ) : null}
     </div>
   );

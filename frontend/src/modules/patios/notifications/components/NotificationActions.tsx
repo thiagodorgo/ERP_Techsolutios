@@ -2,9 +2,10 @@ import { Check, FileText, Printer } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Alert, Input, Select } from "../../../../components/ui";
+import { PresentationProofField } from "../../presentations/components/PresentationProofField";
 import { ApiError } from "../../../../services/api/client";
 import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notifications.adapter";
-import { fetchRecipientOptions, issueNotification, waiveNotification } from "../notifications.service";
+import { fetchRecipientOptions, issueNotification, notifyPresentation, waiveNotification } from "../notifications.service";
 import type { NotificationChannel, NotificationKind, NotificationsApiContext, RecipientOption } from "../notifications.types";
 import { NotificacaoProprietarioPrint } from "./NotificacaoProprietarioDocument";
 
@@ -45,21 +46,21 @@ function newActionId(): string {
   return globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export function NotificationActions({
-  context,
-  processId,
-  notificationId,
-  kind,
-  preferredChannel,
-  onDone,
-}: {
+type NotificationActionsProps = {
   readonly context: NotificationsApiContext;
   readonly processId: string;
   readonly notificationId: string;
+  readonly presentationId?: string;
   readonly kind?: NotificationKind;
   readonly preferredChannel?: NotificationChannel | null;
   readonly onDone: () => void;
-}) {
+};
+
+export function NotificationActions(props: NotificationActionsProps) {
+  return <NotificationActionsForm key={`${props.context.tenantId}:${props.processId}:${props.notificationId}:${props.presentationId ?? ""}`} {...props} />;
+}
+
+function NotificationActionsForm({ context, processId, notificationId, presentationId, kind, preferredChannel, onDone }: NotificationActionsProps) {
   const presentation = kind === "REPAIR_PRESENTATION_OVERDUE";
   const today = todayBusinessDay();
   const [mode, setMode] = useState<Mode>(null);
@@ -69,6 +70,7 @@ export function NotificationActions({
   const [recipient, setRecipient] = useState("");
   const [arNumber, setArNumber] = useState("");
   const [note, setNote] = useState("");
+  const [selectedProofId, setSelectedProofId] = useState<string>();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,26 +110,38 @@ export function NotificationActions({
     setError(null);
     setMode(mode === next ? null : next);
     setActionId(newActionId());
+    setSelectedProofId(undefined);
   };
 
+  const repairProofReady = Boolean(context.token && note.trim() && selectedProofId);
+  const canSubmit = !busy && (mode === "issue"
+    ? Boolean(issuedOn) && issuedOn <= today && !withoutAddress && (!presentation || repairProofReady)
+    : reason.trim().length > 0);
+
   const submit = async () => {
+    if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
-      if (mode === "issue") {
+      if (mode === "issue" && presentation) {
+        const occurredAt = issueTimestamp(issuedOn);
+        if (!occurredAt || !selectedProofId) return;
+        const evidence = { channel, reason: note.trim(), proofId: selectedProofId };
+        if (presentationId) {
+          await notifyPresentation(context, processId, presentationId, { ...evidence, notificationId, occurredAt });
+        } else {
+          await issueNotification(context, processId, notificationId, { ...evidence, issuedAt: occurredAt });
+        }
+      } else if (mode === "issue") {
         await issueNotification(context, processId, notificationId, {
           channel,
           // Hora real do ato (a data escolhida fica; a hora não é fabricada — nunca grava instante futuro).
           issuedAt: issueTimestamp(issuedOn),
           note,
-          ...(presentation
-            ? {}
-            : {
-                recipientRoleId: chosen?.roleId,
-                recipientLabel: chosen ? undefined : recipient,
-                arNumber: channel === "PHONE_MESSAGE" ? undefined : arNumber,
-                clientActionId: actionId,
-              }),
+          recipientRoleId: chosen?.roleId,
+          recipientLabel: chosen ? undefined : recipient,
+          arNumber: channel === "PHONE_MESSAGE" ? undefined : arNumber,
+          clientActionId: actionId,
         });
       } else if (mode === "waive") {
         await waiveNotification(context, processId, notificationId, reason.trim());
@@ -141,7 +155,6 @@ export function NotificationActions({
     }
   };
 
-  const canSubmit = !busy && (mode === "issue" ? Boolean(issuedOn) && issuedOn <= today && !withoutAddress : reason.trim().length > 0);
   const issueLabel = presentation ? "Notificar" : "Registrar envio";
 
   return (
@@ -175,9 +188,11 @@ export function NotificationActions({
             ))}
           </Select>
           <label className="ui-field nt-form__largo">
-            <span>Observação</span>
-            <textarea className="ui-input" rows={2} maxLength={NOTE_MAX} placeholder="ex.: avisado no balcão" value={note} onChange={(event) => setNote(event.target.value)} />
+            <span>Motivo</span>
+            <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: avisado no balcão" value={note} onChange={(event) => setNote(event.target.value)} required />
           </label>
+          <PresentationProofField context={context} entityType={presentationId ? "impound_presentation" : "process_notification"}
+            entityId={presentationId ?? notificationId} disabled={busy || !context.token} onProof={setSelectedProofId} />
           <p className="nt-dica nt-form__largo">
             Depois de notificado, o veículo aparece como "Notificado" na lista de veículos a apresentar; ao ser apresentado, como "Notificado e apresentado".
           </p>

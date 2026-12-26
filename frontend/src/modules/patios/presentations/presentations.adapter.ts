@@ -1,7 +1,7 @@
 import type { PresentationChannel, PresentationItem, PresentationList, PresentationNotification, PresentationNotificationStatus, PresentationState, PresentationTarget, PresentationVehicle } from "./presentations.types";
 
 type Raw = Record<string, unknown>;
-const STATES: readonly PresentationState[] = ["OPEN", "OVERDUE", "PRESENTED", "VOIDED"];
+const STATES: readonly PresentationState[] = ["OPEN", "OVERDUE", "NOTIFIED", "PRESENTED", "VOIDED"];
 const NOTIFICATION_STATES: readonly PresentationNotificationStatus[] = ["DUE", "ISSUED", "WAIVED", "FAILED"];
 const CHANNELS: readonly PresentationChannel[] = ["POSTAL", "SNE", "EDICT", "IN_PERSON"];
 const TARGETS: readonly PresentationTarget[] = ["vencidas", "no-prazo", "sem-notificacao", "apresentados", "anuladas"];
@@ -9,6 +9,7 @@ const TARGETS: readonly PresentationTarget[] = ["vencidas", "no-prazo", "sem-not
 export const STATE_LABELS: Record<PresentationState, string> = {
   OPEN: "No prazo",
   OVERDUE: "Vencida",
+  NOTIFIED: "Notificado",
   PRESENTED: "Apresentado",
   VOIDED: "Anulada",
 };
@@ -16,9 +17,14 @@ export const TARGET_LABELS: Record<PresentationTarget, string> = { vencidas: "Ap
 export const STATE_TONES: Record<PresentationState, { readonly bg: string; readonly fg: string }> = {
   OPEN: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" },
   OVERDUE: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-danger)" },
+  NOTIFIED: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" },
   PRESENTED: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-success)" },
   VOIDED: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-pending)" },
 };
+
+export function presentationStateTone(item: PresentationItem) {
+  return STATE_TONES[item.overdue ? "OVERDUE" : item.state];
+}
 
 const asRecord = (value: unknown): Raw | null => value && typeof value === "object" && !Array.isArray(value) ? value as Raw : null;
 const text = (value: unknown): string | null => typeof value === "string" && value.trim() ? value : null;
@@ -53,7 +59,7 @@ export function adaptPresentationsResponse(response: unknown): PresentationList 
     const state = oneOf(raw?.state, STATES);
     if (!id || !processId || !dueAt || !state) continue;
     const version = typeof raw?.version === "number" && Number.isInteger(raw.version) && raw.version >= 1 ? raw.version : null;
-    items.push({ id, processId, releaseId: text(raw?.releaseId), dueAt, version, presentedAt: text(raw?.presentedAt), voidedAt: text(raw?.voidedAt), voidReason: text(raw?.voidReason), state, vehicle: vehicleOf(raw?.vehicle), notification: notificationOf(raw?.notification) });
+    items.push({ id, processId, releaseId: text(raw?.releaseId), dueAt, version, presentedAt: text(raw?.presentedAt), voidedAt: text(raw?.voidedAt), voidReason: text(raw?.voidReason), state, overdue: typeof raw?.overdue === "boolean" ? raw.overdue : state === "OVERDUE", vehicle: vehicleOf(raw?.vehicle), notification: notificationOf(raw?.notification) });
   }
   return { items, total };
 }

@@ -5,7 +5,7 @@ import { StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApresentacoesView, type ApresentacoesViewModel } from "../components/ApresentacoesView";
 import { PresentationActions } from "../components/PresentationActions";
-import { formatInstantDate, formatInstantDateTime, presentationDueLabel, presentationNotificationDetail, presentationVehicleLabel, readTarget, STATE_LABELS, STATE_TONES } from "../presentations.adapter";
+import { formatInstantDate, formatInstantDateTime, presentationDueLabel, presentationNotificationDetail, presentationVehicleLabel, readTarget, presentationStateTone, STATE_LABELS } from "../presentations.adapter";
 import type { PresentationItem, PresentationTarget } from "../presentations.types";
 import { usePresentations } from "../usePresentations";
 
@@ -22,16 +22,19 @@ export function ApresentacoesPage() {
   const { list, counts, status, stale, lastUpdatedAt, refresh, context } = usePresentations(target, page, pageSize);
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
   const write = (next: { bloco?: PresentationTarget | null; pagina?: number }) => { const params = new URLSearchParams(searchParams); const put = (key: string, value: string | null) => value ? params.set(key, value) : params.delete(key); if ("bloco" in next) put("bloco", next.bloco ?? null); put("pagina", next.pagina && next.pagina > 1 ? String(next.pagina) : null); setOpenKey(null); setSearchParams(params, { replace: true }); };
-  const renderDetail = (item: PresentationItem) => <div className="pat-ab-detail-content">
-    <div className="pat-ab-detail-grid">
-      <div className="pat-ab-detail-col"><Field label="Placa">{item.vehicle.plate ?? "sem placa"}</Field><Field label="Veículo">{presentationVehicleLabel(item.vehicle)}</Field><Field label="Situação"><StatusPill sm label={STATE_LABELS[item.state]} bg={STATE_TONES[item.state].bg} fg={STATE_TONES[item.state].fg} dot={STATE_TONES[item.state].fg} /></Field></div>
-      <div className="pat-ab-detail-col"><Field label="Prazo de apresentação">{`${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, new Date())}`}</Field>{item.presentedAt ? <Field label="Apresentado em">{formatInstantDateTime(item.presentedAt)}</Field> : null}{item.voidedAt ? <><Field label="Anulada em">{formatInstantDateTime(item.voidedAt)}</Field><Field label="Motivo">{item.voidReason ?? "—"}</Field></> : null}</div>
-      <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>
-    </div>
-    {item.state === "OVERDUE" && item.notification && item.notification.status !== "ISSUED" ? <aside role="status" className="pat-banner pat-banner--warning"><div><strong>A notificação de reapresentação vencida já está aberta</strong><p>Registre a emissão em Notificações ao proprietário para correr o prazo legal.</p></div><Link className="pat-btn" to="/patios/notificacoes?bloco=devidas">Ir para a notificação</Link></aside> : null}
-    <PresentationActions key={item.id} item={item} context={context} onDone={() => void refresh()} />
-    <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/processos/${item.processId}`}>Abrir o dossiê</Link></div>
-  </div>;
+  const renderDetail = (item: PresentationItem) => {
+    const tone = presentationStateTone(item);
+    return <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid">
+        <div className="pat-ab-detail-col"><Field label="Placa">{item.vehicle.plate ?? "sem placa"}</Field><Field label="Veículo">{presentationVehicleLabel(item.vehicle)}</Field><Field label="Situação"><StatusPill sm label={STATE_LABELS[item.state]} bg={tone.bg} fg={tone.fg} dot={tone.fg} /></Field></div>
+        <div className="pat-ab-detail-col"><Field label="Prazo de apresentação">{`${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, new Date())}`}</Field>{item.presentedAt ? <Field label="Apresentado em">{formatInstantDateTime(item.presentedAt)}</Field> : null}{item.voidedAt ? <><Field label="Anulada em">{formatInstantDateTime(item.voidedAt)}</Field><Field label="Motivo">{item.voidReason ?? "—"}</Field></> : null}</div>
+        <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>
+      </div>
+      {item.state === "OVERDUE" && item.notification && item.notification.status !== "ISSUED" ? <aside role="status" className="pat-banner pat-banner--warning"><div><strong>A notificação de reapresentação vencida já está aberta</strong><p>Registre a emissão em Notificações ao proprietário para correr o prazo legal.</p></div><Link className="pat-btn" to="/patios/notificacoes?bloco=devidas">Ir para a notificação</Link></aside> : null}
+      <PresentationActions key={item.id} item={item} context={context} onDone={() => void refresh()} />
+      <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/processos/${item.processId}`}>Abrir o dossiê</Link></div>
+    </div>;
+  };
   const model: ApresentacoesViewModel = { list, counts, status, stale, lastUpdatedAt, target, page, pageSize, openKey, onTarget: (value) => write({ bloco: value }), onPage: (value) => write({ pagina: value }), onPageSize: (value) => { setPageSize(value); write({ pagina: 1 }); }, onToggle: (id) => setOpenKey((current) => current === id ? null : id), onRetry: () => void refresh(), renderDetail };
   return <ApresentacoesView model={model} />;
 }
