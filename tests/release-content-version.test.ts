@@ -176,10 +176,11 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Servidor de teste sem porta");
     const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/release`;
-    const post = async (suffix: string, body: Record<string, unknown>, userId = user.id) => {
-      const response = await fetch(`${base}${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" }, body: JSON.stringify(body) });
+    const postTo = async (id: string, suffix: string, body: Record<string, unknown>, userId = user.id) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${id}/release${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() as any };
     };
+    const post = (suffix: string, body: Record<string, unknown>, userId = user.id) => postTo(processId, suffix, body, userId);
     const mounted = await post("/for-repair/start", { recipient_name: "Pessoa de teste", repair_deadline: new Date(Date.now() + 20 * 86_400_000).toISOString() });
     assert.equal(mounted.status, 201, JSON.stringify(mounted.body));
     const initialVersion = mounted.body.data.version as string;
@@ -199,6 +200,36 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
       assert.deepEqual(invalid.body, invalidBodies[0]!.body);
     }
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
+    // Tokens do futuro e malformed têm a mesma resposta em todas as quatro portas.
+    const routeInputs = [
+      ["/recipient", { recipient_phone: "11888880000" }],
+      ["/transport", { transport_mode: "CONVENIADO" }],
+      ["/consume", {}],
+      ["/for-repair/start", {}],
+    ] as const;
+    const future = `${initialVersion.split(":")[0]}:999999999`;
+    for (const [suffix, data] of routeInputs) {
+      const absent = await post(suffix, data);
+      assert.equal(absent.status, 422, suffix);
+      assert.deepEqual(absent.body, invalidBodies[0]!.body, suffix);
+      const response = await post(suffix, { ...data, expected_version: future });
+      assert.equal(response.status, 422, suffix);
+      assert.deepEqual(response.body, invalidBodies[0]!.body, suffix);
+    }
+    const foreignTenant = randomUUID();
+    const foreignYard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId: foreignTenant, name: "Outro pátio", address: "Rua de teste", timezone: "America/Sao_Paulo" });
+    const foreignProcess = await impound.createProcess({
+      tenantId: foreignTenant, profileId: randomUUID(), yardId: foreignYard.id, vehicleUnidentified: false, vehiclePlate: "XYZ1A23", vehicleChassis: `CH-${randomUUID()}`, ownerName: "Outra pessoa", originAuthority: "Autoridade de teste",
+      openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: new Date() },
+    });
+    for (const [suffix, data] of routeInputs) {
+      const malformed = await postTo(foreignProcess.id, suffix, { ...data, expected_version: "invalida" });
+      assert.equal(malformed.status, 422, suffix);
+      assert.deepEqual(malformed.body, invalidBodies[0]!.body, suffix);
+      const inaccessible = await postTo(foreignProcess.id, suffix, { ...data, expected_version: initialVersion });
+      assert.equal(inaccessible.status, 404, suffix);
+    }
+    assert.equal((await impound.findProcessById(foreignTenant, foreignProcess.id))?.status, "IN_REMOVAL");
     const changed = await post("/recipient", { expected_version: initialVersion, recipient_phone: "11999990000" });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     // Mesma pessoa, mesmo valor e leitura pessoal: reenvio não grava; outro ator não ganha essa exceção.
