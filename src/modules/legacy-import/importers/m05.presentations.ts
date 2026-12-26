@@ -139,10 +139,13 @@ export async function projectLegacyM05Presentations(
   input: ProjectLegacyM05PresentationsInput,
   target: LegacyM05PresentationTarget,
 ): Promise<LegacyM05PresentationCounters> {
-  const sourceKeys: string[] = [];
-  const preservedKeys: string[] = [];
-  const heldKeys: string[] = [];
-  const structureOnlyKeys: string[] = [];
+  // Classificação por origem única para o retrato de reconciliação (o engine exige chaves únicas):
+  // espera vence projeção, que vence histórico — a divergência de reconciliação nunca se esconde.
+  const classifications = new Map<string, "preserved" | "held" | "structure_only">();
+  const classify = (sourceKey: string, kind: "preserved" | "held" | "structure_only"): void => {
+    if (kind === "held") classifications.set(sourceKey, "held");
+    else if (!classifications.has(sourceKey)) classifications.set(sourceKey, kind);
+  };
   const seenSourceKeys = new Set<string>();
   const claimedReleaseIds = new Set<string>();
   let read = 0;
@@ -157,7 +160,7 @@ export async function projectLegacyM05Presentations(
 
   const hold = async (sourceKey: string, issueCode: LegacyImportIssueCode, reason: string): Promise<void> => {
     held += 1;
-    heldKeys.push(sourceKey);
+    classify(sourceKey, "held");
     await target.hold({
       sourceTable: "veiculos_apresentar",
       sourceKeyRef: sourceKey,
@@ -170,8 +173,8 @@ export async function projectLegacyM05Presentations(
   for (const record of input.records) {
     read += 1;
     const rawKey = typeof record.sourceKey === "string" ? record.sourceKey.trim() : "";
-    sourceKeys.push(rawKey);
     if (rawKey === "" || seenSourceKeys.has(rawKey)) {
+      classify(rawKey, "held");
       await hold(rawKey, "M05_E13", rawKey === ""
         ? "Origem sem identificador no lote: divergência de reconciliação."
         : "Origem duplicada no mesmo lote: divergência de reconciliação.");
@@ -187,7 +190,7 @@ export async function projectLegacyM05Presentations(
         throw new Error(`legacy_m05_presentation_projection_failed:source_record_changed:${rawKey}`);
       }
       replayed += 1;
-      preservedKeys.push(rawKey);
+      classify(rawKey, "preserved");
       continue;
     }
 
@@ -245,7 +248,7 @@ export async function projectLegacyM05Presentations(
       // Apagado no antigo e fora do vivo (contrato legacy-deletion-marks): preserva no arquivo, sem obrigação e sem espera.
       const classification = { state: "historical_only", sourceKey: rawKey } as const;
       historicalOnly += 1;
-      structureOnlyKeys.push(classification.sourceKey);
+      classify(classification.sourceKey, "structure_only");
       continue;
     }
     if (candidateCount !== 1) {
@@ -287,7 +290,7 @@ export async function projectLegacyM05Presentations(
     await target.putMap({ sourceKey: rawKey, targetId: presentationId, relationType: "1:1" });
     claimedReleaseIds.add(candidate.releaseId);
     projected += 1;
-    preservedKeys.push(rawKey);
+    classify(rawKey, "preserved");
     if (state === "open") openCount += 1;
     if (state === "presented") presentedCount += 1;
     if (state === "voided") voidedCount += 1;
@@ -303,10 +306,10 @@ export async function projectLegacyM05Presentations(
     tables: [
       {
         sourceTable: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
-        sourceKeys,
-        preservedKeys,
-        heldKeys,
-        structureOnlyKeys,
+        sourceKeys: [...classifications.keys()],
+        preservedKeys: [...classifications.keys()].filter((key) => classifications.get(key) === "preserved"),
+        heldKeys: [...classifications.keys()].filter((key) => classifications.get(key) === "held"),
+        structureOnlyKeys: [...classifications.keys()].filter((key) => classifications.get(key) === "structure_only"),
       },
     ],
   };
