@@ -537,6 +537,70 @@ if (!connectionString) {
     assert.deepEqual(await spotOf(returnedTo), { status: "OCCUPIED", current_process_id: returned });
   });
 
+  // T-TP-05 DB complementar: saldo aberto acompanha a passagem e a parada de quem quitou sobrevive à chegada.
+  test("troca leva saldo e preserva a parada da diária quitada", async () => {
+    for (const paid of [false, true]) {
+      const processId = await vehicle({ days: 3, paid: false });
+      const accrued = await (await charges()).accrueProcess(a.tenantId, processId, new Date(), people.supervisor.userId);
+      assert.equal(accrued.errors, 0);
+      assert.equal(accrued.accrued, 3);
+      if (paid) {
+        await settle(processId);
+        await run(`UPDATE impound_processes SET daily_paid_stop_at = now(), daily_paid_stop_recorded_at = now()
+          WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId);
+      }
+      const beforeDue = await dueCents(processId);
+      assert.equal(paid ? beforeDue === 0 : beforeDue > 0, true);
+      const before = (await query(`SELECT entered_at, daily_paid_stop_at, daily_paid_stop_recorded_at FROM impound_processes
+        WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0];
+      const count = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_charges
+        WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'DAILY'`, a.tenantId, processId))[0]!.n;
+      const beforeDays = await count();
+      const toSpot = await spot(a.yardY);
+      await ok("iniciar", exit(people.supervisor, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+        destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+      assert.equal(await dueCents(processId), beforeDue);
+      const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+        AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+      await ok("receber", call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
+        { plate_confirmed: true }), 200);
+      assert.equal(await dueCents(processId), beforeDue);
+      assert.deepEqual((await query(`SELECT entered_at, daily_paid_stop_at, daily_paid_stop_recorded_at FROM impound_processes
+        WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0], before);
+      if (paid) {
+        const later = await (await charges()).accrueProcess(a.tenantId, processId, new Date(Date.now() + 5 * DAY), people.supervisor.userId);
+        assert.equal(later.errors, 0);
+        assert.equal(await count(), beforeDays);
+        assert.equal(await dueCents(processId), 0);
+      }
+    }
+  });
+
+  // T-TP-06 DB complementar: os dias e o teto seguem a entrada original, também depois da chegada.
+  test("troca não reinicia diárias nem o teto de cento e oitenta", async () => {
+    const processId = await vehicle({ days: 179, paid: false });
+    const count = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_charges
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'DAILY'`, a.tenantId, processId))[0]!.n;
+    const first = await (await charges()).accrueProcess(a.tenantId, processId, new Date(), people.supervisor.userId);
+    assert.equal(first.errors, 0);
+    assert.equal(await count(), 179);
+    const entry = (await query<{ entered_at: Date }>(`SELECT entered_at FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.entered_at;
+    const toSpot = await spot(a.yardY);
+    await ok("iniciar", exit(people.supervisor, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+      AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    await ok("receber", call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
+      { plate_confirmed: true }), 200);
+    const later = await (await charges()).accrueProcess(a.tenantId, processId, new Date(Date.now() + 3 * DAY), people.supervisor.userId);
+    assert.equal(later.errors, 0);
+    assert.equal(await count(), 180);
+    assert.deepEqual((await query<{ entered_at: Date }>(`SELECT entered_at FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.entered_at, entry);
+    const sequences = await query<{ period_seq: number }>(`SELECT period_seq FROM process_charges WHERE tenant_id = $1::uuid
+      AND process_id = $2::uuid AND kind = 'DAILY' ORDER BY period_seq`, a.tenantId, processId);
+    assert.deepEqual(sequences.map((row) => row.period_seq), Array.from({ length: 180 }, (_, index) => index + 1));
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
