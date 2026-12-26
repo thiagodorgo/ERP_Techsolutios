@@ -282,6 +282,11 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const statusFilter = query.status === "PROCESSING" ? Prisma.sql`AND status IN ('PROCESSING', 'DRAFT', 'UNKNOWN')` : query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
       const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
       const issuedFilter = query.issuedFrom && query.issuedTo ? Prisma.sql`AND issued_at >= ${query.issuedFrom} AND issued_at <= ${query.issuedTo}` : Prisma.empty;
+      const searchFilter = query.q ? Prisma.sql`AND strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0` : Prisma.empty;
+      // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
+      const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
+        : query.sort === "issued_at:desc" ? Prisma.sql`issued_at DESC NULLS LAST, id DESC`
+        : Prisma.sql`created_at DESC, id DESC`;
       // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
       const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
       // B-NFSE-TELA F5 — arquivadas fora do universo, ou só elas. `Prisma.raw` recebe SÓ estes dois literais, nunca texto do pedido.
@@ -306,12 +311,12 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         `,
         tx.$queryRaw<[FiscalDocumentCountSql]>`
           SELECT (COUNT(*))::int AS total, COALESCE(SUM(total_amount), 0::numeric) AS total_amount FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
         `,
         tx.$queryRaw<DocumentRow[]>`
           SELECT * FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter}
-          ORDER BY created_at DESC, id DESC
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
+          ORDER BY ${order}
           LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
         `,
       ]);

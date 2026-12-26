@@ -220,12 +220,13 @@ if (!connectionString) {
     assert.equal(page.summary.stuck, 1, "só a PROCESSING emitida há 3 dias está presa");
 
     const processing = await service.listFiscalDocuments(actor, { status: "PROCESSING" });
-    assert.equal(processing.pagination.totalItems, 1);
-    assert.equal(processing.totalAmountCents, 15000, "T-02: total aplica filtro de situação");
-    assert.equal(processing.items[0]!.totalAmount, "150.00");
-    assert.equal(typeof processing.items[0]!.totalAmount, "string", "totalAmount é string decimal, nunca Number");
-    assert.equal(processing.items[0]!.isStuck, true);
-    assert.equal(processing.items[0]!.number, "NFS-1");
+    assert.equal(processing.pagination.totalItems, 2, "DRAFT integra processamento conforme decisão do dono");
+    assert.equal(processing.totalAmountCents, 16000, "T-02: total inclui PROCESSING e DRAFT");
+    const stuck = processing.items.find((item) => item.number === "NFS-1")!;
+    assert.equal(stuck.totalAmount, "150.00");
+    assert.equal(typeof stuck.totalAmount, "string", "totalAmount é string decimal, nunca Number");
+    assert.equal(stuck.isStuck, true);
+    assert.ok(processing.items.every((item) => item.status === "PROCESSING"));
 
     const draftOnly = await service.listFiscalDocuments(actor, { status: "DRAFT" });
     assert.equal(draftOnly.items[0]!.isStuck, false, "DRAFT nunca é presa");
@@ -295,7 +296,7 @@ if (!connectionString) {
       const { processId, chargeId } = await makeProcessCharge(doc.amount);
       await insertDoc(ctx, {
         yardId: ctx.yardId, processId, chargeId, status: "PROCESSING",
-        totalAmount: doc.amount, number: doc.number, issuedAt: new Date(base.getTime() - DAY_MS), createdAt: doc.createdAt,
+        totalAmount: doc.amount, number: doc.number, issuedAt: doc.createdAt, createdAt: doc.createdAt,
       });
     }
     // 1 nota fora do escopo (pátio B) e 1 no tenant alheio — não podem vazar nem para o resumo.
@@ -327,6 +328,19 @@ if (!connectionString) {
     const ordered = [...page1.items, ...page2.items, ...page3.items];
     assert.deepEqual(ordered.map((item) => item.number), ["NFS-5", "NFS-4", "NFS-3", "NFS-2", "NFS-1"], "ordem created_at DESC, id DESC sai do banco");
     assert.equal(new Set(ordered.map((item) => item.id)).size, 5, "páginas cobrem as 5 notas sem duplicar nem perder");
+
+    // T-02: mesmos filtros e soma integral para lista e relatório no repositório PostgreSQL.
+    const filteredQuery = { status: "PROCESSING", q: "nfs-", sort: "issued_at:asc",
+      issued_from: new Date(base.getTime() + 60_000).toISOString(),
+      issued_to: new Date(base.getTime() + 180_000).toISOString(), pageSize: "2" };
+    const filtered = await service.listFiscalDocuments(actor, filteredQuery);
+    const report = await service.reportFiscalDocuments(actor, filteredQuery);
+    assert.deepEqual(filtered.items.map((item) => item.number), ["NFS-2", "NFS-3"]);
+    assert.deepEqual(report.items.map((item) => item.number), ["NFS-2", "NFS-3", "NFS-4"]);
+    assert.equal(filtered.pagination.totalItems, 3);
+    assert.equal(filtered.totalAmountCents, 8000);
+    assert.equal(report.totalAmountCents, 8000);
+    assert.equal((await service.listFiscalDocuments(actor, { q: "%" })).pagination.totalItems, 0);
 
     const summary = page1.summary;
     assert.equal(summary.total, 5, "resumo conta o universo do escopo (5 notas do pátio A)");

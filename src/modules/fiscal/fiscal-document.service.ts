@@ -84,7 +84,7 @@ export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOp
 // A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
 // `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
 // nunca transportada ao banco.
-type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date };
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean; issuedFrom?: Date; issuedTo?: Date; q?: string; sort?: "issued_at:asc" | "issued_at:desc" };
 
 function invalidListQuery(): FiscalDocumentError {
   return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
@@ -123,7 +123,10 @@ function parseOptionalListArchived(value: unknown): boolean | undefined {
 
 function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentListQuery {
   const raw = (rawQuery ?? {}) as Record<string, unknown>;
-  if (raw.q !== undefined || raw.sort !== undefined) throw invalidListQuery();
+  if (raw.q !== undefined && (typeof raw.q !== "string" || raw.q.length > 100)) throw invalidListQuery();
+  if (raw.sort !== undefined && raw.sort !== "issued_at:asc" && raw.sort !== "issued_at:desc") throw invalidListQuery();
+  const q = typeof raw.q === "string" ? raw.q.trim() : "";
+  const sort = raw.sort as "issued_at:asc" | "issued_at:desc" | undefined;
   const status = parseOptionalListStatus(raw.status);
   const yardId = parseOptionalListUuid(raw.yardId);
   const processId = parseOptionalListUuid(raw.processId);
@@ -144,6 +147,8 @@ function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentLi
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
     pageSize: parseListIntegerParam(raw.pageSize, 50, 1, 100),
+    ...(q ? { q } : {}),
+    ...(sort ? { sort } : {}),
     ...(status ? { status } : {}),
     ...(yardId ? { yardId } : {}),
     ...(processId ? { processId } : {}),

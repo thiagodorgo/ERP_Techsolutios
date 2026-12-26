@@ -303,3 +303,25 @@ test("T-03 M07-07: relatório rejeita busca inválida", async () => {
   await assert.rejects(service.reportFiscalDocuments(actor(randomUUID()), { q: ["invalida", "duplicada"] }));
 });
 
+
+test("T-02 M07-07: busca por número literal e ordenação por emissão iguais no relatório", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (const [number, date, amount] of [["NF-abc-1", "2026-02-01T00:00:00Z", "1.00"], ["nf-ABC-2", "2026-02-03T00:00:00Z", "2.00"], ["NF-xyz-3", "2026-02-02T00:00:00Z", "4.00"]]) {
+    repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", number, totalAmount: amount!, issuedAt: new Date(date!) }) as never);
+  }
+  const service = serviceScoped([yardId]);
+  const who = actor(tenantId);
+  const query = { q: "AbC", sort: "issued_at:asc", status: "CONFIRMED" };
+  const list = await service.listFiscalDocuments(who, query);
+  const report = await service.reportFiscalDocuments(who, query);
+  assert.deepEqual(list.items.map((item) => item.number), ["NF-abc-1", "nf-ABC-2"]);
+  assert.deepEqual(report.items.map((item) => item.id), list.items.map((item) => item.id));
+  assert.equal(list.totalAmountCents, 300);
+  assert.equal(report.totalAmountCents, 300);
+  assert.equal((await service.listFiscalDocuments(who, { q: "%" })).pagination.totalItems, 0);
+  await assert.rejects(service.listFiscalDocuments(who, { sort: "issued_at:sideways" }), (e: {reason?: string}) => e.reason === "list_query_invalid");
+});
