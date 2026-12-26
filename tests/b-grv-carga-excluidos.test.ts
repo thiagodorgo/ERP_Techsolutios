@@ -273,6 +273,8 @@ test("carga: bloqueio nada consta nao deve gerar restricao", async () => {
   const { planM01Restrictions } = await import("../src/modules/legacy-import/importers/m01-restrictions.js");
   const result = planM01Restrictions([{ vea_id: "10", vea_id_veic: "4", vea_bloqueio: "1" }]);
   assert.deepEqual(result.get("4")?.restrictions ?? [], []);
+  const zero = planM01Restrictions([{ vea_id: "11", vea_id_veic: "5", vea_bloqueio: "0" }]);
+  assert.deepEqual(zero.get("5")?.restrictions ?? [], []);
 });
 
 test("carga: renajud e financiamento pertencem a cada veiculo", async () => {
