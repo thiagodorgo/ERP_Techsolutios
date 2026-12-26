@@ -69,6 +69,7 @@ export type AuthorityRemovalDetail = AuthorityRemovalQueueItem & {
     readonly registrationNumber: string | null;
   };
   readonly original: AuthorityRemovalContent | null; // o que o órgão escreveu, sem mudar
+  readonly joinedHiddenCount: number; // juntados de outro órgão, em pátio que a pessoa não alcança
   readonly joined: ReadonlyArray<AuthorityRemovalContent & { readonly id: string; readonly receivedAt: string; readonly authorityName: string | null }>;
 };
 

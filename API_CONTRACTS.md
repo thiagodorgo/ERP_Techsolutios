@@ -806,7 +806,8 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
     `location`, que só avisa), `hasNewInfo`, `joinedCount`, `requestedAt`, `receivedAt`, `updatedAt`, `authorityUnitId`,
     `authorityUnitName`, `authorityName`, `towType`, `occurrenceType`, `city`, `state`, `address`, `vehicleQuantity`,
     `workOrderId`, `yardId`, `yardName`. **Detalhe** soma `latitude`, `longitude`, `locationNote`, `legalBasis`,
-    `serviceCatalogId`, `serviceName`, `mergedIntoId`, `requester`, `original` e `joined`.
+    `serviceCatalogId`, `serviceName`, `mergedIntoId`, `requester`, `original`, `joined` e `joinedHiddenCount`. Em `joined`, o
+    pedido de outro órgão só aparece para quem alcança o pátio dele; os demais só contam em `joinedHiddenCount`.
   - **Erros:** 404 `authority_removal_not_found`, `yard_not_found`, `service_not_found`; 409 `request_changed` (com `current`),
     `call_already_received`, `call_has_work_order`, `open_request_same_plate` (com `openRequestId` só para quem o alcança);
     422 `triage_incomplete` (com `pendingFields`), `merge_same_call`, `merge_plate_mismatch`.
