@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
@@ -493,8 +494,11 @@ export class ReleaseService {
       recipient_state: contacts.recipientState,
     };
     const missing = Object.entries(required).filter(([, value]) => !value?.trim()).map(([name]) => name);
-    if (missing.length) {
-      throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${missing.join(", ")}.`);
+    try {
+      assertCreationRequirements("impoundRelease", required);
+    } catch (error) {
+      if (missing.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${missing.join(", ")}.`);
+      throw error;
     }
     const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
     if (startClosing.errors > 0) {

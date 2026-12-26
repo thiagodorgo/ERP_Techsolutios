@@ -33,3 +33,8 @@ test("edição não remove campo obrigatório de uma liberação nova", async ()
   await w.service.start(w.actor, w.processId, complete);
   await assert.rejects(w.service.setRecipient(w.actor, w.processId, { recipient_street: "" }), (error: any) => error.statusCode === 422 && error.reason === "release_recipient_incomplete");
 });
+
+test("registro central declara os campos de criação da liberação", async () => {
+  const { readCreationRequirements } = await import("../src/modules/creation-requirements/creation-requirements.js");
+  assert.deepEqual(readCreationRequirements().cadastros.impoundRelease?.exige, Object.keys(complete));
+});
