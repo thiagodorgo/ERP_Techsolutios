@@ -335,6 +335,7 @@ test("CRED-LINK-07 e-mail ligado: envia uma vez, revoga o link anterior e o toke
 test("CRED-LINK-10 rotate-password responde 409 password_by_link_only e não muda o hash", async () => {
   const h = harness();
   const { credential } = await h.service.create(h.actor, body());
+  await assert.rejects(h.service.rotatePassword(h.actor, credential.id), failsWith(409, "password_by_link_only"));
   await withConsole(h.service, h.actor, async (call) => {
     const rotated = await call("POST", `/${credential.id}/rotate-password`, { password: "senha-nova-do-admin" });
     assert.equal(rotated.status, 409);

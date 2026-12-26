@@ -31,7 +31,7 @@ test("CRED-LINK-14-db: preserva antigas, novas aguardam envio e a migração é 
     await client.query("INSERT INTO authority_credentials (id, tenant_id, password_hash) VALUES ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'hash-novo')");
     const fresh = await client.query("SELECT access_status FROM authority_credentials WHERE password_hash = 'hash-novo'");
     assert.equal(fresh.rows[0].access_status, "AWAITING_SEND");
-    const rollback = sql.split("-- Rollback manual,")[1]!.split("\n").slice(1).map((line) => line.replace(/^--\s?/, "")).filter((line) => line && !/^(BEGIN|COMMIT);$/i.test(line)).join("\n");
+    const rollback = sql.split("-- Rollback manual,")[1]!.split(/\r?\n/).slice(1).map((line) => line.replace(/^--\s?/, "")).filter((line) => line && !/^(BEGIN|COMMIT);$/i.test(line)).join("\n");
     await client.query(rollback);
     await client.query(body);
     const afterReapply = await client.query("SELECT count(*)::int AS n FROM authority_credentials WHERE access_status = 'PASSWORD_SET'");
@@ -65,7 +65,7 @@ test("CRED-LINK-14-db deploy real preserva as colunas antigas e default das nova
     deploy();
     drill = new pg.Client({ connectionString: target.toString() });
     await drill.connect();
-    const rollback = sql.split("-- Rollback manual,")[1]!.split("\n").slice(1).map((line) => line.replace(/^--\s?/, "")).join("\n");
+    const rollback = sql.split("-- Rollback manual,")[1]!.split(/\r?\n/).slice(1).map((line) => line.replace(/^--\s?/, "")).join("\n");
     await drill.query(rollback);
     await drill.query("DELETE FROM _prisma_migrations WHERE migration_name = $1", ["20261227200000_authority_credential_access_link"]);
     const tenant = await drill.query("INSERT INTO tenants (name, slug) VALUES ($1, $2) RETURNING id", ["Organização teste", `cred-${randomUUID()}`]);

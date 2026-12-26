@@ -793,9 +793,34 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   inteira recebe um aviso com a placa e o endereço, uma vez por placa e dia.
 - **Pátio da unidade do órgão:** `PATCH /authority-units/:unitId` com `default_yard_id` nulo → 422 `authority_unit_yard_required`;
   pátio desativado ou de outra organização, na criação e na edição → 422 `yard_not_available`. `PATCH /yards/:yardId` que desativa
-  pátio de unidade com credencial ativa → 409 `yard_serves_authority_units`. Criar e reativar credencial exigem unidade com pátio
+  pátio de unidade com credencial ativa → 409 `yard_serves_authority_units`. Reativar credencial exige unidade com pátio
   **ativo** → 400 `authority_unit_required` ou `authority_unit_yard_required`. A credencial do console traz
   `authorityUnitYard: { "name", "active" } | null`, que o portal nunca recebe.
+- **Credencial da autoridade e link de criar senha** (contrato `authority_credential_access_link@2026-12-26.b-cred-autoridade-link`):
+  `POST /authority-credentials` exige `authority_credentials:manage` e os cinco critérios: `authority_name` (órgão) e
+  `authority_unit_name` (unidade), os dois em texto, `yard_id`, `agent_phone` e `agent_email`; `username`, matrícula, carteira,
+  nome do agente e `can_upload_photos` seguem como eram. Faltou ou veio inválido → 400 `<campo>_required` ou `<campo>_invalid`.
+  `password` no corpo → 400 `password_not_allowed`; `authority_unit_id` → 400 `authority_unit_id_not_allowed`. Toda recusa vem
+  antes da primeira escrita.
+  - **Pátio:** fora do alcance de quem cadastra, de outra organização ou inexistente → o mesmo 404 `yard_not_found`; desativado →
+    422 `yard_not_available`.
+  - **Unidade:** o servidor procura o texto (sem diferença de maiúscula, acento ou espaço repetido) dentro do próprio órgão e
+    cria o órgão e a unidade que faltarem, já com o pátio. Criar exige também `authority_units:create` → 403
+    `authority_unit_create_forbidden`; completar o pátio de unidade antiga exige `authority_units:update` → 403
+    `authority_unit_update_forbidden`; os dois pedem alcance da organização inteira. Dois órgãos ou duas unidades com o mesmo nome →
+    409 `authority_agency_ambiguous` ou `authority_unit_ambiguous`; unidade que atende outro pátio → 409
+    `authority_unit_yard_conflict`.
+  - **Resposta (201, lista e ações):** ganha `agentPhone`, `agentEmail`, `accessStatus` (`AWAITING_SEND`, `LINK_SENT`,
+    `PASSWORD_SET`) e `accessLinkExpiresAt`; `generatedPassword` deixou de existir. Token, link e hash nunca saem.
+  - **Enviar de novo:** `POST /authority-credentials/:credentialId/access-link` (`authority_credentials:manage`), sem corpo: manda
+    um link novo para o e-mail gravado e anula o anterior. Sem porta de e-mail ligada → 503 `delivery_unavailable`, sem mudar nada.
+    Suspensa → 409 `credential_not_active`; revogada → 409 `revoked_is_terminal`; sem e-mail gravado → 409 `agent_email_missing`;
+    inexistente ou de outra organização → 404. A senha em uso vale até a nova ser criada.
+  - **`POST /authority-credentials/:credentialId/rotate-password`** responde sempre 409 `password_by_link_only` (404 quando não existe).
+  - **Portal:** `POST /portal/v1/authority/access-link/redeem` com `{ token, password }`, sem sessão e com limite por origem → 204.
+    O link vale 24 horas e uma vez. Vencido, usado, anulado, de credencial suspensa ou revogada e desconhecido → o mesmo 400
+    `invalid_or_expired_link`; senha fora da regra ou igual ao usuário → 400 `invalid_password`, sem gastar o link; limite → 429.
+    Credencial sem senha criada não entra no portal nem no aplicativo, com a resposta de sempre para usuário ou senha errados.
 - **Fila do app (`work_order.create`):** falta de pátio e pátio indisponível saem em `conflicts[]`, com `conflict_type`
   `yard_required` ou `yard_not_available` e `next_action` `choose_work_order_yard`; os outros itens do lote seguem. A mesma
   ação volta com `payload.yard_id` e o mesmo `client_action_id`. O recibo é durável e gravado com a OS: reenvio igual →
