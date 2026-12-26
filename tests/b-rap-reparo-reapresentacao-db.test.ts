@@ -83,7 +83,7 @@ if (!connectionString) {
     };
     const snapshot = async () => {
       const presentation = await admin.impoundPresentation.findUniqueOrThrow({ where: { id: presentationA1 } });
-      const versions = await admin.impoundPresentationVersion.findMany({ where: { tenant_id: tenantA, presentation_id: presentationA1 }, orderBy: { recorded_at: "asc" } });
+      const versions = await admin.impoundPresentationVersion.findMany({ where: { tenant_id: tenantA, presentation_id: presentationA1, kind: "CORRECTION" }, orderBy: { recorded_at: "asc" } });
       const events = await admin.custodyEvent.findMany({ where: { tenant_id: tenantA, process_id: processA1, type: "PRESENTATION" }, orderBy: { seq: "asc" } });
       const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: processA1 } });
       return {
@@ -163,7 +163,7 @@ if (!connectionString) {
       }
       const deniedComplete = await request("POST", `/api/v1/impound-processes/${processA2}/presentations/${presentationA2}/complete`, tenantA, userA);
       assert.equal(deniedComplete.status, 404, JSON.stringify(deniedComplete.body));
-      assert.equal((await admin.impoundPresentationVersion.count({ where: { presentation_id: { in: [presentationA2, presentationB1] } } })), 0);
+      assert.equal((await admin.impoundPresentationVersion.count({ where: { presentation_id: { in: [presentationA2, presentationB1] }, kind: "CORRECTION" } })), 0);
 
       const forbidden = await fetch(`${baseUrl}/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`, {
         method: "PATCH",

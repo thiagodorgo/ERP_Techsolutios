@@ -41,5 +41,6 @@ export function toPresentationListDto(result: PresentationListResult) {
         : null,
     })),
     total: result.total,
+    summary: result.summary,
   };
 }

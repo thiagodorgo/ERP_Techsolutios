@@ -479,3 +479,62 @@ test("M05-08a T-A14: fila antiga da autoridade continua mostrando obrigação no
   await scene.service.complete(scene.user, process.id, presentation.id, now);
   assert.deepEqual(await portal.listPresentations(input), { items: [], total: 0 });
 });
+
+test("M05-08a T-A02: filtros e paginação usam a mesma consulta e desempate por id", async () => {
+  const due = new Date("2026-12-10T12:00:00Z");
+  const now = new Date("2027-01-05T00:00:00Z");
+  const scene = await presentationScene(due);
+  const first = await scene.add();
+  const second = await scene.add();
+  const pending = [await scene.add(), await scene.add()];
+  await scene.service.complete(scene.user, first.row.id, first.presentation.id, due);
+  await scene.service.complete(scene.user, second.row.id, second.presentation.id, now);
+  const ids = pending.map(({ presentation }) => presentation.id).sort();
+  for (const page of [1, 2]) {
+    const result = await scene.service.list(scene.user, { page, page_size: 1, overdue: true, notified: false }, now);
+    assert.equal(result.total, 2);
+    assert.equal(result.items[0].presentation.id, ids[page - 1]);
+    assert.deepEqual(toPresentationListDto(result).summary, {
+      overdueWithoutNotice: 2,
+      monthly: [
+        { month: "2026-12", onTime: 1, late: 0 },
+        { month: "2027-01", onTime: 0, late: 1 },
+      ],
+    });
+  }
+  const outsider = await scene.service.list(actor(), {}, now);
+  assert.deepEqual(outsider.summary, { overdueWithoutNotice: 0, monthly: [] });
+});
+
+test("M05-08a T-A06: correção cria versão e preserva o snapshot anterior", async () => {
+  const due = new Date("2026-12-10T12:00:00Z");
+  const scene = await presentationScene(due);
+  const user = { ...scene.user, permissions: ["presentation:manage", "presentation:read", "parties:read_personal"] as const };
+  const process = { ...processRow(user.tenantId), ownerName: "Pessoa sintética", vehicleColor: "Azul" };
+  scene.impoundRepo.seedProcessForTests(process);
+  registerRelease(scene.presentationRepo, process, due);
+  const created = await scene.service.create(user, process.id);
+  assert.equal((await scene.service.create(user, process.id)).id, created.id);
+  const patch = { vehicleColor: "Verde", ownerName: "Atualizado", dueAt: "2026-12-15T12:00:00Z" };
+  const correction = { patch, expectedVersion: 1, reason: "Correção do documento" };
+  const limited = { ...user, permissions: ["presentation:read", "presentation:manage"] as const };
+  await assert.rejects(scene.service.correct(limited, process.id, created.id, correction), { statusCode: 403 });
+  assert.equal((await scene.service.findById(user.tenantId, process.id, created.id))?.version, 1);
+  const updated = await scene.service.correct(user, process.id, created.id, correction);
+  assert.equal(updated.version, 2);
+  assert.equal(updated.dueAt.toISOString(), "2026-12-15T12:00:00.000Z");
+  const history = await scene.service.history(user, process.id, created.id);
+  assert.deepEqual(history.versions.map(v => [v.kind, v.version, v.snapshot.vehicleColor, v.snapshot.ownerName]), [
+    ["ORIGINAL", 1, "Azul", "Pessoa sintética"], ["CORRECTION", 2, "Verde", "Atualizado"],
+  ]);
+  assert.equal(history.versions[1].previousVersionId, history.versions[0].id);
+  assert.equal(history.versions[0].snapshot.dueAt, due.toISOString());
+  assert.equal((await scene.service.list(user, {})).items[0].color, "Verde");
+  assert.equal((await scene.impoundRepo.findProcessById(user.tenantId, process.id))?.vehicleColor, "Azul");
+  await assert.rejects(scene.service.correct(user, process.id, created.id, correction), { statusCode: 409 });
+  for (const invalid of [{}, { storageKey: "x" }, { ownerName: null, token: "x" }]) {
+    await assert.rejects(scene.service.correct(user, process.id, created.id, { ...correction, expectedVersion: 2, patch: invalid }), { statusCode: 400 });
+  }
+  assert.equal((await scene.service.history(user, process.id, created.id)).versions.length, 2);
+  await assert.rejects(scene.service.history(actor(), process.id, created.id), { statusCode: 404 });
+});

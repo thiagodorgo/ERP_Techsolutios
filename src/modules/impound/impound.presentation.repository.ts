@@ -11,6 +11,9 @@ import {
   type CorrectPresentationInput,
   type CreatePresentationInput,
   type ImpoundPresentation,
+  type ImpoundPresentationVersion,
+  type PresentationHistory,
+  presentationSnapshot,
   type PresentationListItem,
   type PresentationListResult,
   type PresentationState,
@@ -48,6 +51,7 @@ export type CloseOpenForReleaseInput = {
 
 export interface PresentationRepository {
   list(input: PresentationListQuery): Promise<PresentationListResult>;
+  history(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined>;
   findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined>;
   createFromForRepairRelease(input: CreatePresentationInput): Promise<ImpoundPresentation>;
   complete(input: CompletePresentationInput): Promise<ImpoundPresentation>;
@@ -72,13 +76,7 @@ type ReleaseSubject = {
 export class InMemoryPresentationRepository implements PresentationRepository {
   private readonly rows: ImpoundPresentation[] = [];
   private readonly releases: ReleaseSubject[] = [];
-  private readonly versions: Array<{
-    readonly presentationId: string;
-    readonly previousDueAt: string;
-    readonly dueAt: string;
-    readonly reason: string;
-    readonly recordedBy: string;
-  }> = [];
+  private readonly versions: ImpoundPresentationVersion[] = [];
 
   constructor(
     private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent">,
@@ -94,29 +92,40 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   async list(input: PresentationListQuery): Promise<PresentationListResult> {
     const scope = input.scope ?? organizationWideScope();
     const items: PresentationListItem[] = [];
+    let overdueWithoutNotice = 0;
+    const monthly = new Map<string, { month: string; onTime: number; late: number }>();
     for (const row of this.rows) {
       if (row.tenantId !== input.tenantId) continue;
       const overdue = isPresentationOverdue(row, input.now);
-      if (input.overdue !== undefined && overdue !== input.overdue) continue;
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
       if (!canAccessScopedResource(scope, { yardId: process.yardId })) continue;
       const notification = await this.matchNotification(input.tenantId, row);
       const notified = notification?.status === "ISSUED";
+      if (overdue && !notified) overdueWithoutNotice++;
+      if (row.presentedAt && !row.voidedAt) {
+        const month = row.presentedAt.toISOString().slice(0, 7);
+        const point = monthly.get(month) ?? { month, onTime: 0, late: 0 };
+        if (row.presentedAt <= row.dueAt) point.onTime++;
+        else point.late++;
+        monthly.set(month, point);
+      }
+      if (input.overdue !== undefined && overdue !== input.overdue) continue;
       if (input.notified !== undefined && notified !== input.notified) continue;
       const state = derivePresentationState(row, input.now, notified);
       // OPEN e OVERDUE mantêm os recortes de prazo usados junto ao filtro notified.
       const deadlineState = derivePresentationState(row, input.now, false);
       const filterState = input.state === "NOTIFIED" ? state : deadlineState;
       if (input.state && input.state !== filterState) continue;
+      const snapshot = this.currentVersion(row)?.snapshot;
       items.push({
         presentation: row,
         state,
         overdue,
-        plate: process.vehiclePlate,
-        brand: process.vehicleBrand,
-        model: process.vehicleModel,
-        color: process.vehicleColor,
+        plate: snapshot ? snapshot.vehiclePlate ?? undefined : process.vehiclePlate,
+        brand: snapshot ? snapshot.vehicleBrand ?? undefined : process.vehicleBrand,
+        model: snapshot ? snapshot.vehicleModel ?? undefined : process.vehicleModel,
+        color: snapshot ? snapshot.vehicleColor ?? undefined : process.vehicleColor,
         notification,
       });
     }
@@ -124,7 +133,11 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       const byDueAt = left.presentation.dueAt.getTime() - right.presentation.dueAt.getTime();
       return byDueAt !== 0 ? byDueAt : compareUuid(left.presentation.id, right.presentation.id);
     });
-    return { items: items.slice(input.offset, input.offset + input.limit), total: items.length };
+    return {
+      items: items.slice(input.offset, input.offset + input.limit),
+      total: items.length,
+      summary: { overdueWithoutNotice, monthly: [...monthly.values()].sort((a, b) => a.month.localeCompare(b.month)) },
+    };
   }
 
   private async matchNotification(tenantId: string, row: ImpoundPresentation): Promise<PresentationListItem["notification"]> {
@@ -160,6 +173,20 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     if (current && !current.notificationId) this.rows[index] = { ...current, notificationId };
   }
 
+  async history(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined> {
+    const presentation = await this.findById(tenantId, processId, presentationId);
+    if (!presentation) return undefined;
+    const versions = this.versions.filter(row =>
+      row.tenantId === tenantId && row.processId === processId && row.presentationId === presentationId,
+    );
+    return { presentation, versions, notification: await this.matchNotification(tenantId, presentation) };
+  }
+
+  private currentVersion(row: ImpoundPresentation) {
+    return this.versions.find(version => version.tenantId === row.tenantId
+      && version.presentationId === row.id && version.version === row.version);
+  }
+
   async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
     return this.rows.find((row) => row.tenantId === tenantId && row.processId === processId && row.id === presentationId);
   }
@@ -191,6 +218,20 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       createdAt: now,
       updatedAt: now,
     };
+    this.versions.push({
+      id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+      presentationId: created.id, version: 1, kind: "ORIGINAL", recordedAt: now, recordedBy: input.actorId,
+      snapshot: presentationSnapshot({
+        vehiclePlate: process.vehiclePlate, vehicleBrand: process.vehicleBrand,
+        vehicleModel: process.vehicleModel, vehicleColor: process.vehicleColor,
+        vehicleChassis: process.vehicleChassis, vehicleRenavam: process.vehicleRenavam,
+        ownerName: process.ownerName, ownerPostalCode: process.ownerPostalCode,
+        ownerStreet: process.ownerStreet, ownerNumber: process.ownerNumber,
+        ownerComplement: process.ownerComplement, ownerNeighborhood: process.ownerNeighborhood,
+        ownerCity: process.ownerCity, ownerState: process.ownerState,
+        dueAt: release.repairDeadline.toISOString(),
+      }),
+    });
     this.rows.push(created);
     return created;
   }
@@ -223,21 +264,21 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     const index = this.requireOpenIndex(input.tenantId, input.processId, input.presentationId);
     const current = this.rows[index];
     if (current.version !== input.expectedVersion) throw versionConflict();
-    this.versions.push({
-      presentationId: current.id,
-      previousDueAt: current.dueAt.toISOString(),
-      dueAt: input.dueAt.toISOString(),
-      reason: input.reason,
-      recordedBy: input.actorId,
-    });
+    const previous = this.currentVersion(current)!;
+    const dueAt = input.patch.dueAt ? new Date(input.patch.dueAt) : current.dueAt;
+    const version: ImpoundPresentationVersion = {
+      id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+      presentationId: current.id, version: current.version + 1, kind: "CORRECTION",
+      snapshot: presentationSnapshot({ ...previous.snapshot, ...input.patch }),
+      previousVersionId: previous.id, reason: input.reason, recordedBy: input.actorId, recordedAt: input.occurredAt,
+    };
     const updated: ImpoundPresentation = {
       ...current,
-      dueAt: input.dueAt,
+      dueAt,
       version: current.version + 1,
       updatedBy: input.actorId,
       updatedAt: input.occurredAt,
     };
-    this.rows[index] = updated;
     await this.impound.appendEvent({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -248,8 +289,10 @@ export class InMemoryPresentationRepository implements PresentationRepository {
         actorId: input.actorId,
       },
     });
-    if (current.notificationId) {
-      this.rescheduleNotification?.(input.tenantId, input.processId, current.notificationId, input.dueAt);
+    this.versions.push(version);
+    this.rows[index] = updated;
+    if (current.notificationId && input.patch.dueAt) {
+      this.rescheduleNotification?.(input.tenantId, input.processId, current.notificationId, dueAt);
     }
     return updated;
   }
@@ -302,9 +345,10 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   }
 
   listVersionsForTests(presentationId: string) {
-    return this.versions
-      .filter((row) => row.presentationId === presentationId)
-      .map(({ previousDueAt, dueAt, reason, recordedBy }) => ({ previousDueAt, dueAt, reason, recordedBy }));
+    const versions = this.versions.filter(row => row.presentationId === presentationId);
+    return versions.slice(1).map(({ snapshot, reason, recordedBy }, index) => ({
+      previousDueAt: versions[index].snapshot.dueAt, dueAt: snapshot.dueAt, reason, recordedBy,
+    }));
   }
 
   private requireOpenIndex(tenantId: string, processId: string, presentationId: string): number {

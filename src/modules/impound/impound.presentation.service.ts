@@ -15,6 +15,10 @@ import {
 } from "./impound.presentation.repository.js";
 import {
   PresentationError,
+  PRESENTATION_PERSONAL_FIELDS,
+  PRESENTATION_SNAPSHOT_FIELDS,
+  presentationSnapshot,
+  type PresentationSnapshot,
   type ImpoundPresentation,
   type PresentationActorContext,
   type PresentationListResult,
@@ -75,6 +79,24 @@ export class PresentationService {
     return this.repository.findById(tenantId, processId, presentationId);
   }
 
+  async history(actor: PresentationActorContext, processId: string, presentationId: string) {
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
+    await this.assertProcessAccess(actor, parsedProcessId);
+    const evidence = await this.repository.history(actor.tenantId, parsedProcessId, parsedPresentationId);
+    if (!evidence) {
+      throw new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
+    }
+    const allowPersonal = actor.permissions.includes("parties:read_personal");
+    return {
+      ...evidence,
+      versions: evidence.versions.map(version => ({
+        ...version,
+        snapshot: presentationSnapshot(version.snapshot, allowPersonal),
+      })),
+    };
+  }
+
   async create(
     actor: PresentationActorContext,
     processId: string,
@@ -114,12 +136,17 @@ export class PresentationService {
   ): Promise<ImpoundPresentation> {
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
-    const dueAt = parseDueAt(body.due_at);
+    validatePresentationActActor(actor);
+    const patch = parseCorrectionPatch(body);
+    if (!actor.permissions.includes("parties:read_personal")
+        && [...PRESENTATION_PERSONAL_FIELDS].some(field => Object.hasOwn(patch, field))) {
+      throw new PresentationError(403, "PRESENTATION_FORBIDDEN", "personal_data_permission_required", "Personal data permission is required.");
+    }
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 5 || reason.length > 500) {
       throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_correction_reason", "reason must contain between 5 and 500 characters.");
     }
-    const expectedVersion = body.expected_version;
+    const expectedVersion = Object.hasOwn(body, "patch") ? body.expectedVersion : body.expected_version;
     if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
       throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_expected_version", "expected_version must be a positive integer.");
     }
@@ -128,7 +155,7 @@ export class PresentationService {
       tenantId: actor.tenantId,
       processId: parsedProcessId,
       presentationId: parsedPresentationId,
-      dueAt,
+      patch,
       reason,
       expectedVersion,
       actorId: actor.userId,
@@ -307,6 +334,27 @@ async function createPrismaPresentationService(): Promise<PresentationService> {
     new RlsUserAccessScopeRepository(prisma),
     createRepairOverdueNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultGenericNotificationService }),
   );
+}
+
+function parseCorrectionPatch(body: RawRecord): PresentationSnapshot {
+  if (!Object.hasOwn(body, "patch")) return { dueAt: parseDueAt(body.due_at).toISOString() };
+  const raw = body.patch;
+  const invalid = () => new PresentationError(400, "PRESENTATION_INVALID", "invalid_correction_patch", "patch must contain valid presentation fields.");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
+  const entries = Object.entries(raw);
+  if (entries.length === 0) throw invalid();
+  const patch: PresentationSnapshot = {};
+  for (const [key, value] of entries) {
+    const field = PRESENTATION_SNAPSHOT_FIELDS.find(candidate => candidate === key);
+    if (!field) throw invalid();
+    if (field === "dueAt" || (field === "releasedAt" && value !== null)) {
+      patch[field] = parseDueAt(value).toISOString();
+    } else {
+      if (value !== null && (typeof value !== "string" || value.length > 500)) throw invalid();
+      patch[field] = value;
+    }
+  }
+  return patch;
 }
 
 function parseDueAt(value: unknown): Date {

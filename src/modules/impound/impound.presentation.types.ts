@@ -30,14 +30,40 @@ export type ImpoundPresentation = {
   readonly updatedAt: Date;
 };
 
+export const PRESENTATION_SNAPSHOT_FIELDS = [
+  "vehiclePlate", "vehicleBrand", "vehicleModel", "vehicleColor", "vehicleChassis", "vehicleRenavam",
+  "ownerName", "ownerDocument", "ownerCnh", "ownerPhone", "ownerPostalCode", "ownerStreet",
+  "ownerNumber", "ownerComplement", "ownerNeighborhood", "ownerCity", "ownerState",
+  "releasedAt", "dueAt", "repair", "note",
+] as const;
+
+export type PresentationSnapshotField = (typeof PRESENTATION_SNAPSHOT_FIELDS)[number];
+export type PresentationSnapshot = Partial<Record<PresentationSnapshotField, string | null>>;
+
+export const PRESENTATION_PERSONAL_FIELDS: ReadonlySet<PresentationSnapshotField> = new Set([
+  "ownerName", "ownerDocument", "ownerCnh", "ownerPhone", "ownerPostalCode", "ownerStreet",
+  "ownerNumber", "ownerComplement", "ownerNeighborhood", "ownerCity", "ownerState",
+]);
+
+export function presentationSnapshot(source: PresentationSnapshot, allowPersonal = true): PresentationSnapshot {
+  const snapshot: PresentationSnapshot = {};
+  for (const field of PRESENTATION_SNAPSHOT_FIELDS) {
+    snapshot[field] = allowPersonal || !PRESENTATION_PERSONAL_FIELDS.has(field) ? source[field] ?? null : null;
+  }
+  return snapshot;
+}
+
 export type ImpoundPresentationVersion = {
   readonly id: string;
   readonly tenantId: string;
   readonly presentationId: string;
-  readonly previousDueAt: Date;
-  readonly dueAt: Date;
-  readonly reason: string;
-  readonly recordedBy: string;
+  readonly processId: string;
+  readonly version: number;
+  readonly kind: "ORIGINAL" | "CORRECTION" | "LEGACY_IMPORT";
+  readonly snapshot: PresentationSnapshot;
+  readonly previousVersionId?: string;
+  readonly reason?: string;
+  readonly recordedBy?: string;
   readonly recordedAt: Date;
 };
 
@@ -60,9 +86,21 @@ export type PresentationListItem = {
   };
 };
 
+export type PresentationHistory = {
+  readonly presentation: ImpoundPresentation;
+  readonly versions: readonly ImpoundPresentationVersion[];
+  readonly notification?: PresentationListItem["notification"];
+};
+
+export type PresentationSummary = {
+  readonly overdueWithoutNotice: number;
+  readonly monthly: readonly { month: string; onTime: number; late: number }[];
+};
+
 export type PresentationListResult = {
   readonly items: readonly PresentationListItem[];
   readonly total: number;
+  readonly summary: PresentationSummary;
 };
 
 export type CreatePresentationInput = {
@@ -83,7 +121,7 @@ export type CorrectPresentationInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly presentationId: string;
-  readonly dueAt: Date;
+  readonly patch: PresentationSnapshot;
   readonly reason: string;
   readonly expectedVersion: number;
   readonly actorId: string;
