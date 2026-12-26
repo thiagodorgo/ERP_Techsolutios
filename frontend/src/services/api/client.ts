@@ -193,6 +193,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (!response.ok) throw await buildApiError(response, call);
 
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
