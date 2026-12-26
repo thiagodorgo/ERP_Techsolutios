@@ -54,3 +54,12 @@ test("F1: paginação não reduz o total financeiro", async () => {
   assert.equal(report.totals.total, "8.00");
   assert.equal(report.total, 2);
 });
+
+test("F1: exportação CSV contém aviso, linhas e total", async () => {
+  const { buildBillingReport, exportBillingCsv } = await import("../src/modules/reports/billing/billing.report.js");
+  const report = buildBillingReport([{ amount: "7.00", currency: "BRL", processId: "p1" }]);
+  const csv = exportBillingCsv(report);
+  assert.match(csv, /O período do sistema antigo não está incluído/);
+  assert.match(csv, /p1/);
+  assert.match(csv, /7\.00/);
+});

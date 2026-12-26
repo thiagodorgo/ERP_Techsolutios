@@ -7,3 +7,10 @@ export function buildBillingReport(rows: readonly BillingMoneyRow[], pagination?
   const page = pagination ? rows.slice(pagination.offset, pagination.offset + pagination.limit) : rows;
   return { notice: BILLING_HISTORY_NOTICE, items: page.map(({ amount, currency, processId }) => ({ amount, currency, processId })), total: rows.length, totals: sumCanonicalMoney(rows) };
 }
+
+export function exportBillingCsv(report: ReturnType<typeof buildBillingReport>): string {
+  if (report.items.length !== report.total) throw new Error("INCOMPLETE_BILLING_EXPORT");
+  const cell = (value: string) => `"${(/^[=+@\-\t\r]/.test(value) ? "'" + value : value).replace(/"/g, '""')}"`;
+  const lines = [cell(report.notice), "Processo,Moeda,Valor", ...report.items.map((item) => [item.processId, item.currency, item.amount].map(cell).join(",")), ["Total", report.totals.currency ?? "", report.totals.total].map(cell).join(",")];
+  return lines.join("\r\n") + "\r\n";
+}
