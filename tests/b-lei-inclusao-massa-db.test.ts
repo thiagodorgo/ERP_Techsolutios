@@ -78,12 +78,12 @@ if (!connectionString) {
     return { tenantId: tenant.id, ...ids };
   }
 
-  async function seedProcess(t: TenantCtx, enteredDaysAgo: number): Promise<Ctx> {
+  async function seedProcess(t: TenantCtx, enteredDaysAgo: number, status: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE" = "ACTIVE_CUSTODY"): Promise<Ctx> {
     const enteredAt = ago(enteredDaysAgo);
     const processId = await withTenantRls(admin, t.tenantId, async (tx) => {
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-        VALUES (${t.tenantId}::uuid, ${t.profileId}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, 0, NULL)
+        VALUES (${t.tenantId}::uuid, ${t.profileId}::uuid, 'Autoridade', true, 'Placa adulterada', ${status}, ${enteredAt}, 0, NULL)
         RETURNING id`;
       const payload = { from: null, to: "IN_REMOVAL" };
       const prevHash = genesisHash(t.tenantId, process.id);
@@ -238,7 +238,7 @@ if (!connectionString) {
 
   test("T-02 · P-LEILAO-VENDA-DIVIDA-ZERO: arremate grava a dívida real (150,00), não 0,00", async () => {
     const t = await seedTenant("t02");
-    const ctx = await seedProcess(t, 90);
+    const ctx = await seedProcess(t, 90, "AUCTION_ELIGIBLE");
 
     const auction = await createDefaultAuctionService();
     const edict = (round = 1) => ({
@@ -267,7 +267,8 @@ if (!connectionString) {
     const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
     const charge = await createDefaultChargeService();
     const guia = await charge.getStatement(actor(ctx), ctx.processId, new Date());
-    assert.equal(attempts[0]!.debt_snapshot_amount, guia.balance,
+    assert.equal(Math.round(Number(guia.balance) * 100), 15000);
+    assert.equal(Math.round(Number(attempts[0]!.debt_snapshot_amount) * 100), Math.round(Number(guia.balance) * 100),
       `dívida do arremate deve ser igual à guia (${guia.balance}), não 0,00; got ${attempts[0]!.debt_snapshot_amount}`);
     assert.ok(Number(attempts[0]!.debt_snapshot_amount) > 0, "dívida real > 0 (o bug gravava 0,00)");
     assert.ok(attempts[0]!.debt_snapshot_at !== null, "debt_snapshot_at gravado");
