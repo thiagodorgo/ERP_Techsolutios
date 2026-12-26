@@ -29,7 +29,7 @@ test("T-F12-DB — app Prisma, sessão JWT e portas da vistoria de custódia", {
       return row!.id;
     };
     const tenant = await one(
-      "INSERT INTO tenants (name,slug,modules) VALUES ($1,$1,ARRAY['patios']) RETURNING id::text",
+      "INSERT INTO tenants (name,slug,modules) VALUES ($1,$1,ARRAY['patios','tenant_checklist']) RETURNING id::text",
       `f12-${tag}`,
     );
     const profile = await one(
