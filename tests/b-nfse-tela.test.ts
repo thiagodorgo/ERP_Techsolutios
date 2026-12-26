@@ -288,3 +288,13 @@ test("T-03 M07-07: relatório compartilha filtros e não trunca", async () => {
   assert.equal(report.totalAmountCents, 1300);
 });
 
+test("T-03 M07-07: relatório recusa conjunto acima do limite", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (let i = 0; i < 101; i++) repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", totalAmount: "1.00" }) as never);
+  await assert.rejects(serviceScoped([yardId]).reportFiscalDocuments(actor(tenantId), {}), (error: { reason?: string }) => error.reason === "report_limit_exceeded");
+});
+
