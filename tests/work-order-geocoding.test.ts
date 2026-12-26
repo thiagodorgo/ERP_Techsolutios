@@ -126,3 +126,18 @@ test("teto de geocodificação consome organização e global antes de acessar o
   assert.match(keys[0]!, /:tenant-a:geocode$/);
   assert.match(keys[1]!, /:global:geocode$/);
 });
+
+test("teto de organização impede contador global e chamada ao provedor", async () => {
+  const { buildGeocodeCapConsumer } = await import("../src/modules/work-orders/geocoding/geocoder.factory.js");
+  const keys: string[] = [];
+  const redis = { command: async (_command: string, ...args: readonly string[]) => { keys.push(args[2]!); return 2; } };
+  let calls = 0;
+  const geocoder = new AmazonLocationGeocoder({
+    client: { geocode: async () => { calls += 1; return HIT; } },
+    consumeCap: buildGeocodeCapConsumer(redis, 1, 1),
+  });
+  await assert.rejects(() => geocoder.geocode({ address: "A" }, "tenant-a"), GeocoderUnavailableError);
+  assert.equal(calls, 0);
+  assert.equal(keys.length, 1);
+  assert.match(keys[0]!, /:tenant-a:geocode$/);
+});

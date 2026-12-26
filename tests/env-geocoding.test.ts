@@ -98,3 +98,14 @@ test("R11: desenvolvimento + geocoding ligado → permitido (só prod é barrado
   });
   assert.equal(result.success, true);
 });
+
+test("geocoding usa somente o provedor previsto por default", () => {
+  assert.equal(envSchema.parse({ NODE_ENV: "development" }).GEOCODING_PROVIDER, "amazon-location");
+  assert.equal(envSchema.safeParse({ NODE_ENV: "development", GEOCODING_PROVIDER: "other" }).success, false);
+});
+
+test("produção ligada rejeita região vazia mesmo com chave", () => {
+  const result = envSchema.safeParse({ ...PROD_BASE, GEOCODING_ENABLED: "true", AWS_LOCATION_SERVER_KEY: "test-key", AWS_LOCATION_REGION: "" });
+  assert.equal(result.success, false);
+  if (!result.success) assert.ok(result.error.issues.some((issue) => issue.path.includes("AWS_LOCATION_REGION")));
+});
