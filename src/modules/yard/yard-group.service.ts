@@ -77,7 +77,12 @@ export class YardGroupService {
     const name = parseYardGroupName(body.name);
     const clash = await this.repository.findActiveByName(actor.tenantId, name);
     if (clash) throw yardGroupDuplicateName();
-    return this.repository.create({ tenantId: actor.tenantId, name, createdBy: actor.userId, updatedBy: actor.userId });
+    try {
+      return await this.repository.create({ tenantId: actor.tenantId, name, createdBy: actor.userId, updatedBy: actor.userId });
+    } catch (error) {
+      if (isUniqueNameViolation(error)) throw yardGroupDuplicateName();
+      throw error;
+    }
   }
 
   async update(actor: YardActorContext, groupId: string, body: RawRecord): Promise<YardGroup> {
@@ -103,7 +108,10 @@ export class YardGroupService {
       result = outcome.group;
     }
     if (name !== existing.name) {
-      const renamed = await this.repository.rename(actor.tenantId, groupId, name, actor.userId);
+      const renamed = await this.repository.rename(actor.tenantId, groupId, name, actor.userId).catch((error: unknown) => {
+        if (isUniqueNameViolation(error)) throw yardGroupDuplicateName();
+        throw error;
+      });
       if (!renamed) throw yardGroupNotFound();
       result = renamed;
     }
@@ -142,6 +150,12 @@ function parseYardGroupName(value: unknown): string {
 
 function yardGroupNotFound(): YardError {
   return new YardError(404, "YARD_GROUP_NOT_FOUND", "not_found", "Yard group was not found.");
+}
+
+function isUniqueNameViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("code" in error) || error.code !== "P2002") return false;
+  const target = "meta" in error && error.meta && typeof error.meta === "object" && "target" in error.meta ? error.meta.target : undefined;
+  return Array.isArray(target) ? target.includes("name") : typeof target === "string" && target.includes("yard_groups_tenant_id_name_active_key");
 }
 
 function yardGroupDuplicateName(): YardError {
