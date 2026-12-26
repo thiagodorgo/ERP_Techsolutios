@@ -641,6 +641,8 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       stockItemId: parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId"),
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+      paymentMode: (body.payment_mode ?? body.paymentMode) as string | undefined,
+      paymentDueDate: (body.payment_due_date ?? body.paymentDueDate) as string | undefined,
     }),
   };
 }
