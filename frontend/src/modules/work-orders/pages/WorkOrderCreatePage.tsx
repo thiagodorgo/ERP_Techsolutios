@@ -43,7 +43,7 @@ export function WorkOrderCreatePage() {
     <section className="page-stack work-orders-page">
       <header className="page-heading">
         <span>Ordens de Serviço</span>
-        <h1><ClipboardList size={24} /> Nova OS</h1>
+        <h1><ClipboardList size={24} /> Inserir chamado</h1>
         <p>Crie uma ordem operacional para despacho, checklist futuro e acompanhamento no mapa.</p>
       </header>
       {error ? (
