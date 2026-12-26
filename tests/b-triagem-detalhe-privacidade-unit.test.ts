@@ -11,7 +11,7 @@ function setup() {
   const tx = {
     userAccessScope: { findMany: async () => [{ id: "scope", scope_type: "YARD", yard_id: "a", branch_id: null, team_id: null, jurisdiction_profile_id: null }] },
     $executeRaw: async (sql: TemplateStringsArray) => { const text = sql.join("?"); if (!text.includes("set_config")) writes.push(text); return 1; },
-    $queryRaw: async (sql: any) => { const text = Array.isArray(sql) ? sql.join("?") : sql.sql; if (text.includes("authority_credentials") && !text.includes("authority_removal_requests")) return []; return [row]; },
+    $queryRaw: async (sql: any) => { const text = Array.isArray(sql) ? sql.join("?") : sql.sql; if (text.includes("SELECT r.id") || (text.includes("authority_credentials") && !text.includes("authority_removal_requests"))) return []; return [row]; },
   };
   const client = { $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
   return { row, writes, repository: new PrismaAuthorityRemovalQueueRepository(client) };
@@ -38,4 +38,11 @@ test("abrir novidade acessível remove o sinal", async () => {
   await repository.find(actor, "pedido", true);
   assert.equal(writes.length, 1);
   assert.match(writes[0]!, /new_info_at = NULL/);
+});
+
+test("detalhe de pedido absorvido oculta principal fora do alcance", async () => {
+  const { repository, row } = setup();
+  row.merged_into_id = "principal-inacessivel";
+  const detail = await repository.find(actor, "pedido", false);
+  assert.equal(detail?.mergedIntoId, null);
 });

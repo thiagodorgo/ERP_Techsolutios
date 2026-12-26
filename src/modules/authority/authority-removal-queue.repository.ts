@@ -114,6 +114,14 @@ export class PrismaAuthorityRemovalQueueRepository {
       `);
       const row = rows[0];
       if (!row) return undefined;
+      let visibleMergedId = row.merged_into_id;
+      if (visibleMergedId) {
+        const principal = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT r.id ${ITEM_FROM}
+          WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${visibleMergedId}::uuid
+            AND ${buildRemovalYardAccessPredicate(reach)}`);
+        if (principal.length === 0) visibleMergedId = null;
+      }
       const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, entry));
       const credentialIds = [...new Set(joinedEntries.map((entry) => entry.credentialId))];
       const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
@@ -125,7 +133,7 @@ export class PrismaAuthorityRemovalQueueRepository {
           UPDATE authority_removal_requests SET new_info_at = NULL
           WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND new_info_at = ${row.new_info_at}`;
       }
-      return toAuthorityRemovalDetail({ ...row, joined_entries: joinedEntries }, new Map(credentials.map((item) => [item.id, item.authority_name])), actor);
+      return toAuthorityRemovalDetail({ ...row, merged_into_id: visibleMergedId, joined_entries: joinedEntries }, new Map(credentials.map((item) => [item.id, item.authority_name])), actor);
     });
   }
 

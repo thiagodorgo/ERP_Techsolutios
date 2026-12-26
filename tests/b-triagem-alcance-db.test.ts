@@ -293,4 +293,19 @@ if (!databaseUrl) {
     assert.ok(!JSON.stringify(resposta.body).includes("conteúdo protegido"));
     assert.deepEqual((await linha(m, pedido.id)).new_info_at, antes.new_info_at);
   });
+  test("TRI detalhe de absorvido não revela principal fora do alcance", async () => {
+    const m = await mundo();
+    const primeiro = await novaCredencial(m, m.unidade);
+    const segundo = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2));
+    const plate = novaPlaca();
+    assert.equal((await pedir(m, primeiro, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, segundo, { ...COMPLETO, plate })).status, 200);
+    const principal = (await linhasDa(m, primeiro))[0]!;
+    const absorvido = (await linhasDa(m, segundo))[0]!;
+    assert.equal(absorvido.merged_into_id, principal.id);
+    const operador = await pessoa(m, "operator", { patios: [m.p2] });
+    const resposta = await noConsole(m, operador, "GET", `/${absorvido.id}`);
+    assert.equal(resposta.status, 200);
+    assert.equal(resposta.body.data.mergedIntoId, null);
+  });
 }
