@@ -150,6 +150,16 @@ const titleInput = (m: Mounted) => {
   const label = one(m, (el) => el.localName === "label" && text(el).trim() === "Título", "campo Título");
   return elements(label, (el) => el.localName === "input")[0]!;
 };
+/** O chamado só nasce completo: origem, proprietário, placa, modelo e cor (o pátio fica para cada teste escolher). */
+const fillCall = async (m: Mounted) => {
+  const field = (label: string, tag: "input" | "select") =>
+    elements(one(m, (el) => el.localName === "label" && text(el).trim().startsWith(label), `campo ${label}`), (el) => el.localName === tag)[0]!;
+  await change(field("Origem do chamado", "select"), "presencial");
+  await change(field("Nome do cliente", "input"), "Pessoa Sintética");
+  await change(field("Placa do veículo", "input"), "ABC1D23");
+  await change(field("Modelo do veículo", "input"), "Modelo Sintético");
+  await change(field("Cor do veículo", "input"), "Branca");
+};
 const optionLabels = (select: MiniDomElement) => elements(select, (el) => el.localName === "option").map((el) => text(el));
 
 const NEW = "work-order-yard";
@@ -179,6 +189,7 @@ test("T-11 Nova OS pede o pátio responsável: um pátio só vem preenchido, só
   const card = one(m, (el) => (el.getAttribute("class") ?? "").includes("ui-card") && text(el).startsWith("Identificação"), "cartão Identificação");
   assert.match(text(card), /^IdentificaçãoPátio responsável \*/, "é o primeiro campo da Identificação");
   await change(titleInput(m), "Remoção de teste");
+  await fillCall(m);
   await submit(m);
   assert.deepEqual(sent.map((call) => [call.path, call.body.yard_id]), [["/work-orders", NORTE.id]]);
   assert.equal(location, "/work-orders/os-9");
@@ -191,6 +202,7 @@ test("T-11 Nova OS pede o pátio responsável: com vários, nada vem marcado e n
   assert.equal(propsOf(byId(m, NEW)).value, "");
   assert.deepEqual(optionLabels(byId(m, NEW)), ["Escolha o pátio", NORTE.name, SUL.name]);
   await change(titleInput(m), "Remoção de teste");
+  await fillCall(m);
   await submit(m);
   assert.equal(sent.length, 0, "sem pátio, nada sai da tela");
   says(m, CHOOSE);
@@ -244,6 +256,7 @@ test("T-11 Nova OS pede o pátio responsável: a recusa do servidor mantém o di
   const m = await mount(page);
   await change(titleInput(m), "Título digitado");
   await change(byId(m, NEW), SUL.id);
+  await fillCall(m);
   await submit(m);
   says(m, "Nada foi gravado. Tente de novo em instantes.");
   assert.deepEqual([propsOf(byId(m, NEW)).value, yardReads], [SUL.id, 1], "ocupado: a escolha fica");
@@ -351,13 +364,14 @@ test("T-11 Nova OS pede o pátio responsável: lista e detalhe dizem o pátio, e
   assert.deepEqual(adaptWorkOrderYardOptions({ data: { yards: [] } }), []);
 });
 
-test("[CA-01] chamado mostra título e origens com as três preferências de aparência", async () => {
+test("[CA-01] chamado mostra título e origens num layout só, qualquer que seja a aparência salva", async () => {
   for (const appearance of ["A", "B", "C"] as const) {
     serve({ yards: [yards(NORTE)] });
     const m = await mount(page, OPERATOR, appearance);
     try {
-      const screen = one(m, (el) => el.getAttribute("data-appearance") === appearance, "aparência ativa");
-      assert.ok(screen);
+      // D-DONO-2112-TELAS-UMA-APARENCIA: a preferência salva da lista não muda a tela de criação.
+      const variants = elements(m.container, (el) => el.getAttribute("data-appearance") !== null || /work-order-create--/.test(el.getAttribute("class") ?? String(propsOf(el).className ?? "")));
+      assert.deepEqual(variants, [], `layout único com a preferência ${appearance}`);
       const headings = elements(m.container, (el) => el.localName === "h1");
       assert.equal(text(headings[0]).trim(), "Inserir chamado", appearance);
       const origin = one(m, (el) => el.localName === "label" && text(el).includes("Origem do chamado"), "origem");

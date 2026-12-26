@@ -192,8 +192,11 @@ test("diálogo de chamado trata carga, erro, 403, repetição e resposta tardia 
       assert.match(text(page.container), /Consultando liberação/);
       await act(async () => grantRequests.shift()!(json(403, { error: { code: "FORBIDDEN", message: "sem permissão" } })));
       await settle();
-      assert.match(text(page.container), /Não foi possível consultar a liberação/);
-      await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Tentar novamente")[0]);
+      assert.match(text(page.container), /Acesso não permitido/);
+      assert.doesNotMatch(text(page.container), /Consultando liberação|Acesso efetivo:/);
+      assert.equal(elements(page.container, (el) => el.localName === "button" && ["Tentar novamente", "Ligar", "Desligar"].includes(text(el).trim())).length, 0, "sem permissão não há o que repetir nem ligar");
+      await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Fechar")[0]);
+      await open();
       const oldResponse = grantRequests.shift()!;
       await press(elements(page.container, (el) => el.localName === "button" && text(el).trim() === "Fechar")[0]);
       assert.equal(dom.doc.activeElement, trigger, "foco volta ao acionador");

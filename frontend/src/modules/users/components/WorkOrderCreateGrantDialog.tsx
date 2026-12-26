@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Modal } from "../../../components/ui";
+import { ApiError } from "../../../services/api/client";
 import { setWorkOrderCreateGrant } from "../users.service";
 import { useUserPermissionGrants } from "../useUserPermissionGrants";
 import type { User, UsersApiContext } from "../users.types";
@@ -7,7 +8,7 @@ import type { User, UsersApiContext } from "../users.types";
 export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose }: {
   readonly user: User; readonly context: UsersApiContext; readonly baseAllowed: boolean; readonly onClose: () => void;
 }) {
-  const { grants, setGrants, error, setError, retry } = useUserPermissionGrants(context, user.id);
+  const { grants, setGrants, error, setError, forbidden, setForbidden, retry } = useUserPermissionGrants(context, user.id);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
   const [expiry, setExpiry] = useState("");
@@ -38,23 +39,30 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
       setGrants(result);
       if (isAllowed === (effect === "allow")) setNotice("Liberação atualizada. As sessões desta pessoa foram encerradas.");
       else setError("A consulta não confirmou o acesso solicitado. Revise e tente novamente.");
-    } catch {
+    } catch (failure) {
       if (!mounted.current) return;
       setGrants(null);
-      setError("Não foi possível concluir a alteração. Consulte novamente e tente outra vez.");
+      if (failure instanceof ApiError && failure.status === 403) setForbidden(true);
+      else setError("Não foi possível concluir a alteração. Consulte novamente e tente outra vez.");
     } finally { if (mounted.current) setBusy(false); }
   }
   return <div ref={dialogRoot} className="work-order-grant-dialog"><Modal title="Inserir chamado" size="lg" open onClose={onClose}>
     <p>{user.name}</p>
-    {grants ? <p>Acesso efetivo: {effective ? "ligado" : "desligado"}</p> : error ? null : <p>Consultando liberação…</p>}
+    {grants ? <p>Acesso efetivo: {effective ? "ligado" : "desligado"}</p> : error || forbidden ? null : <p>Consultando liberação…</p>}
+    {forbidden ? <Alert title="Acesso não permitido" tone="warning">O seu acesso não permite mudar esta liberação. Peça ao administrador.</Alert> : null}
     {error ? <Alert title="Não foi possível concluir" tone="danger">{error}</Alert> : null}
     {notice ? <p role="status">{notice}</p> : null}
     {grants ? <div className="form-section">
-      <Input label="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} />
-      <Input label="Validade (opcional)" type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
+      <div className="form-grid">
+        <Input label="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} />
+        <Input label="Validade (opcional)" type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
+      </div>
       <p>Início: agora. Sem validade, a liberação é permanente.</p>
-      <Button type="button" disabled={busy} onClick={() => void change(effective ? "deny" : "allow")}>{effective ? "Desligar" : "Ligar"}</Button>
-    </div> : error ? <Button type="button" onClick={retry}>Tentar novamente</Button> : null}
-    <Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>
+    </div> : null}
+    <div className="work-order-grant-dialog__actions">
+      <Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>
+      {grants ? <Button type="button" disabled={busy} onClick={() => void change(effective ? "deny" : "allow")}>{effective ? "Desligar" : "Ligar"}</Button>
+        : error ? <Button type="button" onClick={retry}>Tentar novamente</Button> : null}
+    </div>
   </Modal></div>;
 }

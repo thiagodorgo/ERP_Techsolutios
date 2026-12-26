@@ -331,8 +331,38 @@
   min-height: 44px;
 }
 
-.work-order-grant-dialog .ui-modal > header button {
+.work-order-grant-dialog button {
   min-width: 44px;
+}
+
+.work-order-grant-dialog .ui-input:focus-within {
+  outline: 2px solid var(--color-core-accent);
+  outline-offset: 1px;
+}
+
+.work-order-grant-dialog .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 768px) {
+  .work-order-grant-dialog .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.work-order-grant-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+/* Alvos de toque de 44 px na criação do chamado e nas ações do detalhe de Usuários. */
+.work-order-create form .ui-input,
+.work-order-create form .ui-select select,
+.work-order-create form .ui-button,
+.users-detail-actions .pat-btn {
+  min-height: 44px;
 }
 
 .ui-button {
@@ -9745,11 +9775,3 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .caixa-patio__recebimentos b { flex: none; font-variant-numeric: tabular-nums; }
 .caixa-patio__quem { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* fim B-FECHA-BALCAO-QUITACAO-TELA (C1b) */
-
-/* Chamado: três arranjos sobre o mesmo formulário e estado. */
-@media (min-width: 1200px) {
-  .work-order-create--b .work-order-form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-.work-order-create--c .work-order-form-grid { grid-template-columns: minmax(0, 1fr); }
-.work-order-create--c .work-order-form-grid > * { width: 100%; }
-.work-order-grant-dialog button { min-width: 44px; min-height: 44px; }
