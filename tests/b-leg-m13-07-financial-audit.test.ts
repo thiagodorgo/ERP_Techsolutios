@@ -6,11 +6,16 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 
 test("T-B01 seleciona somente a allowlist financeira", async () => {
   await withApi(async ({ baseUrl, store, seed }) => {
-    const actions = ["financial_account.deleted", "financial_entry.deleted", "financial_entry.reversed", "financial_title.deleted", "other.deleted"];
+    const actions = ["charging.settlement_reversed", "cheque.cancelled", "cheque.deleted", "work_order.financial_item_deleted", "financial_account.deleted", "financial_entry.deleted", "financial_entry.reversed", "financial_title.deleted", "other.deleted"];
     actions.forEach((action, i) => saveEvent(store, { id: `e${i}`, action, actor_user_id: seed.adminA.id, tenant_id: seed.tenantA.id, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, i)) }));
     const result = await get(baseUrl, "/api/v1/audit-events?eventClass=financial_adjustment", authHeaders(seed.tenantA, seed.adminA, "tenant_admin"));
     assert.equal(result.status, 200);
-    assert.deepEqual(result.body.data.map((e: { action: string }) => e.action).sort(), actions.slice(0, 4).sort());
+    assert.deepEqual(result.body.data.map((e: { action: string }) => e.action).sort(), actions.slice(0, 8).sort());
+    const porAcao = new Map(result.body.data.map((e: { action: string; kind: string; description: string }) => [e.action, e]));
+    assert.equal((porAcao.get("charging.settlement_reversed") as { kind: string }).kind, "reversal");
+    assert.equal((porAcao.get("cheque.cancelled") as { kind: string }).kind, "cancellation");
+    assert.equal((porAcao.get("cheque.deleted") as { kind: string }).kind, "deletion");
+    assert.ok(result.body.data.every((e: { description: string }) => e.description !== "Ajuste financeiro"));
   });
 });
 
