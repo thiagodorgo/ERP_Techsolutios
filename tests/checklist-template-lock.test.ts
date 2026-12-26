@@ -289,7 +289,7 @@ test("CE-9a/9b/9c/9d/9e (REST): status com vistoria viva só vai para inativo; p
     assert.equal(republish.body.data.version, current.version + 1);
 
     // CE-9e — sem viva, rascunho ↔ inativo livres.
-    const free = await createDraftTemplate(baseUrl, h);
+    const free = await createDraftTemplate(baseUrl, h, "Rascunho sem vistoria");
     let freeCurrent = (await requestJson(baseUrl, `/api/v1/tenant/checklists/${free.id}`, { headers: h })).body.data;
     for (const status of ["inactive", "draft"]) {
       const moved = await requestJson(baseUrl, `/api/v1/tenant/checklists/${free.id}`, {
@@ -568,12 +568,12 @@ function idOf(template: TemplateBody, key: string): string {
   return template.components.find((item) => item.componentKey === key)!.id;
 }
 
-async function createDraftTemplate(baseUrl: string, h: Record<string, string>): Promise<{ id: string }> {
+async function createDraftTemplate(baseUrl: string, h: Record<string, string>, name = "Rascunho de trava"): Promise<{ id: string }> {
   const created = await requestJson(baseUrl, "/api/v1/tenant/checklists", {
     method: "POST",
     headers: h,
     body: {
-      name: "Rascunho de trava",
+      name,
       type: "towing_collection",
       schema: { sections: [{ name: "Veículo" }] },
       components: [
