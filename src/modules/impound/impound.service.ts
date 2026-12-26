@@ -73,6 +73,7 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
+import { SIMPLE_PREENTRY_MODE, normalizeSimplePreentry } from "./impound.preentry.js";
 import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-correction.js";
 import {
   createDefaultEntryOptionReaders,
@@ -859,6 +860,8 @@ export class ImpoundService {
   // do perdedor se desfaz inteira e ele relê. Qualquer recusa relê a chave: tarifa mudada ou autorização vencida depois do
   // primeiro envio não transformam a repetição em erro.
   async openOrReplay(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
+    const mode = body.entry_mode;
+    if (mode === SIMPLE_PREENTRY_MODE) return this.createSimplePreentry(actor, body); // EM-M1003-B-R2:web-gate
     const opening = await this.resolveOpening(actor, body);
     const openActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
     const key = openActionId === undefined ? undefined : { openActionId, openRequestHash: impoundOpenRequestHash(body, OPEN_REQUEST_PARSERS) };
@@ -873,6 +876,12 @@ export class ImpoundService {
       if (late === undefined) throw error;
       return { process: late, replayed: true };
     }
+  }
+
+  private async createSimplePreentry(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
+    const input = normalizeSimplePreentry(body);
+    const opening = await this.resolveOpening(actor, input);
+    return { process: await this.createOnce(actor, input, opening, undefined), replayed: false };
   }
 
   // A chave só devolve o processo ao MESMO autor, com o MESMO pedido, com o pátio ainda ao alcance e se ele não foi anulado. Fora disso, 409; o
@@ -920,7 +929,10 @@ export class ImpoundService {
     const scope = await this.resolveScope(actor);
     // B-LEG-M12-12 — pátio da entrada manual: informado ou herdado do recorte do usuário (0 no velho).
     const yardId = this.resolveEntryYardId(body, scope);
-    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
+    const simple = body.entry_mode === SIMPLE_PREENTRY_MODE;
+    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId }) ||
+      (simple && (!canAccessRequiredYard(scope, yardId) ||
+        (!scope.organizationWide && scope.authorityIds.size > 0 && !scope.authorityIds.has(profileId))))) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     return { vehicleUnidentified, vehiclePlate, vehicleChassis, vehicleRenavam, unidentifiedReason, profileId, scope, yardId };
@@ -956,16 +968,18 @@ export class ImpoundService {
       parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
       vehicleTypeId,
     );
-    const charges = await this.resolveEntryCharges(actor, body, {
+    const simple = body.entry_mode === SIMPLE_PREENTRY_MODE;
+    const charges = simple ? [] : await this.resolveEntryCharges(actor, body, {
       profileId,
       yardId,
       vehicleCategory,
       date: entryDate.declaredAt ?? now,
     });
-    const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
+    const financeira = simple ? undefined : await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
     if (warnOpenProcess && !confirmOpenProcess) await this.assertNoOpenSamePlate(actor, scope, yardId, vehiclePlate);
     const created = await this.repository.createProcess({
       tenantId: actor.tenantId,
+      simplePreentry: simple,
       vehiclePlate,
       vehicleChassis,
       vehicleRenavam,
@@ -1019,8 +1033,9 @@ export class ImpoundService {
         payload: {
           from: null,
           to: "IN_REMOVAL",
-          reason: "process_opened",
-          ...(entryDate.declaredAt
+          reason: simple ? "simple_preentry_created" : "process_opened",
+          ...(simple ? { source: "RECEPTION_WEB" } : {}),
+          ...(!simple && entryDate.declaredAt
             ? {
                 entryDate: {
                   declaredAt: entryDate.declaredAt.toISOString(),
@@ -1034,7 +1049,8 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
-    return this.withEntryBranchNames(actor.tenantId, created);
+    // A criação simples não faz leitura que possa falhar após o commit.
+    return simple ? created : this.withEntryBranchNames(actor.tenantId, created);
   }
 
   // B-LEG-M12-12C §3.2 — data de entrada declarada na criação. Ordem obrigatória: parse → futura → dia de negócio

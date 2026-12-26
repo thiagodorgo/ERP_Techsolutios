@@ -510,6 +510,7 @@ export type ExitDocumentEntry = {
 export type ImpoundOpenAction = { readonly openActionId: string; readonly openRequestHash: string };
 
 export type CreateImpoundProcessInput = {
+  readonly simplePreentry?: boolean;
   readonly id?: string;
   readonly tenantId: string;
   readonly vehiclePlate?: string;

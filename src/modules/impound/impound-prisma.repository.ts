@@ -228,6 +228,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
+    if (input.simplePreentry) {
+      if (!input.yardId) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+      const [yard, profile] = await Promise.all([
+        this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: input.yardId }, select: { id: true } }),
+        this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId }, select: { id: true } }),
+      ]);
+      if (!yard || !profile) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
     let created;
     try {

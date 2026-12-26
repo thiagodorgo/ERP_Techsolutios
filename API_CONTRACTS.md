@@ -1,5 +1,13 @@
 # API_CONTRACTS.md — Contratos REST `/api/v1` (ERP Techsolutions)
 
+## Pré-entrada simples da recepção (`impound_simple_preentry@2026-12-14.em-m1003-b`)
+
+`POST /api/v1/impound-processes`, protegido por `impound:create`, aceita `entry_mode: "simple_preentry"`. Sem esse discriminador o contrato anterior é preservado. A organização é a do ator; `tenant_id` no corpo é ignorado. O pátio precisa estar no recorte, assim como a autoridade quando houver recorte de autoridade.
+
+O corpo aceita `profile_id`, `origin_authority`, `vehicle_unidentified`, `yard_id`, os identificadores `vehicle_plate`/`vehicle_chassis`/`vehicle_renavam` ou `unidentified_reason`, os campos mínimos `vehicle_brand`, `vehicle_model`, `vehicle_color`, `removal_document_number` e os opcionais de recepção listados na allowlist do servidor. Pátio omitido é derivado apenas se houver um único no recorte. `declared_entered_at` segue as regras de data declarada; não inicia a custódia. Campos financeiros, inclusive zero e listas vazias, retornam **novo** `422 simple_preentry_money_forbidden`; chaves desconhecidas, `400 unknown_field`. OS, status e datas efetivas não são aceitos. Pátio/perfil fora do recorte ou de outra organização: `404 not_found`. Os campos mínimos preservam `400 required_field` por campo.
+
+Sucesso `201 { data, replayed: false, warnings: [] }`: `data` é o DTO de recepção sem hash nem dados financeiros, com `preentrySource: "RECEPTION_WEB"`, `status: "IN_REMOVAL"`, `enteredAt: null` e `serviceOrderId: null`. Processo e evento mínimo de abertura são atômicos; não se criam encargos nem evento financeiro. O vínculo posterior de OS e a tela não fazem parte desta entrega.
+
 ## Migração M11 — contrato ainda não operacional
 
 O bloco `B-LEG-M11-01` registra em `docs/migracao-legado/m11/contrato.md` o inventário de identidade, categorias, telas e permissões do sistema anterior. O registro é **não operacional**: não cria endpoint, payload, status HTTP nem permissão ativa. Os endpoints futuros entram neste arquivo somente no bloco funcional que os implementar; até lá, valem apenas as rotas existentes de usuários e papéis e suas guardas reais no backend.
