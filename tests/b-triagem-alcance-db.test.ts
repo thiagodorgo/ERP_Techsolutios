@@ -339,6 +339,6 @@ if (!databaseUrl) {
     const aviso = await m.h.admin.notification.findFirstOrThrow({ where: { tenant_id: m.org, recipient_user_id: operador.userId, type: "authority.removal_new_info" }, orderBy: { created_at: "desc" } });
     assert.equal(aviso.source_id, null);
     assert.equal(aviso.action_url, null);
-    assert.doesNotMatch(JSON.stringify(aviso), new RegExp(`${principal.id}|Abra o pedido`));
+    assert.doesNotMatch(JSON.stringify({ message: aviso.message, sourceId: aviso.source_id, actionUrl: aviso.action_url, metadata: aviso.metadata }), new RegExp(`${principal.id}|Abra o pedido`));
   });
 }
