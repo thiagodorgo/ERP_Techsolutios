@@ -62,7 +62,7 @@ if (!connectionString) {
   const deOutra = { item: "", movimento: "", contagem: "" };
   // Orçamento (PR 2) — cenários de pátio efetivo da OS.
   const orc = {} as {
-    catalogo: string; patioA: string; patioB: string; unidadeA: string; unidadeSem: string;
+    catalogo: string; catalogo2: string; patioA: string; patioB: string; unidadeA: string; unidadeSem: string;
     wos: Record<string, string>; orcs: Record<string, string>; doPatioB: Pessoa; autorB: Pessoa;
   };
   // Números que não aparecem por acaso em id, data ou quantidade.
@@ -161,6 +161,10 @@ if (!connectionString) {
 
     // ---- Orçamento (PR 2): pátios, unidade, OSs, pessoas e orçamentos ----
     const catalogo = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Orçamento sintético" } });
+    // 2º catálogo: a chave natural de service_quotes (tenant, work_order, service_catalog, ativo) proíbe um 2º
+    // orçamento ativo para a MESMA OS e MESMO catálogo. Os cenários T-OE-02 que reusam as OSs já cobertas em
+    // `orc.orcs` usam este catálogo para não colidir.
+    const catalogo2 = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Orçamento sintético 2" } });
     const filialB = await admin.branch.create({ data: { tenant_id: org, name: "Filial B", code: `B${randomUUID().slice(0, 6)}`, kind: "SETOR" } });
     const patioB = await admin.yard.create({ data: { tenant_id: org, branch_id: filialB.id, name: "Pátio B", address: "Rua Dois" } });
     const unidadeA = await admin.authorityUnit.create({ data: { tenant_id: org, kind: "ORGAO", name: "Unidade A", default_yard_id: patio.id } });
@@ -199,6 +203,7 @@ if (!connectionString) {
 
     restritos["só do pátio B"] = await pessoa("orc-patio-b", { scope_type: "YARD", yard_id: patioB.id });
     orc.catalogo = catalogo.id;
+    orc.catalogo2 = catalogo2.id;
     orc.patioA = patio.id;
     orc.patioB = patioB.id;
     orc.unidadeA = unidadeA.id;
@@ -455,7 +460,7 @@ if (!connectionString) {
       ((await admin.$queryRawUnsafe(
         `INSERT INTO service_quotes (tenant_id, service_catalog_id, work_order_id, created_by, frozen_unit_price, frozen_total, quantity, price_source, status)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 100, 100, 1, 'manual', 'draft') RETURNING id::text`,
-        org, orc.catalogo, workOrderId, createdBy,
+        org, orc.catalogo2, workOrderId, createdBy,
       )) as Json[])[0]!.id as string;
 
     await t.test("rascunho sem OS: o autor vê, o colega do mesmo pátio não", async () => {
