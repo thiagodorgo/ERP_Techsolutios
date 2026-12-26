@@ -1,3 +1,5 @@
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { env } from "../../config/env.js";
 import { getMemoryOperatorProfileRepositoryForTests } from "../operator-profiles/operator-profile.service.js";
 import { createMemoryProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
@@ -62,6 +64,7 @@ export class CommissionService {
   constructor(
     private readonly repository: CommissionRepository,
     private readonly settlementCollaborators?: CommissionSettlementCollaborators,
+    private readonly usersReach = resolveUsersReach,
   ) {
     this.rateService = new CommissionRateService(repository);
   }
@@ -86,7 +89,12 @@ export class CommissionService {
     return this.rateService.getMyRate(actor);
   }
 
-  reconcileCommissions(actor: CommissionActorContext): Promise<CommissionReconcileCounts> {
+  async reconcileCommissions(actor: CommissionActorContext): Promise<CommissionReconcileCounts> {
+    // usuario-alvo=comissao-reconciliar
+    const { actorScope } = await this.usersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [] });
+    if (!actorScope.organizationWide) {
+      throw new CommissionError(403, "FORBIDDEN", "organization_scope_required", "Esta ação exige visão da organização.");
+    }
     return reconcileTenantCommissionsWithRepository(this.repository, actor.tenantId);
   }
 
@@ -338,6 +346,19 @@ export class CommissionService {
     // pertencem à organização (qualquer id ausente -> 404 calculation_not_found). Agrupa os ids por payee_id.
     const calculations = await this.repository.findCalculationsByIds(actor.tenantId, calculationIds);
     const byId = new Map(calculations.map((calculation) => [calculation.id, calculation]));
+
+    // usuario-alvo=comissao-liquidar
+    // A invisibilidade prevalece sobre a recusa de gestão e sobre os filtros da seleção.
+    const userIds = [...new Set(calculations.flatMap(row => row.payeeId ? [row.payeeId] : []))];
+    const { actorScope, scopeOf } = await this.usersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+    let denied = false;
+    for (const id of userIds) {
+      const target = scopeOf(id);
+      const same = isSamePerson(actor.userId, id);
+      if (!canReadUserTarget(actorScope, target, same)) throw calculationNotFoundError();
+      if (!canManageUserTarget(actorScope, target, same)) denied = true;
+    }
+    if (denied) throw new CommissionError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
 
     const lineById = new Map<string, SettlementLineResult>();
     const idsByPayee = new Map<string, string[]>();
