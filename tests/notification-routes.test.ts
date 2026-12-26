@@ -69,7 +69,7 @@ test("notification routes expose only the authenticated user's inbox", async () 
     assert.equal(list.body.data.length, 1);
     assert.equal(list.body.data[0].id, own.id);
     assert.equal(list.body.data[0].recipientUserId, undefined);
-    assert.deepEqual(list.body.data[0].metadata, { storageKey: "[REDACTED]" });
+    assert.deepEqual(list.body.data[0].metadata, {});
     assert.equal(unread.status, 200);
     assert.equal(unread.body.data.count, 1);
     assert.equal(crossUserRead.status, 404);

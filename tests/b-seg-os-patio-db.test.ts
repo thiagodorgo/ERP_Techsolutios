@@ -374,7 +374,7 @@ if (!connectionString) {
         publicar("sem-os", "field_dispatch.created", { entity_type: "field_dispatch", entity_id: randomUUID() }),
         publicar("os-p1", "work_order.status_changed", { entity_type: "work_order", entity_id: m.os.p1, to_status: "assigned" }),
         publicar("posicao", "field_location.updated", { entity_type: "field_operator_location", operator_user_id: doP1.userId }),
-        publicar("despacho-p1", "field_dispatch.status_changed", { entity_type: "field_dispatch", entity_id: m.despacho.p1, work_order_id: m.os.p1 }),
+        publicar("despacho-p1", "field_dispatch.status_changed", { entity_type: "field_dispatch", entity_id: m.despacho.p1, work_order_id: m.os.p1, operator_user_id: doP1.userId }),
       ];
       const ultimo = enviados.at(-1)!;
       assert.deepEqual(await streamP1.ate(ultimo), enviados.slice(3), "só o pátio 1 e a posição, na ordem");

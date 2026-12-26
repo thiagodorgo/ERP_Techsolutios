@@ -1057,7 +1057,7 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 | POST | `/mobile/field-locations` | `field_location:send` | Ingestão de localização de campo (mobile). |
 | GET | `/field-locations/latest` | `field_location:read` | Última posição conhecida por técnico. |
 | GET | `/field-locations/history` | `field_location:history` | Histórico de localização. |
-| GET | `/operations/field-events/health` · `/stream` | `field_location:read` | Saúde / stream (SSE) de eventos de campo em tempo real. |
+| GET | `/operations/field-events/health` · `/stream` | `field_location:read` | Saúde / stream (SSE) de eventos de campo em tempo real. **B-SEG-USUARIO-ALVO B0 (`field_ops_event_people_scope@2026-12.b-seg-usuario-alvo`):** o `field_ops_event` traz só `id`, `name`, `tenantId`, `correlationId`, `occurredAt` e `payload`; quem agiu (`actorId`) não sai mais. O `payload` traz só as chaves da lista do evento. Evento que cita pessoa (`operator_user_id`, `previous_operator_user_id`) só chega a quem alcança todas elas, pela regra de Usuários; se falta uma, o evento inteiro não chega. O alcance é lido a cada evento, e falha na leitura descarta aquele evento. A empresa inteira e o administrador sem alcance gravado recebem todos. |
 | GET/POST | `/tenant/checklists` (+ `/templates`, `/:checklistId`, `/:checklistId/publish`) | `tenant_checklists:read`/`create`/`update`/`publish` | Modelos de checklist da organização. |
 | GET | `/tenant/checklist-components` | `tenant_checklists:read` | Componentes reutilizáveis de checklist. |
 | GET | `/mobile/checklists/available` · `/:checklistId/render` | `checklist_runs:read`\|`create` | Checklists disponíveis / render para o app. |
@@ -2085,7 +2085,7 @@ Fonte: `notifications/notification.routes.ts`.
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
-| GET | `/notifications` · `/notifications/unread-count` | `notifications:read` | Central de notificações / contador de não-lidas. |
+| GET | `/notifications` · `/notifications/unread-count` | `notifications:read` | Central de notificações / contador de não-lidas. `metadata` traz só as chaves da lista do tipo do aviso, sem identidade de pessoa, inclusive nos avisos já gravados; tipo fora da lista sai com `{}` (B-SEG-USUARIO-ALVO B0). |
 | POST | `/notifications/:id/read` · `/notifications/read-all` · `/notifications/:id/archive` | `notifications:update` | Marca lida / lê todas / arquiva. |
 | POST | `/notifications/fleet-alerts/run` | `notifications:update` | Dispara varredura de alertas de frota. |
 | GET/POST/DELETE | `/notifications/scheduled` (+ `/central`, `/:id`) | `notifications:create` | Notificações agendadas (motor de notificação). |
