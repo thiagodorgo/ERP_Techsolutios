@@ -133,3 +133,10 @@ test("M04 agrupa motivos de espera por código fechado sem expor origem ou valor
     { sourceTable: "contas", sourceKeyRef: "ref-opaca", issueCode: "TEST_ROW", severity: "info", reason: "m04_linha_de_teste" },
   ]);
 });
+
+test("M04 preserva o valor original ao reter uma conta com dinheiro inválido", async () => {
+  const { projectLegacyM04AccountRow } = await import("../src/modules/legacy-import/importers/m04.js");
+  const result = projectLegacyM04AccountRow(compileLegacyM04ColumnPlan(rows), { ct_id: "42", ct_valor: "1,234" });
+  assert.equal(result.kind, "hold");
+  if (result.kind === "hold") assert.equal(result.original.ct_valor, "1,234");
+});

@@ -156,15 +156,15 @@ export function projectLegacyM04AccountAmount(value: string | null | undefined):
 
 export type LegacyM04AccountRowProjection =
   | { readonly kind: "ready"; readonly values: Readonly<Record<string, string | null>>; readonly amount?: Exclude<LegacyM04AccountAmountProjection, { kind: "hold" }> }
-  | { readonly kind: "hold"; readonly reason: string };
+  | { readonly kind: "hold"; readonly reason: string; readonly original: Readonly<Record<string, unknown>> };
 
 /** Compõe leitura e conversão sem efeitos externos nem gravação de dinheiro. */
 export function projectLegacyM04AccountRow(plan: readonly LegacyColumnPlan[], input: Readonly<Record<string, unknown>>): LegacyM04AccountRowProjection {
   const read = readLegacyM04Columns(plan, "contas", input);
-  if (read.kind === "hold") return read;
+  if (read.kind === "hold") return { ...read, original: input };
   if (!Object.hasOwn(read.values, "ct_valor")) return { kind: "ready", values: read.values };
   const amount = projectLegacyM04AccountAmount(read.values.ct_valor);
-  if (amount.kind === "hold") return { kind: "hold", reason: amount.reason };
+  if (amount.kind === "hold") return { kind: "hold", reason: amount.reason, original: input };
   return { kind: "ready", values: read.values, amount };
 }
 
