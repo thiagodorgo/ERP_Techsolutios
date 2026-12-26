@@ -1,8 +1,25 @@
 import { createHash } from "node:crypto";
 import { LEGACY_IMPORT_ISSUE_CODES, LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
-import { CUTOVER_DECISION_REFS, CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC, evaluateCutoverOrigins, isCutoverStage, matchesCutoverIdentity, type BoundCutoverOrigin, type CutoverFlowResult, type CutoverGateId, type CutoverGateReport, type CutoverIdentity, type CutoverOrigins, type GateEvidence, type ReadCutoverOrigins } from "./cutover-origins.js";
+import {
+  CUTOVER_DECISION_REFS,
+  CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC,
+  evaluateCutoverOrigins,
+  isCutoverStage,
+  matchesCutoverIdentity,
+  type BoundCutoverOrigin,
+  type CutoverFlowResult,
+  type CutoverGateId,
+  type CutoverGateReport,
+  type CutoverIdentity,
+  type CutoverOrigins,
+  type GateEvidence,
+  type ReadCutoverOrigins,
+} from "./cutover-origins.js";
 
 export type { CutoverGateReport } from "./cutover-origins.js";
+
+const capabilityIds: readonly string[] = Object.freeze(["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"]);
+const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
 
 /** F10a has no runtime readers. A submitted payload cannot provide its own proof. */
 export function validateCutoverReadiness(input: unknown): CutoverGateReport {
@@ -109,7 +126,7 @@ function collectIntakeEvidence(origins: CutoverOrigins): Partial<Record<CutoverG
       validOpaqueCode(id) && LEGACY_IMPORT_ISSUE_SEVERITIES.includes(severity) && LEGACY_IMPORT_ISSUE_STATES.includes(state)
     )) || issues.some(({ severity, state }) => severity === "blocking" && (state === "open" || state === "accepted"))) return;
     const pending = issues.filter(({ severity, state }) => severity !== "blocking" && (state === "open" || state === "accepted")).map(({ id }) => id);
-    if (!hasAcceptedPending({ count: pending.length, ids: pending, approvals, evaluated_at_utc }, "count", "ids", "approvals")) return;
+    if (approvals.length !== pending.length || !hasAcceptedPending({ count: pending.length, ids: pending, approvals, evaluated_at_utc }, "count", "ids", "approvals")) return;
     return [issues.map(({ id, severity, state }) => [id, severity, state]), approvals];
   });
   return evidence;
@@ -277,7 +294,6 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
   if (!hasAcceptedPending(input, "optional_media_pending", "optional_media_ids", "optional_media_approvals")) blockers.push("optional_media_pending");
   if (!hasAcceptedPending(input, "non_blocking_issues", "non_blocking_issue_ids", "non_blocking_approvals")) blockers.push("non_blocking_issues");
   if (!hasValidRollbackProofs(input.rollback_proofs, { snapshot_sha256: input.snapshot_sha256, approved_head: input.approved_head, batch_ref: input.batch_ref })) blockers.push("rollback_proofs");
-  const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
   if (!countKeys.every((key) => typeof input[key] === "string" && /^(0|[1-9][0-9]*)$/.test(input[key] as string))) {
     blockers.push("invalid_counts");
   } else if (BigInt(input.source_count as string) !== BigInt(input.target_count as string) + BigInt(input.held_count as string) + BigInt(input.structure_only_count as string)) {
@@ -301,8 +317,6 @@ function acceptanceDateValid(acceptedAt: unknown, evaluatedAt: unknown): boolean
 
 function inspectCapabilityReceipts(input: Record<string, unknown>): string[] {
   const blockers: string[] = [];
-  const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
-  const expected: readonly string[] = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"];
   const receipts = input.receipts;
   if (Object.hasOwn(input, "expected_capabilities") || !Array.isArray(receipts)) {
     blockers.push("capabilities");
@@ -310,7 +324,7 @@ function inspectCapabilityReceipts(input: Record<string, unknown>): string[] {
     const seenCapabilities = new Set<string>();
     const seenDecisions = new Set<string>();
     for (const receipt of receipts) {
-      if (!isRecord(receipt) || typeof receipt.capability_id !== "string" || receipt.module !== receipt.capability_id || !expected.includes(receipt.capability_id) || seenCapabilities.has(receipt.capability_id)) { blockers.push("capability_set"); continue; }
+      if (!isRecord(receipt) || typeof receipt.capability_id !== "string" || receipt.module !== receipt.capability_id || !capabilityIds.includes(receipt.capability_id) || seenCapabilities.has(receipt.capability_id)) { blockers.push("capability_set"); continue; }
       seenCapabilities.add(receipt.capability_id);
       if (Array.isArray(receipt.decision_refs)) for (const ref of receipt.decision_refs) if (typeof ref === "string") seenDecisions.add(ref);
       const { integrity_sha256, ...payload } = receipt;
@@ -322,7 +336,7 @@ function inspectCapabilityReceipts(input: Record<string, unknown>): string[] {
       if (!countKeys.every((key) => typeof receipt[key] === "string" && /^(0|[1-9][0-9]*)$/.test(receipt[key] as string))) blockers.push("receipt_counts");
       else if (BigInt(receipt.source_count as string) !== BigInt(receipt.target_count as string) + BigInt(receipt.held_count as string) + BigInt(receipt.structure_only_count as string)) blockers.push("receipt_counts");
     }
-    if (seenCapabilities.size !== expected.length) blockers.push("capabilities_missing");
+    if (seenCapabilities.size !== capabilityIds.length) blockers.push("capabilities_missing");
     for (const ref of CUTOVER_DECISION_REFS) if (!seenDecisions.has(ref)) blockers.push("decision_missing");
   }
   return blockers;

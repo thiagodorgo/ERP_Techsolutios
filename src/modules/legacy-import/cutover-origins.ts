@@ -177,7 +177,7 @@ export function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOr
   for (const id of Object.keys(CUTOVER_GATE_ORIGINS) as CutoverGateId[]) {
     const measured = evidence[id];
     if (measured?.valid && identity) {
-      gates[id] = { passed: true, evidence_sha256: evidenceDigest([id, identityKeys.map((key) => identity[key]), measured.material]) };
+      gates[id] = { passed: true, evidence_sha256: evidenceDigest([stage, id, identityKeys.map((key) => identity[key]), measured.material]) };
     } else {
       const reason = `${CUTOVER_GATE_ORIGINS[id]}_${measured ? "invalid" : "missing"}` as const;
       gates[id] = { passed: false, reason };
