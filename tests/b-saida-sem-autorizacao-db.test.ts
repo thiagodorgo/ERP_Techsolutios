@@ -601,6 +601,40 @@ if (!connectionString) {
     assert.deepEqual(sequences.map((row) => row.period_seq), Array.from({ length: 180 }, (_, index) => index + 1));
   });
 
+  // T-TP-15 DB complementar: história imutável, uma aberta por processo e nova troca após recebimento.
+  test("trocas anteriores permanecem e só uma pode estar aberta", async () => {
+    const processId = await vehicle();
+    await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    await ok("primeira troca", exit(people.supervisor, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+    const first = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid
+      AND process_id = $2::uuid AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    await assert.rejects(() => run(`INSERT INTO yard_transfers (id, tenant_id, process_id, from_yard_id, to_yard_id, from_spot_id,
+      to_spot_id, status, authorization_document_id, authorization_document_kind, authorization_reference,
+      authorization_issuer_name, authorization_issuer_body, reason, debt_open_amount, debt_snapshot, created_by)
+      SELECT gen_random_uuid(), tenant_id, process_id, from_yard_id, to_yard_id, from_spot_id, to_spot_id, status,
+      authorization_document_id, authorization_document_kind, authorization_reference, authorization_issuer_name,
+      authorization_issuer_body, reason, debt_open_amount, debt_snapshot, created_by FROM yard_transfers WHERE id = $1::uuid`, first.id),
+      (error: unknown) => String(error).includes("yard_transfers_one_open_per_process"));
+    await ok("receber primeira", call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${first.id}/receive`,
+      { plate_confirmed: true }), 200);
+    const closed = (await query(`SELECT status, reason, closed_at, closed_by FROM yard_transfers WHERE id = $1::uuid`, first.id))[0];
+    assert.equal(closed.status, "RECEIVED");
+    await assert.rejects(() => run(`UPDATE yard_transfers SET reason = 'Alterado' WHERE id = $1::uuid`, first.id));
+    await assert.rejects(() => run(`DELETE FROM yard_transfers WHERE id = $1::uuid`, first.id));
+    assert.deepEqual((await query(`SELECT status, reason, closed_at, closed_by FROM yard_transfers WHERE id = $1::uuid`, first.id))[0], closed);
+    const backSpot = await spot(a.yardX);
+    const doc = await document(processId, "oficio", people.supervisorY);
+    await ok("segunda troca", exit(people.supervisorY, processId, { ...(await order(processId, { document_id: doc })),
+      destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardX, destination_spot_id: backSpot }), 201);
+    const history = await query<{ id: string; status: string }>(`SELECT id, status FROM yard_transfers
+      WHERE tenant_id = $1::uuid AND process_id = $2::uuid ORDER BY created_at, id`, a.tenantId, processId);
+    assert.equal(history.length, 2);
+    assert.equal(history.find((row) => row.id === first.id)?.status, "RECEIVED");
+    assert.equal(history.filter((row) => row.status === "IN_TRANSIT").length, 1);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
