@@ -17,7 +17,7 @@ test("editar: tipo existente não oferece opção vazia; legado oferece escolha"
 });
 
 test("formulários alinham campos ao topo", () => {
-  const css = readFileSync("frontend/src/styles/app.css", "utf8");
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
   assert.match(css, /\.work-order-form-grid\s*\{[^}]*align-items:\s*start\s*;/);
   const novo = renderToString(<NovoProcessoModal context={context} onClose={() => {}} onCreated={() => {}} />);
   assert.equal(/class="work-order-form-grid"/.test(novo), true);
