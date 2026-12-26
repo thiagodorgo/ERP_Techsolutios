@@ -93,7 +93,7 @@ export function assertYardExitAcknowledgement(
   if (!context.recipientPartyId || recipientPartyId !== context.recipientPartyId) {
     throw new ChecklistError(422, "YARD_EXIT_RECIPIENT_REQUIRED", "yard_exit_recipient_required", "Acknowledgement must identify the current release recipient.");
   }
-  if (!input.observation?.trim()) {
+  if (context.comparison.state === "comparable" && context.comparison.differences.length > 0 && !input.observation?.trim()) {
     throw new ChecklistError(422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required", "Divergence requires an observation.");
   }
   if (input.metadata.refused !== true) return;
