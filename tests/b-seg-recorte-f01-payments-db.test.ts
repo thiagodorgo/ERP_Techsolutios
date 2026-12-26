@@ -80,7 +80,12 @@ if (!connectionString) {
           "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'tenant_admin', 'Administrador', 'tenant') RETURNING id",
           tenant.id,
         );
-        return { id: tenant.id, ownerId: owner.id, profileId: profile!.id, roleId: role!.id };
+        // Administrador sem alcance gravado vê a empresa inteira: quem é restrito sem linha gravada usa o gestor.
+        const [manager] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'manager', 'Gestor', 'tenant') RETURNING id",
+          tenant.id,
+        );
+        return { id: tenant.id, ownerId: owner.id, profileId: profile!.id, roleId: role!.id, managerRoleId: manager!.id };
       };
       const newBranch = async (tenantId: string, code: string) =>
         (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id", tenantId, `Filial ${code}`, `${code}-${marca}`))[0]!.id;
@@ -139,11 +144,13 @@ if (!connectionString) {
       const randomProcess = randomUUID();
 
       type Grant = { scope: "ORGANIZATION" } | { scope: "YARD"; yardId: string } | { scope: "BRANCH"; branchId: string } | { scope: "LEGACY"; branchId: string } | { scope: "NONE" };
-      const newActor = async (tenant: { id: string; ownerId: string; roleId: string }, label: string, grant: Grant) => {
+      const newActor = async (tenant: { id: string; ownerId: string; roleId: string; managerRoleId: string }, label: string, grant: Grant) => {
+        const restrictedWithoutRow = grant.scope === "NONE" || grant.scope === "LEGACY";
+        const roleKey = restrictedWithoutRow ? "manager" : "tenant_admin";
         const user = await admin.user.create({
           data: { tenant_id: tenant.id, name: `F01 ${label}`, email: `f01-${label}-${randomUUID().slice(0, 8)}@example.com`, branch_id: grant.scope === "LEGACY" ? grant.branchId : null },
         });
-        await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: tenant.roleId } });
+        await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: restrictedWithoutRow ? tenant.managerRoleId : tenant.roleId } });
         for (const permission of permissionRows) {
           await admin.$executeRawUnsafe(
             `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
@@ -167,8 +174,8 @@ if (!connectionString) {
             },
           });
         }
-        const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["tenant_admin"] });
-        return { actor: { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"], permissions: [] } as never, token };
+        const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [roleKey] });
+        return { actor: { tenantId: tenant.id, userId: user.id, roles: [roleKey], permissions: [] } as never, token };
       };
       const org = await newActor(t1, "org", { scope: "ORGANIZATION" });
       const yardOnlyA = await newActor(t1, "patio-a", { scope: "YARD", yardId: yardA });
