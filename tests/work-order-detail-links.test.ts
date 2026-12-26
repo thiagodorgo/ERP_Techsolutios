@@ -24,7 +24,7 @@ test("[links] detalhe da OS resolve resumo dos quatro cadastros vinculados", asy
     const vehicle = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { plate: "ABC1D23", model: "Guincho Pesado" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "Guincho Pesado" },
     });
     const team = await requestJson(baseUrl, "/api/v1/teams", {
       method: "POST",

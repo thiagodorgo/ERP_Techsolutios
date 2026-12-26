@@ -85,8 +85,8 @@ export class EmailAccountSecurityDelivery implements AccountSecurityDelivery {
 
   // Reserva o envio: confere e consome os dois baldes. Falso = acima do limite, nada consumido; a linha de log não
   // leva id nenhum.
-  admit(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personId?: string }): boolean {
-    return this.reserve(input.purpose, input.tenantId, input.personId ?? input.userId);
+  admit(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string; readonly personKeys?: readonly string[] }): boolean {
+    return this.reserve(input.purpose, input.tenantId, input.personKeys ?? [input.userId]);
   }
 
   deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void> {
@@ -97,30 +97,33 @@ export class EmailAccountSecurityDelivery implements AccountSecurityDelivery {
     return this.deliver("password_recovery", input);
   }
 
-  private blockedScope(purpose: AccountEmailPurpose, tenantId: string, userId: string, nowMs: number): BucketScope | null {
+  private blockedScope(purpose: AccountEmailPurpose, tenantId: string, userKeys: readonly string[], nowMs: number): BucketScope | null {
     const buckets = this.buckets[purpose];
-    if (!buckets.user.wouldAllow(emailBucketKey(this.bucketSecret, purpose, "user", userId), nowMs)) return "user";
+    // CA-01/CA-19 — a pessoa passa por TODAS as chaves da família: quem já gastou continua gasto em toda
+    // chave, não importa qual organização peça primeiro nem entre depois.
+    const personAllowed = userKeys.every((key) => buckets.user.wouldAllow(emailBucketKey(this.bucketSecret, purpose, "user", key), nowMs));
+    if (!personAllowed) return "user";
     if (!buckets.organization.wouldAllow(emailBucketKey(this.bucketSecret, purpose, "organization", tenantId), nowMs)) {
       return "organization";
     }
     return null;
   }
 
-  private reserve(purpose: AccountEmailPurpose, tenantId: string, personId: string): boolean {
+  private reserve(purpose: AccountEmailPurpose, tenantId: string, userKeys: readonly string[]): boolean {
     const nowMs = this.clock();
-    const blocked = this.blockedScope(purpose, tenantId, personId, nowMs);
+    const blocked = this.blockedScope(purpose, tenantId, userKeys, nowMs);
     if (blocked) {
       this.logger.warn({ purpose, limit: blocked }, "email_delivery_rate_limited");
       return false;
     }
     const buckets = this.buckets[purpose];
-    buckets.user.consume(emailBucketKey(this.bucketSecret, purpose, "user", personId), nowMs);
+    for (const key of userKeys) buckets.user.consume(emailBucketKey(this.bucketSecret, purpose, "user", key), nowMs);
     buckets.organization.consume(emailBucketKey(this.bucketSecret, purpose, "organization", tenantId), nowMs);
     return true;
   }
 
   private async deliver(purpose: AccountEmailPurpose, input: AccountSecurityDeliveryInput): Promise<void> {
-    if (!input.admitted && !this.reserve(purpose, input.tenantId, input.personId ?? input.userId)) {
+    if (!input.admitted && !this.reserve(purpose, input.tenantId, input.personKeys ?? [input.userId])) {
       throw new EmailDeliveryError("rate_limited");
     }
 

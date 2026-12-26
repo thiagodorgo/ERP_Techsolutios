@@ -112,7 +112,7 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
                     icon: _statusIcon(gate),
                     title: _statusText(gate),
                     // O aceite acontece aqui: o aviso de operadores (P7,
-                    // B-MAPA-AWS-08) fica à vista antes do "Li e aceito".
+                    // B-MAPA-AWS-08) fica à vista antes do "Entendi".
                     subtitle: gate.status == LocationGateStatus.avisoPendente
                         ? locationConsentProcessorsText
                         : '',
@@ -321,7 +321,7 @@ class _NeutralLocationGate extends StatelessWidget {
   }
 }
 
-const _checkRows = {'serve', 'quando', 'fechado', 'retirar'};
+const _checkRows = {'serve', 'quando', 'fechado'};
 
 const _usageRows = <LocationConsentUsageRowData>[
   LocationConsentUsageRowData(
@@ -338,17 +338,16 @@ const _usageRows = <LocationConsentUsageRowData>[
     icon: Icons.touch_app_outlined,
     title: 'Quando é capturada',
     lines: [
-      'Quando você toca em Enviar localização na OS e, com o app aberto, '
-          'a cada minuto.',
+      'Fica ligada e é enviada durante todo o uso do app, a cada minuto.',
     ],
   ),
   LocationConsentUsageRowData(
     id: 'fechado',
     icon: Icons.block,
-    title: 'Com o app fechado, nada',
+    title: 'Com o app encerrado, nada',
     lines: [
-      'Só com o app aberto: nada é capturado com o app fechado ou '
-          'minimizado.',
+      'Continua com o app minimizado ou a tela apagada, e o aparelho mostra '
+          'um aviso. Se você encerrar o app, o envio para.',
     ],
   ),
   LocationConsentUsageRowData(
@@ -356,17 +355,6 @@ const _usageRows = <LocationConsentUsageRowData>[
     icon: Icons.person_outline,
     title: 'Quem vê',
     lines: ['As pessoas da sua organização que cuidam do despacho e do mapa.'],
-  ),
-  LocationConsentUsageRowData(
-    id: 'retirar',
-    icon: Icons.undo,
-    title: 'Se você retirar o aceite',
-    lines: [
-      'O app deixa de abrir até você aceitar de novo. A localização que ainda '
-          'não foi enviada é apagada do celular. Seus atendimentos, vistorias, '
-          'fotos e despesas ficam guardados e não se perdem. O que já foi '
-          'registrado continua guardado para a auditoria das OS.',
-    ],
   ),
 ];
 
@@ -420,20 +408,20 @@ bool _noticeTextChanged(LocationConsentStatus? consent) =>
 
 String _noticePendingText(LocationConsentStatus? consent) {
   if (_noticeTextChanged(consent)) {
-    return 'O aviso de localização mudou. Leia e aceite para continuar.';
+    return 'O aviso de localização mudou. Leia para continuar.';
   }
   if (consent?.needsReconfirm ?? false) {
-    return 'Sua organização não registrou o aceite anterior. Aceite de novo.';
+    return 'Sua organização não registrou o aviso anterior. Confirme de novo.';
   }
   if (consent?.kind == LocationConsentDecisionKind.revoked ||
       consent?.kind == LocationConsentDecisionKind.declined) {
-    return 'Você retirou o aceite. O app fica bloqueado até aceitar de novo.';
+    return 'O app fica bloqueado até você confirmar o aviso.';
   }
-  return 'Falta aceitar o aviso';
+  return 'Falta ler o aviso';
 }
 
 String? _buttonLabel(LocationGateState gate) => switch (gate.status) {
-  LocationGateStatus.avisoPendente => 'Li e aceito',
+  LocationGateStatus.avisoPendente => 'Entendi',
   LocationGateStatus.permissaoPendente => 'Permitir a localização',
   LocationGateStatus.permissaoNegadaParaSempre ||
   LocationGateStatus.localizacaoExataPendente =>

@@ -5,12 +5,14 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
-import { resetChargeCommentsForTests } from "../src/modules/charging/charge.comments.js";
+import { getMemoryChargeCommentListForTerm, resetChargeCommentsForTests } from "../src/modules/charging/charge.comments.js";
 import { createChargeServiceWithResolver, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryFiscalDocumentRepositoryForTests, resetFiscalDocumentRuntimeForTests } from "../src/modules/fiscal/fiscal-document.service.js";
+import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -19,7 +21,7 @@ const path = (id: string) => `/api/v1/impound-processes/${id}/charge-comments`;
 const read = ["charging:read", "screen:impound_charges"];
 const create = ["charging:create", "screen:impound_charges"];
 
-test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, RBAC e DTO", async () => {
+test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, RBAC e DTO", async (t) => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetChargeCommentsForTests();
@@ -28,7 +30,7 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
   const [a, b, c] = tenants.map((tenant) => tenant!.id);
   const author = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const processA = await seedProcess(a!);
+  const processA = await seedProcess(a!, "5555555555554444");
   const processA2 = await seedProcess(a!);
   const processB = await seedProcess(b!);
   await seedProcess(c!);
@@ -78,6 +80,28 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
     assert.equal(list.status, 200); assert.deepEqual(list.body.data.map((item: any) => item.id), [created.body.data.id]);
     const invalid = await call("GET", `${path(processA.id)}?chargeId=bad`, a!, read);
     assert.equal(invalid.status, 400); assert.equal(invalid.body.error.reason, "invalid_uuid");
+    const masked = await call("POST", path(processA.id), a!, create, { body: "Pagamento 4111 1111 1111 1111" });
+    assert.equal(masked.status, 201);
+    assert.equal(masked.body.data.body, "Pagamento **** **** **** 1111");
+    const persisted = await getMemoryChargeCommentListForTerm()(a!, processA.id);
+    assert.equal(persisted.find((item) => item.id === masked.body.data.id)?.body, "Pagamento **** **** **** 1111");
+    const maskedList = await call("GET", path(processA.id), a!, read);
+    assert.equal(maskedList.body.data.find((item: any) => item.id === masked.body.data.id)?.body, "Pagamento **** **** **** 1111");
+    for (const [text, expected] of [["4111\n1111\n1111\n1111", "****\n****\n****\n1111"], ["11 4111\u00a01111\u20141111/1111", "11 ****\u00a0****\u2014****/1111"],
+      ["Processo 0001234-56.2026.8.26.0100", "Processo 0001234-56.2026.8.26.0100"]] as const) {
+      const sent = await call("POST", path(processA.id), a!, create, { body: text });
+      assert.equal(sent.status, 201);
+      assert.equal(sent.body.data.body, expected);
+      assert.equal((await getMemoryChargeCommentListForTerm()(a!, processA.id)).find((item) => item.id === sent.body.data.id)?.body, expected);
+    }
+    const own = await call("POST", path(processA.id), a!, create, { body: "5555555555554444" });
+    assert.equal(own.status, 201);
+    assert.equal(own.body.data.body, "5555555555554444");
+    const otherProcess = await call("POST", path(processA2.id), a!, create, { body: "5555555555554444" });
+    assert.equal(otherProcess.status, 201);
+    assert.equal(otherProcess.body.data.body, "************4444");
+    const ownList = await call("GET", path(processA.id), a!, read);
+    assert.equal(ownList.body.data.find((item: any) => item.id === own.body.data.id)?.body, "5555555555554444");
     for (const role of ["tenant_admin", "manager"]) {
       assert.equal((await call("GET", path(processA.id), a!, read, undefined, role)).status, 200, `${role} can read`);
     }
@@ -93,15 +117,37 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
       assert.equal((await call("GET", path(processA.id), a!, permissions, undefined, role)).status, 403, `${role} cannot read`);
     }
     assert.equal((await impound.findProcessById(a!, processB.id)), undefined);
+    // A nota pertence ao processo e encargo reais; não é identificador fornecido pelo cliente.
+    const noteNumber = "4000000000000000006";
+    const fiscalId = randomUUID();
+    const fiscal = getMemoryFiscalDocumentRepositoryForTests();
+    fiscal.seedDocumentForTests({ id: fiscalId, tenantId: a!, processId: processA2.id, chargeId: charge.id,
+      number: noteNumber } as FiscalDocument);
+    assert.equal((await fiscal.findById(a!, fiscalId))?.number, noteNumber);
+    const fiscalReads = [
+      t.mock.method(fiscal, "loadProcessContext"),
+      t.mock.method(fiscal, "findById"),
+      t.mock.method(fiscal, "findByCharge"),
+      t.mock.method(fiscal, "findLatestTerminalByCharge"),
+      t.mock.method(fiscal, "listByProcessIds"),
+      t.mock.method(fiscal, "listPaginated"),
+    ];
+    const ownNote = await call("POST", path(processA2.id), a!, create, { body: noteNumber, chargeId: charge.id });
+    assert.equal(ownNote.status, 201);
+    assert.equal(ownNote.body.data.body, "***************0006");
+    const noteComments = await getMemoryChargeCommentListForTerm()(a!, processA2.id);
+    assert.equal(noteComments.find((item) => item.id === ownNote.body.data.id)?.body, "***************0006");
+    for (const read of fiscalReads) assert.equal(read.mock.callCount(), 0);
+
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    resetChargeCommentsForTests(); resetChargeRuntimeForTests(); resetImpoundRuntimeForTests();
+    resetChargeCommentsForTests(); resetChargeRuntimeForTests(); resetImpoundRuntimeForTests(); resetFiscalDocumentRuntimeForTests();
   }
 });
 
-async function seedProcess(tenantId: string) {
+async function seedProcess(tenantId: string, vehicleChassis?: string) {
   return getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
     tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
-    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(), actorId: undefined,
+    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(), actorId: undefined, vehicleChassis,
   });
 }

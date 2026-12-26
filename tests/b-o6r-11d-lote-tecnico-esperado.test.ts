@@ -293,7 +293,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     const viatura = await requestJson(baseUrl, "/api/v1/vehicles", {
       method: "POST",
       headers: h,
-      body: { plate: "ZXC9V87", model: "Guincho" },
+      body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ZXC9V87", model: "Guincho" },
     });
     assert.equal(viatura.status, 201, JSON.stringify(viatura.body));
     await callback({ baseUrl, h, viaturaId: viatura.body.data.id as string });

@@ -417,6 +417,8 @@ if (!connectionString) {
   test("R3 — aceitar o convite fecha o passe aberto", async () => {
     const h = await harness();
     const { org, token } = await mfaPair(h, "r3");
+    // O convite só conclui enquanto a senha é provisória.
+    await h.admin.localAuthCredential.updateMany({ where: { tenant_id: org.tenantId, user_id: org.userId }, data: { must_change_password: true } });
     await h.security.issueInvitation(org.tenantId, org.userId, org.userId);
     await h.security.acceptInvitation(h.sent.at(-1)!, "SenhaNova456!");
     await assertPassesClosed(h, [org], [token]);

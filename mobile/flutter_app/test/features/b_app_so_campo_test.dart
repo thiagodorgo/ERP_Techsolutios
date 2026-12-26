@@ -459,16 +459,33 @@ void main() {
     },
   );
 
-  testWidgets('T1-6b controle: quem usa o app captura no retorno', (
-    tester,
-  ) async {
+  testWidgets('T1-6b controle: quem usa o app captura desde a entrada e segue '
+      'capturando no retorno', (tester) async {
     final repo = _Repo(server: _boot(allowed: true));
     final run = await _open(tester, repo: repo, queued: 0);
+    expect(run.world.telemetry.starts, greaterThan(0));
+    final connects = run.world.telemetry.connects;
+
+    await gateResume(tester);
+
+    expect(run.world.telemetry.isCapturing, isTrue);
+    expect(run.world.telemetry.connects, greaterThan(connects));
+  });
+
+  testWidgets('T1-6c a recusa que chega com o app aberto desliga a captura, e '
+      'o retorno não a religa', (tester) async {
+    final repo = _Repo(
+      cached: _boot().withOwnerKey(_owner()),
+      server: _boot(allowed: false),
+    );
+    final run = await _open(tester, repo: repo, queued: 0);
+    expect(run.world.telemetry.isCapturing, isFalse);
     final starts = run.world.telemetry.starts;
 
     await gateResume(tester);
 
-    expect(run.world.telemetry.starts, greaterThan(starts));
+    expect(run.world.telemetry.isCapturing, isFalse);
+    expect(run.world.telemetry.starts, starts);
   });
 
   test('o campo sobrevive ao cache e vem da resposta do servidor', () {

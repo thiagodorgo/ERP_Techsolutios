@@ -263,8 +263,9 @@ test("E1 — lista honesta: o que a tela mostra é o que a API devolveu", async 
   await loginAndActivateContext(page);
   await ensureWorkOrderId(page);
 
+  // A tela também conta as OS sem pátio (?yard=none&limit=1): não é a lista, e chega primeiro.
   const listResponse = page.waitForResponse(
-    (response) => /\/api\/v1\/work-orders(\?|$)/.test(response.url()) && response.request().method() === "GET",
+    (response) => /\/api\/v1\/work-orders(\?|$)/.test(response.url()) && !/[?&]yard=none(&|$)/.test(response.url()) && response.request().method() === "GET",
   );
   await page.goto("/work-orders");
   await expect(page).toHaveURL(/\/work-orders$/);
