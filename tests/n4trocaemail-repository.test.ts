@@ -12,7 +12,7 @@ test("confirmação inválida não altera usuário nem revoga sessões", async (
     auditLog: { create: async () => { operations.push("audit"); } },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never);
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
   assert.deepEqual(operations, []);
 });
@@ -28,7 +28,7 @@ test("confirmação válida altera conta, revoga sessões e registra auditoria",
     auditLog: { create: async () => { calls.push("audit"); } },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never);
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), true);
   assert.deepEqual(calls, ["user", "credential", "sessions", "audit"]);
 });
@@ -40,7 +40,7 @@ test("pedido rejeita endereço usado antes de invalidar pedido anterior", async 
     user: { findFirst: async () => ({ id: "existing" }) },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never);
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
   await assert.rejects(repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "person", actorUserId: "admin", newEmail: "used@example.test", tokenHash: "x".repeat(64), expiresAt: new Date() }), /email_already_used/);
   assert.deepEqual(calls, ["write", "write"]);
 });
@@ -52,7 +52,7 @@ test("confirmação só consome pedido de conta e organização ativas", async (
     $queryRaw: async (parts: TemplateStringsArray) => { sql = parts.join("?"); return []; },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never);
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
   assert.equal(await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() }), false);
   assert.match(sql, /account\.status\s*=\s*'active'/);
   assert.match(sql, /organization\.status\s*=\s*'active'/);
@@ -65,9 +65,30 @@ test("confirmação obtém a mesma trava por usuário antes de consumir o pedido
     $queryRaw: async (parts: TemplateStringsArray) => { sql.push(parts.join("?")); return []; },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
-  const repo = new PrismaEmailChangeRepository(client as never);
+  const repo = new PrismaEmailChangeRepository(client as never, async () => {});
   await repo.confirm({ tenantId: "00000000-0000-4000-8000-000000000001", tokenHash: "x".repeat(64), now: new Date() });
   const lock = sql.findIndex((s) => s.includes("pg_advisory_xact_lock") && s.includes("user_email_changes"));
   const consume = sql.findIndex((s) => s.includes("UPDATE user_email_changes SET used_at"));
   assert.ok(lock >= 0 && lock < consume, `trava=${lock}, consumo=${consume}`);
+});
+
+test("pedido não grava quando a autorização transacional recusa o alvo", async () => {
+  const writes: string[] = [];
+  const tx = {
+    $executeRaw: async (parts: TemplateStringsArray) => { writes.push(parts.join("?")); return 1; },
+    user: { findFirst: async () => null },
+  };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new (PrismaEmailChangeRepository as unknown as new (client: never, authorize: () => Promise<void>) => PrismaEmailChangeRepository)(client as never, async () => { throw new Error("target_not_manageable"); });
+  await assert.rejects(repo.replace({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002", actorUserId: "00000000-0000-4000-8000-000000000003", newEmail: "new@example.test", tokenHash: "x".repeat(64), expiresAt: new Date() }), /target_not_manageable/);
+  assert.ok(writes.every((sql) => !/INSERT INTO user_email_changes|UPDATE user_email_changes/.test(sql)));
+});
+
+test("cancelamento não grava quando a autorização transacional recusa o alvo", async () => {
+  const writes: string[] = [];
+  const tx = { $executeRaw: async (parts: TemplateStringsArray) => { writes.push(parts.join("?")); return 1; } };
+  const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };
+  const repo = new (PrismaEmailChangeRepository as unknown as new (client: never, authorize: () => Promise<void>) => PrismaEmailChangeRepository)(client as never, async () => { throw new Error("target_not_manageable"); });
+  await assert.rejects(repo.cancel("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"), /target_not_manageable/);
+  assert.ok(writes.every((sql) => !sql.includes("UPDATE user_email_changes")));
 });

@@ -13,18 +13,32 @@ test("confirmação muda usuário e credencial, revoga sessão e aceita o link u
   const suffix = randomUUID();
   let tenantId: string | undefined;
   try {
-    const org = await createOrgWithUser(db, { name: "Teste troca", slug: `troca-${suffix}`, email: `${suffix}@example.test`, password: "TesteSenha123!" });
+    const org = await createOrgWithUser(db, { name: "Teste troca", slug: `troca-${suffix}`, email: `${suffix}@example.test`, password: "TesteSenha123!", roleKey: "tenant_admin" });
     tenantId = org.tenantId;
-    const session = await db.authSession.create({ data: { tenant_id: org.tenantId, user_id: org.userId, refresh_token_hash: suffix, expires_at: new Date(Date.now() + 3600000) } });
+    const target = await db.user.create({ data: { tenant_id: org.tenantId, name: "Pessoa teste", email: `alvo-${suffix}@example.test` } });
+    await db.localAuthCredential.create({ data: { tenant_id: org.tenantId, user_id: target.id, email: target.email, password_hash: "fixture", password_algorithm: "fixture" } });
+    const session = await db.authSession.create({ data: { tenant_id: org.tenantId, user_id: target.id, refresh_token_hash: suffix, expires_at: new Date(Date.now() + 3600000) } });
     const repo = new PrismaEmailChangeRepository(db);
     const hash = createHash("sha256").update(suffix).digest("hex");
     const email = `novo-${suffix}@example.test`;
     const now = new Date();
-    await repo.replace({ tenantId: org.tenantId, userId: org.userId, actorUserId: org.userId, newEmail: email, tokenHash: hash, expiresAt: new Date(now.getTime() + 3600000) });
+    const input = { tenantId: org.tenantId, userId: target.id, actorUserId: org.userId, newEmail: email };
+    const previousHash = createHash("sha256").update(`previous-${suffix}`).digest("hex");
+    const cancelledHash = createHash("sha256").update(`cancelled-${suffix}`).digest("hex");
+    const expiredHash = createHash("sha256").update(`expired-${suffix}`).digest("hex");
+    await repo.replace({ ...input, tokenHash: expiredHash, expiresAt: new Date(now.getTime() - 1) });
+    assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: expiredHash, now }), false);
+    await repo.replace({ ...input, tokenHash: cancelledHash, expiresAt: new Date(now.getTime() + 3600000) });
+    await repo.cancel(org.tenantId, target.id, org.userId);
+    assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: cancelledHash, now }), false);
+    await repo.replace({ ...input, tokenHash: previousHash, expiresAt: new Date(now.getTime() + 3600000) });
+    await assert.rejects(repo.replace({ ...input, actorUserId: target.id, tokenHash: hash, expiresAt: new Date(now.getTime() + 3600000) }), /self_change_forbidden/);
+    await repo.replace({ tenantId: org.tenantId, userId: target.id, actorUserId: org.userId, newEmail: email, tokenHash: hash, expiresAt: new Date(now.getTime() + 3600000) });
+    assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: previousHash, now }), false);
     assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: hash, now }), true);
     assert.equal(await repo.confirm({ tenantId: org.tenantId, tokenHash: hash, now }), false);
-    assert.equal((await db.user.findUniqueOrThrow({ where: { id: org.userId } })).email, email);
-    assert.equal((await db.localAuthCredential.findUniqueOrThrow({ where: { tenant_id_user_id: { tenant_id: org.tenantId, user_id: org.userId } } })).email, email);
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: target.id } })).email, email);
+    assert.equal((await db.localAuthCredential.findUniqueOrThrow({ where: { tenant_id_user_id: { tenant_id: org.tenantId, user_id: target.id } } })).email, email);
     assert.ok((await db.authSession.findUniqueOrThrow({ where: { id: session.id } })).revoked_at);
   } finally {
     if (tenantId) await cleanupIdentityFixture(db, [tenantId]);
