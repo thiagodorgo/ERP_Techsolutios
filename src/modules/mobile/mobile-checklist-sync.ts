@@ -246,6 +246,17 @@ export async function syncMobileChecklistActions(
     const existingReceipt = syncReceipts.get(receiptKey);
 
     if (existingReceipt) {
+      try {
+        const result = existingReceipt.result;
+        if (result.server_state) {
+          await service.assertCustodyRunScope(actor, result.server_state.run); // segrecorte:F12:sync-receipt predicate
+        } else if (result.attachment && result.server_run_id) {
+          await service.assertCustodyAttachmentReceiptScope(actor, result.server_run_id);
+        }
+      } catch (error) {
+        rejected.push(actionErrorResult(action, error));
+        continue;
+      }
       if (existingReceipt.fingerprint === fingerprint) {
         alreadyApplied.push({
           ...existingReceipt.result,
@@ -513,6 +524,7 @@ async function handleYardRunCreate(
   // Mesmo `client_action_id` com alvo diferente: conflito de idempotência, NADA é mutado e a ação/blobs
   // continuam na fila do aparelho (A-03).
   if (outcome.kind === "payload_mismatch") {
+    await service.assertCustodyRunScope(actor, details.run); // segrecorte:F12:sync-yard-mismatch predicate
     return buildIdempotencyConflict(action, alreadyAppliedResult(action, details));
   }
 

@@ -60,6 +60,10 @@ import type {
 } from "./checklist.validator.js";
 import { assertChecklistSignatureAnswer, assertChecklistSignatureUpload } from "./checklist.signature.js";
 import type { ImpoundChecklistLinkService, YardExitWriteContext } from "../impound/impound.checklist-link.service.js";
+import type { PrismaClient } from "@prisma/client";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { ImpoundError } from "../impound/impound.types.js";
 
 type ActorContext = {
   readonly tenantId: string;
@@ -127,6 +131,8 @@ export class ChecklistService {
     private readonly resolveYardServiceFn?: () => Promise<
       Pick<ImpoundChecklistLinkService, "getYardExitWriteContext">
     >,
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly custodyProcess?: Pick<ImpoundService, "get">,
   ) {}
 
   listComponents() {
@@ -375,6 +381,9 @@ export class ChecklistService {
     } else if (input.relatedEntityType === "work_order" && typeof input.relatedEntityId === "string") {
       const workOrderService = await this.resolveWorkOrderService();
       if (await workOrderService.yardReadScopeFor(toWorkOrderActor(actor))) await workOrderService.getForMutation(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
+    } else if (!input.afterRunInserted) {
+      // A criação AUTO já confere o processo no serviço de vínculo antes de chamar este método.
+      await this.assertCustodyRunScope(actor, input); // segrecorte:F12:create predicate
     }
 
     const template = await this.getTemplate(actor, input.checklistId);
@@ -403,6 +412,9 @@ export class ChecklistService {
     // publicado aqui: uma falha entre o commit da run e a medicao perdia a unidade para sempre, porque o replay
     // cai em `created:false` e nunca republica. Hoje o `created:false` significa "a unidade ja commitou com a run
     // do vencedor", e nao "a unidade foi pulada".
+    if (!created && !input.afterRunInserted) {
+      await this.assertCustodyRunScope(actor, run); // segrecorte:F12:create-replay predicate
+    }
     if (created) {
       await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runCreated, "checklist_run", run.id, {
         templateId: template.id,
@@ -431,6 +443,7 @@ export class ChecklistService {
   }
 
   async getRun(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
+    this.assertCustodyScopeConfigured();
     const run = await this.repository.getRun(actor.tenantId, runId);
 
     if (!run) {
@@ -550,8 +563,14 @@ export class ChecklistService {
    * e não são desta regra.
    */
   async getRunWithinReach(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
+    this.assertCustodyScopeConfigured();
     await (await this.resolveWorkOrderService()).yardReadScopeFor(toWorkOrderActor(actor));
     const details = await this.getRun(actor, runId);
+    await this.assertCustodyRunScope(actor, details.run); // segrecorte:F12:read predicate
+    return this.assertWorkOrderRunReadScope(actor, details);
+  }
+
+  private async assertWorkOrderRunReadScope(actor: ActorContext, details: RepositoryRunDetails): Promise<RepositoryRunDetails> {
     if (details.run.relatedEntityType !== "work_order") return details;
     if (!(await this.canReadWorkOrder(actor, (details.run.relatedEntityId ?? "").trim()))) throw checklistRunNotFoundError(); // OS-PATIO:vistoria
     return details;
@@ -559,7 +578,41 @@ export class ChecklistService {
 
   /** B-O6R-07c-b1 (D-07c-IDEMP) — o papel de campo confere a repetição ANTES do escopo; quem chama só devolve o que a mesma ação gravou. */
   async getRunForReplay(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
-    return actorMutatesAssignedOnly(toWorkOrderActor(actor)) ? this.getRun(actor, runId) : this.getRunWithinReach(actor, runId); // OS-PATIO:vistoria-repeticao
+    if (!actorMutatesAssignedOnly(toWorkOrderActor(actor))) return this.getRunWithinReach(actor, runId); // OS-PATIO:vistoria-repeticao
+    const details = await this.getRun(actor, runId);
+    await this.assertCustodyRunScope(actor, details.run); // segrecorte:F12:sync predicate
+    return details;
+  }
+
+  // Usado também pelo recibo de sync, cujo estado gravado pode preceder uma mudança de alcance.
+  async assertCustodyRunScope(actor: ActorContext, run: { readonly relatedEntityType?: string | null; readonly relatedEntityId?: string | null }): Promise<void> {
+    if (run.relatedEntityType !== "impound_process") return;
+    this.assertCustodyScopeConfigured();
+    if (!this.custodyProcess) throw this.scopeReaderUnavailable();
+    const processId = run.relatedEntityId?.trim();
+    if (!processId) throw checklistRunNotFoundError();
+    try {
+      await this.custodyProcess.get(toWorkOrderActor(actor), processId);
+    } catch (error) {
+      if (error instanceof ImpoundError && (error.statusCode === 404 || error.reason === "invalid_uuid")) {
+        throw checklistRunNotFoundError();
+      }
+      throw error;
+    }
+  }
+
+  async assertCustodyAttachmentReceiptScope(actor: ActorContext, runId: string): Promise<void> {
+    this.assertCustodyScopeConfigured();
+    const details = await this.repository.getRun(actor.tenantId, runId);
+    if (details) await this.assertCustodyRunScope(actor, details.run); // segrecorte:F12:sync-attachment-receipt predicate
+  }
+
+  private assertCustodyScopeConfigured(): void {
+    if (this.custodyProcess && !this.accessScopes) throw this.scopeReaderUnavailable();
+  }
+
+  private scopeReaderUnavailable(): ChecklistError {
+    return new ChecklistError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
   }
 
   /**
@@ -576,11 +629,15 @@ export class ChecklistService {
    * - Recusa de escopo da OS: vira `ChecklistRunNotAssignedError`, levando a marca de ex-técnico (`D2-07c`).
    */
   async assertRunMutationScope(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
-    const details = await this.getRunForReplay(actor, runId);
+    this.assertCustodyScopeConfigured();
     const woActor = toWorkOrderActor(actor);
+    const assignedOnly = actorMutatesAssignedOnly(woActor);
+    if (!assignedOnly) await (await this.resolveWorkOrderService()).yardReadScopeFor(woActor);
+    const details = await this.getRun(actor, runId);
+    await this.assertCustodyRunScope(actor, details.run); // segrecorte:F12:mutate predicate
 
-    if (!actorMutatesAssignedOnly(woActor)) {
-      return details;
+    if (!assignedOnly) {
+      return this.assertWorkOrderRunReadScope(actor, details);
     }
 
     // B-LEG-M02-01 — o técnico com a permissão dedicada de vistoria do pátio atua sobre a custódia,
@@ -1205,7 +1262,9 @@ const memoryRepository = new InMemoryChecklistRepository();
 let defaultServicePromise: Promise<ChecklistService> | undefined;
 
 export function createMemoryChecklistService(): ChecklistService {
-  return new ChecklistService(memoryRepository);
+  const scopeReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const custodyProcess = new ImpoundService(getMemoryImpoundRepositoryForTests(), undefined, scopeReader);
+  return new ChecklistService(memoryRepository, undefined, undefined, scopeReader, custodyProcess);
 }
 
 export async function createDefaultChecklistService(): Promise<ChecklistService> {
@@ -1213,7 +1272,7 @@ export async function createDefaultChecklistService(): Promise<ChecklistService>
     return createMemoryChecklistService();
   }
 
-  defaultServicePromise ??= createPrismaChecklistService();
+  defaultServicePromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaChecklistService(prisma));
 
   return defaultServicePromise;
 }
@@ -1223,13 +1282,24 @@ export function resetChecklistRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
-async function createPrismaChecklistService(): Promise<ChecklistService> {
-  const { createPrismaChecklistRepository } = await import("./checklist-prisma.repository.js");
-
-  return new ChecklistService(await createPrismaChecklistRepository(), undefined, async () => {
-    const { createDefaultImpoundChecklistLinkService } = await import("../impound/impound.checklist-link.service.js");
-    return createDefaultImpoundChecklistLinkService();
-  });
+export async function buildPrismaChecklistService(client: PrismaClient): Promise<ChecklistService> {
+  const [
+    { RlsPrismaChecklistRepository }, { RlsUserAccessScopeRepository }, { RlsPrismaImpoundRepository },
+    { RlsPrismaBranchRepository }, { buildPrismaImpoundChecklistLinkService },
+  ] = await Promise.all([
+    import("./checklist-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("../impound/impound-prisma.repository.js"),
+    import("../branches/branch-prisma.repository.js"),
+    import("../impound/impound.checklist-link.service.js"),
+  ]);
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F12 wire
+  const custodyProcess = new ImpoundService(
+    new RlsPrismaImpoundRepository(client), undefined, scopeReader,
+    undefined, undefined, new RlsPrismaBranchRepository(client),
+  );
+  const linkService = await buildPrismaImpoundChecklistLinkService(client);
+  return new ChecklistService(new RlsPrismaChecklistRepository(client), undefined, async () => linkService, scopeReader, custodyProcess);
 }
 
 export type ChecklistRunDetailsDto = {
