@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { createHash } from "node:crypto";
 
 import { computeCutoverWindow } from "../src/modules/legacy-import/cutover-gates.js";
 
@@ -212,4 +211,9 @@ test("T-10A-06: recibo com um centavo inexplicado bloqueia mesmo com hash válid
   const payload = { ...receiptPayload, money_difference_cents: "1" };
   const receipt = { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
   assert.equal(validateCutoverReadiness({ ...validReadiness, receipts: [receipt] }).status, "blocked");
+});
+
+test("T-10A-02: um único módulo e catálogo indicado pela entrada não comprovam cobertura integral", async () => {
+  const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateCutoverReadiness(validReadiness).status, "blocked");
 });
