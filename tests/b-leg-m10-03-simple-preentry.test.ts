@@ -134,7 +134,7 @@ test("vinculo de OS inexistente retorna not_found", async () => {
     assert.ok(address && typeof address !== "string");
     const tenant = randomUUID();
     const headers = { "content-type": "application/json", "x-tenant-id": tenant, "x-user-id": randomUUID(), "x-role": "manager" };
-    const body = { entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() };
+    const body = { vehicle_type_id: memoryVehicleTypeId(tenant), entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() };
     const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes`;
     const created = await fetch(base, { method: "POST", headers, body: JSON.stringify(body) });
     assert.equal(created.status, 201);

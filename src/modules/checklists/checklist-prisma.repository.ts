@@ -74,6 +74,7 @@ import type {
   CreateChecklistAttachmentInput,
   CreateChecklistMarkerInput,
 } from "./checklist.validator.js";
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 
 // Logger do projeto (mesmo padrão de charging/impound). `console.error` ignorava LOG_LEVEL — no CI, que roda
 // com LOG_LEVEL=silent, o erro cru do Prisma ia para o stdout do job assim mesmo.
@@ -159,7 +160,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
 
   async createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate> {
     // O lock dura até o fim da transação RLS e serializa a leitura e inserção deste nome.
-    await this.client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([data.tenantId, data.name])}, 0))`;
+    await acquireNamedLockExclusive(this.client, `checklist_template_name:${JSON.stringify([data.tenantId, data.name])}`);
     const existing = await this.client.checklistTemplate.findFirst({
       where: { tenant_id: data.tenantId, name: data.name, deleted_at: null, status: { notIn: ["inactive", "archived"] } },
       select: { id: true },

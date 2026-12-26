@@ -22,6 +22,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { getMemoryServiceCatalogRepositoryForTests, resetServiceCatalogRuntimeForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { resetVehicleTypeRuntimeForTests } from "../src/modules/vehicle-types/vehicle-types.service.js";
+import { memoryVehicleTypeId } from "./helpers/tipo-de-veiculo.js";
 
 // B-GRV-PROCESSO-ENTRADA-REENVIO (F1) — a repetição da abertura em memória, pela rota HTTP e com a página de verdade em
 // X-Screen-Path. A corrida e o recorte de verdade estão na suíte com PostgreSQL. Dados sintéticos; preços fictícios.
@@ -77,7 +78,7 @@ async function open(ctx: Ctx, body: Json, userId = ctx.userId): Promise<{ status
 
 /** Pedido com TODOS os campos preenchidos, menos os vínculos opcionais. */
 const entry = (ctx: Ctx, overrides: Json = {}): Json => ({
-  client_action_id: randomUUID(), profile_id: ctx.profileId, yard_id: ctx.yardId, vehicle_unidentified: false, unidentified_reason: "Sem motivo", vehicle_plate: "ABC1D23",
+  client_action_id: randomUUID(), profile_id: ctx.profileId, yard_id: ctx.yardId, vehicle_type_id: memoryVehicleTypeId(ctx.tenantId), vehicle_unidentified: false, unidentified_reason: "Sem motivo", vehicle_plate: "ABC1D23",
   vehicle_chassis: "9BWZZZ377VT004251", vehicle_renavam: "00123456789", vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", vehicle_year: 2020,
   vehicle_category: "CAR", removal_document_number: "REM-0001", seal_number: "LACRE-1", engine_number: "MOTOR-1", removal_called_time: "08:00", removal_arrival_time: "09:00",
   removal_distance_km: "10.5", removal_origin_city: "Origem", removal_destination_city: "Destino", driver_name: "Motorista", owner_name: "Proprietário", owner_postal_code: "01001000",
@@ -145,13 +146,13 @@ test("T-01f cinco envios que chegam juntos à gravação abrem um processo: a ch
 
 test("T-01d o mesmo pedido escrito de outro jeito (espaço, maiúscula, camelCase, vazio contra ausente) é o mesmo envio", async () => {
   const ctx = await scenario();
-  const body = entry(ctx, { service_order_id: undefined, vehicle_type_id: undefined });
+  const body = entry(ctx, { service_order_id: undefined });
   const first = await open(ctx, body);
   assert.equal(first.status, 201, first.text);
   const { vehicle_brand, client_action_id, vehicle_unidentified: _omitted, ...rest } = body;
   const rewritten = {
     ...rest, clientActionId: String(client_action_id).toUpperCase(), vehicleBrand: ` ${vehicle_brand} `, vehicle_plate: "abc-1d23", owner_state: "sp", owner_postal_code: "01001-000",
-    vehicle_type_id: "", service_order_id: null, removal_distance_km: "10,5", charge_items: [{ ...ctx.item, quantity: "1.00" }],
+    service_order_id: null, removal_distance_km: "10,5", charge_items: [{ ...ctx.item, quantity: "1.00" }],
   };
   const again = await open(ctx, rewritten);
   assert.deepEqual([again.status, again.body.data?.id], [200, first.body.data.id], again.text);
@@ -185,7 +186,7 @@ test("T-03 mesma chave com outro dado é recusada, campo a campo", async () => {
   assert.equal(first.status, 201, first.text);
   const accepted: string[] = [];
   // Lista do TESTE (o pedido completo mais os vínculos), não a do código: campo tirado da impressão digital aparece aqui.
-  const fields = [...Object.keys(body).filter((field) => field !== "client_action_id"), "vehicle_type_id", "branch_id", "uop_id", "service_order_id", "financial_institution_id"];
+  const fields = [...Object.keys(body).filter((field) => field !== "client_action_id"), "branch_id", "uop_id", "service_order_id", "financial_institution_id"];
   for (const field of fields) {
     const value = field === "yard_id" ? ctx.otherYardId : field in SPECIAL ? SPECIAL[field] : field.endsWith("_id") ? randomUUID() : field === "vehicle_plate" ? "ZZZ9Z99" : "Outro valor";
     const reply = await open(ctx, { ...body, [field]: value });
