@@ -132,7 +132,7 @@ export class ChecklistService {
       Pick<ImpoundChecklistLinkService, "getYardExitWriteContext">
     >,
     private readonly accessScopes?: UserAccessScopeReader,
-    private readonly custodyProcess?: Pick<ImpoundService, "get">,
+    private readonly custodyProcess?: Pick<ImpoundService, "assertYardChecklistReach">,
   ) {}
 
   listComponents() {
@@ -598,7 +598,7 @@ export class ChecklistService {
     const processId = run.relatedEntityId?.trim();
     if (!processId) throw checklistRunNotFoundError();
     try {
-      await this.custodyProcess.get(toWorkOrderActor(actor), processId);
+      await this.custodyProcess.assertYardChecklistReach(toWorkOrderActor(actor), processId);
     } catch (error) {
       if (error instanceof ImpoundError && (error.statusCode === 404 || error.reason === "invalid_uuid")) {
         throw checklistRunNotFoundError();

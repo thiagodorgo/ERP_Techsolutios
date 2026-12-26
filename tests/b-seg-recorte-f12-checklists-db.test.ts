@@ -148,6 +148,41 @@ test("T-F12-DB — app Prisma, sessão JWT e portas da vistoria de custódia", {
       admin.auditLog.findMany({ where: { tenant_id: tenant, entity: "checklist_run" }, orderBy: { id: "asc" } }),
     ]);
 
+    // Alcance só por filial ou só por UOP (o processo carrega a dimensão; o pátio não é concedido).
+    for (const column of ["branch_id", "uop_id"] as const) {
+      await t.test(`alcance por ${column}`, async () => {
+        const unit = await one(
+          "INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,$2,$2) RETURNING id::text",
+          tenant, `F12-${column}`,
+        );
+        await admin.$executeRawUnsafe(`UPDATE impound_processes SET ${column}=$1::uuid WHERE id=$2::uuid`, unit, a.process);
+        const person = await seedUser(technician, null);
+        await admin.$executeRaw`UPDATE user_access_scopes SET scope_type='BRANCH', branch_id=${unit}::uuid WHERE user_id=${person.user}::uuid`;
+        const seedRun = (process: string) => one(
+          "INSERT INTO checklist_runs (tenant_id,template_id,template_version,related_entity_type,related_entity_id,role,started_by) VALUES ($1::uuid,$2::uuid,1,'impound_process',$3,'custody_yard',$4::uuid) RETURNING id::text",
+          tenant, template, process, person.user,
+        );
+        const own = await seedRun(a.process);
+        const outside = await seedRun(b.process);
+        const call = (run: string, gate: { method: string; suffix: string; body: unknown }) =>
+          request(person, "field_technician", gate.method, runPath(run, gate.suffix), gate.body);
+        const before = await snapshot();
+        for (const gate of [...reads, ...writes]) {
+          const denied = await call(outside, gate);
+          assert.equal(denied.status, 404, `${gate.method} ${gate.suffix} ${JSON.stringify(denied.body)}`);
+          assert.equal(denied.body.error.reason, "checklist_run_not_found");
+        }
+        assert.deepEqual(await snapshot(), before);
+        const comparison = await call(own, reads[0]!);
+        assert.equal(comparison.status, 200, JSON.stringify(comparison.body));
+        for (const suffix of ["", "/markers", "/attachments", "/complete"]) {
+          const gate = writes.find((entry) => entry.suffix === suffix)!;
+          const allowed = await call(own, gate);
+          assert.ok(allowed.status === 200 || allowed.status === 201, `${suffix} ${JSON.stringify(allowed.body)}`);
+        }
+      });
+    }
+
     for (const phase of ["custody_yard", "custody_exit"] as const) {
       for (const [user, key] of [[operator, "manager"], [field, "field_technician"]] as const) {
         await t.test(`${phase} / ${key}`, async () => {

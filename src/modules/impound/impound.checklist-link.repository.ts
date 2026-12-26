@@ -102,6 +102,19 @@ export function yardProcessInScope(
   ].some((dimension) => dimension === true);
 }
 
+/** O recorte efetivo do ator nas dimensões que `yardProcessInScope` confere. */
+export function toYardScopeFilter(scope: {
+  readonly branchIds: ReadonlySet<string>;
+  readonly yardIds: ReadonlySet<string>;
+  readonly authorityIds: ReadonlySet<string>;
+}): YardProcessScopeFilter {
+  return {
+    branchIds: [...scope.branchIds],
+    yardIds: [...scope.yardIds],
+    authorityIds: [...scope.authorityIds],
+  };
+}
+
 export interface ImpoundChecklistLinkRepository {
   processExists(tenantId: string, processId: string): Promise<boolean>;
   getYardChecklistProcessContext(tenantId: string, processId: string): Promise<YardChecklistProcessContext | undefined>;
