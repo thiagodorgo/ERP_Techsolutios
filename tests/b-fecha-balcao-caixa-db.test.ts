@@ -13,6 +13,8 @@
  * As rotas /api/v1/yard-cash-sessions delegam abertura/fechamento ao serviço do #1081 (E4).
  */
 import "dotenv/config";
+
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -164,8 +166,9 @@ async function seedCounter(
     where: { id: org.tenantId },
     data: { modules: opts.modules ?? ["patios"] },
   });
+  const branchId = await insertFilialSql(h.admin, org.tenantId);
   const yard = await h.admin.yard.create({
-    data: { tenant_id: org.tenantId, name: "Pátio Balcão", address: "Endereço 1" },
+    data: { tenant_id: org.tenantId, branch_id: branchId, name: "Pátio Balcão", address: "Endereço 1" },
   });
   let accountId = "";
   if (opts.withAccount !== false) {
@@ -334,8 +337,9 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
   assert.equal(reasonOf(patioAlheio), "cash_session_not_found");
 
   // Segundo pátio da mesma organização, FORA do escopo do ator → 404 único.
+  const branchB = await insertFilialSql(h.admin, c.tenantId);
   const yardB = await h.admin.yard.create({
-    data: { tenant_id: c.tenantId, name: "Pátio B", address: "Endereço 2" },
+    data: { tenant_id: c.tenantId, branch_id: branchB, name: "Pátio B", address: "Endereço 2" },
   });
   const foraDoEscopo = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/open", {
     method: "POST",
@@ -678,7 +682,8 @@ test("caixa: duas aberturas e um fechamento com diferenca", opcoes(120_000), asy
   const comMotivo = detailOf(await requestJson(h.baseUrl, caminho, { headers: c.headers }));
   assert.deepEqual([comMotivo.difference, comMotivo.differenceJustification], ["-10.00", "Conferência de balcão"]);
   await h.admin.userAccessScope.deleteMany({ where: { tenant_id: c.tenantId, user_id: c.userId } });
-  const outroPatio = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio vizinho", address: "Endereço 3" } });
+  const outraFilial = await insertFilialSql(h.admin, c.tenantId);
+  const outroPatio = await h.admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: outraFilial, name: "Pátio vizinho", address: "Endereço 3" } });
   const alcance = (yard_id: string) =>
     h.admin.userAccessScope.create({
       data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id, created_by: c.userId, updated_by: c.userId },
