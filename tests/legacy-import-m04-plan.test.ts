@@ -33,3 +33,8 @@ test("M04 leitura preserva valores e não inventa valores vazios", async () => {
   assert.equal(readLegacyM04Columns(plan, "contas", { ct_valor: { nested: true } }).kind, "hold");
   assert.equal(readLegacyM04Columns(plan, "contas", { coluna_desconhecida: "x" }).kind, "hold");
 });
+
+test("M04 recusa a substituição de uma coluna por outra desconhecida", () => {
+  const changed = rows.map((row, index) => index === 0 ? { ...row, itemId: row.itemId.replace(/\.[^.]+$/, ".campo_inexistente") } : row);
+  assert.throws(() => compileLegacyM04ColumnPlan(changed), /legacy_m04_column_unknown/);
+});
