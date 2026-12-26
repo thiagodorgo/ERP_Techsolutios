@@ -146,6 +146,13 @@ export interface AuctionEventRepository {
   findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined>;
 }
 
+// O repositório padrão de lotes usa o mesmo armazenamento de custódia do runtime de memória.
+// O callback pode ser substituído por testes que constroem um armazenamento próprio.
+async function assertMemoryTransferClear(tenantId: string, processId: string): Promise<void> {
+  const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
+  getMemoryImpoundRepositoryForTests().assertNoOpenYardTransfer(tenantId, processId);
+}
+
 export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   private readonly events: AuctionEventRecord[] = [];
   private readonly changesRows: AuctionEventChangeRecord[] = [];
@@ -154,7 +161,8 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     private readonly hasSale: (tenantId: string, processId: string) => Promise<boolean>,
     private readonly branchExists: (tenantId: string, branchId: string) => Promise<boolean> = async () => false,
     private readonly processSnapshots?: (tenantId: string, processIds: readonly string[]) => Promise<Map<string, AuctionLotProcessSnapshot>>,
-    private readonly branchNames?: (tenantId: string, branchIds: readonly string[]) => Promise<Map<string, string>>) {}
+    private readonly branchNames?: (tenantId: string, branchIds: readonly string[]) => Promise<Map<string, string>>,
+    private readonly assertTransferClear: (tenantId: string, processId: string) => Promise<void> = assertMemoryTransferClear) {}
 
   private async assertBranch(tenantId: string, branchId: string | null): Promise<void> {
     if (branchId && !await this.branchExists(tenantId, branchId))
@@ -230,6 +238,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     if (!await this.processExists(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    await this.assertTransferClear(tenantId, processId);
     const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED");
     if (existing) return { lot: existing, created: false };
     if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED")) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
@@ -262,6 +271,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     // Pre-flight: check all exist
     for (const pid of processIds) {
       if (!await this.processExists(tenantId, pid)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
+      await this.assertTransferClear(tenantId, pid);
     }
     // Determine created vs skipped (all-or-nothing: reject if any has lot in another event)
     const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];

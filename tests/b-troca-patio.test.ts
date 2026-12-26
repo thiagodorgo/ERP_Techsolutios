@@ -383,6 +383,8 @@ test("memória conserva a primeira entrada, retém documentos e bloqueia vagas e
   resetYardRuntimeForTests();
   const { getMemoryBranchRepositoryForTests, resetBranchRuntimeForTests } = await import("../src/modules/branches/branch.service.js");
   resetBranchRuntimeForTests();
+  const { getMemoryAuctionEventRepositoryForTests, resetAuctionEventRuntimeForTests } = await import("../src/modules/auction/auction.service.js");
+  resetAuctionEventRuntimeForTests();
   try {
     const tenantId = randomUUID();
     const processId = randomUUID();
@@ -435,6 +437,14 @@ test("memória conserva a primeira entrada, retém documentos e bloqueia vagas e
     await assert.rejects(() => getMemoryAuctionRepositoryForTests().markEligibleAtomic(operation as never),
       (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
     assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
+    const events = getMemoryAuctionEventRepositoryForTests();
+    const { event } = await events.create(tenantId, actorId, randomUUID(), { branchId: null, name: "Evento",
+      auctionOn: new Date("2026-02-01T00:00:00Z"), edictOn: null, classification: "SCRAP", legacyClassificationLabel: null });
+    await assert.rejects(() => events.addLot(tenantId, event.id, processId, actorId, null, null),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    await assert.rejects(() => events.addLots(tenantId, event.id, [processId], actorId, new Map()),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit");
+    assert.equal((await events.listLots(tenantId, event.id, 0, 50)).total, 0);
     const area = await yards.createArea({ tenantId, yardId: current.yard.id, kind: "BLOCK", name: "Q" });
     const occupied = await yards.createSpot({ tenantId, areaId: area.id, code: "1" });
     const free = await yards.createSpot({ tenantId, areaId: area.id, code: "2" });
@@ -453,5 +463,6 @@ test("memória conserva a primeira entrada, retém documentos e bloqueia vagas e
     resetChargeRuntimeForTests();
     resetYardRuntimeForTests();
     resetBranchRuntimeForTests();
+    resetAuctionEventRuntimeForTests();
   }
 });
