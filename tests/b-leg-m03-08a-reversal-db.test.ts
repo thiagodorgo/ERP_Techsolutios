@@ -321,6 +321,84 @@ if (!connectionString) {
     }
   }
 
+  test("T-A-DB-03: falha depois das escritas responde erro e não deixa quitação nem linha em Recebidos", async () => {
+    const w = await seedWorld("m0405-falha");
+    const p = await newProcess(w);
+    await addCharge(w, p, "123.45");
+    const before = await picture(w.tenantId);
+    const receivedBefore = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedBefore.status, 200);
+    const name = `m0405_fail_${randomUUID().replaceAll("-", "")}`;
+    await exec(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF NEW.tenant_id = '${w.tenantId}'::uuid THEN RAISE EXCEPTION 'falha sintética'; END IF; RETURN NEW; END; $fn$`);
+    try {
+      await exec(`CREATE TRIGGER ${name} BEFORE INSERT ON impound_manual_settlements FOR EACH ROW EXECUTE FUNCTION ${name}()`);
+      const response = await settle(w, p, settleBody(w, "123.45"));
+      assert.ok(response.status >= 400, `a gravação falhou: ${response.status}`);
+      assert.deepEqual(await picture(w.tenantId), before);
+      const receivedAfter = await finance(w.org, "GET", "/financial-settlements?view=received");
+      assert.equal(receivedAfter.status, 200);
+      assert.deepEqual(receivedAfter.body, receivedBefore.body);
+    } finally {
+      await exec(`DROP TRIGGER IF EXISTS ${name} ON impound_manual_settlements`);
+      await exec(`DROP FUNCTION IF EXISTS ${name}()`);
+    }
+  });
+
+  test("T-A-DB-06: período fechado recusa pela rota e nada muda no banco nem em Recebidos", async () => {
+    const w = await seedWorld("m0405-periodo");
+    const p = await newProcess(w);
+    await addCharge(w, p, "123.45");
+    await closeMonth(w, deriveCompetencia(new Date()));
+    const before = await picture(w.tenantId);
+    const receivedBefore = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedBefore.status, 200);
+    const response = await settle(w, p, settleBody(w, "123.45"));
+    assert.equal(said(response), "422 period_closed");
+    assert.deepEqual(await picture(w.tenantId), before);
+    const receivedAfter = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedAfter.status, 200);
+    assert.deepEqual(receivedAfter.body, receivedBefore.body);
+  });
+  test("T-A-DB-04: POST, GET detalhado e recebimento de outra organização ficam 404/invisíveis", async () => {
+    const a = await seedWorld("m0405-a");
+    const b = await seedWorld("m0405-b");
+    const p = await newProcess(a);
+    await addCharge(a, p, "123.45");
+    const act = await pay(a, p, "123.45");
+    const beforeA = await picture(a.tenantId);
+    const beforeB = await picture(b.tenantId);
+    const otherPost = await settle(b, p, settleBody(b, "123.45"));
+    assert.equal(otherPost.status, 404);
+    const otherReceipt = await call(b.org, "GET", `/impound-processes/${p}/settlement-receipt/${act.id}`);
+    assert.equal(otherReceipt.status, 404);
+    const receivedA = await finance(a.org, "GET", "/financial-settlements?view=received");
+    const receivedB = await finance(b.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedA.status, 200);
+    assert.equal(receivedB.status, 200);
+    assert.ok(receivedA.body.items.some((item: Json) => item.entryId === act.entryId));
+    assert.equal(receivedB.body.items.some((item: Json) => item.entryId === act.entryId), false);
+    assert.equal(receivedB.body.aggregate.count, 0);
+    assert.deepEqual(await picture(a.tenantId), beforeA);
+    assert.deepEqual(await picture(b.tenantId), beforeB);
+  });
+  test("ponte HTTP: recibo aparece uma vez em Recebidos e desaparece no estorno", async () => {
+    const w = await seedWorld("m0405-http");
+    const p = await newProcess(w);
+    await addCharge(w, p, "123.45");
+    const act = await pay(w, p, "123.45");
+    const received = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(received.status, 200);
+    assert.deepEqual(received.body.aggregate, { count: 1, amountCents: 12345 });
+    assert.equal(received.body.items.length, 1);
+    const item = received.body.items[0];
+    assert.deepEqual([item.entryId, item.titleId, item.accountId, item.amountCents, item.paymentMethod, item.occurredAt],
+      [act.entryId, act.titleId, w.account, 12345, "cash", act.paidAt]);
+    assert.equal((await undo(w.org, p, act.id)).status, 201);
+    const after = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(after.status, 200);
+    assert.deepEqual(after.body.aggregate, { count: 0, amountCents: 0 });
+    assert.deepEqual(after.body.items, []);
+  });
   // ── T-01 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   test("estorno: dinheiro e titulo voltam juntos", async () => {
@@ -349,6 +427,9 @@ if (!connectionString) {
     assert.deepEqual(history, [{ kind: "status_changed", changes: { status: { from: "open", to: "cancelled" } }, actor_user_id: w.org.userId }]);
     const counters = await rows(`SELECT direction, amount::text, title_id, account_id FROM financial_entries WHERE reversal_of = $1::uuid`, act.entryId);
     assert.deepEqual(counters, [{ direction: "out", amount: "149.99", title_id: null, account_id: w.account }]);
+    const stamps = await rows(`SELECT id, yard_id FROM financial_entries WHERE tenant_id = $1::uuid AND (id = $2::uuid OR reversal_of = $2::uuid) ORDER BY direction`, w.tenantId, act.entryId);
+    assert.equal(stamps.length, 2);
+    assert.ok(stamps.every((entry) => entry.yard_id === w.yardX), "recebimento e contrapartida preservam o pátio");
 
     const read = await call(w.org, "GET", `/impound-processes/${p}/settlement-receipt/${act.id}`);
     assert.equal(read.status, 200);

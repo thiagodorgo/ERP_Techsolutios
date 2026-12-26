@@ -49,6 +49,68 @@ if (!connectionString) {
   const connection = withApplicationName(connectionString, applicationName);
   process.env.DATABASE_URL = connection;
 
+  test("T-A-DB-01: uma quitação aparece uma vez em Recebidos com as mesmas referências, centavos, conta, meio e data", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "m0405-recebidos", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, s, "123.45");
+      const accountId = await seedAccount(h, s.tenantId);
+      const body = { account_id: accountId, payment_method: "cash", amount: "123.45", client_action_id: randomUUID() };
+      const first = receiptOf(await h.charge.settle(s.actor, s.processId, body), "primeiro");
+      const replay = receiptOf(await h.charge.settle(s.actor, s.processId, body), "replay");
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.receipt.entryId, first.receipt.entryId);
+      const { FinancialSettlementService } = await import("../src/modules/financial-entries/financial-settlement.service.js");
+      const { RlsPrismaFinancialSettlementRepository } = await import("../src/modules/financial-entries/financial-settlement-prisma.repository.js");
+      const service = new FinancialSettlementService(new RlsPrismaFinancialSettlementRepository(h.client));
+      const result = await service.list({ tenantId: s.tenantId, userId: s.userId, roles: ["finance"], permissions: ["financial_receivables:read"] }, { view: "received" });
+      assert.equal(result.items.length, 1);
+      assert.deepEqual(result.aggregate, { count: 1, amountCents: 12345 });
+      assert.equal(result.items[0]!.entryId, first.receipt.entryId);
+      assert.equal(result.items[0]!.titleId, first.receipt.titleId);
+      assert.equal(result.items[0]!.accountId, accountId);
+      assert.equal(result.items[0]!.paymentMethod, "cash");
+      assert.equal(result.items[0]!.amountCents, 12345);
+      assert.equal(result.items[0]!.occurredAt.toISOString(), new Date(first.receipt.paidAt).toISOString());
+      await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+        const process = await tx.impoundProcess.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: s.processId } });
+        const title = await tx.financialTitle.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: first.receipt.titleId } });
+        const entry = await tx.financialEntry.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: first.receipt.entryId } });
+        assert.ok(process.yard_id);
+        assert.equal(title.yard_id, process.yard_id);
+        assert.equal(entry.yard_id, process.yard_id);
+      });
+    } finally {
+      await teardown(h);
+    }
+  });
+  test("T-A-DB-05: R$ 0,01 e R$ 123,45 fecham ao centavo entre recibo, título, lançamento e agregado", async () => {
+    const h = await bootstrap(connection);
+    try {
+      for (const [amount, cents] of [["0.01", 1], ["123.45", 12345]] as const) {
+        const s = await seedCustody(h, `m0405-centavos-${cents}`, new Date(Date.now() - 3_600_000));
+        await seedRemoval(h, s, amount);
+        const accountId = await seedAccount(h, s.tenantId);
+        const act = receiptOf(await h.charge.settle(s.actor, s.processId, { account_id: accountId, payment_method: "cash", amount, client_action_id: randomUUID() }), amount);
+        assert.equal(act.receipt.amount, amount);
+        await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+          const title = await tx.financialTitle.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: act.receipt.titleId } });
+          const entry = await tx.financialEntry.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: act.receipt.entryId } });
+          assert.equal(title.amount.toFixed(2), amount);
+          assert.equal(entry.amount.toFixed(2), amount);
+        });
+        const { FinancialSettlementService } = await import("../src/modules/financial-entries/financial-settlement.service.js");
+        const { RlsPrismaFinancialSettlementRepository } = await import("../src/modules/financial-entries/financial-settlement-prisma.repository.js");
+        const received = await new FinancialSettlementService(new RlsPrismaFinancialSettlementRepository(h.client)).list(
+          { tenantId: s.tenantId, userId: s.userId, roles: ["finance"], permissions: ["financial_receivables:read"] }, { view: "received" },
+        );
+        assert.equal(received.items[0]!.amountCents, cents);
+        assert.deepEqual(received.aggregate, { count: 1, amountCents: cents });
+      }
+    } finally {
+      await teardown(h);
+    }
+  });
   test("T-05/A-04: valor forjado e corte de leilão recusam ANTES de qualquer escrita — banco idêntico", async () => {
     const h = await bootstrap(connection);
     try {
@@ -175,7 +237,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-06/A-03: dois cliques com a mesma chave de ação ⇒ UM título, UM recebimento, UM ato e o MESMO recibo", async () => {
+  test("T-A-DB-02: clique duplo concorrente e replay mantêm um título, um lançamento e um vínculo", async () => {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t06-clique", new Date(Date.now() - 3_600_000));
