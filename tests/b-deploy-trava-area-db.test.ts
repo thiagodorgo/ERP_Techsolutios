@@ -380,6 +380,12 @@ if (!connectionString) {
       const apresentacoes = await chamar(quem, "GET", "/impound-presentations");
       assert.equal(apresentacoes.status, 200, apresentacoes.texto);
       assert.ok(apresentacoes.texto.includes(a.processo), apresentacoes.texto);
+      const detalhe = `/impound-processes/${a.processo}/presentations/${a.apresentacao}`;
+      for (const caminho of [detalhe, `${detalhe}/history`]) {
+        const resposta = await chamar(quem, "GET", caminho);
+        assert.equal(resposta.status, 200, resposta.texto);
+        assert.equal(resposta.corpo.data?.id, a.apresentacao);
+      }
     });
   });
 

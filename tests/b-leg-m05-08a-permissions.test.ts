@@ -285,7 +285,12 @@ test("M05-08a T-E14-02: baixa exige comprovante da obrigação e o histórico T-
   assert.ok(proof && unrelated);
   const complete = `${base(processId)}/${id}/complete`;
   const occurredAt = "2026-12-26T11:00:00Z";
-  for (const body of [{ occurredAt }, { occurredAt, reason: " ", proofId: proof.id }, { occurredAt, reason: "Veículo conferido", proofId: unrelated.id }]) {
+  for (const body of [
+    { occurredAt },
+    { occurredAt, reason: " ", proofId: proof.id },
+    { occurredAt, reason: "Veículo conferido", proofId: unrelated.id },
+    { occurredAt: "2026-11-31T11:00:00Z", reason: "Veículo conferido", proofId: proof.id },
+  ]) {
     assert.equal((await call("POST", complete, headers, body)).status, 400);
     assert.equal((await getMemoryPresentationRepositoryForTests().findById(tenantId, processId, id))?.presentedAt, undefined);
   }

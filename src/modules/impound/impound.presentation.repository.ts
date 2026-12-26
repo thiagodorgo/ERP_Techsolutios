@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { PRESENTATION_PROOF_ENTITY, requireStoredPresentationProofInMemory } from "./impound.presentation-proof.js";
 import type { ImpoundRepository } from "./impound.repository.js";
+import type { CustodyEventDraft } from "./impound.types.js";
 import {
   canAccessScopedResource,
   type EffectiveUserAccessScope,
@@ -277,18 +278,12 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };
-    this.rows[index] = updated;
-    await this.impound.appendEvent({
-      tenantId: input.tenantId,
-      processId: input.processId,
-      event: {
-        type: "PRESENTATION",
-        payload: { event: "presented", dueAt: current.dueAt.toISOString(), presentedAt: input.presentedAt.toISOString() },
-        occurredAt: input.presentedAt,
-        actorId: input.actorId,
-      },
+    return this.recordClosure(index, updated, {
+      type: "PRESENTATION",
+      payload: { event: "presented", dueAt: current.dueAt.toISOString(), presentedAt: input.presentedAt.toISOString() },
+      occurredAt: input.presentedAt,
+      actorId: input.actorId,
     });
-    return updated;
   }
 
   async correct(input: CorrectPresentationInput): Promise<ImpoundPresentation> {
@@ -340,13 +335,12 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };
-    this.rows[index] = updated;
-    await this.impound.appendEvent({
-      tenantId: input.tenantId,
-      processId: input.processId,
-      event: { type: "PRESENTATION", payload: { event: "voided", dueAt: current.dueAt.toISOString(), hasNote: true }, occurredAt: input.occurredAt, actorId: input.actorId },
+    return this.recordClosure(index, updated, {
+      type: "PRESENTATION",
+      payload: { event: "voided", dueAt: current.dueAt.toISOString(), hasNote: true },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
     });
-    return updated;
   }
 
   async listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]> {
@@ -381,6 +375,18 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     return versions.slice(1).map(({ snapshot, reason, recordedBy }, index) => ({
       previousDueAt: versions[index].snapshot.dueAt, dueAt: snapshot.dueAt, reason, recordedBy,
     }));
+  }
+
+  private async recordClosure(index: number, updated: ImpoundPresentation, event: CustodyEventDraft) {
+    const previous = this.rows[index];
+    this.rows[index] = updated;
+    try {
+      await this.impound.appendEvent({ tenantId: updated.tenantId, processId: updated.processId, event });
+      return updated;
+    } catch (error) {
+      this.rows[index] = previous;
+      throw error;
+    }
   }
 
   private async requireProofForOpenPresentation(input: CompletePresentationInput | VoidPresentationInput): Promise<number> {

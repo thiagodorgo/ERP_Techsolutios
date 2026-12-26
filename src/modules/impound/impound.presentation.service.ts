@@ -447,7 +447,11 @@ function parseOverdue(value: unknown): boolean | undefined {
 function parseActDate(value: unknown): Date {
   const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
     ? new Date(value) : undefined;
-  if (!date || !Number.isFinite(date.getTime()) || date > new Date()) {
+  const isoDay = typeof value === "string" ? value.slice(0, 10) : "";
+  const calendar = new Date(`${isoDay}T12:00:00.000Z`);
+  if (!date || !Number.isFinite(date.getTime()) || date > new Date()
+      || !Number.isFinite(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== isoDay
+      || typeof value !== "string" || Number(value.slice(11, 13)) > 23) {
     throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_act_date", "occurredAt must be a valid instant in the past or present.");
   }
   return date;

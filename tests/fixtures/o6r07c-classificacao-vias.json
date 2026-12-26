@@ -847,6 +847,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/presentations/:presentationId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/presentations/:presentationId/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/qr-label": {
   "classe": "LEITURA",
   "n": 1
@@ -2740,6 +2748,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/complete": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/corrections": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/notify": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

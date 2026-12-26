@@ -211,11 +211,12 @@ export class PrismaNotificationRepository implements NotificationRepository {
     }
     const notification = mapNotification(updated[0]);
     if (repair) {
-      await this.client.$executeRaw`
+      const count = await this.client.$executeRaw`
         UPDATE process_notifications SET issue_proof_id = ${repair.proofId}::uuid
         WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
           AND id = ${input.notificationId}::uuid AND status = 'ISSUED'
       `;
+      if (count !== 1) throw repairNoticeConflict();
     }
     // Comprovante OPCIONAL (Attachment polimórfico, entity_type="process_notification"). §2.8: file_url/storage_key
     // ficam SÓ no Attachment; nunca no payload do evento nem no audit.

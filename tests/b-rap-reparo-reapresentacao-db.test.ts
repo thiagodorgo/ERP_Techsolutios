@@ -145,6 +145,9 @@ if (!connectionString) {
       assert.deepEqual(await admin.impoundPresentation.findUniqueOrThrow({ where: { id: presentationA2 } }), beforeBlocked);
       assert.deepEqual(await admin.custodyEvent.findMany({ where: { tenant_id: tenantA, process_id: processA2 }, orderBy: { seq: "asc" } }), eventsBeforeBlocked);
       assert.equal((await scoped.create(actorA, processA1)).id, presentationA1, "replay autorizado permanece idempotente");
+      const original = await scoped.history(actorA, processA1, presentationA1);
+      assert.deepEqual(original.versions.map(({ version, kind }) => [version, kind]), [[1, "ORIGINAL"]]);
+      assert.equal(original.versions[0]?.snapshot.dueAt, "2026-12-20T12:00:00.000Z");
 
       const { createApp } = await import("../src/app.js");
       server = createApp().listen(0);
@@ -289,6 +292,15 @@ if (!connectionString) {
         { processId: processA1, presentationId: presentationA1, previousVersion: 1, version: 2 },
       );
 
+      await t.test("M05-08a T-D10: correção mista sem permissão pessoal conserva o banco", async () => {
+        const result = await request("POST", `${target}/corrections`, tenantA, userA, {
+          expectedVersion: 2, reason: "Conferência cadastral",
+          patch: { ownerName: "Pessoa sintética", vehicleColor: "Azul" },
+        });
+        assert.equal(result.status, 403, JSON.stringify(result.body));
+        assert.deepEqual(await snapshot(), afterRace);
+      });
+
       for (const statement of [
         "UPDATE impound_presentation_versions SET reason = 'Mutação proibida' WHERE tenant_id = $1::uuid AND presentation_id = $2::uuid",
         "DELETE FROM impound_presentation_versions WHERE tenant_id = $1::uuid AND presentation_id = $2::uuid",
@@ -307,10 +319,24 @@ if (!connectionString) {
       assert.deepEqual(await readNoticeAct(), {
         status: "ISSUED", issue_proof_id: proof.id, issued_count: 1, outbox_count: 1, dispatch_count: 1,
       });
-      const allowedVoid = await scoped.void(actorA, processA1, presentationA1, {
-        reason: "Duplicidade", occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id,
+      await t.test("M05-08a T-D06: anulações concorrentes guardam apenas o motivo vencedor", async () => {
+        const reasons = ["Duplicidade encontrada", "Registro repetido"];
+        const results = await Promise.allSettled(reasons.map(reason => scoped.void(actorA, processA1, presentationA1, {
+          reason, occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id,
+        })));
+        assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+        const winner = results.find(result => result.status === "fulfilled");
+        const loser = results.find(result => result.status === "rejected");
+        assert.equal(winner?.value.voidedBy, userA);
+        assert.equal(loser?.reason.statusCode, 409);
+        const final = await scoped.history(actorA, processA1, presentationA1);
+        assert.equal(final?.presentation.voidReason, winner?.value.voidReason);
+        assert.equal(final?.presentation.closureProofId, proof.id);
+        const events = await admin.custodyEvent.findMany({ where: {
+          tenant_id: tenantA, process_id: processA1, type: "PRESENTATION", payload: { path: ["event"], equals: "voided" },
+        } });
+        assert.equal(events.length, 1);
       });
-      assert.equal(allowedVoid.voidedBy, userA, "anulação no pátio concedido continua funcionando");
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       if (failureTriggerInstalled) {

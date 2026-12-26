@@ -400,14 +400,16 @@ test("M05-08a encerramento exige autor da sessão e não grava em caso de ausên
   const toVoid = await scene.add();
   const anonymous = { ...scene.user, userId: undefined } as unknown as PresentationActorContext;
   const withoutAuthor = (error: unknown) => error instanceof PresentationError && error.statusCode === 401 && error.reason === "authentication_required";
-  await assert.rejects(() => scene.service.complete(anonymous, toComplete.row.id, toComplete.presentation.id), withoutAuthor);
-  await assert.rejects(() => scene.service.void(anonymous, toVoid.row.id, toVoid.presentation.id, { reason: "Duplicidade" }), withoutAuthor);
+  const completeEvidence = await presentationAct(scene.user.tenantId, toComplete.presentation.id);
+  const voidEvidence = await presentationAct(scene.user.tenantId, toVoid.presentation.id);
+  await assert.rejects(() => scene.service.complete(anonymous, toComplete.row.id, toComplete.presentation.id, completeEvidence), withoutAuthor);
+  await assert.rejects(() => scene.service.void(anonymous, toVoid.row.id, toVoid.presentation.id, voidEvidence), withoutAuthor);
   assert.equal((await scene.service.findById(scene.user.tenantId, toComplete.row.id, toComplete.presentation.id))?.presentedAt, undefined);
   assert.equal((await scene.service.findById(scene.user.tenantId, toVoid.row.id, toVoid.presentation.id))?.voidedAt, undefined);
   assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toComplete.row.id)).length, 0);
   assert.equal((await scene.impoundRepo.listEvents(scene.user.tenantId, toVoid.row.id)).length, 0);
-  assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id, await presentationAct(scene.user.tenantId, toComplete.presentation.id))).presentedBy, scene.user.userId);
-  assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, await presentationAct(scene.user.tenantId, toVoid.presentation.id))).voidedBy, scene.user.userId);
+  assert.equal((await scene.service.complete(scene.user, toComplete.row.id, toComplete.presentation.id, completeEvidence)).presentedBy, scene.user.userId);
+  assert.equal((await scene.service.void(scene.user, toVoid.row.id, toVoid.presentation.id, voidEvidence)).voidedBy, scene.user.userId);
 });
 
 test("M05-08a T-A01: emissão distingue NOTIFIED de atraso e fechamento conserva a precedência", async () => {
@@ -549,4 +551,17 @@ test("M05-08a T-A06: correção cria versão e preserva o snapshot anterior", as
   }
   assert.equal((await scene.service.history(user, process.id, created.id)).versions.length, 2);
   await assert.rejects(scene.service.history(actor(), process.id, created.id), { statusCode: 404 });
+});
+
+test("M05-08a T-A04: falha no evento não confirma fechamento em memória", async (t) => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00Z"));
+  const presented = await scene.add();
+  const voided = await scene.add();
+  t.mock.method(scene.impoundRepo, "appendEvent", async () => { throw new Error("Evento indisponível"); });
+  const completeEvidence = await presentationAct(scene.user.tenantId, presented.presentation.id);
+  const voidEvidence = await presentationAct(scene.user.tenantId, voided.presentation.id);
+  await assert.rejects(scene.service.complete(scene.user, presented.row.id, presented.presentation.id, completeEvidence), /Evento indisponível/);
+  await assert.rejects(scene.service.void(scene.user, voided.row.id, voided.presentation.id, voidEvidence), /Evento indisponível/);
+  assert.deepEqual(await scene.service.findById(scene.user.tenantId, presented.row.id, presented.presentation.id), presented.presentation);
+  assert.deepEqual(await scene.service.findById(scene.user.tenantId, voided.row.id, voided.presentation.id), voided.presentation);
 });
