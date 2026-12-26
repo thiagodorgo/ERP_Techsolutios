@@ -105,19 +105,23 @@ test("M03 holds two malformed amounts and imports the valid row", { skip: !url }
   const h = await setup({ conta_corrente: [
     row("conta_corrente", { cc_id: "1", cc_saldo: "1.234,56" }),
     row("conta_corrente", { cc_id: "2", cc_saldo: "1.234" }),
-    row("conta_corrente", { cc_id: "3", cc_saldo: "1234.56" }),
+    row("conta_corrente", { cc_id: "3", cc_saldo: JSON.parse("9007199254740993") }),
+    row("conta_corrente", { cc_id: "4", cc_saldo: 1234.56 }),
+    row("conta_corrente", { cc_id: "5", cc_saldo: "1234.56" }),
   ] });
   await assert.rejects(h.runner.run(h.input), /legacy_import_blocking_issues_open/);
   const scope = { tenant_id: h.tenantId, source_table: "conta_corrente" };
   const issues = await client!.legacyImportIssue.findMany({ where: { ...scope, issue_code: "MONEY_UNEXPLAINED" } });
-  assert.equal(new Set(issues.map(({ source_key_ref }) => source_key_ref)).size, 2);
+  assert.equal(new Set(issues.map(({ source_key_ref }) => source_key_ref)).size, 4);
   const records = await client!.historicalRecord.findMany({ where: scope, orderBy: { source_key: "asc" } });
-  assert.equal(records.length, 3);
-  assert.equal((records[2]!.payload as Record<string, unknown>).cc_saldo, "123456");
+  assert.equal(records.length, 5);
+  assert.equal((records[4]!.payload as Record<string, unknown>).cc_saldo, "123456");
   const batch = await client!.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: h.tenantId } });
-  assert.equal(batch.rows_read, 3n);
+  assert.equal(batch.rows_read, 5n);
   assert.equal(batch.rows_written, 1n);
-  assert.equal(batch.rows_held, 2n);
+  assert.equal(batch.rows_held, 4n);
+  await assert.rejects(h.runner.run({ ...h.input, existingBatchId: batch.id }), /legacy_import_blocking_issues_open/);
+  assert.equal(await client!.historicalRecord.count({ where: scope }), 5);
 });
 
 test("M03 holds a safe value from a formerly empty field and continues the batch", { skip: !url }, async () => {

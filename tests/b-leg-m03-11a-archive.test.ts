@@ -131,3 +131,12 @@ test("M03 rejects missing or unexpected columns and holds newly populated struct
   assert.throws(() => compose(missing), /legacy_m03_row_columns_mismatch/);
   assert.throws(() => compose({ ...source, unexpected: "safe" }), /legacy_m03_row_columns_mismatch/);
 });
+
+test("legacy money conversion rejects unsafe JSON numbers and keeps exact decimal text", async () => {
+  const { decimalToCents } = await import("../src/modules/legacy-import/legacy-row.transformer.js");
+  assert.throws(() => decimalToCents(JSON.parse("9007199254740993"), "x"), /legacy_money_invalid/);
+  assert.throws(() => decimalToCents(12345678901234.5, "x"), /legacy_money_invalid/);
+  assert.equal(decimalToCents(1234.56, "x"), "123456");
+  assert.equal(decimalToCents(-5, "x"), "-500");
+  assert.equal(decimalToCents("9007199254740993", "x"), "900719925474099300");
+});
