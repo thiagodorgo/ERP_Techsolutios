@@ -47,6 +47,7 @@
  "GET /api/v1/authority-credentials": "{patios}",
  "GET /api/v1/authority-removals": "{patios}",
  "GET /api/v1/authority-removals/:callId": "{patios}",
+ "GET /api/v1/authority-removals/:callId/handoff": "{patios}",
  "GET /api/v1/authority-removals/:callId/options": "{patios}",
  "GET /api/v1/authority-removals/preferences": "{patios}",
  "GET /api/v1/authority-units": "{patios}",

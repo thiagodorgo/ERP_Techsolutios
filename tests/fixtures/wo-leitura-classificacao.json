@@ -48,6 +48,9 @@
   "GET /api/v1/authority-removals/:callId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-removals/:callId/handoff": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/authority-removals/:callId/options": {
     "classe": "NAO-ALCANCADA"
   },

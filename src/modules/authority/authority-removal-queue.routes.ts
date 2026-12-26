@@ -30,6 +30,7 @@ export function createAuthorityRemovalQueueRouter(
   router.get("/authority-removals/preferences", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.getPreference(request)));
   router.put("/authority-removals/preferences", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.savePreference(request)));
   router.get("/authority-removals/:callId", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.get(request)));
+  router.get("/authority-removals/:callId/handoff", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.handoff(request)));
   router.get("/authority-removals/:callId/options", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.options(request)));
   router.patch("/authority-removals/:callId/triage", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.triage(request)));
   router.post("/authority-removals/:callId/receive", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.receive(request)));

@@ -2,9 +2,12 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessScopedResource } from "../core-saas/access-scope/user-access-scope.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
   toAuthorityRemovalDetail,
+  toAuthorityRemovalHandoff,
+  type HandoffCallRow,
   toAuthorityRemovalQueueItem,
   type AuthorityRemovalDetailRow,
   type AuthorityRemovalQueueRow,
@@ -133,6 +136,39 @@ export class PrismaAuthorityRemovalQueueRepository {
           WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND date_trunc('milliseconds', new_info_at) = ${row.new_info_at}`;
       }
       return toAuthorityRemovalDetail({ ...row, merged_into_id: visibleMergedId, joined_entries: joinedEntries }, new Map(credentials.map((item) => [item.id, item.authority_name])), actor);
+    });
+  }
+
+  async handoff(actor: AuthorityRemovalQueueActor, callId: string) {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const reach = await readEffectiveReachInTx(tx, actor);
+      const rows = await tx.$queryRaw<Array<HandoffCallRow & { call_yard_id: string | null; process_yard_id: string | null }>>(Prisma.sql`
+        SELECT ${ITEM_COLUMNS}, r.legal_basis, r.service_catalog_id, sc.name AS service_name,
+               r.vehicle_detail->>'kind' AS vehicle_kind, r.vehicle_detail->>'make' AS vehicle_make,
+               r.vehicle_detail->>'note' AS vehicle_note,
+               r.yard_id AS call_yard_id, ip.yard_id AS process_yard_id
+        ${ITEM_FROM}
+        WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${callId}::uuid
+      `);
+      const row = rows.find((item) => {
+        const yards = [item.call_yard_id, item.process_yard_id].filter((id): id is string => id !== null);
+        return yards.length === 0 ? canAccessScopedResource(reach, {}) : yards.some((yardId) => canAccessScopedResource(reach, { yardId }));
+      });
+      if (!row) return undefined;
+      const workOrder = row.work_order_id ? await tx.workOrder.findFirst({
+        where: { tenant_id: actor.tenantId, id: row.work_order_id },
+        select: { id: true, status: true, mileage_start: true, mileage_end: true, tow_km_to_delivery: true, arrived_at: true, completed_at: true },
+      }) : null;
+      const dispatch = workOrder ? await tx.fieldDispatch.findFirst({
+        where: { tenant_id: actor.tenantId, work_order_id: workOrder.id },
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        select: { id: true, status: true, operator_user_id: true, accepted_at: true, on_route_at: true, arrived_at: true, in_service_at: true, completed_at: true },
+      }) : null;
+      const events = dispatch ? await tx.fieldDispatchEvent.findMany({
+        where: { tenant_id: actor.tenantId, dispatch_id: dispatch.id }, orderBy: [{ created_at: "asc" }, { id: "asc" }],
+        select: { id: true, event_type: true, from_status: true, to_status: true, actor_user_id: true, created_at: true },
+      }) : [];
+      return toAuthorityRemovalHandoff(row, actor, workOrder, dispatch, events);
     });
   }
 
