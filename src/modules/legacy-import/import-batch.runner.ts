@@ -75,6 +75,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./importers/m05.import.js").M05ArchiveInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  /** Resumo financeiro F6: provas vêm do recibo físico das fontes. */
+  readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
   readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
@@ -205,6 +207,8 @@ export class LegacyImportBatchRunner {
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
       }
+
+      await this.projectM03ConferenceEvidence(input, batch.id, lease);
 
       // D9 — contadores do M02 por DELTA contra o checkpoint anterior do lote: retomar o mesmo lote
       // não conta duas vezes. A chave `m02` só entra no checkpoint final quando a projeção rodou.
@@ -346,6 +350,21 @@ export class LegacyImportBatchRunner {
       importBatchId,
       actorUserId: input.actorUserId,
       sourceOrganizationMap: input.sourceOrganizationMap,
+    }, lease);
+  }
+
+  private async projectM03ConferenceEvidence(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<void> {
+    if (!input.m03ConferenceProjection) return;
+    if (!this.repository.projectM03ConferenceEvidence) throw new Error("legacy_m03_conference_target_missing");
+    await this.repository.projectM03ConferenceEvidence(input.tenantId, {
+      ...input.m03ConferenceProjection,
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
     }, lease);
   }
 

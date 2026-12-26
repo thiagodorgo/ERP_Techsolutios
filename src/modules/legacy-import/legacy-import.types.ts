@@ -300,6 +300,8 @@ export interface LegacyImportRepository {
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
+  /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */
+  projectM03ConferenceEvidence?(tenantId: string, input: import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
   projectM01Processes?(tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity): Promise<LegacyM01ProjectionCounters>;
   /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */

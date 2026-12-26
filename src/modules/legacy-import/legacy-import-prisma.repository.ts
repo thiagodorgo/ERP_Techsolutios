@@ -1,5 +1,5 @@
 import { Prisma, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -53,6 +53,11 @@ import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
+import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
+import { assertLegacyArchiveProjection } from "../legacy-archive/legacy-archive.types.js";
+import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
+import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
+import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
 
 /**
  * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
@@ -804,6 +809,78 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       await persistLegacyGeographicProjection(tx, tenantId, input);
       return input.projection.counters;
     }, { timeout: this.geographicTxTimeoutMs });
+  }
+
+  /** F6: prova das fontes, correspondência M01 e acervo financeiro numa transação por organização. */
+  async projectM03ConferenceEvidence(
+    tenantId: string,
+    input: M03ConferenceProjectionInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<void> {
+    await this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
+      if (!batch) throw new Error("legacy_import_batch_not_found");
+      const hold = async (reason: string): Promise<void> => {
+        await upsertLegacyImportIssuePreservingReasons(tx, {
+          tenantId, importBatchId: input.importBatchId, actorUserId: input.actorUserId,
+          issue: { sourceTable: "conferencia_evidencia", sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, "conferencia_evidencia", "fontes"),
+            issueCode: "M05_E04", severity: "blocking", reason: `conferencia_fonte_incompleta:${reason}` },
+        });
+      };
+      const incomplete = conferenceCompletenessError(input.sources);
+      if (incomplete !== null) { await hold(incomplete); return; }
+      const packageSha = input.sources[0]!.completeness!.packageSha256;
+      const vehicles = await tx.historicalRecord.findMany({
+        where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "veiculos", payload_schema_version: "veiculos@2" },
+        select: { source_key: true, payload: true, branch_id: true, import_batch: { select: { source_snapshot: true } } },
+        orderBy: { source_key: "asc" },
+      });
+      if (vehicles.some((vehicle) => vehicle.import_batch?.source_snapshot !== packageSha || !vehicle.payload
+        || typeof vehicle.payload !== "object" || Array.isArray(vehicle.payload)
+        || String((vehicle.payload as Record<string, unknown>).ve_id ?? "") !== vehicle.source_key)) {
+        await hold("veiculos_sem_prova_do_mesmo_pacote");
+        return;
+      }
+      const maps = await tx.legacyRecordMap.findMany({
+        where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "veiculos", target_model: "ImpoundProcess" },
+        select: { source_key: true, target_id: true },
+      });
+      const ids = [...new Set(maps.map((map) => map.target_id))];
+      const processes = ids.length === 0 ? [] : await tx.impoundProcess.findMany({
+        where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, status: true },
+      });
+      const open = new Set(processes.filter((process) => OPEN_PROCESS_STATUSES.has(process.status as ImpoundStatus)).map((process) => process.id));
+      const mapped = new Map<string, string[]>();
+      for (const map of maps) {
+        if (!open.has(map.target_id)) continue;
+        const targets = mapped.get(map.source_key) ?? []; targets.push(map.target_id); mapped.set(map.source_key, targets);
+      }
+      const branches = new Map(vehicles.map((vehicle) => [vehicle.source_key, vehicle.branch_id]));
+      await projectConferenceEvidence({ ...input, vehicles: vehicles.map((vehicle) => vehicle.payload as Record<string, unknown>) }, {
+        resolveProcessId: async (sourceKey) => {
+          const found = mapped.get(sourceKey) ?? [];
+          return found.length === 1 ? found[0]! : null;
+        },
+        hold,
+        archive: async ({ sourceKey, ...payload }) => {
+          assertLegacyArchiveProjection("conferencia_evidencia", payload);
+          const integrity = createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
+          const saved = await tx.historicalRecord.upsert({
+            where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: "conferencia_evidencia", source_key: sourceKey } },
+            create: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "conferencia_evidencia", source_key: sourceKey,
+              record_class: "historical", period_state: "open", branch_id: branches.get(sourceKey) ?? null, business_date: null,
+              payload: payload as unknown as Prisma.InputJsonValue, payload_schema_version: "conferencia_evidencia@1", integrity_sha256: integrity,
+              import_batch_id: input.importBatchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null },
+            update: {},
+          });
+          if (saved.source_system !== input.sourceSystem || saved.integrity_sha256 !== integrity) {
+            throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
+          }
+        },
+      });
+    }, { timeout: 600_000 });
   }
 
   // B-LEG-M05-05 F2a/F2b: acervo, mapa, issue, leitura fiscal e DRAFT decidem e gravam numa ÚNICA transação em

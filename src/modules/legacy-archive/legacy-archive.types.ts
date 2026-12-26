@@ -9,6 +9,14 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  "conferencia_evidencia": {
+    version: "conferencia_evidencia@1",
+    payloadFields: ["signals", "frozenUnpaid", "openCharge", "items"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
   // B-LEG-M05-05 F1 — fontes documentadas sem linhas no acervo do sistema antigo.
   "perc_rateio_contas": {
     version: "perc_rateio_contas@1",
