@@ -269,4 +269,13 @@ if (!databaseUrl) {
     assert.ok(JSON.stringify((await linha(m, destino.id)).joined_entries).includes("do segundo"));
     for (const [c, p] of [[a, pa], [b, pb], [destino.credential_id, destino]] as const) assert.equal((await acompanhar(m, c, p.id)).body.data.status, EM_ANALISE);
   });
+  test("TRI pátio nulo exige empresa inteira e recusa sem alterar o pedido", async () => {
+    const m = await mundo();
+    const alvo = await entrar(m, m.unidade);
+    const operador = await pessoa(m, "operator", { patios: [m.p1] });
+    const antes = await linha(m, alvo.id);
+    const r = await noConsole(m, operador, "PATCH", `/${alvo.id}/triage`, { expectedUpdatedAt: antes.updated_at.toISOString(), yardId: null });
+    assert.deepEqual([r.status, r.body.error?.reason], [403, "organization_scope_required"]);
+    assert.deepEqual(await linha(m, alvo.id), antes);
+  });
 }

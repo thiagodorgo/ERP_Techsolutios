@@ -61,6 +61,9 @@ export class AuthorityRemovalTriageService {
       if (row.plate !== before.plate || row.updatedAt.getTime() !== patch.expectedUpdatedAt.getTime()) throw requestChanged(); // TRI:m-10
       assertOpen(row);
       if (row.workOrderId !== null) throw conflict("call_has_work_order", "The removal request already has a work order.");
+      if (patch.yardId === null && !scope?.organizationWide) {
+        throw new AuthorityRemovalQueueError(403, "FORBIDDEN", "organization_scope_required", "Organization-wide access is required to remove the yard.");
+      }
       if (patch.yardId && (!activeYardIds.has(patch.yardId) || !reaches(scope, [patch.yardId]))) {
         throw new AuthorityRemovalQueueError(404, "AUTHORITY_REMOVAL_NOT_FOUND", "yard_not_found", "Yard not found.");
       }
