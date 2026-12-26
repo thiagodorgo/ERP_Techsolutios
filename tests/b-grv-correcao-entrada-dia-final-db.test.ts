@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -63,7 +65,8 @@ if (!connectionString) {
     tenantId = await one(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
     accountId = await one(
       `INSERT INTO financial_accounts (tenant_id, name, kind, currency, opening_balance, status, is_active) VALUES ($1::uuid, 'Conta do pátio', 'bank', 'BRL', 0, 'active', true) RETURNING id`, tenantId);
-    yardId = await one(`INSERT INTO yards (tenant_id, name, address, financial_account_id) VALUES ($1::uuid, 'Pátio', 'Rua 1', $2::uuid) RETURNING id`, tenantId, accountId);
+    const branchId = await insertFilialSql(admin, tenantId);
+    yardId = await one(`INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id) VALUES ($1::uuid, $3::uuid, 'Pátio', 'Rua 1', $2::uuid) RETURNING id`, tenantId, accountId, branchId);
     const user = (name: string) => one(`INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, $2, $3, 'active') RETURNING id`, tenantId, name, `${slug}-${name}@example.invalid`);
     const [userId, approverId] = [await user("operador"), await user("autoriza")];
     for (const id of [userId, approverId]) {
