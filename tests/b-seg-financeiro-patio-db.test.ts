@@ -1229,4 +1229,45 @@ if (!connectionString) {
     }
     assert.equal((await get("/financial-titles/next-document?direction=receivable")).status, 403, "o que não recorta segue trancado");
   });
+
+  // B-1: uma conta com vínculo atual ao pátio 1 pode guardar dinheiro de outro pátio ou legado sem pátio.
+  for (const caso of ["sem pátio", "do pátio 2"] as const) {
+    test(`T-FP-B1 caixa e conta não mostram saldo parcial como inteiro: ${caso}`, async () => {
+      const o = await organization();
+      const [y1, y2] = [await o.yard(), await o.yard()];
+      const conta = await o.account([y1], { opening_balance: 100 });
+      for (const [yard_id, amount] of [[y1, 50], [caso === "sem pátio" ? null : y2, 1000]] as const) {
+        await admin.financialEntry.create({ data: { tenant_id: o.tenantId, account_id: conta, yard_id, direction: "in", amount, currency: "BRL", payment_method: "pix", occurred_at: new Date(), competencia: month } });
+      }
+      const restrito = await o.user([y1]);
+      const org = await o.user("org");
+      const balance = ok(await call(restrito, "GET", `/financial-accounts/${conta}/balance`));
+      assert.deepEqual([balance.openingBalance, balance.in, balance.out, balance.balance, balance.consolidated], [null, null, null, null, false]);
+      const cash = ok(await call(restrito, "GET", "/financial-summary")).cash;
+      assert.deepEqual([cash.totalBalance, cash.accountCount, cash.consolidated], [0, 0, false]);
+      const list = ok(await call(restrito, "GET", "/financial-accounts"));
+      assert.equal(list.items.find((a: any) => a.id === conta).openingBalance, null);
+      assert.equal(ok(await call(restrito, "GET", `/financial-accounts/${conta}`)).openingBalance, null);
+      assert.deepEqual(reason(await call(restrito, "PATCH", `/financial-accounts/${conta}`, { name: "Outro" })), [403, "account_scope_forbidden"]);
+      assert.deepEqual(reason(await call(restrito, "DELETE", `/financial-accounts/${conta}`)), [403, "account_scope_forbidden"]);
+      const row = await admin.financialAccount.findUniqueOrThrow({ where: { id: conta } });
+      assert.equal(row.is_active, true);
+      assert.notEqual(row.name, "Outro");
+      const dois = await o.user([y1, y2]);
+      const doisCash = ok(await call(dois, "GET", "/financial-summary")).cash;
+      if (caso === "do pátio 2") {
+        assert.deepEqual([doisCash.totalBalance, doisCash.accountCount, "consolidated" in doisCash], [1150, 1, false]);
+        assert.equal(ok(await call(dois, "GET", `/financial-accounts/${conta}/balance`)).balance, 1150);
+      } else {
+        assert.deepEqual([doisCash.totalBalance, doisCash.accountCount, doisCash.consolidated], [0, 0, false]);
+        assert.equal(ok(await call(dois, "GET", `/financial-accounts/${conta}/balance`)).balance, null);
+      }
+      const orgCash = ok(await call(org, "GET", "/financial-summary")).cash;
+      assert.deepEqual([orgCash.totalBalance, orgCash.accountCount, "consolidated" in orgCash], [1150, 1, false]);
+      assert.equal(ok(await call(org, "GET", `/financial-accounts/${conta}/balance`)).balance, 1150);
+      assert.equal(ok(await call(org, "GET", `/financial-accounts/${conta}`)).openingBalance, 100);
+      ok(await call(org, "PATCH", `/financial-accounts/${conta}`, { name: "Organização" }));
+      ok(await call(org, "DELETE", `/financial-accounts/${conta}`));
+    });
+  }
 }

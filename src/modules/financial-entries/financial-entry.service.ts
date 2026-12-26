@@ -1,5 +1,4 @@
 import { env } from "../../config/env.js";
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
@@ -1173,7 +1172,10 @@ export class FinancialEntryService {
   ): Promise<{ readonly consolidated: boolean; readonly visibleYardIds: readonly string[] }> {
     const access = this.extras.yardAccess;
     if (access === undefined) return { consolidated: true, visibleYardIds: [] };
-    return consolidatedAccountView(await access.resolveScope(actor), await access.involvedYardIds(actor.tenantId, accountId));
+    const reach = await access.accountReach(actor);
+    if (!reach.organizationWide && !reach.reachable.has(accountId)) throw accountNotFoundError();
+    const scope = await access.resolveScope(actor);
+    return { consolidated: reach.organizationWide || reach.consolidated.has(accountId), visibleYardIds: [...scope.yardIds] };
   }
 
   private async assertTitleYardVisible(
@@ -1332,17 +1334,6 @@ export class FinancialEntryService {
 export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, competencia: string): Promise<void> {
   // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
   await ctx.assertPeriodOpenShared(competencia, periodClosedError);
-}
-
-/** B-J4 (EJ-1.4) — quem vê todos os pátios da conta vê o consolidado; quem vê parte, só as linhas dos dele. */
-export function consolidatedAccountView(
-  scope: EffectiveUserAccessScope,
-  involvedYardIds: readonly string[],
-): { readonly consolidated: boolean; readonly visibleYardIds: readonly string[] } {
-  const visibleYardIds = involvedYardIds.filter((yardId) => scope.yardIds.has(yardId));
-  if (!scope.organizationWide && visibleYardIds.length === 0) throw accountNotFoundError();
-  const consolidated = scope.organizationWide || involvedYardIds.every((yardId) => scope.yardIds.has(yardId));
-  return { consolidated, visibleYardIds };
 }
 
 /** B-J4 (EC-2) — a regra única da categoria do histórico, para a baixa, o avulso e o lote. Sem resolvedor, recusa. */

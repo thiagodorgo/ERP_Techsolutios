@@ -97,7 +97,7 @@ export const LEGACY_WITHOUT_YARD = "" as const;
 
 /**
  * B-SEG-FINANCEIRO-PATIO (§4.1) — o alcance do ator sobre as CONTAS, resolvido numa consulta só (C-10). `reachable`
- * são as contas que servem a algum pátio dele; `consolidated` são as que servem SÓ a pátios dele (saldo de abertura
+ * são as contas que servem a algum pátio dele; `consolidated` são as cujos vínculos E lançamentos ativos são todos de pátios dele (saldo de abertura
  * visível por inteiro). Para quem vê a organização, os dois conjuntos equivalem a todas as contas.
  */
 export type AccountReach = {

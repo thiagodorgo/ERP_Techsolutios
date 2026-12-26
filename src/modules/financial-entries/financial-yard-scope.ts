@@ -1,5 +1,5 @@
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { accountNotLinkedToYardError, yardRequiredError, type FinancialYardAccess } from "./financial-entry.repository.js";
+import { accountNotLinkedToYardError, yardRequiredError, type AccountReach, type FinancialYardAccess } from "./financial-entry.repository.js";
 
 // B-SEG-FINANCEIRO-PATIO (§4.1) — a regra única de pátio do dinheiro. Quem vê a organização inteira vê tudo; quem é
 // restrito vê só a linha cujo pátio GRAVADO está entre os dele. Linha sem pátio não aparece a quem é restrito
@@ -25,6 +25,30 @@ export function canSeeFinancialRow(scope: EffectiveUserAccessScope | undefined, 
 /** A conta está ao alcance de quem vê a organização ou algum pátio dela. Conta sem pátio e conta inexistente: não está. */
 export function canReachAccount(scope: EffectiveUserAccessScope, linkedYardIds: readonly string[]): boolean {
   return scope.organizationWide || linkedYardIds.some((yardId) => scope.yardIds.has(yardId));
+}
+
+/** Uma conta alcançável só é inteira quando todos os vínculos e lançamentos ativos estão no alcance. */
+export function accountReachFromYards(
+  links: ReadonlyArray<{ readonly account_id: string; readonly yard_id: string }>,
+  entries: ReadonlyArray<{ readonly account_id: string; readonly yard_id: string | null }>,
+  yardIds: ReadonlySet<string>,
+): AccountReach {
+  const byAccount = new Map<string, string[]>();
+  for (const link of links) {
+    const yards = byAccount.get(link.account_id) ?? [];
+    yards.push(link.yard_id.toLowerCase());
+    byAccount.set(link.account_id, yards);
+  }
+  const reachable = new Set<string>();
+  const consolidated = new Set<string>();
+  for (const [accountId, yards] of byAccount) {
+    if (yards.some((yard) => yardIds.has(yard))) reachable.add(accountId);
+    if (yards.every((yard) => yardIds.has(yard))) consolidated.add(accountId);
+  }
+  for (const entry of entries) {
+    if (entry.yard_id === null || !yardIds.has(entry.yard_id.toLowerCase())) consolidated.delete(entry.account_id);
+  }
+  return { organizationWide: false, reachable, consolidated };
 }
 
 /**
