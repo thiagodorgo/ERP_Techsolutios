@@ -5,7 +5,7 @@ import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 export const CUTOVER_STAGES = ["T-7", "T0", "opening"] as const;
 export type CutoverStage = (typeof CUTOVER_STAGES)[number];
 
-export const CUTOVER_GATE_ORIGINS = {
+export const CUTOVER_GATE_ORIGINS = Object.freeze({
   gate_01: "legacy_write_freeze_probe",
   gate_02: "final_snapshot_manifest_and_versions",
   gate_03: "reconciliation_money",
@@ -24,7 +24,7 @@ export const CUTOVER_GATE_ORIGINS = {
   gate_16: "legacy_key_rotation_confirmation",
   gate_17: "public_evidence_artifacts",
   gate_18: "rehearsal_external_effects_probe",
-} as const;
+} as const);
 export type CutoverGateId = keyof typeof CUTOVER_GATE_ORIGINS;
 type CutoverOrigin = (typeof CUTOVER_GATE_ORIGINS)[CutoverGateId];
 
@@ -32,9 +32,32 @@ export type CutoverGateResult =
   | { readonly passed: true; readonly evidence_sha256: string }
   | { readonly passed: false; readonly reason: `${CutoverOrigin}_${"missing" | "invalid"}` };
 
+export const CUTOVER_DECISION_REFS = Object.freeze([
+  "D-DONO-0612-M14-LOTE1",
+  "D-DONO-0712-M14-LOTE2",
+  "D-DONO-0712-M14-MIDIA-PRAZO",
+] as const);
+export const CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC = "2026-12-22T03:00:00.000Z";
+
+type PublicCutoverCounts = {
+  readonly source_count: string;
+  readonly target_count: string;
+  readonly held_count: string;
+  readonly structure_only_count: string;
+};
+
+type PublicCutoverSummary = {
+  readonly schema_version: "1";
+  readonly stage: CutoverStage;
+  readonly status: "ready" | "blocked";
+  readonly decision_refs: typeof CUTOVER_DECISION_REFS;
+  readonly gates: Readonly<Record<CutoverGateId, CutoverGateResult>>;
+} & Partial<PublicCutoverCounts & Omit<CutoverIdentity, "batch_ref">>;
+
 export type CutoverGateReport = {
   readonly status: "ready" | "blocked";
   readonly blockers: readonly string[];
+  readonly summary?: PublicCutoverSummary;
   readonly gates: Readonly<Record<CutoverGateId, CutoverGateResult>>;
 };
 
@@ -111,24 +134,34 @@ export function matchesCutoverIdentity(origin: CutoverIdentity, current: Cutover
   return identityKeys.every((key) => origin[key] === current[key]);
 }
 
-export function evaluateCutoverOrigins(origins?: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>> = {}): CutoverGateReport {
-  if (origins?.reconciliation) collectReconciliation(origins.identity, origins.reconciliation, evidence);
+export function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>> = {}): CutoverGateReport {
+  const identity = origins && isCutoverIdentity(origins.identity) ? origins.identity : undefined;
+  const counts = identity && origins?.reconciliation ? collectReconciliation(identity, origins.reconciliation, evidence) : undefined;
   const gates = {} as Record<CutoverGateId, CutoverGateResult>;
   const blockers: string[] = [];
   for (const id of Object.keys(CUTOVER_GATE_ORIGINS) as CutoverGateId[]) {
     const measured = evidence[id];
-    if (measured?.valid && origins && isCutoverIdentity(origins.identity)) {
-      gates[id] = { passed: true, evidence_sha256: evidenceDigest([id, identityKeys.map((key) => origins.identity[key]), measured.material]) };
+    if (measured?.valid && identity) {
+      gates[id] = { passed: true, evidence_sha256: evidenceDigest([id, identityKeys.map((key) => identity[key]), measured.material]) };
     } else {
       const reason = `${CUTOVER_GATE_ORIGINS[id]}_${measured ? "invalid" : "missing"}` as const;
       gates[id] = { passed: false, reason };
       blockers.push(reason);
     }
   }
-  return { status: blockers.length ? "blocked" : "ready", blockers, gates };
+  const status = blockers.length ? "blocked" : "ready";
+  if (!stage) return { status, blockers, gates };
+  const summary: PublicCutoverSummary = { schema_version: "1", stage, status, decision_refs: CUTOVER_DECISION_REFS, gates, ...counts, ...publicIdentity(identity) };
+  return { status, blockers, gates, summary };
 }
 
-function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconciliationSnapshot, evidence: Partial<Record<CutoverGateId, GateEvidence>>): void {
+function publicIdentity(identity: CutoverIdentity | undefined): Omit<CutoverIdentity, "batch_ref"> | undefined {
+  if (!identity) return;
+  const { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version } = identity;
+  return { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version };
+}
+
+function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconciliationSnapshot, evidence: Partial<Record<CutoverGateId, GateEvidence>>): PublicCutoverCounts | undefined {
   const invalid = { valid: false, material: null };
   evidence.gate_03 = evidence.gate_04 = evidence.gate_05 = invalid;
   if (snapshot.batchId !== identity.batch_ref) return;
@@ -141,6 +174,13 @@ function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconc
     evidence.gate_03 = { valid: snapshot.money.length > 0 && moneyBalanced, material: report.money };
     evidence.gate_04 = { valid: snapshot.fiscal.length > 0 && fiscalBalanced, material: report.fiscal };
     evidence.gate_05 = { valid: countsBalanced, material: report.counts };
+    const tables = report.counts.tables;
+    return {
+      source_count: tables.reduce((sum, table) => sum + BigInt(table.sourceCount), 0n).toString(),
+      target_count: tables.reduce((sum, table) => sum + BigInt(table.preservedCount), 0n).toString(),
+      held_count: tables.reduce((sum, table) => sum + BigInt(table.heldCount), 0n).toString(),
+      structure_only_count: tables.reduce((sum, table) => sum + BigInt(table.structureOnlyCount), 0n).toString(),
+    };
   } catch {
     // Invalid or inconsistent origin data leaves the reconciliation gates blocked.
   }

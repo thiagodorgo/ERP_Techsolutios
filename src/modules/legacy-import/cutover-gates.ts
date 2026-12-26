@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { evaluateCutoverOrigins, isCutoverStage, matchesCutoverIdentity, type BoundCutoverOrigin, type CutoverFlowResult, type CutoverGateId, type CutoverGateReport, type CutoverIdentity, type CutoverOrigins, type GateEvidence, type ReadCutoverOrigins } from "./cutover-origins.js";
+import { CUTOVER_DECISION_REFS, CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC, evaluateCutoverOrigins, isCutoverStage, matchesCutoverIdentity, type BoundCutoverOrigin, type CutoverFlowResult, type CutoverGateId, type CutoverGateReport, type CutoverIdentity, type CutoverOrigins, type GateEvidence, type ReadCutoverOrigins } from "./cutover-origins.js";
 
 export type { CutoverGateReport } from "./cutover-origins.js";
 
@@ -9,7 +9,7 @@ export function validateCutoverReadiness(input: unknown): CutoverGateReport {
   if (!isRecord(input) || !isCutoverStage(input.stage)) {
     return { ...blocked, blockers: ["invalid_stage", ...blocked.blockers] };
   }
-  return blocked;
+  return evaluateCutoverOrigins(input.stage);
 }
 
 /** Bind a reader at service composition time. Only the stage crosses the request boundary. */
@@ -18,7 +18,7 @@ export function createCutoverReadinessVerifier(readOrigins: ReadCutoverOrigins) 
     if (!isRecord(input) || !isCutoverStage(input.stage)) return validateCutoverReadiness(input);
     try {
       const origins = await readOrigins(input.stage);
-      return evaluateCutoverOrigins(origins, origins && collectRehearsalEvidence(origins));
+      return evaluateCutoverOrigins(input.stage, origins, origins && collectRehearsalEvidence(origins));
     } catch {
       const blocked = validateCutoverReadiness(input);
       return { ...blocked, blockers: ["origin_read_failed", ...blocked.blockers] };
@@ -206,7 +206,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
   } catch { blockers.push("window"); }
   if (!validAreaApprovals(input)) blockers.push("area_approvals");
   if (!validAdministrativeRecord(input.administrative_record, input.evaluated_at_utc)) blockers.push("administrative_record");
-  if (!isUtcTimestamp(input.acceptance_at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(input.acceptance_at_utc) < Date.parse("2026-12-22T03:00:00.000Z") || Date.parse(input.acceptance_at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("acceptance_date");
+  if (!isUtcTimestamp(input.acceptance_at_utc) || !isUtcTimestamp(input.evaluated_at_utc) || Date.parse(input.acceptance_at_utc) < Date.parse(CUTOVER_MEDIA_ACCEPTANCE_FROM_UTC) || Date.parse(input.acceptance_at_utc) > Date.parse(input.evaluated_at_utc)) blockers.push("acceptance_date");
   const expected: readonly string[] = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"];
   const receipts = input.receipts;
   if (Object.hasOwn(input, "expected_capabilities") || !Array.isArray(receipts)) {
@@ -228,7 +228,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
       else if (BigInt(receipt.source_count as string) !== BigInt(receipt.target_count as string) + BigInt(receipt.held_count as string) + BigInt(receipt.structure_only_count as string)) blockers.push("receipt_counts");
     }
     if (seenCapabilities.size !== expected.length) blockers.push("capabilities_missing");
-    for (const ref of ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"]) if (!seenDecisions.has(ref)) blockers.push("decision_missing");
+    for (const ref of CUTOVER_DECISION_REFS) if (!seenDecisions.has(ref)) blockers.push("decision_missing");
   }
   if (typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head) || typeof input.transformer_version !== "string" || !input.transformer_version) blockers.push("versions");
   return { consistent: blockers.length === 0, blockers };
