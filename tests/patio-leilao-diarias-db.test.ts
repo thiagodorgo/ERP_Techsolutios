@@ -469,6 +469,7 @@ if (!connectionString) {
   // AuctionService Prisma pela API pública que o plano cria (portas 7 a 10). Na `main` o construtor tem 6 parâmetros.
   async function prismaAuctionServiceWith(ports: { closeDailies?: (t: string, p: string, now: Date, a?: string) => Promise<unknown>; chargeState?: (t: string, p: string, now: Date) => Promise<unknown> }) {
     const [repository, impound, auctionPorts, charge, notifications] = await Promise.all([createPrismaAuctionRepository(), createPrismaImpoundRepository(), createPrismaAuctionPorts(), createDefaultChargeService(), createDefaultNotificationService()]);
+    const [{ RlsUserAccessScopeRepository }, { prisma }] = await Promise.all([import("../src/modules/core-saas/repositories/user-access-scope.repository.js"), import("../src/database/prisma.js")]);
     const Ctor = AuctionService as unknown as new (...args: unknown[]) => InstanceType<typeof AuctionService>;
     return new Ctor(
       repository,
@@ -482,7 +483,7 @@ if (!connectionString) {
       async () => true,
       async () => true,
       undefined,
-      undefined,
+      new RlsUserAccessScopeRepository(prisma),
       (t: string, p: string) => notifications.dispatchService!.getOwnerArSummary(t, p),
     );
   }
