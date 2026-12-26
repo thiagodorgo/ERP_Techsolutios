@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { corpoDoPatio, validarFixture } from "../scripts/demo-isolado/semear.mjs";
+import { corpoDaViatura, corpoDoPatio, validarFixture } from "../scripts/demo-isolado/semear.mjs";
 
 const ARQUIVO = path.resolve("scripts/demo-isolado/fixture-exemplo.json");
 const MATRIZ = path.resolve("scripts/demo-isolado/matriz-exemplo.tsv");
@@ -171,4 +171,14 @@ test("T-12 · CA-12 · demo: todo pátio da fixture tem filial e o corpo do pát
     assert.equal(corpo.branch_id, filiais.get(pt.filial));
     assert.equal(corpo.name, pt.nome);
   }
+});
+
+test("toda viatura da fixture leva o pátio de base, e viatura sem pátio na fixture é recusada", () => {
+  const fixture = JSON.parse(fs.readFileSync(ARQUIVO, "utf8"));
+  const patios = { [fixture.patios[0].nome]: "00000000-0000-4000-8000-000000000001" };
+  assert.ok((fixture.viaturas ?? []).length > 0, "a fixture tem viatura");
+  for (const v of fixture.viaturas) {
+    assert.equal(corpoDaViatura(v, { patios }, fixture).base_yard_id, patios[fixture.patios[0].nome]);
+  }
+  assert.ok(validarFixture({ ...fixture, patios: [] }).includes("viaturas: falta um patio de base"));
 });
