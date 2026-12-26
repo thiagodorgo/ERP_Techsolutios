@@ -44,7 +44,8 @@ export function projectNotificationMetadata(type: string, metadata: JsonRecord):
   const keys: readonly string[] = Object.hasOwn(NOTIFICATION_METADATA_ALLOWLIST, type)
     ? NOTIFICATION_METADATA_ALLOWLIST[type as NotificationType]
     : [];
-  return Object.fromEntries(Object.entries(metadata).filter(([key, value]) => keys.includes(key) && (value === null || typeof value !== "object")));
+  const isPlain = (value: unknown) => value === null || typeof value !== "object";
+  return Object.fromEntries(keys.filter((key) => Object.hasOwn(metadata, key) && isPlain(metadata[key])).map((key) => [key, metadata[key]]));
 }
 
 export type Notification = {
