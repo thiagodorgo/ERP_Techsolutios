@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 import {
   assertApplicationNamePropagated,
@@ -87,6 +88,7 @@ if (!rawConnection) {
         },
       });
     const adminUser = await mkUser("admin");
+    await concederEmpresaInteira(admin, tenant.id, adminUser.id);
     const financeUser = await mkUser("finance");
     const payeeUser = await mkUser("payee");
     return { tenantId: tenant.id as string, adminUser, financeUser, payeeUser };

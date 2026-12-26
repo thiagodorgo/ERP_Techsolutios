@@ -43,12 +43,14 @@ test("rota de comissão usa sessão e alcance efetivo, sem gravar pátios negado
         const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/commissions/policies`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ name: "Política", scope: "yard", yardId, vertical: "field_services", effectiveFrom: "2026-01-01" }) });
         return { status: response.status, body: await response.json() as { error?: { reason?: string } } };
       };
-      for (const yardId of [yardB, yardForeign]) {
+      for (const yardId of [yardA, yardB, yardForeign]) {
         const response = await send(yardId);
-        assert.equal(response.status, 404);
-        assert.equal(response.body.error?.reason, "policy_yard_not_found");
+        assert.equal(response.status, 403);
+        assert.equal(response.body.error?.reason, "area_needs_whole_company");
       }
       assert.equal(await admin.commissionPolicy.count({ where: { tenant_id: tenantId } }), 0);
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId, user_id: userId } });
+      await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
       assert.equal((await send(yardA)).status, 201);
       assert.equal(await admin.commissionPolicy.count({ where: { tenant_id: tenantId } }), 1);
     } finally {
