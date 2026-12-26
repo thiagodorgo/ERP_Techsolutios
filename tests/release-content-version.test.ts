@@ -244,6 +244,30 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
       assert.equal(current.data.version, version, field);
       assert.equal(current.data[field], value, field);
     }
+    // T-01/G1: trocar quem retira nunca devolve a nota antiga por cima da escolha de outra pessoa.
+    const parties = (await import("../src/modules/parties/process-party.service.js")).createMemoryProcessPartyService();
+    const partyActor = { tenantId, userId: user.id, roles: ["tenant_admin"], permissions: ["parties:read", "parties:create", "parties:update", "parties:read_personal", "impound:read", "impound:update"] } as never;
+    const owner = await parties.register(partyActor, processId, { role: "OWNER", display_name: "Proprietário sintético", document_type: "CPF", document: "52998224725" });
+    const driver = await parties.register(partyActor, processId, { role: "DRIVER", display_name: "Condutor sintético", document_type: "CPF", document: "11144477735" });
+    const selected = await post("/recipient", { expected_version: version, recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
+    assert.equal(selected.status, 200, JSON.stringify(selected.body));
+    const note = await post("/recipient", { expected_version: selected.body.data.version, invoice_recipient: "DRIVER" }, other.id);
+    assert.equal(note.status, 200, JSON.stringify(note.body));
+    const stalePerson = await post("/recipient", { expected_version: selected.body.data.version, recipient_party_id: driver.party.id, invoice_recipient: "OWNER" });
+    assert.deepEqual([stalePerson.status, stalePerson.body.error.reason], [409, "release_version_stale"]);
+    assert.deepEqual(stalePerson.body.error.details, { currentVersion: note.body.data.version, changedFields: ["invoiceRecipientRole"] });
+    const confirmed = await post("/recipient", { expected_version: note.body.data.version, recipient_party_id: driver.party.id });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(confirmed.body.data.recipientPartyId, driver.party.id);
+    assert.equal(confirmed.body.data.invoiceRecipientRole, "DRIVER");
+    const staleParty = await post("/recipient", { expected_version: note.body.data.version, recipient_party_id: owner.party.id }, other.id);
+    assert.deepEqual([staleParty.status, staleParty.body.error.reason], [409, "release_version_stale"]);
+    assert.ok(staleParty.body.error.details.changedFields.includes("recipientPartyId"));
+    const afterStaleParty = await fetch(base, { headers: { "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager" } });
+    const sameParty = await afterStaleParty.json() as any;
+    assert.equal(afterStaleParty.status, 200);
+    assert.deepEqual([sameParty.data.version, sameParty.data.recipientPartyId, sameParty.data.invoiceRecipientRole], [confirmed.body.data.version, driver.party.id, "DRIVER"]);
+    version = confirmed.body.data.version;
     // Um cartão não conflita com a mudança do outro cartão.
     const transport = await post("/transport", { expected_version: initialVersion, transport_mode: "CONVENIADO" });
     assert.equal(transport.status, 200, JSON.stringify(transport.body));
