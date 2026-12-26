@@ -17,7 +17,7 @@ import type {
   UpdateVehicleIdentityInput,
   VehicleIdentity,
 } from "./vehicle-identity.types.js";
-import { VehicleIdentityError } from "./vehicle-identity.types.js";
+import { DuplicateVehicleIdentityError, VehicleIdentityError } from "./vehicle-identity.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -35,7 +35,7 @@ export class PrismaVehicleIdentityRepository implements VehicleIdentityRepositor
           orderBy: { created_at: "asc" },
           select: { id: true },
         });
-        if (existing) throw new VehicleIdentityError(409, "VEHICLE_IDENTITY_CONFLICT", "identity_duplicate", "Já existe uma identidade para esta placa.", existing.id);
+        if (existing) throw new DuplicateVehicleIdentityError(existing.id);
       }
       const created = await this.client.thirdPartyVehicleIdentity.create({
         data: {

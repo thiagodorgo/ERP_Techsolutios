@@ -185,3 +185,10 @@ export class VehicleIdentityError extends Error {
     this.name = "VehicleIdentityError";
   }
 }
+
+export class DuplicateVehicleIdentityError extends Error {
+  constructor(readonly existingIdentityId: string) {
+    super("duplicate vehicle identity");
+    this.name = "DuplicateVehicleIdentityError";
+  }
+}

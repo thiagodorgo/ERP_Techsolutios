@@ -8,7 +8,7 @@ import type {
   VehicleIdentity,
   VehicleIdentityActorContext,
 } from "./vehicle-identity.types.js";
-import { VehicleIdentityError } from "./vehicle-identity.types.js";
+import { DuplicateVehicleIdentityError, VehicleIdentityError } from "./vehicle-identity.types.js";
 import {
   assertIdentityCoherence,
   assertReason,
@@ -63,7 +63,8 @@ export class VehicleIdentityService {
 
     assertIdentityCoherence({ unidentified, unidentifiedReason, plateKey, chassis, renavamKey });
 
-    return this.repository.createIdentity({
+    try {
+      return await this.repository.createIdentity({
       tenantId: actor.tenantId,
       plateRaw,
       plateKey,
@@ -78,7 +79,13 @@ export class VehicleIdentityService {
       confidence: parseOptionalConfidence(body.confidence),
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+      });
+    } catch (error) {
+      if (error instanceof DuplicateVehicleIdentityError) {
+        throw new VehicleIdentityError(409, "VEHICLE_IDENTITY_CONFLICT", "identity_duplicate", "Já existe uma identidade para esta placa.", error.existingIdentityId);
+      }
+      throw error;
+    }
   }
 
   async get(actor: VehicleIdentityActorContext, identityId: string): Promise<VehicleIdentity> {
