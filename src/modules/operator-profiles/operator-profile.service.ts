@@ -1,4 +1,6 @@
 import { env } from "../../config/env.js";
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import {
   InMemoryOperatorProfileRepository,
   type OperatorProfileRepository,
@@ -28,8 +30,24 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+// B-SEG-USUARIO-ALVO B1 — leitor de alcance injetável. Em produção é o `resolveUsersReach` canônico
+// (em lote, uma leitura só); o teste sem banco injeta um alcance determinístico no construtor para
+// provar a regra (em memória o leitor canônico devolve organização inteira para todos).
+export type OperatorProfileReachReader = {
+  readonly reachUsers: (input: {
+    readonly tenantId: string;
+    readonly actorUserId: string;
+    readonly userIds: readonly string[];
+  }) => Promise<UsersReach>;
+};
+
+const defaultReachReader: OperatorProfileReachReader = { reachUsers: resolveUsersReach };
+
 export class OperatorProfileService {
-  constructor(private readonly repository: OperatorProfileRepository) {}
+  constructor(
+    private readonly repository: OperatorProfileRepository,
+    private readonly reachReader: OperatorProfileReachReader = defaultReachReader,
+  ) {}
 
   async list(actor: OperatorProfileActorContext, query: RawRecord): Promise<ListOperatorProfileResult> {
     const input: ListOperatorProfileInput = {
@@ -40,7 +58,12 @@ export class OperatorProfileService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
-    return this.repository.list(input);
+    const userIds = await this.repository.listUserIds(actor.tenantId);
+    const reach = await this.reachReader.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+    const visibleUserIds = userIds.filter((userId) =>
+      canReadUserTarget(reach.actorScope, reach.scopeOf(userId), isSamePerson(userId, actor.userId)),
+    );
+    return this.repository.list({ ...input, userIds: visibleUserIds }); // usuario-alvo=perfil-lista
   }
 
   async create(actor: OperatorProfileActorContext, body: RawRecord): Promise<OperatorProfile> {
@@ -64,6 +87,8 @@ export class OperatorProfileService {
             "Tracking consent is granted only by the holder, in the field app.",
           );
     }
+    const reach = await this.reachReader.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [userId] });
+    this.assertGerivel(actor, userId, reach);
     return this.repository.create({
       tenantId: actor.tenantId,
       userId,
@@ -82,11 +107,47 @@ export class OperatorProfileService {
   }
 
   async get(actor: OperatorProfileActorContext, profileId: string): Promise<OperatorProfile> {
-    const profile = await this.repository.findById(actor.tenantId, parseRequiredUuid(profileId, "profileId"));
-    if (!profile) {
+    const loaded = await this.loadReadable(actor, profileId);
+    if (!loaded) {
       throw new OperatorProfileError(404, "OPERATOR_PROFILE_NOT_FOUND", "not_found", "Operator profile was not found.");
     }
-    return profile;
+    return loaded.profile;
+  }
+
+  async readableProfiles(actor: OperatorProfileActorContext, ids: readonly string[]) {
+    const profiles = await this.repository.findByIds(actor.tenantId, ids);
+    const reach = await this.reachReader.reachUsers({
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      userIds: profiles.map(profile => profile.userId),
+    });
+    return new Map(profiles.filter(profile =>
+      canReadUserTarget(reach.actorScope, reach.scopeOf(profile.userId), isSamePerson(profile.userId, actor.userId)),
+    ).map(profile => [profile.id, profile] as const));
+  }
+
+  private async loadReadable(
+    actor: OperatorProfileActorContext,
+    profileId: string,
+  ): Promise<{ readonly profile: OperatorProfile; readonly reach: UsersReach } | undefined> {
+    const profile = await this.repository.findById(actor.tenantId, parseRequiredUuid(profileId, "profileId"));
+    if (!profile) return undefined;
+    const reach = await this.reachReader.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [profile.userId] });
+    if (!canReadUserTarget(reach.actorScope, reach.scopeOf(profile.userId), isSamePerson(profile.userId, actor.userId))) {
+      return undefined; // usuario-alvo=perfil-detalhe
+    }
+    return { profile, reach };
+  }
+
+  // GERIR (criar e editar): alvo invisível = o 404 do perfil inexistente; visível e não gerenciável = 403.
+  private assertGerivel(actor: OperatorProfileActorContext, userId: string, reach: UsersReach): void {
+    const same = isSamePerson(userId, actor.userId);
+    if (!canReadUserTarget(reach.actorScope, reach.scopeOf(userId), same)) {
+      throw new OperatorProfileError(404, "OPERATOR_PROFILE_NOT_FOUND", "not_found", "Operator profile was not found.");
+    }
+    if (!canManageUserTarget(reach.actorScope, reach.scopeOf(userId), same)) {
+      throw new OperatorProfileError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance."); // usuario-alvo=perfil-gerir
+    }
   }
 
   // Ω4C PR-10 — ponte payee(User) → operator_profile tenant-scoped (1:1). Leitura pura: undefined quando o
@@ -102,8 +163,16 @@ export class OperatorProfileService {
     body: RawRecord,
     options: HolderConsentLock = {},
   ): Promise<OperatorProfile> {
-    // Carrega o atual (isolamento cross-tenant → 404) para resolver a transição de consentimento LGPD.
-    const current = await this.get(actor, profileId);
+    // Carrega o atual (isolamento cross-tenant e perfil fora do alcance → 404) para resolver a transição
+    // de consentimento LGPD; a própria pessoa segue editando o próprio perfil sem exigir canManage (armadilha B1).
+    const loaded = await this.loadReadable(actor, profileId);
+    if (!loaded) {
+      throw new OperatorProfileError(404, "OPERATOR_PROFILE_NOT_FOUND", "not_found", "Operator profile was not found.");
+    }
+    const current = loaded.profile;
+    const ownRevocation = isSamePerson(current.userId, actor.userId) &&
+      Object.keys(body).length === 1 && (body.tracking_consent === false || body.trackingConsent === false);
+    if (!ownRevocation) this.assertGerivel(actor, current.userId, loaded.reach);
 
     const nextConsent = readOptionalBoolean(body.tracking_consent ?? body.trackingConsent, "tracking_consent");
     // B-SAN3-17 (Emenda 1.8, E17-01; D-ORQ-568-CONSENTIMENTO-SO-PELO-APP): o cadastro DESLIGA o consentimento e nunca o

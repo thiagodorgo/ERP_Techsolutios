@@ -12,6 +12,10 @@ import { OperatorProfileError } from "./operator-profile.types.js";
 export interface OperatorProfileRepository {
   create(input: CreateOperatorProfileInput): Promise<OperatorProfile>;
   list(input: ListOperatorProfileInput): Promise<ListOperatorProfileResult>;
+  // B-SEG-USUARIO-ALVO B1 — userIds do tenant (para o alcance em lote da lista) e perfis por id (para o
+  // filtro de custódia do estoque), sem o portão de alcance.
+  listUserIds(tenantId: string): Promise<readonly string[]>;
+  findByIds(tenantId: string, profileIds: readonly string[]): Promise<readonly OperatorProfile[]>;
   findById(tenantId: string, profileId: string): Promise<OperatorProfile | undefined>;
   // Ω4C PR-10 — ponte payee(User) → operator_profile (a folha). 1:1 pela unique (tenant_id, user_id). Leitura
   // tenant-scoped; undefined = usuário sem perfil profissional (usado pela liquidação de Remunerações).
@@ -60,6 +64,7 @@ export class InMemoryOperatorProfileRepository implements OperatorProfileReposit
   async list(input: ListOperatorProfileInput): Promise<ListOperatorProfileResult> {
     const filtered = this.sorted()
       .filter((profile) => profile.tenantId === input.tenantId)
+      .filter((profile) => input.userIds === undefined || input.userIds.includes(profile.userId))
       .filter((profile) => input.isActive === undefined || profile.isActive === input.isActive)
       .filter((profile) => input.hasConsent === undefined || profile.trackingConsent === input.hasConsent)
       .filter((profile) => matchesSearch(profile, input.search));
@@ -75,6 +80,15 @@ export class InMemoryOperatorProfileRepository implements OperatorProfileReposit
   async findById(tenantId: string, profileId: string): Promise<OperatorProfile | undefined> {
     const profile = this.profiles.get(profileId);
     return profile?.tenantId === tenantId ? profile : undefined;
+  }
+
+  async listUserIds(tenantId: string): Promise<readonly string[]> {
+    return [...this.profiles.values()].filter((profile) => profile.tenantId === tenantId).map((profile) => profile.userId);
+  }
+
+  async findByIds(tenantId: string, profileIds: readonly string[]): Promise<readonly OperatorProfile[]> {
+    const wanted = new Set(profileIds);
+    return [...this.profiles.values()].filter((profile) => profile.tenantId === tenantId && wanted.has(profile.id));
   }
 
   async findByUserId(tenantId: string, userId: string): Promise<OperatorProfile | undefined> {
