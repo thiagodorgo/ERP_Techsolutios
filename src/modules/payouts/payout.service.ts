@@ -115,6 +115,10 @@ export class PayoutService {
     if (!effectiveFrom || !Number.isFinite(effectiveFrom.getTime())) {
       throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
     }
+    const current = await this.repository.findRecipient(actor.tenantId, id);
+    if (!current || !canAccessRequiredYard(await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId }), current.yardId)) {
+      throw notFound("recipient_not_found");
+    }
     const updated = await this.repository.updateRecipientVigency(actor.tenantId, id, effectiveFrom, actor.userId, this.clock());
     if (!updated) throw notFound("recipient_not_found");
     return updated;

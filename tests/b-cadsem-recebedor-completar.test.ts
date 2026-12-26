@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const actor = { tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002" };
 const yardId = "00000000-0000-4000-8000-000000000003";
 test("financeiro completa vigência histórica antes de confirmar", async () => {
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
   const repository = new InMemoryPayoutRepository();
   const historic = await repository.createRecipient({ tenantId: actor.tenantId, yardId, displayName: "Histórico", effectiveFrom: undefined as unknown as Date, actorId: actor.userId, occurredAt: new Date() });
   const service = new PayoutService(repository);
