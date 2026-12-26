@@ -129,7 +129,7 @@ test("recusa em memória: guincho somente quando explicitamente solicitado", asy
 });
 
 // T-TP-01/03/04 M: exercita a rota, a autorização e a ocupação.
-test("T-TP-01/03/04/14 M: início exige documento e preserva a passagem", async () => {
+test("T-TP-01/02/03/04/14 M: início exige documento e preserva a passagem", async () => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetYardRuntimeForTests();
@@ -167,16 +167,21 @@ test("T-TP-01/03/04/14 M: início exige documento e preserva a passagem", async 
       custodySeqHead: 0, createdAt: now, updatedAt: now });
     await repo.assignSpotAtomic({ tenantId: tenant.id, processId, spotId: from.spot.id, actorId: user.id, occurredAt: now });
     const authorization = await authorizedExit({ tenantId: tenant.id }, processId);
-    const post = async (destinationYardId: string, destinationSpotId: string, overrides: Record<string, unknown> = {}) => {
+    const post = async (destinationYardId: string, destinationSpotId: string, overrides: Record<string, unknown> = {}, permissions = "impound:read,impound:transition,release:approve") => {
       const response = await fetch(`${base}/api/v1/impound-processes/${processId}/exits`, {
         method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
-          "x-role": "tenant_admin", "x-permissions": "impound:read,impound:transition,release:approve" },
+          "x-role": "tenant_admin", "x-permissions": permissions },
         body: JSON.stringify({ ...authorization, destination_type: "SAME_TENANT_YARD", destination_yard_id: destinationYardId,
           destination_spot_id: destinationSpotId, exit_at: new Date().toISOString(), reason: "Mudança de pátio", ...overrides }),
       });
       const body = await response.json() as { error?: { reason?: string } };
       return [response.status, body.error?.reason] as const;
     };
+    // T-TP-02 M: quem transiciona mas nao aprova nao pode iniciar.
+    assert.deepEqual(await post(to.yard.id, to.spot.id, {}, "impound:read,impound:transition"), [403, "exit_authorization_required"]);
+    assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.currentProcessId, processId);
+    assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
+    assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
     const invalid = [
       { yard: from.yard.id, spot: from.spot.id, expected: [422, "destination_yard_invalid"] },
       { yard: inactive.yard.id, spot: inactive.spot.id, expected: [404, "destination_yard_not_found"] },
