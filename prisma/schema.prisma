@@ -1885,6 +1885,8 @@ model FuelLog {
   // Ω4C PR-05 — MARCAÇÃO do posto (enum-app internal|external validado na app, SEM CHECK).
   // Default 'external' faz backfill semanticamente correto das linhas legadas (D-Ω4C-FUEL-STATION-TYPE).
   station_type  String         @default("external")
+  payment_mode  String         @default("not_informed")
+  payment_due_date DateTime?   @db.Date
   // Ω4C PR-05 — fornecedor do abastecimento EXTERNO (nullable; INTERNO/legado ficam NULL).
   // FK COMPOSTA (tenant_id, supplier_id) -> suppliers RESTRICT (D-Ω4C-FUEL-SUPPLIER).
   supplier_id   String?        @db.Uuid
