@@ -26,6 +26,15 @@ test("F15 tariff creation validates billing mode and persists explicit scope in 
       const saved = await service.create(actor, { ...base, billingMode: "DAILY" });
       const rows = await tx.$queryRaw<Array<{ billing_mode: string; applies_to_all_services: boolean }>>`SELECT billing_mode, applies_to_all_services FROM tariffs WHERE id = ${saved.id}::uuid`;
       assert.deepEqual(rows, [{ billing_mode: "DAILY", applies_to_all_services: true }]);
+      await tx.$executeRaw`UPDATE tariffs SET legacy_all_services = true WHERE id = ${saved.id}::uuid`;
+      await assert.rejects(service.update(actor, saved.id, { unitPrice: 15 }), (error: any) => error.statusCode === 422 && error.reason === "tariff_incomplete");
+      const unchanged = await tx.$queryRaw<Array<{ unit_price: string; legacy_all_services: boolean }>>`SELECT unit_price::text, legacy_all_services FROM tariffs WHERE id = ${saved.id}::uuid`;
+      assert.equal(Number(unchanged[0]?.unit_price), 10);
+      assert.equal(unchanged[0]?.legacy_all_services, true);
+      await service.update(actor, saved.id, { unitPrice: 15, appliesToAllServices: true });
+      const converted = await tx.$queryRaw<Array<{ unit_price: string; legacy_all_services: boolean }>>`SELECT unit_price::text, legacy_all_services FROM tariffs WHERE id = ${saved.id}::uuid`;
+      assert.equal(Number(converted[0]?.unit_price), 15);
+      assert.equal(converted[0]?.legacy_all_services, false);
       throw rollback;
     }), (error) => error === rollback);
   } finally {
