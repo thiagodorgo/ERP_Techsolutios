@@ -78,7 +78,7 @@ const validReadiness = {
   source_frozen: true, snapshot_matches: true, manifest_matches: true, versions_match: true,
   money_difference_cents: "0", fiscal_difference_count: "0", source_count: "100", target_count: "90", held_count: "8", structure_only_count: "2",
   indispensable_media_pending: 0, optional_media_pending: 0, non_blocking_issues: 0, optional_media_accepted: true, blocking_issues: 0, approved_flow_count: 89,
-  rollback_proofs: [{ mode: "pre_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) }, { mode: "post_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) }],
+  batch_ref: "batch-1", rollback_proofs: [makeRollbackProof("pre_open"), makeRollbackProof("post_open")],
   t5_accepted: true, t7_accepted: true, restore_passed: true, pre_open_passed: true, post_open_passed: true,
   acceptance_rehearsal: true, phase_durations_ms: [100, 201], tests_and_acceptance_ms: 40, proposed_window_ms: 342, area_approvals_complete: true, administrative_approval: true,
   old_key_rotated: true, public_evidence_safe: true, external_effects: 0,
@@ -121,7 +121,7 @@ test("T-10A-02: recibo malformado não interrompe relatório fechado", async () 
 
 test("T-10A-10: prova de rollback exige o modo pedido e identificadores válidos", async () => {
   const { validateRollbackProof } = await import("../src/modules/legacy-import/cutover-gates.js");
-  const proof = { mode: "pre_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) };
+  const proof = makeRollbackProof("pre_open");
   assert.equal(validateRollbackProof(proof, "pre_open").status, "passed");
   assert.equal(validateRollbackProof(proof, "post_open").status, "blocked");
   assert.equal(validateRollbackProof({}, "pre_open").status, "blocked");
@@ -147,10 +147,10 @@ test("T-10A-08: aceite formal identifica pendência, responsável e prazo", asyn
 
 test("T-10A-10: provas de rollback devem estar vinculadas ao snapshot e head do gate", async () => {
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
-  const pre = { mode: "pre_open", status: "passed", snapshot_sha256: validReadiness.snapshot_sha256, approved_head: validReadiness.approved_head };
-  const post = { ...pre, mode: "post_open" };
+  const pre = makeRollbackProof("pre_open");
+  const post = makeRollbackProof("post_open");
   assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre, post] }).status, "ready");
-  assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre, { ...post, snapshot_sha256: "c".repeat(64) }] }).status, "blocked");
+  assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre, makeRollbackProof("post_open", { snapshot_sha256: "c".repeat(64) })] }).status, "blocked");
   assert.equal(validateCutoverReadiness({ ...validReadiness, rollback_proofs: [pre] }).status, "blocked");
 });
 
@@ -185,4 +185,24 @@ test("T-10A-11: cada área precisa de aceite escrito identificado e datado", asy
 test("T-10A-11: consolidado administrativo exige responsável e aceite datado", async () => {
   const { validateCutoverReadiness } = await import("../src/modules/legacy-import/cutover-gates.js");
   assert.equal(validateCutoverReadiness({ ...validReadiness, administrative_record: undefined }).status, "blocked");
+});
+
+test("T-10A-10: rollback sem contadores e integridade não é prova aprovada", async () => {
+  const { validateRollbackProof } = await import("../src/modules/legacy-import/cutover-gates.js");
+  const incomplete = { mode: "pre_open", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40) };
+  assert.equal(validateRollbackProof(incomplete, "pre_open").status, "blocked");
+});
+
+function makeRollbackProof(mode: "pre_open" | "post_open", changes: Record<string, unknown> = {}) {
+  const payload = { contract_version: "1", mode, batch_ref: "batch-1", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), started_at: "2026-12-22T03:00:00.000Z", finished_at: "2026-12-22T03:01:00.000Z", status: "passed", source_frozen: true, other_organizations_unchanged: true, captured_new_events: "2", replayed_new_events: "2", missing_events: "0", money_duplicates: "0", fiscal_duplicates: "0", business_data_loss: "0", ...changes };
+  return { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
+}
+
+test("T-10A-10: rollback exige integridade, paridade e zero perda ou duplicidade", async () => {
+  const { validateRollbackProof } = await import("../src/modules/legacy-import/cutover-gates.js");
+  assert.equal(validateRollbackProof(makeRollbackProof("post_open"), "post_open").status, "passed");
+  for (const changes of [{ other_organizations_unchanged: false }, { missing_events: "1" }, { money_duplicates: "1" }, { fiscal_duplicates: "1" }, { business_data_loss: "1" }, { replayed_new_events: "1" }, { finished_at: "2026-12-22T02:00:00.000Z" }]) {
+    assert.equal(validateRollbackProof(makeRollbackProof("post_open", changes), "post_open").status, "blocked");
+  }
+  assert.equal(validateRollbackProof({ ...makeRollbackProof("post_open"), integrity_sha256: "0".repeat(64) }, "post_open").status, "blocked");
 });

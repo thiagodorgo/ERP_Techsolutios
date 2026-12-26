@@ -89,7 +89,7 @@ export function validateCutoverReadiness(input: unknown): CutoverGateReport {
   const requiredRollbackModes = ["pre_open", "post_open"] as const;
   if (!Array.isArray(input.rollback_proofs) || input.rollback_proofs.length !== 2 || requiredRollbackModes.some((mode) => {
     const matches = (input.rollback_proofs as unknown[]).filter((proof) => isRecord(proof) && proof.mode === mode);
-    return matches.length !== 1 || validateRollbackProof(matches[0], mode).status !== "passed" || !isRecord(matches[0]) || matches[0].snapshot_sha256 !== input.snapshot_sha256 || matches[0].approved_head !== input.approved_head;
+    return matches.length !== 1 || validateRollbackProof(matches[0], mode).status !== "passed" || !isRecord(matches[0]) || matches[0].snapshot_sha256 !== input.snapshot_sha256 || matches[0].approved_head !== input.approved_head || matches[0].batch_ref !== input.batch_ref;
   })) blockers.push("rollback_proofs");
   const countKeys = ["source_count", "target_count", "held_count", "structure_only_count"] as const;
   if (!countKeys.every((key) => typeof input[key] === "string" && /^(0|[1-9][0-9]*)$/.test(input[key] as string))) {
@@ -132,10 +132,14 @@ export function validateCutoverReadiness(input: unknown): CutoverGateReport {
 }
 
 export function validateRollbackProof(input: unknown, mode: "pre_open" | "post_open"): { readonly status: "passed" | "blocked" } {
-  if (!isRecord(input) || input.mode !== mode || input.status !== "passed" || typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head)) return { status: "blocked" };
+  const blocked = { status: "blocked" } as const;
+  if (!isRecord(input) || input.mode !== mode || input.status !== "passed" || typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head) || typeof input.contract_version !== "string" || !input.contract_version || typeof input.batch_ref !== "string" || !/^[a-zA-Z0-9_-]+$/.test(input.batch_ref) || !isUtcTimestamp(input.started_at) || !isUtcTimestamp(input.finished_at) || Date.parse(input.started_at) > Date.parse(input.finished_at) || input.source_frozen !== true || input.other_organizations_unchanged !== true) return blocked;
+  for (const key of ["captured_new_events", "replayed_new_events", "missing_events", "money_duplicates", "fiscal_duplicates", "business_data_loss"]) if (typeof input[key] !== "string" || !/^(0|[1-9][0-9]*)$/.test(input[key] as string)) return blocked;
+  if (input.captured_new_events !== input.replayed_new_events || input.missing_events !== "0" || input.money_duplicates !== "0" || input.fiscal_duplicates !== "0" || input.business_data_loss !== "0") return blocked;
+  const { integrity_sha256, ...payload } = input;
+  try { if (integrity_sha256 !== createHash("sha256").update(JSON.stringify(payload)).digest("hex")) return blocked; } catch { return blocked; }
   return { status: "passed" };
 }
-
 function hasAcceptedPending(input: Record<string, unknown>, countKey: string, idsKey: string, approvalsKey: string): boolean {
   const count = input[countKey];
   if (!Number.isSafeInteger(count) || (count as number) < 0) return false;
