@@ -1651,7 +1651,7 @@ test("saída de caixa vinculada recusa DELETE direto sem alterar o lançamento",
   assert.deepEqual(await entries.get(ctx, original.id), original);
 });
 
-test("reverse financeiro de saída de caixa exige motivo de 3 a 500 e preserva a trilha", async () => {
+test("reverse financeiro de saída de caixa recusa e preserva o lançamento", async () => {
   const { entries, accounts } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
@@ -1661,19 +1661,14 @@ test("reverse financeiro de saída de caixa exige motivo de 3 a 500 e preserva a
     direction: "out", amount: 25, currency: "BRL", paymentMethod: "pix",
     occurredAt: now, competencia: deriveCompetencia(now), createdBy: ctx.userId,
   });
-  for (const reason of [undefined, " ", "ab"]) {
-    await assert.rejects(() => entries.reverse(ctx, original.id, { reason }), (e: unknown) => isDomainError(e, 422, "cash_out_reason_invalid"));
+  for (const reason of [undefined, " ", "ab", "Correção da saída"]) {
+    await assert.rejects(() => entries.reverse(ctx, original.id, { reason }), (e: unknown) => isDomainError(e, 409, "cash_out_reverse_use_cashier"));
   }
   assert.deepEqual(await entries.get(ctx, original.id), original);
-  const counter = await entries.reverse(ctx, original.id, { reason: "  Correção da saída  " });
-  assert.equal(counter.direction, "in");
-  assert.equal(counter.amount, 25);
-  assert.equal(counter.reversalOf, original.id);
-  assert.match(counter.description ?? "", /Motivo: Correção da saída/);
-  await assert.rejects(() => entries.reverse(ctx, original.id, { reason: "outra tentativa" }), (e: unknown) => isDomainError(e, 409, "already_reversed"));
+  assert.equal(await getMemoryFinancialEntryRepositoryForTests().findActiveReversalOf(ctx.tenantId, original.id), undefined);
 });
 
-test("estorno financeiro de saída trava caixa original antes do lançamento", async () => {
+test("estorno financeiro de saída recusa antes de iniciar escrita", async () => {
   const { accounts } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
@@ -1709,11 +1704,11 @@ test("estorno financeiro de saída trava caixa original antes do lançamento", a
     return found ? { id: found.id, currency: found.currency, isActive: found.isActive, openingBalance: found.openingBalance } : undefined;
   } };
   const service = new FinancialEntryService(getMemoryFinancialEntryRepositoryForTests(), getMemoryFinancialPeriodCloseRepositoryForTests(), accountReader, () => Promise.resolve(createMemoryFinancialTitleService()), async () => instrumented);
-  await service.reverse(ctx, original.id, { reason: "Correção" });
-  assert.deepEqual(calls, [`session:${cashSessionId}`, "entry"]);
+  await assert.rejects(service.reverse(ctx, original.id, { reason: "Correção" }), (e: unknown) => isDomainError(e, 409, "cash_out_reverse_use_cashier"));
+  assert.deepEqual(calls, []);
 });
 
-test("estorno financeiro após fechamento não cai em outro caixa aberto", async () => {
+test("estorno financeiro de saída após fechamento continua recusado", async () => {
   const { accounts } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
@@ -1749,8 +1744,7 @@ test("estorno financeiro após fechamento não cai em outro caixa aberto", async
     return found ? { id: found.id, currency: found.currency, isActive: found.isActive, openingBalance: found.openingBalance } : undefined;
   } };
   const service = new FinancialEntryService(getMemoryFinancialEntryRepositoryForTests(), getMemoryFinancialPeriodCloseRepositoryForTests(), accountReader, () => Promise.resolve(createMemoryFinancialTitleService()), async () => instrumented);
-  const counter = await service.reverse(ctx, original.id, { reason: "Correção" });
-  assert.equal(accountReserved, true);
-  assert.deepEqual(reserved, { accountsReserved: true });
-  assert.equal(counter.cashSessionId, undefined);
+  await assert.rejects(service.reverse(ctx, original.id, { reason: "Correção" }), (e: unknown) => isDomainError(e, 409, "cash_out_reverse_use_cashier"));
+  assert.equal(accountReserved, false);
+  assert.equal(reserved, undefined);
 });

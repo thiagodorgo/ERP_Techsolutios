@@ -112,6 +112,7 @@ export interface FinancialUowContext {
    * é dado montado à mão, e a resposta fecha (false).
    */
   lockCashSessionIfOpen(cashSessionId: string): Promise<boolean>;
+  assertCashDrawerBalance(cashSessionId: string, amount: number): Promise<void>;
   /** B-J4 (ET-3 b) — trava as contas do lote, em ordem de id, com a MESMA reserva do lançamento. */
   reserveLedgerAccounts(accountIds: readonly string[]): Promise<ReadonlyArray<{ readonly is_active: boolean; readonly currency: string }>>;
   /**
@@ -180,6 +181,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         customers: journaledCustomers(this.deps.customers, customerJournal),
         suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
         lockCashSessionIfOpen: async () => false,
+        assertCashDrawerBalance: async () => {},
         reserveLedgerAccounts: async () => [], // o lote só existe com banco
         lockActorYardScope: async () => undefined, // memória não recorta
         assertPeriodOpenShared: async (period, onClosed) => {

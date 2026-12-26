@@ -312,6 +312,14 @@ export function cashOutEntryImmutableError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "cash_out_entry_immutable", "A cash-out entry cannot be deleted; reverse it instead.");
 }
 
+export function cashOutReverseBlockedError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_reverse_use_cashier", "Estorne esta saída pelo próprio caixa.");
+}
+
+export function cashDrawerInsufficientError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_drawer_insufficient", "Saldo insuficiente no caixa para este estorno.");
+}
+
 export function cashOutReasonInvalidError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "cash_out_reason_invalid", "A cash-out reversal requires a reason of 3 to 500 characters.");
 }

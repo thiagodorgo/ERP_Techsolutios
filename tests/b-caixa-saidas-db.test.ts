@@ -217,7 +217,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     service.reverse(actor, replay.id, { reason: "Correção necessária" }),
   ]);
   assert.equal(reversals.filter((item) => item.status === "fulfilled").length, 1);
-  assert.equal(reversals.filter((item) => item.status === "rejected" && item.reason.reason === "already_reversed").length, 1);
+  assert.equal(reversals.filter((item) => item.status === "rejected" && item.reason.reason === "cash_out_reverse_use_cashier").length, 1);
   const counters = await admin.financialEntry.findMany({ where: { tenant_id: org.tenantId, reversal_of: originalId } });
   assert.equal(counters.length, 1);
   assert.equal(counters[0]?.direction, "in");
@@ -245,13 +245,13 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
     async () => ({ findActiveByLinkedEntry: async () => undefined }),
   );
   await assert.rejects(financial.delete(actor, cross.entryId), (error: unknown) => (error as { reason?: string }).reason === "cash_out_entry_immutable");
-  await assert.rejects(financial.reverse(actor, cross.entryId, {}), (error: unknown) => (error as { reason?: string }).reason === "cash_out_reason_invalid");
+  await assert.rejects(financial.reverse(actor, cross.entryId, {}), (error: unknown) => (error as { reason?: string }).reason === "cash_out_reverse_use_cashier");
   const crossRace = await Promise.allSettled([
     financial.reverse(actor, cross.entryId, { reason: "Correção financeira" }),
     service.reverse(actor, cross.id, { reason: "Correção no balcão" }),
   ]);
   assert.equal(crossRace.filter((item) => item.status === "fulfilled").length, 1);
-  assert.equal(crossRace.filter((item) => item.status === "rejected" && item.reason.reason === "already_reversed").length, 1);
+  assert.equal(crossRace.filter((item) => item.status === "rejected" && item.reason.reason === "cash_out_reverse_use_cashier").length, 1);
   assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, reversal_of: cross.entryId } }), 1);
 
   // Fechar o MESMO caixa impede balcão e não altera valores congelados.
@@ -266,9 +266,8 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   const reopened = await admin.financialCashSession.create({ data: {
     tenant_id: org.tenantId, yard_id: yard.id, account_id: frozen.account_id, opening_amount: 70, opened_by: org.userId,
   } });
-  const outside = await financial.reverse(actor, anotherPaid.entryId, { reason: "Correção após fechamento" });
-  assert.equal(outside.cashSessionId, undefined);
-  assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: outside.id } })).cash_session_id, null);
+  await assert.rejects(financial.reverse(actor, anotherPaid.entryId, { reason: "Correção após fechamento" }), (error: unknown) => (error as { reason?: string }).reason === "cash_out_reverse_use_cashier");
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, reversal_of: anotherPaid.entryId } }), 0);
   assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, cash_session_id: reopened.id } }), 0);
   assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: frozen.id } }), frozen);
 

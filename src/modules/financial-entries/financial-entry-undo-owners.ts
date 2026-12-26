@@ -176,6 +176,7 @@ export function buildUndoOwnerPolicies(errors: {
   readonly chequeEntryImmutable: () => FinancialEntryError;
   readonly yardSettlementEntryImmutable: () => FinancialEntryError;
   readonly cashOutEntryImmutable: () => FinancialEntryError;
+  readonly cashOutReverseBlocked: () => FinancialEntryError;
 }) {
   return {
     reversal_pair: {
@@ -200,7 +201,7 @@ export function buildUndoOwnerPolicies(errors: {
     },
     cash_out: {
       delete: refuse(errors.cashOutEntryImmutable),
-      reverse: allow("estorno financeiro exige motivo; balcão usa a transação da saída"),
+      reverse: refuse(errors.cashOutReverseBlocked),
     },
     yard_settlement: {
       // Desfazer só o dinheiro reabriria o título e deixaria a custódia quitada, com a saída do veículo liberada.
@@ -226,7 +227,7 @@ export type UndoOwnerPolicyTable = ReturnType<typeof buildUndoOwnerPolicies>;
 // -----------------------------------------------------------------------------------------------
 
 export const DELETE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement", "cash_out", "title_settlement"] as const;
-export const REVERSE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement"] as const;
+export const REVERSE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement", "cash_out"] as const;
 
 /** `true` só quando os dois lados são exatamente a MESMA união (nem mais, nem menos). */
 type AssertSame<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;

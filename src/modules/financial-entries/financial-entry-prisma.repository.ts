@@ -25,6 +25,7 @@ import {
   duplicatePaymentError,
   requiresOpenCashSession,
   accountInactiveError,
+  cashDrawerInsufficientError,
   currencyMismatchError,
   invalidAccountReferenceError,
   periodClosedError,
@@ -65,6 +66,19 @@ export async function lockOpenCashSessionsTx(
   const byAccount = new Map(rows.map((row) => [row.account_id, row.id]));
   if (required && accountIds.some((accountId) => !byAccount.has(accountId))) throw cashSessionRequiredError();
   return byAccount;
+}
+
+/** A sessão deve estar travada pela transação antes desta leitura. */
+export async function assertCashDrawerBalanceTx(client: PrismaExecutor, tenantId: string, sessionId: string, amount: number): Promise<void> {
+  const rows = await client.$queryRaw<Array<{ insufficient: boolean }>>`
+    SELECT s.opening_amount + COALESCE(SUM(CASE WHEN e.direction = 'in' THEN e.amount ELSE -e.amount END), 0) < ${amount}::numeric AS insufficient
+      FROM financial_cash_sessions s
+      LEFT JOIN financial_entries e ON e.tenant_id = s.tenant_id AND e.cash_session_id = s.id
+        AND e.payment_method = 'cash' AND e.deleted_at IS NULL
+     WHERE s.tenant_id = ${tenantId}::uuid AND s.id = ${sessionId}::uuid
+     GROUP BY s.id, s.opening_amount
+  `;
+  if (rows.length !== 1 || rows[0]!.insufficient) throw cashDrawerInsufficientError();
 }
 
 /** A conta como a reserva a leu, já travada. */
@@ -134,6 +148,9 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
         : input.paymentMethod === "cash" && input.yardId !== undefined
           ? (await lockOpenCashSessionsTx(this.client, input.tenantId, input.yardId, [input.accountId], required)).get(input.accountId)
           : undefined;
+    if (cashSessionId !== undefined && input.direction === "out" && input.paymentMethod === "cash") {
+      await assertCashDrawerBalanceTx(this.client, input.tenantId, cashSessionId, input.amount);
+    }
     try {
       if (input.reserveAccount || input.undo) {
         const [account] = await this.reserveLedgerAccounts(input.tenantId, [input.accountId]);

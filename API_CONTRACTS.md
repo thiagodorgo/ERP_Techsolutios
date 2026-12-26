@@ -1540,6 +1540,8 @@ o acervo e para portas internas fora das duas telas.
   cash_session_already_open`). Fechar: esperado = abertura + entradas − saídas; contado diferente sem `difference_justification` →
   `422 cash_session_difference_justification_required`. O fechamento não cria lançamento. Caixa de outro pátio, fechado ou
   inexistente → `404 cash_session_not_found`.
+- **Saldo da gaveta.** Saída em dinheiro, estorno de entrada ou exclusão de entrada em caixa aberto que supere o saldo disponível responde `409 cash_drawer_insufficient`, sem gravar alterações. A conferência usa a trava da sessão de caixa.
+- **Estorno de saída do caixa.** `POST /financial-entries/:id/reverse` de lançamento originado em saída de caixa responde `409 cash_out_reverse_use_cashier`; o estorno deve ser feito pelo próprio caixa.
 - **Excluir dinheiro já contado.** `DELETE /financial-entries/:id` de lançamento de caixa fechado → `409 cash_session_closed`;
   corrige-se com estorno.
 

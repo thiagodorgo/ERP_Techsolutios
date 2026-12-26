@@ -49,7 +49,7 @@ import {
   alreadyReversedError,
   cashSessionClosedError,
   cashOutEntryImmutableError,
-  cashOutReasonInvalidError,
+  cashOutReverseBlockedError,
   chequeEntryImmutableError,
   clientActionConflictError,
   reversalPairImmutableError,
@@ -391,6 +391,7 @@ export class FinancialEntryService {
     chequeEntryImmutable: chequeEntryImmutableError,
     yardSettlementEntryImmutable: yardSettlementEntryImmutableError,
     cashOutEntryImmutable: cashOutEntryImmutableError,
+    cashOutReverseBlocked: cashOutReverseBlockedError,
   });
 
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
@@ -623,6 +624,10 @@ export class FinancialEntryService {
       // fechamento, então ou a exclusão entra antes e o fechamento não a soma, ou ela espera e é recusada.
       if (locked.cashSessionId !== undefined && !(await ctx.lockCashSessionIfOpen(locked.cashSessionId))) throw cashSessionClosedError(); // exclusao no caixa
 
+      if (locked.cashSessionId !== undefined && locked.direction === "in" && locked.paymentMethod === "cash") {
+        await ctx.assertCashDrawerBalance(locked.cashSessionId, locked.amount);
+      }
+
       // F2 — o motivo fica na própria linha excluída, na mesma transação (a auditoria grava depois, fora dela).
       if (undoReason !== undefined) {
         await ctx.entries.update({
@@ -652,9 +657,7 @@ export class FinancialEntryService {
   async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
     const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
-    if (entryHasOwnerField("cash_out", original) && (undoReason === undefined || undoReason.length < 3)) { // CASH_OUT_REVERSE_REASON
-      throw cashOutReasonInvalidError();
-    }
+    if (entryHasOwnerField("cash_out", original)) throw cashOutReverseBlockedError();
     if (original.titleId != null) {
       const titleService = await this.resolveTitleService();
       await titleService.get(this.toTitleActor(actor), original.titleId);
