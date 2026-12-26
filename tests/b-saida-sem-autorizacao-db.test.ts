@@ -398,6 +398,56 @@ if (!connectionString) {
     }
   });
 
+  // T-TP-08 DB complementar: quem alcança só o destino confere e recebe o mesmo processo.
+  test("destino confere placa e confirma a chegada da troca", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    await ok("iniciar", exit(people.supervisor, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid
+      AND process_id = $2::uuid AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    const before = (await query(`SELECT status, entered_at, frozen_at, daily_paid_stop_at, branch_id FROM impound_processes
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0];
+    const receive = (who: Person, plate: boolean) => call(who, "POST",
+      `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`, { plate_confirmed: plate });
+    assert.deepEqual(reason(await receive(people.supervisor, true)), [404, "not_found"]);
+    assert.deepEqual(reason(await receive(people.supervisorY, false)), [422, "plate_confirmation_required"]);
+    assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
+    await ok("receber com alcance apenas no destino", receive(people.supervisorY, true), 200);
+    const after = (await query(`SELECT status, entered_at, frozen_at, daily_paid_stop_at, branch_id FROM impound_processes
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0];
+    assert.deepEqual(after, before);
+    assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardY);
+    assert.deepEqual(await spotOf(fromSpot), { status: "FREE", current_process_id: null });
+    assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+    const closed = await query<{ status: string; plate_confirmed: boolean; closed_by: string }>(`SELECT status, plate_confirmed, closed_by
+      FROM yard_transfers WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, transfer.id);
+    assert.deepEqual(closed, [{ status: "RECEIVED", plate_confirmed: true, closed_by: people.supervisorY.userId }]);
+  });
+
+  // T-TP-09 DB complementar: cancelar mantém o processo na origem, sem vaga, e desocupa o destino.
+  test("cancelamento mantém a custódia de origem e libera a reserva", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    await ok("iniciar", exit(people.supervisor, processId, { ...(await order(processId)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
+    const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid
+      AND process_id = $2::uuid AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
+    const cancel = (who: Person) => call(who, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/cancel`,
+      { reason: "Caminhão não saiu" });
+    assert.deepEqual(reason(await cancel(people.supervisorY)), [404, "not_found"]);
+    assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+    await ok("cancelar na origem", cancel(people.supervisor), 200);
+    assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
+    assert.deepEqual(await spotOf(fromSpot), { status: "FREE", current_process_id: null });
+    assert.deepEqual(await spotOf(toSpot), { status: "FREE", current_process_id: null });
+    const closed = await query<{ status: string; closed_by: string }>(`SELECT status, closed_by FROM yard_transfers
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, transfer.id);
+    assert.deepEqual(closed, [{ status: "CANCELLED", closed_by: people.supervisor.userId }]);
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
