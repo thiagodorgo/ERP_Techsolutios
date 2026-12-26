@@ -160,6 +160,7 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
   store.saveTenant({ id: tenantId, name: "Organização de teste", status: "active", modules: ["dashboard", "patios"], createdAt: new Date("2026-01-01T00:00:00.000Z") });
   const user = registry.createUser({ tenantId, name: "Operador de teste", email: `${randomUUID()}@example.test`, roles: ["manager"] });
   const other = registry.createUser({ tenantId, name: "Outro operador", email: `${randomUUID()}@example.test`, roles: ["manager"] });
+  const revoker = registry.createUser({ tenantId, name: "Gestor de teste", email: `${randomUUID()}@example.test`, roles: ["legacy_unit_manager"] });
   const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId, branchId: randomUUID(), name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
   const impound = impounds.getMemoryImpoundRepositoryForTests();
   const processId = (await impound.createProcess({
@@ -176,8 +177,8 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Servidor de teste sem porta");
     const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/release`;
-    const postTo = async (id: string, suffix: string, body: Record<string, unknown>, userId = user.id, permissions?: string) => {
-      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${id}/release${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager", ...(permissions ? { "x-permissions": permissions } : {}) }, body: JSON.stringify(body) });
+    const postTo = async (id: string, suffix: string, body: Record<string, unknown>, userId = user.id, permissions?: string, role = "manager") => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${id}/release${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role, ...(permissions ? { "x-permissions": permissions } : {}) }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() as any };
     };
     const post = (suffix: string, body: Record<string, unknown>, userId = user.id) => postTo(processId, suffix, body, userId);
@@ -350,6 +351,25 @@ test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", a
     assert.equal(viewStandard.checks.find((item: any) => item.code === "MANUAL_RELEASE_CHECK").satisfied, true);
     const independent = await postTo(second.id, "/recipient", { expected_version: standardVersion, recipient_city: "Cidade de teste" });
     assert.equal(independent.status, 200, JSON.stringify(independent.body));
+
+    // T-04 suplementar em memória: revoga por HTTP, reabre e só a nova liberação pode receber o pedido.
+    const oldVersion = independent.body.data.version;
+    const approvedStandard = await postTo(second.id, "/approve", { authority_reference: "OFICIO-TESTE", ...(await attachReleaseDocument({ tenantId }, second.id)) });
+    assert.equal(approvedStandard.status, 200, JSON.stringify(approvedStandard.body));
+    releases.getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, standard.release.id, randomUUID());
+    const revoked = await postTo(second.id, "/revert", { reason: "Reanálise necessária", reference: "OFICIO-TESTE", client_action_id: randomUUID() }, revoker.id, undefined, "legacy_unit_manager");
+    assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+    const reopened = await releases.getMemoryReleaseRepositoryForTests().startReleaseAtomic({
+      tenantId, processId: second.id, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements, recipientName: "Outra pessoa de teste", occurredAt: new Date(), actorId: user.id,
+      chargeBasis: { expectedDailyCount: 0, enteredAt: (await impound.findProcessById(tenantId, second.id))?.enteredAt ?? null, frozenAt: null },
+    });
+    assert.notEqual(reopened.release.id, standard.release.id);
+    const replaced = await postTo(second.id, "/recipient", { expected_version: oldVersion, recipient_name: "Não deve gravar" });
+    assert.deepEqual([replaced.status, replaced.body.error.reason], [409, "release_replaced"]);
+    const afterReplaced = await releases.getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, second.id);
+    assert.equal(afterReplaced?.release.id, reopened.release.id);
+    assert.equal(afterReplaced?.release.recipientName, "Outra pessoa de teste");
+    assert.equal(afterReplaced?.release.contentVersion, 1);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
