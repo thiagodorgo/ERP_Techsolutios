@@ -521,6 +521,7 @@
   "POST /api/v1/auth/users/:userId/reset-password": {"escopo":"ORGANIZACAO","motivo":"REVISADO: redefinição de senha de usuário da organização; a credencial não tem dimensão de pátio"},
   "POST /api/v1/auth/users/:userId/reset-second-factor": {"escopo":"ORGANIZACAO","motivo":"REVISADO: redefinição do segundo fator de usuário da organização; a credencial não tem dimensão de pátio"},
   "POST /api/v1/authority-credentials": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/authority-credentials/:credentialId/access-link": {"escopo":"ORGANIZACAO","motivo":"REVISADO: a credencial da autoridade é cadastro da organização, como nas demais ações do console; o link só vai para o e-mail já gravado nela"},
   "POST /api/v1/authority-credentials/:credentialId/photo-upload": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/authority-credentials/:credentialId/reactivate": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/authority-credentials/:credentialId/revoke": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

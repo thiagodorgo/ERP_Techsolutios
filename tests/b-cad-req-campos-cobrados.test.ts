@@ -212,8 +212,8 @@ const CASOS: Record<string, Caso> = {
     campos: { kind: ["kind"], name: ["name"], default_yard_id: ["default_yard_id"] },
   },
   authorityCredential: {
-    monta: async () => ({ rota: "/authority-credentials", corpo: { authority_name: `Autoridade ${n()}`, username: `autoridade-${n()}`, authority_unit_id: await unidade(), email: `aut-${n()}@example.com` } }),
-    campos: { authority_unit_id: ["authority_unit_id"] },
+    monta: async () => ({ rota: "/authority-credentials", corpo: { authority_name: `Autoridade ${n()}`, authority_unit_name: `Unidade ${n()}`, yard_id: await patio(), agent_phone: "11988887777", agent_email: `aut-${n()}@example.com`, username: `autoridade-${n()}` } }),
+    campos: { authority_name: ["authority_name"], authority_unit_name: ["authority_unit_name"], yard_id: ["yard_id"], agent_phone: ["agent_phone"], agent_email: ["agent_email"] },
   },
   officialAuctioneer: {
     monta: async () => ({ rota: "/letter-cadastros/auctioneers", corpo: { name: `Leiloeiro ${n()}`, branch_id: await filial(), registration_number: "R-1" } }),

@@ -31,18 +31,6 @@ export function parseUsername(value: unknown): string {
   return normalized;
 }
 
-// Senha OPCIONAL no provisionamento/rotação: se ausente, o serviço GERA uma aleatória e a devolve UMA vez. Se
-// presente, exige 10..200 chars (mínimo defensável; a força real vem do scrypt + rate-limit + lockout).
-export function parseOptionalPassword(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") badRequest("password_invalid", "password must be a string.");
-  const password = value as string;
-  if (password.length < 10 || password.length > 200) {
-    badRequest("password_invalid", "password must be between 10 and 200 characters.");
-  }
-  return password;
-}
-
 // ── B-LEG-M10-01p (aditivo) — "pode lançar foto" (flag por credencial) ─────────────────────────────────────
 // Cadastro: flag OPCIONAL. undefined (ausente ou null) → o SERVIÇO grava false (fail-closed); true/false passam;
 // qualquer outro valor presente → 400 AUTHORITY_INVALID / can_upload_photos_invalid, antes de persistir.

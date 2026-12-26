@@ -69,7 +69,10 @@ test("CRED-LINK-14-db deploy real preserva as colunas antigas e default das nova
     await drill.query(rollback);
     await drill.query("DELETE FROM _prisma_migrations WHERE migration_name = $1", ["20261227200000_authority_credential_access_link"]);
     const tenant = await drill.query("INSERT INTO tenants (name, slug) VALUES ($1, $2) RETURNING id", ["Organização teste", `cred-${randomUUID()}`]);
-    const credential = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1, $2, $3, $4) RETURNING id", [tenant.rows[0].id, "Órgão teste", `user-${randomUUID()}`, "hash-sintetico"]);
+    const { hashPassword, verifyPassword } = await import("../src/modules/authority/authority-password.js");
+    const username = `user-${randomUUID()}`;
+    const passwordHash = await hashPassword("senha-antiga-123", { N: 2 ** 10, r: 8, p: 1, keylen: 32 });
+    const credential = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1, $2, $3, $4) RETURNING id", [tenant.rows[0].id, "Órgão teste", username, passwordHash]);
     const before = await drill.query("SELECT md5(to_jsonb(c)::text) AS hash FROM authority_credentials c WHERE id = $1", [credential.rows[0].id]);
     deploy();
     const after = await drill.query("SELECT md5((to_jsonb(c) - 'agent_phone' - 'agent_email' - 'access_status')::text) AS hash, agent_phone, agent_email, access_status FROM authority_credentials c WHERE id = $1", [credential.rows[0].id]);
@@ -77,6 +80,17 @@ test("CRED-LINK-14-db deploy real preserva as colunas antigas e default das nova
     assert.equal(after.rows[0].agent_phone, null);
     assert.equal(after.rows[0].agent_email, null);
     assert.equal(after.rows[0].access_status, "PASSWORD_SET");
+    // As duas condições que o login confere: a situação do acesso e a senha antiga, lidas pelo repositório do portal.
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const { PrismaAuthorityCredentialRepository } = await import("../src/modules/authority/authority-credential.repository.js");
+    const client = createPrismaClient(target.toString());
+    try {
+      const stored = await new PrismaAuthorityCredentialRepository(client).findByUsername(tenant.rows[0].id, username);
+      assert.deepEqual([stored?.status, stored?.accessStatus], ["ACTIVE", "PASSWORD_SET"]);
+      assert.equal(await verifyPassword("senha-antiga-123", stored!.passwordHash), true);
+    } finally {
+      await client.$disconnect();
+    }
     const fresh = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1, $2, $3, $4) RETURNING access_status", [tenant.rows[0].id, "Órgão teste", `user-${randomUUID()}`, "hash-sintetico"]);
     assert.equal(fresh.rows[0].access_status, "AWAITING_SEND");
   } finally {

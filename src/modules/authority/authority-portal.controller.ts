@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import type { AuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
 import type { AuthorityPortalService } from "./authority-portal.service.js";
 import {
   AuthorityPortalBadRequestError,
@@ -13,6 +14,7 @@ import { parseRemovalRequest } from "./authority-removal.validators.js";
 
 export type AuthorityPortalServiceResolver = () => Promise<AuthorityPortalService>;
 export type AuthorityRemovalServiceResolver = () => Promise<AuthorityRemovalService>;
+export type AuthorityAccessLinkRedeemServiceResolver = () => Promise<AuthorityAccessLinkRedeemService>;
 export type AuthorityRemovalTrackingServiceResolver = () => Promise<AuthorityRemovalTrackingService>;
 
 export type ControllerResult = {
@@ -69,6 +71,14 @@ const BAD_REQUEST_BODY = {
   error: { code: "BAD_REQUEST", message: "Requisição inválida." },
 };
 
+// B-CRED-AUTORIDADE-LINK — inexistente ≡ vencido ≡ usado ≡ revogado ≡ credencial fora de ACTIVE ≡ outra organização.
+const INVALID_LINK_BODY = {
+  error: { code: "INVALID_OR_EXPIRED_LINK", reason: "invalid_or_expired_link", message: "Este link não vale mais. Peça um novo a quem fez o seu cadastro." },
+};
+const INVALID_PASSWORD_BODY = {
+  error: { code: "INVALID_PASSWORD", reason: "invalid_password", message: "A senha precisa ter de 10 a 200 caracteres e ser diferente do usuário." },
+};
+
 // Transporte da sessão = SÓ o header Authorization (Bearer <jwe>). NUNCA lemos credentialId do corpo/query (anti-spoof
 // do órgão): a sessão é a única autorização; o serviço a verifica e extrai o credentialId da JWE.
 function authorization(request: Request): string | undefined {
@@ -81,6 +91,7 @@ export class AuthorityPortalController {
     private readonly resolveService: AuthorityPortalServiceResolver,
     private readonly resolveRemovalService: AuthorityRemovalServiceResolver,
     private readonly resolveTrackingService: AuthorityRemovalTrackingServiceResolver,
+    private readonly resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver,
   ) {}
 
   async challenge(request: Request): Promise<ControllerResult> {
@@ -116,6 +127,23 @@ export class AuthorityPortalController {
         return { status: 429, body: RATE_LIMITED_BODY };
       case "challenge_failed":
         return { status: 400, body: CHALLENGE_FAILED_BODY };
+    }
+  }
+
+  // POST /portal/v1/authority/access-link/redeem — { token, password } → 204. O token só chega no corpo.
+  async redeemAccessLink(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveRedeemService();
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const result = await service.redeem({ token: body.token, password: body.password, ip: clientIp(request), userAgent: userAgent(request) });
+    switch (result.kind) {
+      case "redeemed":
+        return { status: 204 };
+      case "rate_limited":
+        return { status: 429, body: RATE_LIMITED_BODY };
+      case "invalid_password":
+        return { status: 400, body: INVALID_PASSWORD_BODY };
+      case "invalid_link":
+        return { status: 400, body: INVALID_LINK_BODY };
     }
   }
 

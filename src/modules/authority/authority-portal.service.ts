@@ -158,6 +158,13 @@ export class AuthorityPortalService {
       return this.settle(startMs, { kind: "invalid" });
     }
 
+    // (3b-2) Senha ainda não criada pelo link → DUMMY + a mesma resposta uniforme (B-CRED-AUTORIDADE-LINK).
+    if (credential.accessStatus !== "PASSWORD_SET") {
+      await verifyPasswordDummy(input.password, this.dummyParams);
+      await this.log("LOGIN", "CREDENTIAL_INVALID", { ip, ua, credKey });
+      return this.settle(startMs, { kind: "invalid" });
+    }
+
     // (3c) LOCKOUT ativo (locked_until>now) → DUMMY + resposta uniforme (não revela que está bloqueada).
     if (credential.lockedUntil && credential.lockedUntil.getTime() > nowMs) {
       await verifyPasswordDummy(input.password, this.dummyParams);

@@ -521,6 +521,7 @@
  "POST /api/v1/auth/users/:userId/reset-password": "NUCLEO",
  "POST /api/v1/auth/users/:userId/reset-second-factor": "NUCLEO",
  "POST /api/v1/authority-credentials": "{patios}",
+ "POST /api/v1/authority-credentials/:credentialId/access-link": "{patios}",
  "POST /api/v1/authority-credentials/:credentialId/photo-upload": "{patios}",
  "POST /api/v1/authority-credentials/:credentialId/reactivate": "{patios}",
  "POST /api/v1/authority-credentials/:credentialId/revoke": "{patios}",

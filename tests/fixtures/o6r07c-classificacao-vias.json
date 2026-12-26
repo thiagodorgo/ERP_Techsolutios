@@ -2199,6 +2199,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/authority-credentials/:credentialId/access-link": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/authority-credentials/:credentialId/photo-upload": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
