@@ -727,3 +727,16 @@ test("T-11 · B-06: a resposta do link anterior nao mexe no link novo", async ()
     });
   }
 });
+
+test("confirmação de e-mail usa o link público sem pedir senha", async () => {
+  stubFetch({ "POST /auth/email-change/confirm": () => json(200, { data: { email_changed: true } }) });
+  openLink(`#t=${TOKEN}`);
+  await withApp("/confirm-email-change", async (app) => {
+    assert.equal(dom.win.location.hash, "");
+    assert.equal(byName(app.container, "next"), undefined);
+    assert.ok(form(app.container));
+    await submit(app.container);
+    assert.deepEqual(calls[0]!.body, { token: TOKEN });
+    assert.equal(app.path(), "/login");
+  });
+});

@@ -283,6 +283,7 @@ export function App() {
           {/* B-USUARIO-CONVITE-EMAIL (F4) — as páginas públicas que recebem o link do e-mail, fora do shell e sem sessão. */}
           <Route path="/accept-invitation" element={<AccountLinkPage kind="invitation" />} />
           <Route path="/reset-password" element={<AccountLinkPage kind="recovery" />} />
+          <Route path="/confirm-email-change" element={<AccountLinkPage kind="email-change" />} />
           <Route path="/select-context" element={<ContextSelectionPage />} />
           <Route element={<PlatformLayout />}>
             <Route path="/platform/minhas-configuracoes" element={<PlatformAccountSettingsPage scope="platform" />} />

@@ -156,3 +156,7 @@ export function acceptInvitation(token: string, password: string): Promise<void>
 export function completePasswordRecovery(token: string, password: string): Promise<void> {
   return postAccountLink("/auth/password-recovery/complete", token, password);
 }
+
+export function confirmEmailChange(token: string): Promise<void> {
+  return postAccountLink("/auth/email-change/confirm", token, undefined);
+}
