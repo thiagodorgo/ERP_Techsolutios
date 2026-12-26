@@ -2,6 +2,7 @@ import { BUSINESS_TIMEZONE } from "../../../config/business-time.js";
 import { resolveLegacyWallClock } from "../../legacy-import/legacy-wall-clock.js";
 import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user-access-scope.js";
 import type { BillingVehiclesQuery } from "./billing.validators.js";
+import { projectBillingPaymentEvents } from "./billing-payment.js";
 
 // Os limites do perÃƒÂ­odo sÃƒÂ£o dias civis de SÃƒÂ£o Paulo, inclusive em horÃƒÂ¡rios de verÃƒÂ£o histÃƒÂ³ricos.
 export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery) {
@@ -32,6 +33,20 @@ export class PrismaBillingSource {
     const { withTenantRls } = await import("../../../database/rls.js");
     return withTenantRls(this.client, tenantId, async (tx) => {
       const where = billingChargeWhere(tenantId, scope, query);
+      if (query.orderBy === undefined || query.orderBy === "payment") {
+        const window = where.settled_at!;
+        const settlements = await tx.impoundManualSettlement.findMany({
+          where: {
+            tenant_id: tenantId,
+            ...(where.process ? { process: where.process } : {}),
+            OR: [{ paid_at: window }, { reversal: { is: { occurred_at: window } } }],
+          },
+          select: { process_id: true, amount: true, paid_at: true, reversal: { select: { occurred_at: true } }, process: { select: { yard_id: true } } },
+        });
+        return projectBillingPaymentEvents(settlements.map((row) => ({
+          processId: row.process_id, yardId: row.process.yard_id, amount: row.amount.toFixed(2), paidAt: row.paid_at, reversalAt: row.reversal?.occurred_at ?? null,
+        })), window.gte, window.lt);
+      }
       const rows = await tx.processCharge.findMany({
         where,
         select: { id: true, settled_at: true, process_id: true, total_amount: true, currency: true, process: { select: { yard_id: true, entered_at: true, releases: { where: { status: "COMPLETED", ...(query.orderBy === "exit" ? { released_at: where.process?.releases?.some.released_at } : {}) }, select: { released_at: true }, orderBy: { released_at: "asc" }, take: 1 } } } },
