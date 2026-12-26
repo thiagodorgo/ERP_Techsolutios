@@ -1,4 +1,5 @@
 import { readFrontendEnv } from "../../config/env";
+import { readPersonalData } from "../personal-data/personal-data";
 import type { AuthSession, AuthTenant, AuthTokenUpdate, AuthUser, LoginCredentials, SecondFactorChallenge, SecondFactorEnrollment, UserRole } from "./types";
 
 type LoginApiResponse = {
@@ -38,6 +39,7 @@ type LoginApiResponse = {
     // B-USERS-ACESSO-SEG (F2 do backend) — sempre presente no backend novo: `true` = sessão restrita da senha
     // provisória (papéis e permissões vazios, token que só troca a senha).
     readonly must_change_password?: boolean;
+    readonly personalData?: unknown;
   };
 };
 
@@ -529,6 +531,25 @@ function mapLoginResponse(payload: LoginApiResponse): AuthSession {
     // RQ-1 — a falha fechada mora SÓ aqui, sobre a resposta do login: campo ausente ou diferente de `false` vira sessão
     // restrita. O portão do backend é a trava (P-SESSAO-RESTRITA); a web só leva a pessoa à troca de senha.
     mustChangePassword: payload.data.must_change_password !== false,
+    personalData: readPersonalData(payload.data.personalData),
+  };
+}
+
+/** A sessão nova que o servidor devolve a quem completou os dados: troca o token e o acesso sem sair do sistema. */
+export function applyIssuedSession(
+  current: AuthSession,
+  issued: { readonly accessToken: string; readonly expiresIn: number; readonly roles: readonly string[]; readonly permissions: readonly string[]; readonly must_change_password: boolean },
+): AuthSession {
+  const backendRoles = [...issued.roles];
+  const permissions = issued.permissions.length > 0
+    ? resolveFrontendPermissionsFromBackend(issued.permissions)
+    : resolveFrontendPermissions(backendRoles);
+  return {
+    ...current,
+    accessToken: issued.accessToken,
+    expiresAt: new Date(Date.now() + issued.expiresIn * 1000).toISOString(),
+    user: { ...current.user, backendRoles, roles: resolveFrontendRoles(backendRoles), permissions },
+    mustChangePassword: issued.must_change_password === true,
   };
 }
 

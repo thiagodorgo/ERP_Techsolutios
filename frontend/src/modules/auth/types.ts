@@ -11,6 +11,8 @@ export type UserRole =
   | "Estoque"
   | "Auditor";
 
+import type { PersonalDataPending } from "../personal-data/personal-data";
+
 export type AuthUser = {
   id: string;
   name: string;
@@ -41,6 +43,8 @@ export type AuthSession = {
   // ausente (sessão guardada pelo código anterior, de teste ou do modo simulado) é sessão inteira. A falha fechada
   // (ausente ou diferente de `false` vira restrita) mora só no mapeamento da resposta do login (`auth.adapter.ts`).
   mustChangePassword?: boolean;
+  // B-CADASTROS-COMPLETOS F11a — dados pessoais que faltam (quem veio do sistema antigo). `null`/ausente: nada falta.
+  personalData?: PersonalDataPending | null;
 };
 
 export type AuthTokenUpdate = {
