@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { validateCutoverReadiness } from "../src/modules/legacy-import/cutover-gates.js";
+import { createCutoverReadinessVerifier, validateCutoverReadiness } from "../src/modules/legacy-import/cutover-gates.js";
 
 const receiptPayload = { module: "M01", contract_version: "1", test_run: "ci-test", ci_run: "ci-run", source_count: "1", target_count: "1", held_count: "0", structure_only_count: "0", money_difference_cents: "0", blocking_issues: 0, decision_refs: ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"], capability_id: "M01", kind: "acceptance", status: "passed", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1", head_reachable: true, current: true };
 const makeReceipt = (payload: typeof receiptPayload) => ({ ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") });
 const fullReceipts = Array.from({ length: 13 }, (_, i) => { const id = `M${String(i + 1).padStart(2, "0")}`; return makeReceipt({ ...receiptPayload, module: id, capability_id: id }); });
 const validReadiness = {
+  stage: "T-7",
   evaluated_at_utc: "2027-01-01T00:00:00.000Z", acceptance_at_utc: "2026-12-22T03:00:00.000Z", snapshot_sha256: "a".repeat(64), approved_head: "b".repeat(40), transformer_version: "v1",
   receipts: fullReceipts,
   administrative_record: { accepted: true, responsible_ref: "admin-1", at_utc: "2026-12-22T03:00:00.000Z" },
@@ -27,35 +28,54 @@ function makeRollbackProof(mode: "pre_open" | "post_open", changes: Record<strin
 }
 
 
-test("T-10A-01: indicadores sem provas hasheadas não concedem prontidão", () => {
-  const result = validateCutoverReadiness(validReadiness);
-  assert.equal(result.status, "blocked");
-  assert.ok(result.blockers.includes("gate_evidence"));
-});
-
-
-test("T-10A-01: exige prova íntegra e vinculada para cada gate", () => {
-  const proofs = Object.fromEntries(Array.from({ length: 18 }, (_, i) => {
-    const gate = `gate_${String(i + 1).padStart(2, "0")}`;
-    const payload = { gate, status: "passed", snapshot_sha256: validReadiness.snapshot_sha256, approved_head: validReadiness.approved_head, evidence_ref: `proof-${gate}` };
-    return [gate, { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") }];
-  }));
-  assert.equal(validateCutoverReadiness({ ...validReadiness, gate_evidence: proofs }).status, "ready");
-  for (const key of Object.keys(proofs)) {
-    const missing = { ...proofs }; delete missing[key];
-    assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: missing }).blockers.includes("gate_evidence"), key);
-    const changed = { ...proofs, [key]: { ...proofs[key], evidence_ref: "changed" } };
-    assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: changed }).blockers.includes("gate_evidence"), key);
-    const swapped = { ...proofs, [key]: proofs[key === "gate_01" ? "gate_02" : "gate_01"] };
-    assert.ok(validateCutoverReadiness({ ...validReadiness, gate_evidence: swapped }).blockers.includes("gate_evidence"), key);
-  }
-});
-
 test("T-10A-01: até os dezoito hashes fabricados pelo chamador deixam a prontidão bloqueada", () => {
   const proofs = Object.fromEntries(Array.from({ length: 18 }, (_, i) => {
     const gate = `gate_${String(i + 1).padStart(2, "0")}`;
     const payload = { gate, status: "passed", snapshot_sha256: validReadiness.snapshot_sha256, approved_head: validReadiness.approved_head, evidence_ref: `proof-${gate}` };
     return [gate, { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") }];
   }));
-  assert.equal(validateCutoverReadiness({ ...validReadiness, gate_evidence: proofs }).status, "blocked");
+  for (const input of [validReadiness, { ...validReadiness, gate_evidence: proofs }]) {
+    const result = validateCutoverReadiness(input);
+    assert.equal(result.status, "blocked");
+    assert.equal(result.blockers.length, 18);
+    assert.equal(new Set(result.blockers).size, 18);
+    for (const id of Object.keys(proofs)) assert.deepEqual(Object.keys(result.gates[id as keyof typeof result.gates]), ["passed", "reason"], id);
+  }
+});
+
+test("T-10A-01/06/07/08: relê e recalcula a reconciliação do lote na origem", async () => {
+  const batch = "11111111-1111-4111-8111-111111111111";
+  const identity = {
+    batch_ref: batch, snapshot_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64),
+    approved_head: "c".repeat(40), contract_version: "1", transformer_version: "1",
+  };
+  const amounts = { calculatedCents: "0", chargedCents: "0", paidCents: "0", refundedCents: "0", netCents: "0", balanceCents: "0" };
+  const reconciliation = {
+    batchId: batch,
+    tables: [{ sourceTable: "vehicles", sourceKeys: ["vehicle-1"], preservedKeys: ["vehicle-1"], heldKeys: [], structureOnlyKeys: [] }],
+    money: [{ settlementKey: "settlement-1", recordClass: "production", group: { process: "process-1", account: "account-1", month: "2026-12", beneficiary: "beneficiary-1" }, source: amounts, target: { ...amounts } }],
+    fiscal: [{ documentKey: "fiscal-1", type: "nfe", series: "1", status: "issued", sourceCount: 1, targetCount: 1 }],
+    media: [], parity: [],
+  };
+  let reads = 0;
+  const verify = createCutoverReadinessVerifier(async (stage) => {
+    assert.equal(stage, "T-7");
+    reads++;
+    return { identity, reconciliation };
+  });
+  const request = { ...validReadiness, batch_ref: "caller-lot", evidence_ref: "caller-ref", money_difference_cents: "0" };
+  const first = await verify(request);
+  for (const id of ["gate_03", "gate_04", "gate_05"] as const) {
+    assert.equal(first.gates[id].passed, true, id);
+    assert.match((first.gates[id] as { evidence_sha256: string }).evidence_sha256, /^[a-f0-9]{64}$/);
+  }
+  reconciliation.money[0]!.target.paidCents = "1";
+  reconciliation.fiscal[0]!.targetCount = 2;
+  reconciliation.tables[0]!.preservedKeys = [];
+  const second = await verify(request);
+  assert.deepEqual(second.gates.gate_03, { passed: false, reason: "reconciliation_money_invalid" });
+  assert.deepEqual(second.gates.gate_04, { passed: false, reason: "reconciliation_fiscal_invalid" });
+  assert.deepEqual(second.gates.gate_05, { passed: false, reason: "reconciliation_row_partition_invalid" });
+  assert.equal(reads, 2);
+  assert.equal(second.status, "blocked");
 });

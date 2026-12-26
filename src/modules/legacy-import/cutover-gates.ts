@@ -1,4 +1,29 @@
 import { createHash } from "node:crypto";
+import { evaluateCutoverOrigins, isCutoverStage, type CutoverGateReport, type ReadCutoverOrigins } from "./cutover-origins.js";
+
+export type { CutoverGateReport } from "./cutover-origins.js";
+
+/** F10a has no runtime readers. A submitted payload cannot provide its own proof. */
+export function validateCutoverReadiness(input: unknown): CutoverGateReport {
+  const blocked = evaluateCutoverOrigins();
+  if (!isRecord(input) || !isCutoverStage(input.stage)) {
+    return { ...blocked, blockers: ["invalid_stage", ...blocked.blockers] };
+  }
+  return blocked;
+}
+
+/** Bind a reader at service composition time. Only the stage crosses the request boundary. */
+export function createCutoverReadinessVerifier(readOrigins: ReadCutoverOrigins) {
+  return async (input: unknown): Promise<CutoverGateReport> => {
+    if (!isRecord(input) || !isCutoverStage(input.stage)) return validateCutoverReadiness(input);
+    try {
+      return evaluateCutoverOrigins(await readOrigins(input.stage));
+    } catch {
+      const blocked = validateCutoverReadiness(input);
+      return { ...blocked, blockers: ["origin_read_failed", ...blocked.blockers] };
+    }
+  };
+}
 
 /** Computes the planned window from measured phase durations and acceptance time, in milliseconds. */
 export function computeCutoverWindow(phaseDurationsMs: readonly number[], testsAndAcceptanceMs: number): number {
@@ -73,13 +98,10 @@ export function sanitizeCutoverEvidence(input: unknown): PublicCutoverEvidence {
   return result;
 }
 
-export type CutoverGateReport = { readonly status: "ready" | "blocked"; readonly blockers: readonly string[] };
-
-/** Evaluates only supplied evidence; this report does not authorize production. */
-export function validateCutoverReadiness(input: unknown): CutoverGateReport {
-  if (!isRecord(input)) return { status: "blocked", blockers: ["invalid_input"] };
+/** Checks the internal rehearsal record for inconsistencies before it is written. */
+export function inspectRehearsalMeasurements(input: unknown): { readonly consistent: boolean; readonly blockers: readonly string[] } {
+  if (!isRecord(input)) return { consistent: false, blockers: ["invalid_input"] };
   const blockers: string[] = [];
-  if (!validGateEvidence(input)) blockers.push("gate_evidence");
   const requiredTrue = ["source_frozen", "snapshot_matches", "manifest_matches", "versions_match", "optional_media_accepted", "t5_accepted", "t7_accepted", "restore_passed", "pre_open_passed", "post_open_passed", "acceptance_rehearsal", "area_approvals_complete", "administrative_approval", "old_key_rotated", "public_evidence_safe"];
   for (const key of requiredTrue) if (input[key] !== true) blockers.push(key);
   for (const key of ["money_difference_cents", "fiscal_difference_count"]) if (input[key] !== "0") blockers.push(key);
@@ -129,22 +151,7 @@ export function validateCutoverReadiness(input: unknown): CutoverGateReport {
     for (const ref of ["D-DONO-0612-M14-LOTE1", "D-DONO-0712-M14-LOTE2", "D-DONO-0712-M14-MIDIA-PRAZO"]) if (!seenDecisions.has(ref)) blockers.push("decision_missing");
   }
   if (typeof input.snapshot_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.snapshot_sha256) || typeof input.approved_head !== "string" || !/^[a-f0-9]{40,64}$/.test(input.approved_head) || typeof input.transformer_version !== "string" || !input.transformer_version) blockers.push("versions");
-  return { status: blockers.length ? "blocked" : "ready", blockers };
-}
-
-function validGateEvidence(input: Record<string, unknown>): boolean {
-  const gates = input.gate_evidence;
-  if (!isRecord(gates)) return false;
-  const ids = Array.from({ length: 18 }, (_, i) => `gate_${String(i + 1).padStart(2, "0")}`);
-  if (Object.keys(gates).length !== ids.length) return false;
-  return ids.every((id) => {
-    const proof = gates[id];
-    if (!isRecord(proof)) return false;
-    const { integrity_sha256, ...payload } = proof;
-    if (payload.gate !== id || payload.status !== "passed" || payload.snapshot_sha256 !== input.snapshot_sha256 || payload.approved_head !== input.approved_head || typeof payload.evidence_ref !== "string" || !/^[a-zA-Z0-9_-]+$/.test(payload.evidence_ref)) return false;
-    try { return integrity_sha256 === createHash("sha256").update(JSON.stringify(payload)).digest("hex"); }
-    catch { return false; }
-  });
+  return { consistent: blockers.length === 0, blockers };
 }
 
 export function validateRollbackProof(input: unknown, mode: "pre_open" | "post_open"): { readonly status: "passed" | "blocked" } {
