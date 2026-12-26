@@ -21,3 +21,13 @@ test("DTO de regra expõe somente os campos públicos", () => {
   });
   assert.deepEqual(Object.keys(dto).sort(), ["id", "percentage", "recipientId", "scope", "status", "version", "yardId"]);
 });
+
+test("DTO preserva a identidade de uma regra por item", () => {
+  const dto = toPayoutRuleDto({
+    id: "r", tenantId: "t", yardId: "y", scope: "YARD_ITEM", yardPriceSheetId: "s",
+    priceSheetItemId: "i", recipientId: "p", percentage: "10.000000", status: "DRAFT",
+    version: 0, reason: "motivo", createdBy: "u", updatedBy: "u", createdAt: new Date(), updatedAt: new Date(),
+  });
+  assert.equal(dto.yardPriceSheetId, "s");
+  assert.equal(dto.priceSheetItemId, "i");
+});

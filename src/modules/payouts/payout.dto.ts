@@ -15,6 +15,8 @@ export function toPayoutRuleDto(rule: PayoutRule) {
     id: rule.id,
     yardId: rule.yardId,
     scope: rule.scope,
+    ...(rule.yardPriceSheetId ? { yardPriceSheetId: rule.yardPriceSheetId } : {}),
+    ...(rule.priceSheetItemId ? { priceSheetItemId: rule.priceSheetItemId } : {}),
     recipientId: rule.recipientId,
     percentage: rule.percentage,
     status: rule.status,
