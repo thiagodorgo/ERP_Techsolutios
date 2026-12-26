@@ -1630,6 +1630,11 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds)),
         retainReceiptLogo: (tenant, attachmentId) =>
           new PrismaAttachmentRepository(tx).markRetainedForManualSettlementReceipt(tenant, attachmentId),
+        // B-LEI-RETIRADA-QUITADO — mesmo tx da quitação; NUNCA uma segunda transação (como postDueDailies).
+        withdrawFromAuctionAfterFullSettlement: async ({ tenantId, processId, actorId, occurredAt }) => {
+          const { PrismaAuctionSettledWithdrawal } = await import("../auction/auction-settled-withdrawal-prisma.js");
+          return new PrismaAuctionSettledWithdrawal(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId, occurredAt });
+        },
       });
     });
   }

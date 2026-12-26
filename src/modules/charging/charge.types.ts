@@ -795,6 +795,8 @@ export type SettlementUnitContext = {
   hasOpenCashSession(tenantId: string, yardId: string, accountId: string): Promise<boolean | null>;
   /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
   resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
+  /** B-LEI-RETIRADA-QUITADO — quem quitou tudo sai do lote de leilão na MESMA transação (desfaz junto se o ato falhar). */
+  withdrawFromAuctionAfterFullSettlement(input: { tenantId: string; processId: string; actorId: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */

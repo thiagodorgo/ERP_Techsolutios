@@ -7170,7 +7170,8 @@ model AuctionLot {
   dispatch_items              AuctionLotDispatchItem[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, event_id, process_id])
+  // B-LEI-RETIRADA-QUITADO — vira índice comum (o retirado pode voltar ao MESMO leilão).
+  @@index([tenant_id, event_id, process_id])
   @@index([tenant_id, process_id])
   @@map("auction_lots")
 }

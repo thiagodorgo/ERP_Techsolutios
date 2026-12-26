@@ -389,10 +389,16 @@ function settlementServiceWith(ports: Pick<AuctionPorts, "closeDailies" | "charg
 
 const NO_OP_CLOSING: ClosingPort = async () => ({ examined: true, accrued: 0, errors: 0 });
 
+// Quitado que CONTINUA no leilão: a quitação do balcão já retira o veículo sozinha (B-LEI-RETIRADA-QUITADO), então este
+// estado só existe em processo quitado antes da regra. O carimbo vai direto pelo repositório, sem a retirada.
 async function quitAll(ctx: Ctx): Promise<void> {
   const charge = createMemoryChargeService();
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
-  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
+  await stampSettled(ctx);
+}
+
+async function stampSettled(ctx: Ctx): Promise<void> {
+  await getMemoryChargeRepositoryForTests().settleProcess({ tenantId: ctx.tenantId, processId: ctx.processId, estornos: [], note: "quitado antes da regra", actorId: ctx.userId, occurredAt: new Date() });
 }
 
 async function twoDesertedRounds(ctx: Ctx): Promise<void> {
@@ -1073,7 +1079,7 @@ test("S8 · (E11.1-E) retirada do quitado a partir da preparação fecha o perí
   const charge = createMemoryChargeService();
   const withdrawAt = new Date(Date.now() - 2 * MS_PER_DAY);
   await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
+  await stampSettled(ctx);
   await getMemoryAuctionRepositoryForTests().withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", actorId: ctx.userId, occurredAt: withdrawAt });
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
   const periodos = (await suspensionsOf(ctx)).map((suspensao) => ({ from: suspensao.from.getTime(), to: suspensao.to?.getTime() }));
