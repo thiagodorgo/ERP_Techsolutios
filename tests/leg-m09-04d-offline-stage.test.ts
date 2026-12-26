@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { syncMobileWorkOrderActions } from "../src/modules/mobile/mobile-work-order-sync.js";
+
+test("sync de etapa exige a permissão do despacho por item", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["work_orders:status"] };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "a", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: "arrived" } }] }, async () => ({} as never));
+  assert.equal(result.rejected[0]?.error?.reason, "permission_required");
+});
+
+test("sync de etapa inválida é recusado sem acessar o despacho", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["work_orders:status", "field_dispatch:update"] };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "b", type: "field_dispatch.status_change", payload: { dispatch_id: "d", status: "cancelled" } }] }, async () => ({} as never));
+  assert.equal(result.rejected[0]?.error?.reason, "invalid_stage");
+});
+
+test("sync de etapa aceita apenas ação associada ao despacho informado", async () => {
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["work_orders:status", "field_dispatch:update"] };
+  const result = await syncMobileWorkOrderActions(actor as never, { actions: [{ client_action_id: "c", type: "field_dispatch.status_change", payload: { status: "arrived" } }] }, async () => ({} as never));
+  assert.equal(result.rejected[0]?.error?.reason, "required_field");
+});

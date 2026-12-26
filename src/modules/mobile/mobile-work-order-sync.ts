@@ -266,6 +266,17 @@ async function processAction(
   deps: ResolvedMobileWorkOrderSyncDeps,
 ): Promise<MobileWorkOrderActionResult> {
   try {
+    if (action.type === "field_dispatch.status_change") {
+      if (!actor.permissions.includes("field_dispatch:update")) {
+        throw routeError(403, "FORBIDDEN", "permission_required", "The dispatch update permission is required.");
+      }
+      if (!["arrived", "in_service", "completed"].includes(String(action.payload.status))) {
+        throw routeError(400, "BAD_REQUEST", "invalid_stage", "The dispatch stage is invalid.");
+      }
+      parseRequiredString(action.payload.dispatch_id, "dispatch_id");
+      throw routeError(503, "SERVICE_UNAVAILABLE", "stage_sync_unavailable", "Dispatch stage sync is not available yet.");
+    }
+
     if (action.type === WORK_ORDER_CREATE_ACTION_TYPE) {
       requireActionPermission(actor, action, "work_orders:create");
       const body = {
