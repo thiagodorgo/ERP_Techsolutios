@@ -5,7 +5,9 @@
 // antes de qualquer consulta ou escrita. O list() interno — usado pela emissão de nota — segue sem recorte.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import ts from "typescript";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -157,4 +159,67 @@ test("T-F03-SVC/memory: a fábrica em memória liga o leitor de organização in
   assert.equal(criada.branchId, branchY, "a organização em memória cria em qualquer filial");
   assert.equal((await service.listConfigurationForActor(actor)).serviceClassifications.length, 1, "a configuração em memória segue visível");
   resetFiscalRuntimeForTests();
+});
+
+test("T-F03-SVC/REG: list() interno — o caminho da emissão de nota — segue sem recorte para qualquer ator", async () => {
+  const { repository, seedClassification } = spiedRepository();
+  await seedClassification("X", branchX);
+  await seedClassification("Y", branchY);
+  await seedClassification("GERAL");
+  const inteira = await serviceFor(repository, yardOnlyScope).list(actor);
+  assert.deepEqual(
+    inteira.serviceClassifications.map((item) => item.serviceCode).sort(),
+    ["GERAL", "X", "Y"],
+    "o ator só do pátio A recebe Y pelo list() que a emissão usa (fiscal-document.service.ts:399)",
+  );
+  const semLeitor = new FiscalService(repository);
+  assert.equal((await semLeitor.list(actor)).serviceClassifications.length, 3, "list() não depende do leitor de alcance");
+});
+
+test("T-F03-COMPOSE: app, router, default e builder ligam repositório e leitores no mesmo client", () => {
+  type Found = { readonly text: string; readonly owner: string };
+  function expressions(file: string): readonly Found[] {
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const found: Found[] = [];
+    const visit = (node: ts.Node, owner: string): void => {
+      const here = ts.isFunctionDeclaration(node) && node.name ? node.name.text : owner;
+      if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+        const kind = ts.isNewExpression(node) ? "new " : "";
+        found.push({ text: `${kind}${node.expression.getText(source)}(${(node.arguments ?? []).map((argument) => argument.getText(source)).join(", ")})`, owner: here });
+      }
+      if (ts.isParameter(node) && node.initializer) found.push({ text: `default ${node.name.getText(source)} = ${node.initializer.getText(source)}`, owner: here });
+      ts.forEachChild(node, (child) => visit(child, here));
+    };
+    visit(source, "");
+    return found;
+  }
+  const has = (found: readonly Found[], text: string, owner?: string) =>
+    assert.ok(found.some((item) => item.text === text && (owner === undefined || item.owner === owner)), `esperava "${text}"${owner ? ` em ${owner}` : ""}`);
+
+  has(expressions("src/app.ts"), "createFiscalRouter()");
+  const routes = expressions("src/modules/fiscal/fiscal.routes.ts");
+  has(routes, "default resolveService = createDefaultFiscalService", "createFiscalRouter");
+  has(routes, "new FiscalController(resolveService)", "createFiscalRouter");
+  const service = expressions("src/modules/fiscal/fiscal.service.ts");
+  has(service, "createMemoryFiscalService()", "createDefaultFiscalService");
+  has(service, "buildPrismaFiscalService(prisma)", "createDefaultFiscalService");
+  for (const text of [
+    "new RlsPrismaFiscalRepository(client)",
+    "new PrismaFiscalYardAuthorizer(client)",
+    "new PrismaFiscalOrgAuthorizer(client)",
+    "new RlsUserAccessScopeRepository(client)",
+    "new RlsYardBranchReader(client)",
+  ]) has(service, text, "buildPrismaFiscalService");
+});
+
+test("T-F03-COMPOSE/âncoras: cada âncora do recorte aparece exatamente uma vez no serviço", () => {
+  const source = readFileSync("src/modules/fiscal/fiscal.service.ts", "utf8");
+  for (const anchor of [
+    "// segrecorte:F03:create predicate",
+    "// segrecorte:F03:null predicate",
+    "// segrecorte:F03:config predicate",
+    "// segrecorte:F03 wire",
+  ]) {
+    assert.equal(source.split(anchor).length - 1, 1, `contagem da âncora ${anchor}`);
+  }
 });
