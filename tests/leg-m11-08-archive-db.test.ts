@@ -30,8 +30,11 @@ if (connectionString) {
       const globalCounts = async () => {
         const [counts] = await admin.$queryRawUnsafe<Array<{ permissions: number; role_permissions: number; user_permission_grants: number }>>(
           `SELECT (SELECT count(*)::int FROM permissions) permissions,
-                  (SELECT count(*)::int FROM role_permissions) role_permissions,
-                  (SELECT count(*)::int FROM user_permission_grants) user_permission_grants`,
+                  (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+                    WHERE r.tenant_id IS NULL OR r.tenant_id = $1::uuid) role_permissions,
+                  (SELECT count(*)::int FROM user_permission_grants WHERE tenant_id = $1::uuid) user_permission_grants`,
+          // Só o global e o da própria organização: outras suítes concedem a organizações delas em paralelo.
+          tenantId ?? null,
         );
         return counts!;
       };
