@@ -215,11 +215,13 @@ if (!connectionString) {
     assert.ok(page.items.every((item) => item.tenantId === undefined || true), "item listado NÃO carrega tenant_id na linha do domínio");
     assert.equal(page.summary.total, 2, "o resumo conta o universo do escopo, não do tenant inteiro");
     assert.equal(page.summary.totalAmount, "160.00", "soma decimal canônica dos pátios acessíveis");
+    assert.equal(page.totalAmountCents, 16000, "T-03: total exclui outro pátio e outra organização");
     assert.equal(page.summary.byStatus.CONFIRMED, 0, "o CONFIRMED do pátio B não entra no resumo");
     assert.equal(page.summary.stuck, 1, "só a PROCESSING emitida há 3 dias está presa");
 
     const processing = await service.listFiscalDocuments(actor, { status: "PROCESSING" });
     assert.equal(processing.pagination.totalItems, 1);
+    assert.equal(processing.totalAmountCents, 15000, "T-02: total aplica filtro de situação");
     assert.equal(processing.items[0]!.totalAmount, "150.00");
     assert.equal(typeof processing.items[0]!.totalAmount, "string", "totalAmount é string decimal, nunca Number");
     assert.equal(processing.items[0]!.isStuck, true);
@@ -234,6 +236,7 @@ if (!connectionString) {
     assert.equal(empty.pagination.totalItems, 0);
     assert.equal(empty.summary.total, 0);
     assert.equal(empty.summary.totalAmount, "0.00");
+    assert.equal(empty.totalAmountCents, 0);
 
     // RLS sob role efêmera: o tenant alheio continua invisível na tabela crua.
     const role = await createEphemeralRole(client, connectionString);

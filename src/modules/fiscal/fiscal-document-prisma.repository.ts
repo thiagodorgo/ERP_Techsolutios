@@ -4,7 +4,7 @@
 // digest (replay) ou 409 (payload diferente). O worker usa FOR UPDATE SKIP LOCKED para o lease.
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
   FISCAL_DOCUMENT_TYPE,
   FISCAL_DOCUMENT_LIVE_STATUSES,
@@ -24,6 +24,7 @@ import {
   buildFiscalDocumentRecord,
   canonicalLedgerAmount,
   computePayloadDigest,
+  safeAmountCents,
   STUCK_AFTER_MS,
   toFiscalDocumentListRow,
   type FiscalDocumentListPage,
@@ -94,6 +95,7 @@ type FiscalDocumentListSummarySql = {
 
 type FiscalDocumentCountSql = {
   total: number;
+  total_amount: { toFixed(scale: number): string };
 };
 
 export function mapDocumentRow(row: DocumentRow): FiscalDocument {
@@ -272,7 +274,8 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     if (query.scopeYardIds !== null && query.scopeYardIds.length === 0) {
       return buildFiscalDocumentListPage([], query);
     }
-    return withTenantRls(this.prisma, tenantId, async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
       const yardFilter = query.scopeYardIds === null
         ? Prisma.empty
         : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
@@ -301,7 +304,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter}
         `,
         tx.$queryRaw<[FiscalDocumentCountSql]>`
-          SELECT (COUNT(*))::int AS total FROM fiscal_documents
+          SELECT (COUNT(*))::int AS total, COALESCE(SUM(total_amount), 0::numeric) AS total_amount FROM fiscal_documents
           WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${statusFilter} ${yardIdFilter}
         `,
         tx.$queryRaw<DocumentRow[]>`
@@ -318,6 +321,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
 
       return {
         items: rows.map((row) => toFiscalDocumentListRow(mapDocumentRow(row), query.now)),
+        totalAmountCents: safeAmountCents(totalItemRow[0] ? canonicalLedgerAmount(totalItemRow[0].total_amount) : "0.00"),
         summary: {
           total: summary?.total ?? 0,
           byStatus: {
@@ -334,7 +338,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         },
         pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {

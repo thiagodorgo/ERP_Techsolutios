@@ -206,8 +206,16 @@ export type FiscalDocumentListSummary = {
 export type FiscalDocumentListPage = {
   readonly items: readonly FiscalDocumentListRow[];
   readonly summary: FiscalDocumentListSummary;
+  readonly totalAmountCents: number;
   readonly pagination: { readonly page: number; readonly pageSize: number; readonly totalItems: number; readonly totalPages: number };
 };
+
+export function safeAmountCents(amount: string): number {
+  const cents = parseCanonicalAmountCents(amount);
+  const result = Number(cents);
+  if (!Number.isSafeInteger(result)) throw new RangeError("Fiscal document total exceeds safe integer range");
+  return result;
+}
 
 export function isStuckFiscalDocument(status: FiscalDocumentStatus, issuedAt: Date | null | undefined, now: Date): boolean {
   return status === "PROCESSING" && issuedAt != null && now.getTime() - issuedAt.getTime() >= STUCK_AFTER_MS;
@@ -265,6 +273,7 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   return {
     items,
     summary: { total: universe.length, byStatus, stuck, totalAmount: sumCanonicalAmounts(amounts) },
+    totalAmountCents: safeAmountCents(sumCanonicalAmounts(filtered.map((row) => row.totalAmount))),
     pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
   };
 }

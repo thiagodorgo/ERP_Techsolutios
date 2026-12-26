@@ -22,6 +22,7 @@ const { createMemoryFiscalService, resetFiscalRuntimeForTests } = await import("
 const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
 const { toFiscalDocumentPageItemDto, toFiscalDocumentReadDto, toFiscalDocumentDto } = await import("../src/modules/fiscal/fiscal.dto.js");
 const { resolveUserAccessScope } = await import("../src/modules/core-saas/access-scope/user-access-scope.js");
+const { FiscalDocumentController } = await import("../src/modules/fiscal/fiscal-document.controller.js");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -213,4 +214,21 @@ test("T-05 memória: DTO do read model devolve totalAmount como string decimal e
   const statusDto = toFiscalDocumentDto(doc);
   assert.equal(typeof statusDto.totalAmount, "string", "totalAmount no DTO de status é string decimal, nunca Number");
   assert.equal(statusDto.totalAmount, "150.00", "o DTO de status preserva as duas casas decimais exatas");
+});
+test("T-01/T-02 M07-07: total em centavos cobre o conjunto filtrado inteiro", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  for (let i = 0; i < 25; i++) repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", totalAmount: "0.11" }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "REJECTED", totalAmount: "99.00" }) as never);
+  repo.seedDocumentForTests(seedDoc(randomUUID(), { yardId, status: "CONFIRMED", totalAmount: "50.00" }) as never);
+  const page = await serviceScoped([yardId]).listFiscalDocuments(actor(tenantId), { status: "CONFIRMED", pageSize: "12", page: "2" });
+  assert.equal(page.items.length, 12);
+  assert.equal(page.pagination.totalItems, 25);
+  assert.equal(page.totalAmountCents, 275);
+  const controller = new FiscalDocumentController(async () => serviceScoped([yardId]));
+  const response = await controller.list({ tenantContext: actor(tenantId), query: { status: "CONFIRMED", pageSize: "12", page: "2" } } as never);
+  assert.equal(response.data.total_amount_cents, 275, "a resposta HTTP publica o total do conjunto, não da página");
 });
