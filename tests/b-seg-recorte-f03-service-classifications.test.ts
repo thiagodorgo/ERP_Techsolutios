@@ -13,7 +13,7 @@ process.env.LOG_LEVEL = "silent";
 import type { YardBranch, YardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
 import type { PersistedUserAccessScope, UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { InMemoryFiscalRepository, type FiscalRepository } from "../src/modules/fiscal/fiscal.repository.js";
-import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
+import { createMemoryFiscalService, FiscalService, resetFiscalRuntimeForTests } from "../src/modules/fiscal/fiscal.service.js";
 import type { FiscalActor, FiscalConfiguration } from "../src/modules/fiscal/fiscal.types.js";
 import { parseServiceClassification } from "../src/modules/fiscal/fiscal.validators.js";
 
@@ -90,11 +90,71 @@ test("T-F03-SVC/config-sem-leitura: quem não lê documentos segue com a lista v
   assert.deepEqual(configuration.issuerSettings, [], "emissores vazios para quem não lê documentos");
 });
 
-test("T-F03-SVC/sem-leitor: sem leitor de alcance (ou sem leitor de pátio), a configuração responde 503 antes de qualquer consulta", async () => {
+test("T-F03-SVC/sem-leitor: sem leitor de alcance (ou sem leitor de pátio), as duas portas respondem 503 antes de qualquer consulta", async () => {
   const { repository, calls } = spiedRepository();
-  await assert.rejects(serviceFor(repository, undefined).listConfigurationForActor(actor), rejectsWith(503, "scope_reader_unavailable"), "sem leitor de escopo");
+  await assert.rejects(serviceFor(repository, undefined).listConfigurationForActor(actor), rejectsWith(503, "scope_reader_unavailable"), "configuração sem leitor de escopo");
+  await assert.rejects(serviceFor(repository, undefined).createServiceClassification(actor, classification(branchX)), rejectsWith(503, "scope_reader_unavailable"), "criação sem leitor de escopo");
   // Construção direta com o 6º parâmetro omitido (como o semPatio da F02): leitor de escopo presente, de pátio ausente.
   const semPatio = new FiscalService(repository, undefined, undefined, undefined, yardOnlyScope);
-  await assert.rejects(semPatio.listConfigurationForActor(actor), rejectsWith(503, "scope_reader_unavailable"), "restrito sem leitor de pátio");
+  await assert.rejects(semPatio.listConfigurationForActor(actor), rejectsWith(503, "scope_reader_unavailable"), "configuração de restrito sem leitor de pátio");
+  await assert.rejects(semPatio.createServiceClassification(actor, classification(branchX)), rejectsWith(503, "scope_reader_unavailable"), "criação de restrito sem leitor de pátio");
   assert.deepEqual(calls, [], "o 503 vem antes de qualquer consulta ao repositório");
+});
+
+const classification = (branchId?: string) => ({
+  service_code: `NOVO-${randomUUID().slice(0, 8)}`,
+  description: "Classificação F03",
+  ...(branchId ? { branch_id: branchId } : {}),
+});
+
+test("T-F03-SVC/create: só-pátio vê mas não cria; filial X cria só em X; a geral exige organização; recusa não grava", async () => {
+  const { repository, memory, calls } = spiedRepository();
+  const forma = (error: unknown) => {
+    const e = error as { statusCode?: number; code?: string; reason?: string; message?: string };
+    return { statusCode: e?.statusCode, code: e?.code, reason: e?.reason, message: e?.message };
+  };
+  const capturar = async (run: () => Promise<unknown>) => {
+    try { await run(); return undefined; } catch (error) { return error; }
+  };
+
+  const byYard = serviceFor(repository, yardOnlyScope);
+  await assert.rejects(byYard.createServiceClassification(actor, classification(branchX)), rejectsWith(403, "branch_scope_forbidden"), "pátio A não cria na filial X (vê, mas não edita)");
+  await assert.rejects(byYard.createServiceClassification(actor, classification(branchY)), rejectsWith(403, "branch_scope_forbidden"), "pátio A não cria em Y");
+  await assert.rejects(byYard.createServiceClassification(actor, classification()), rejectsWith(403, "branch_scope_forbidden"), "pátio A não cria a geral");
+  await assert.rejects(
+    serviceFor(repository, yardNoBranchScope).createServiceClassification(actor, classification()),
+    rejectsWith(403, "branch_scope_forbidden"),
+    "pátio sem filial não cria a geral",
+  );
+
+  const byBranch = serviceFor(repository, branchXScope);
+  const erroY = await capturar(() => byBranch.createServiceClassification(actor, classification(branchY)));
+  const erroInexistente = await capturar(() => byBranch.createServiceClassification(actor, classification(randomUUID())));
+  assert.ok(erroY && erroInexistente, "as duas recusas aconteceram");
+  assert.deepEqual(forma(erroInexistente), forma(erroY), "filial inexistente: a MESMA resposta da filial alheia para o restrito");
+  assert.equal(forma(erroY).statusCode, 403);
+  assert.equal(forma(erroY).reason, "branch_scope_forbidden");
+  await assert.rejects(byBranch.createServiceClassification(actor, classification()), rejectsWith(403, "branch_scope_forbidden"), "filial X não cria a geral");
+  const criadaX = await byBranch.createServiceClassification(actor, classification(branchX));
+  assert.equal(criadaX.branchId, branchX, "filial X cria na própria filial");
+
+  const byNone = serviceFor(repository, noScope);
+  await assert.rejects(byNone.createServiceClassification(actor, classification(branchX)), rejectsWith(403, "branch_scope_forbidden"), "sem concessão não cria em X");
+  await assert.rejects(byNone.createServiceClassification(actor, classification()), rejectsWith(403, "branch_scope_forbidden"), "sem concessão não cria a geral");
+
+  const byOrg = serviceFor(repository, orgScope);
+  assert.equal((await byOrg.createServiceClassification(actor, classification(branchY))).branchId, branchY, "organização cria em qualquer filial");
+  assert.equal((await byOrg.createServiceClassification(actor, classification())).branchId, undefined, "organização cria a geral");
+
+  assert.equal(calls.filter((call) => call === "createServiceClassification").length, 3, "só as 3 criações autorizadas chegam ao repositório");
+  assert.equal((await memory.list(tenantId)).serviceClassifications.length, 3, "criação recusada não grava nada");
+});
+
+test("T-F03-SVC/memory: a fábrica em memória liga o leitor de organização inteira, na convenção da F02", async () => {
+  resetFiscalRuntimeForTests();
+  const service = createMemoryFiscalService();
+  const criada = await service.createServiceClassification(actor, classification(branchY));
+  assert.equal(criada.branchId, branchY, "a organização em memória cria em qualquer filial");
+  assert.equal((await service.listConfigurationForActor(actor)).serviceClassifications.length, 1, "a configuração em memória segue visível");
+  resetFiscalRuntimeForTests();
 });

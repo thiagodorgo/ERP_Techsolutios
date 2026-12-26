@@ -3,6 +3,7 @@ import { withTenantRls } from "../../database/rls.js";
 import type { PrismaClient } from "@prisma/client";
 import {
   canReadBranchResource,
+  canWriteBranchResource,
   resolveReadableBranchResourceScope,
   RlsYardBranchReader,
   type ReadableBranchResourceScope,
@@ -173,11 +174,22 @@ export class FiscalService {
     return { ...scoped, serviceClassifications: [], issuerSettings: [], taxRules: scoped.taxRules.filter((rule) => rule.scopeType === "YARD") };
   }
 
-  createServiceClassification(actor: FiscalActor, body: Raw) {
+  // Escrita de POST /fiscal/service-classifications (B-SEG-RECORTE-PATIO F03): o portão de alcance roda antes da
+  // gravação. Sem filial = classificação GERAL: só a organização inteira grava. Com filial: só a própria filial
+  // concedida; pátio concede LEITURA, nunca escrita (PP-SEG-FILIAL-RECURSO "Vê, mas não edita"). Filial alheia e
+  // filial inexistente dão a mesma resposta (403 branch_scope_forbidden) para o ator restrito.
+  async createServiceClassification(actor: FiscalActor, body: Raw) {
+    const { scope } = await this.resolveBranchReach(actor);
+    const parsed = parseServiceClassification(body);
+    const branchId = parsed.branchId ?? null;
+    const writable = branchId === null
+      ? scope.organizationWide // segrecorte:F03:null predicate
+      : canWriteBranchResource(scope, branchId); // segrecorte:F03:create predicate
+    if (!writable) throw branchWriteForbidden();
     return this.repository.createServiceClassification({
       tenantId: actor.tenantId,
       createdBy: actor.userId,
-      ...parseServiceClassification(body),
+      ...parsed,
     });
   }
 
