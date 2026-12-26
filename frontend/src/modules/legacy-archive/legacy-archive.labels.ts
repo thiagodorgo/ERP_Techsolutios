@@ -49,6 +49,13 @@ export const LEGACY_HOLD_ISSUE_LABELS: Readonly<Record<string, string>> = {
   M05_E05: "Percentual de pessoa só no histórico",
   M05_E06: "Percentual ou conta de repasse inválidos",
   M05_E07: "Recebedor do repasse não definido",
+  // B-LEG-M05-08b — espera da projeção das apresentações antigas (veiculos_apresentar).
+  M05_E08: "Vínculo obrigatório ausente",
+  M05_E09: "Correspondência ambígua",
+  M05_E10: "Data impossível",
+  M05_E11: "Conteúdo ilegível",
+  M05_E12: "Situação incompatível",
+  M05_E13: "Divergência de origem ou reconciliação",
   hold_missing_criteria: "Cadastro aguardando dados obrigatórios",
   PATIO_FILIAL_DIVERGENTE: "Filial do pátio diferente da do sistema antigo",
   DOCUMENTO_INVALIDO: "Documento inválido",
