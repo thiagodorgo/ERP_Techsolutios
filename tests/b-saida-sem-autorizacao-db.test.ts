@@ -507,6 +507,36 @@ if (!connectionString) {
     assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
   });
 
+  // T-TP-20 DB complementar: o vínculo impeditivo é o lote ativo, não um edital antigo.
+  test("lote ativo impede troca; retirado e edital antigo não impedem", async () => {
+    const processId = await vehicle();
+    const fromSpot = await spot(a.yardX, processId);
+    const toSpot = await spot(a.yardY);
+    const event = await one(`INSERT INTO auction_events (tenant_id, name, auction_on, status, client_action_id, created_by, updated_by)
+      VALUES ($1::uuid, 'Evento', (now() + interval '10 days')::date, 'DRAFT', $2::uuid, $3::uuid, $3::uuid) RETURNING id`,
+      a.tenantId, randomUUID(), people.supervisor.userId);
+    const lot = await one(`INSERT INTO auction_lots (tenant_id, event_id, process_id, status, created_by, updated_by)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLANNED', $4::uuid, $4::uuid) RETURNING id`,
+      a.tenantId, event, processId, people.supervisor.userId);
+    const body = { ...(await order(processId)), destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardY, destination_spot_id: toSpot };
+    assert.deepEqual(reason(await exit(people.supervisor, processId, body)), [409, "yard_transfer_lot_active"]);
+    assert.deepEqual(await spotOf(fromSpot), { status: "OCCUPIED", current_process_id: processId });
+    assert.deepEqual(await spotOf(toSpot), { status: "FREE", current_process_id: null });
+    assert.deepEqual(await query(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, a.tenantId, processId), []);
+    await run(`UPDATE auction_lots SET withdrawn_at = now(), withdrawn_by = $3::uuid, withdraw_reason = 'Retirado'
+      WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, lot, people.supervisor.userId);
+    await ok("lote retirado", exit(people.supervisor, processId, body), 201);
+    assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+
+    const returned = await vehicle();
+    const returnedTo = await spot(a.yardY);
+    await run(`INSERT INTO auction_edicts (tenant_id, process_id, event_id, round_number, status)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'DESIGNATED')`, a.tenantId, returned, event);
+    await ok("edital antigo", exit(people.supervisor, returned, { ...(await order(returned)), destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: a.yardY, destination_spot_id: returnedTo }), 201);
+    assert.deepEqual(await spotOf(returnedTo), { status: "OCCUPIED", current_process_id: returned });
+  });
+
   test("operador nao tira o veiculo por destino nenhum", async () => {
     // Lista escrita à mão: quem o banco deixa autorizar a saída.
     const holders = await query(
