@@ -4,8 +4,6 @@ import { acquireNamedLockExclusive } from "../../database/financial-period-lock.
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
-import { PrismaWorkOrderRepository } from "../work-orders/work-order-prisma.repository.js";
 import { originateSystemRemovalWorkOrder } from "../work-orders/work-order.repository.js";
 import type { SystemRemovalWorkOrderInput } from "../work-orders/work-order.types.js";
 import { resolveCallYardCandidatesInTx } from "./authority-removal-queue.service.js";
@@ -261,6 +259,7 @@ export async function runRemovalUnit<T>(
           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
       },
       async originateWorkOrder(input) {
+        const { PrismaWorkOrderRepository } = await import("../work-orders/work-order-prisma.repository.js");
         const workOrder = await originateSystemRemovalWorkOrder(new PrismaWorkOrderRepository(tx), { ...input, tenantId });
         return workOrder.id;
       },
@@ -281,6 +280,7 @@ export async function runRemovalUnit<T>(
           WHERE tenant_id = ${tenantId}::uuid AND (id = ${id}::uuid OR merged_into_id = ${id}::uuid)`;
       },
       async audit(entry) {
+        const { AuditLogRepository } = await import("../core-saas/repositories/audit-log.repository.js");
         await new AuditLogRepository(tx).create({
           tenant_id: tenantId,
           actor_user_id: entry.actorUserId,
