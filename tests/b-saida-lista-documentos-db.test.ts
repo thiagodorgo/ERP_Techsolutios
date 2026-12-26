@@ -53,6 +53,8 @@ test("B-SAIDA-LISTA-DOCUMENTOS · a ficha só oferece o mandado que a gravação
     store.saveUser(user);
     await admin.tenant.create({ data: { id: tenant.id, name: tenant.name, slug: `lista-${tenant.id.slice(0, 8)}` } });
     const outroTenantId = (await admin.tenant.create({ data: { id: randomUUID(), name: "Outra org", slug: `lista-fora-${randomUUID().slice(0, 8)}` } })).id;
+    await admin.user.create({ data: { id: user.id, tenant_id: tenant.id, name: user.name, email: user.email } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const yardA = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Patio A", address: "End A" } });
