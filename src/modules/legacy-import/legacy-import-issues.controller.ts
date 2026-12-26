@@ -14,9 +14,7 @@ export class LegacyImportIssuesController {
   async list(request: Request) {
     const [service, actor] = await this.resolve(request);
     const filters = parseLegacyImportIssueFilters(request.query as Record<string, unknown>);
-    const data = await service.list(actor, filters);
-    const summary = await service.summary(actor, filters);
-    return { data, summary };
+    return service.listWithSummary(actor, filters);
   }
 
   async resolveIssue(request: Request) {

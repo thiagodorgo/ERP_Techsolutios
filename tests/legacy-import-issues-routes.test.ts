@@ -137,6 +137,9 @@ class RouteIssueRepository implements LegacyImportIssueRepository {
       (!filters.state || issue.state === filters.state));
     return { total: selected.length, byCode: selected.length ? [{ issueCode: this.issueCode, count: selected.length }] : [], unidentifiedVehicles: 0 };
   }
+  async listWithSummary(tenantId: string, filters: import("../src/modules/legacy-import/legacy-import-issues.repository.js").LegacyImportIssueListFilters) {
+    return { data: await this.list(tenantId, filters), summary: await this.summary(tenantId, filters) };
+  }
   async countOpenBlockingIssues() { return 0; }
   async resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput) {
     assert.equal(tenantId, this.tenantId);

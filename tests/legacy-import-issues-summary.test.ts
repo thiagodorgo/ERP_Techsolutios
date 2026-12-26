@@ -45,7 +45,11 @@ function memoryPrisma() {
       },
     },
     legacyRecordMap: {
-      findMany: async ({ where }: { where: Record<string, unknown> }) => maps.filter((map) => matches(map, where)),
+      groupBy: async ({ where }: { where: Record<string, unknown> }) => {
+        const { target_id, ...rest } = where;
+        const selected = maps.filter((map) => matches(map, rest) && (!target_id || map.target_id > (target_id as { gt: string }).gt));
+        return [...new Set(selected.map((map) => map.target_id))].sort().slice(0, 5000).map((target_id) => ({ target_id }));
+      },
     },
     impoundProcess: {
       count: async ({ where }: { where: { tenant_id: string; vehicle_unidentified: boolean; id: { in: string[] } } }) =>
@@ -83,4 +87,38 @@ test("F5 serviço: leitura e resumo recusam as mesmas permissões ausentes", asy
       await assert.rejects(operation, (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 403);
     }
   }
+});
+
+test("F5 lista e resumo compartilham uma transação", async () => {
+  const client = memoryPrisma();
+  let transactions = 0;
+  const original = client.$transaction;
+  client.$transaction = async (fn) => { transactions++; return original(fn); };
+  const repo = new PrismaLegacyImportIssueRepository(client as never);
+  const result = await (repo as any).listWithSummary("a", {});
+  assert.equal(result.data.length, 4);
+  assert.equal(result.summary.total, 4);
+  assert.equal(transactions, 1);
+});
+
+test("F5 contagem pagina IDs distintos e limita cada consulta", async () => {
+  const ids = Array.from({ length: 10001 }, (_, i) => String(i).padStart(5, "0"));
+  const sizes: number[] = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    legacyImportIssue: { groupBy: async () => [] },
+    legacyRecordMap: {
+      findMany: async () => ids.map((target_id) => ({ target_id })),
+      groupBy: async ({ where, take }: { where: { target_id?: { gt: string } }; take: number }) =>
+        ids.filter((id) => !where.target_id || id > where.target_id.gt).slice(0, take).map((target_id) => ({ target_id })),
+    },
+    impoundProcess: { count: async ({ where }: { where: { id: { in: string[] } } }) => {
+      sizes.push(where.id.in.length);
+      assert.ok(where.id.in.length <= 5000);
+      return where.id.in.length;
+    } },
+  };
+  const repo = new PrismaLegacyImportIssueRepository({ $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } as never);
+  assert.equal((await repo.summary("a", {})).unidentifiedVehicles, 10001);
+  assert.deepEqual(sizes, [5000, 5000, 1]);
 });
