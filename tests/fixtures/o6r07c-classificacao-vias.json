@@ -2015,6 +2015,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/users/me/personal-data": {
+  "classe": "N",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/vehicle-identities/:identityId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

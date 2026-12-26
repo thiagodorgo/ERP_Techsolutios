@@ -475,6 +475,7 @@
   "PATCH /api/v1/tenant/checklists/:checklistId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/tow-drivers/:driverId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/users/:userId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "PATCH /api/v1/users/me/personal-data": {"escopo":"NA","motivo":"SESSAO_PROPRIA: dados da própria pessoa"},
   "PATCH /api/v1/vehicle-identities/:identityId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/vehicle-types/:vehicleTypeId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/vehicles/:vehicleId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
