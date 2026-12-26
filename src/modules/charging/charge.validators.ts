@@ -442,11 +442,13 @@ export function buildSettlementFingerprint(input: SettlementFingerprintInput): s
 
 // B-LEG-M03-08a — corpo do estorno da quitação: SÓ a chave de ação e o motivo. Nenhum campo de valor existe (o estorno
 // é sempre do ato inteiro). Tamanho em caracteres (code points), como o CHECK do banco conta.
-const SETTLEMENT_REVERSAL_BODY_FIELDS = new Set(["client_action_id", "reason"]);
+const SETTLEMENT_REVERSAL_BODY_FIELDS = new Set(["client_action_id", "reason", "vehicle_location", "spot_id"]);
 
 export type SettlementReversalBody = {
   readonly clientActionId: string;
   readonly reason: string;
+  readonly vehicleLocation?: "OUTSIDE" | "IN_YARD";
+  readonly spotId?: string;
 };
 
 export function parseSettlementReversalBody(body: unknown): SettlementReversalBody {
@@ -472,7 +474,12 @@ export function parseSettlementReversalBody(body: unknown): SettlementReversalBo
   if (length > 500) {
     throw new ChargeError(400, "CHARGE_INVALID", "field_too_long", "reason must be at most 500 characters.");
   }
-  return { clientActionId, reason };
+  if (fields.vehicle_location !== undefined && fields.vehicle_location !== "OUTSIDE" && fields.vehicle_location !== "IN_YARD") {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_field", "vehicle_location is invalid.");
+  }
+  if (fields.vehicle_location !== "IN_YARD" && fields.spot_id !== undefined) throw new ChargeError(400, "CHARGE_INVALID", "invalid_field", "spot_id requires vehicle_location IN_YARD.");
+  const spotId = fields.vehicle_location === "IN_YARD" ? parseRequiredUuid(fields.spot_id, "spot_id").toLowerCase() : undefined;
+  return { clientActionId, reason, ...(fields.vehicle_location ? { vehicleLocation: fields.vehicle_location as "OUTSIDE" | "IN_YARD" } : {}), ...(spotId ? { spotId } : {}) };
 }
 
 /** Fingerprint do pedido de estorno: mesma chave + mesmo recibo + mesmo motivo ⇒ repetição; senão 409. */
@@ -480,7 +487,9 @@ export function buildSettlementReversalFingerprint(input: {
   readonly processId: string;
   readonly settlementId: string;
   readonly reason: string;
+  readonly vehicleLocation?: "OUTSIDE" | "IN_YARD";
+  readonly spotId?: string;
 }): string {
-  const canonical = canonicalJson({ v: 1, processId: input.processId, settlementId: input.settlementId, reason: input.reason });
+  const canonical = canonicalJson({ v: 1, processId: input.processId, settlementId: input.settlementId, reason: input.reason, ...(input.vehicleLocation ? { vehicleLocation: input.vehicleLocation } : {}), ...(input.spotId ? { spotId: input.spotId } : {}) });
   return createHash("sha256").update(canonical).digest("hex");
 }
