@@ -28,3 +28,19 @@ test('credor sem alienacao nao bloqueia e campos internos nao aparecem', () => {
   assert.equal(result.items[0]?.creditor, 'não se aplica');
   assert.equal(JSON.stringify(result).includes('interno'), false);
 });
+
+test('comparacao mensal preserva escopo e nao revela total anterior no portal', async () => {
+  const { loadNoticeEdictPreview } = await import('../src/modules/impound/impound.notification-edict.service.js');
+  const calls: unknown[] = [];
+  const repository = { list: async (query: { month: string }) => { calls.push(query); return query.month === '2026-11' ? [row] : [row, row]; } };
+  const row = { occurrenceNumber: '1', occurrenceDate: '2026-12-01', owner: 'Pessoa', creditor: null, hasLien: false, plate: 'ABC1234', chassis: '123', brand: 'Marca', model: 'Modelo', color: 'Azul' };
+  const scope = { tenantId: 'tenant', yardIds: ['yard'] };
+  const internal = await loadNoticeEdictPreview(repository, '2026-12', scope, false);
+  assert.equal(internal.totalRecords, 2);
+  assert.equal(internal.previousMonthTotal, 1);
+  assert.deepEqual(calls, [{ ...scope, month: '2026-12' }, { ...scope, month: '2026-11' }]);
+  calls.length = 0;
+  const portal = await loadNoticeEdictPreview(repository, '2026-12', scope, true);
+  assert.equal('previousMonthTotal' in portal, false);
+  assert.equal(calls.length, 1);
+});
