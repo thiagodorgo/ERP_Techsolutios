@@ -159,7 +159,7 @@ if (!url) {
     assert.equal(check.satisfied, true);
     const term = await service.getTerm(actorA(), rows[0]!.processId);
     assert.equal(term.vehicle.plate, "A-P1");
-    assert.equal(term.letterhead.source, "YARD");
+    assert.equal(term.letterhead.source, "BRANCH");
     assert.equal(term.recipient.name, "RECIPIENT_GRV_a_P1");
 
     // Ator B (ORGANIZATION) — mesma intenção, outra organização, sem mudança de contrato.
@@ -170,6 +170,6 @@ if (!url) {
     assert.equal(checkB.code, "DEBTS_SETTLED");
     const termB = await service.getTerm(actorB(), rows[2]!.processId);
     assert.equal(termB.vehicle.plate, "B-P1");
-    assert.equal(termB.letterhead.source, "YARD");
+    assert.equal(termB.letterhead.source, "BRANCH");
   });
 }

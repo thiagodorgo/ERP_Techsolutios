@@ -144,9 +144,13 @@ if (!url) {
     }
   });
 
-  test("T-db-04: pátio sem filial produz cabeçalho YARD sob RLS", async () => {
+  test("T-db-04: pátio com filial produz cabeçalho BRANCH sob RLS e banco recusa filial nula", async () => {
+    await assert.rejects(
+      admin.$executeRawUnsafe("INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Sem filial', 'Rua')", A),
+      (error: any) => error?.code === "P2010" && (error?.meta?.code === "23502" || error?.meta?.driverAdapterError?.cause?.originalCode === "23502" || /\b23502\b/.test(String(error))),
+    );
     const got = await term(rows[0]!);
-    assert.equal(got.letterhead.source, "YARD");
+    assert.equal(got.letterhead.source, "BRANCH");
     assert.equal(got.letterhead.hasLogo, false);
     assert.equal(got.vehicle.plate, "A-P1");
     assert.equal(got.yard.city, "Cidade");

@@ -138,6 +138,7 @@ if (!grvConnectionString) {
     await rig.admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.serviceCatalog.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.yard.deleteMany({ where: { tenant_id: { in: all } } });
+    await rig.admin.branch.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.user.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.tenant.deleteMany({ where: { id: { in: all } } });

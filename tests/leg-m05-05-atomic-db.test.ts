@@ -82,16 +82,16 @@ async function organization() {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],
     })).id);
   }
-  return { tenant, user, yards, batch, sourceSystem, profiles };
+  return { tenant, user, yards, batch, sourceSystem, profiles, branchId };
 }
 
 type Org = Awaited<ReturnType<typeof organization>>;
 
 function input(org: Org, actorUserId: string | undefined): M05ArchiveInput {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
-  const empty = Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null]));
+  const empty = { ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), pa_empresa: "empresa" };
   return {
-    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId,
+    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId, sourceOrganizationMap: { empresa: org.branchId },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...s.payloadFields, ...s.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));

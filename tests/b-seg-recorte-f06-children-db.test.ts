@@ -148,9 +148,9 @@ if (!connectionString) {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     process.env.JWT_SECRET ||= "dev-only-change-me";
     process.env.JWT_EXPIRES_IN ||= "15m";

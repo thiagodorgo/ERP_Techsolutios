@@ -518,7 +518,7 @@ if (!connectionString) {
     const w = await seedWorld("semfilial");
     await assert.rejects(
       admin.$executeRawUnsafe(`INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Sem filial', 'Rua 3')`, w.tenantId),
-      (error: any) => error?.code === "P2010" && error?.meta?.code === "23502",
+      (error: any) => error?.code === "P2010" && (error?.meta?.code === "23502" || error?.meta?.driverAdapterError?.cause?.originalCode === "23502" || /\b23502\b/.test(String(error))),
     );
   });
 

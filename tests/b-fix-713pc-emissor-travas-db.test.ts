@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import type { FiscalActor } from "../src/modules/fiscal/fiscal.types.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -46,7 +45,7 @@ if (!connectionString) {
       yardManagerId, tenantId, "Gestor de pátio sintético", yardEmail,
       orgManagerId, "Gestor de organização sintético", orgEmail,
     );
-    const branchId = await insertFilialSql(prisma, tenantId);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenantId);
     await prisma.$executeRawUnsafe(
       "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)",
       yardId, tenantId, branchId, "Pátio sintético 713PC", "Endereço sintético",

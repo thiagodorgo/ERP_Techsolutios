@@ -6,7 +6,6 @@ import type { Server } from "node:http";
 import test, { after } from "node:test";
 
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { assertApplicationNamePropagated, buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 
 // B-FECHA-RECEPCAO-TELA (F1a) — T-REC-02 no PostgreSQL real, app inteiro (`createApp`) no modo prisma, papel efêmero
@@ -145,7 +144,7 @@ if (!connectionString) {
     const orgB = await admin.tenant.create({ data: { name: `Recepcao B ${tag}`, slug: `recepcao-b-${tag}`, modules: MODULOS } });
     seed.orgA = orgA.id;
     seed.orgB = orgB.id;
-    const branchId = await insertFilialSql(admin, orgA.id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, orgA.id);
     const patio1 = await admin.yard.create({ data: { tenant_id: orgA.id, branch_id: branchId, name: "Patio Um", address: "Rua Sintetica, 1" } });
     const patio2 = await admin.yard.create({ data: { tenant_id: orgA.id, branch_id: branchId, name: "Patio Dois", address: "Rua Sintetica, 2" } });
     seed.patio1 = patio1.id;

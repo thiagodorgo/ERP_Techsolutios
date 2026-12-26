@@ -125,7 +125,7 @@ async function scenario(options: { readonly sourceLeft?: boolean; readonly group
   const fiscalActor: FiscalActor = {
     tenantId: tenantA, userId: userA, email: `m0505-a-${suffix}@example.test`, authType: "jwt", roles: ["manager"], permissions: ["fiscal_config:read"],
   };
-  return { group, source, tenantA, tenantB, userA, yardA, yardB, yardIss, groupIss, groupIcms, batch, sourceSystem, profile, fiscalActor };
+  return { group, source, tenantA, tenantB, userA, yardA, yardB, yardIss, groupIss, groupIcms, batch, sourceSystem, profile, fiscalActor, branchA };
 }
 
 function patio(key: string, iss: string | null, icms: string | null): Record<string, unknown> {
@@ -138,12 +138,12 @@ function patio(key: string, iss: string | null, icms: string | null): Record<str
 
 function input(s: Scenario, iss: string | null, icms: string | null): M05ArchiveInput {
   return {
-    sourceSystem: s.sourceSystem, importBatchId: s.batch, actorUserId: s.userA,
+    sourceSystem: s.sourceSystem, importBatchId: s.batch, actorUserId: s.userA, sourceOrganizationMap: { empresa: s.branchA },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...schema.payloadFields, ...schema.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));
     }),
-    rows: { patios: [patio("1", iss, icms)] },
+    rows: { patios: [{ ...patio("1", iss, icms), pa_empresa: "empresa" }] },
   };
 }
 

@@ -81,14 +81,14 @@ async function organization() {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],
     });
   }
-  return { tenant, user, yards, mapBatch, sourceSystem };
+  return { tenant, user, yards, mapBatch, sourceSystem, branchId };
 }
 
 type Org = Awaited<ReturnType<typeof organization>>;
 
 function m05Source(): Pick<M05ArchiveInput, "inventory" | "rows"> {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
-  const empty = Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null]));
+  const empty = { ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), pa_empresa: "empresa" };
   return {
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
@@ -99,7 +99,7 @@ function m05Source(): Pick<M05ArchiveInput, "inventory" | "rows"> {
 }
 
 const m05Input = (org: Org, batchId = org.mapBatch, actorUserId: string | undefined = org.user): M05ArchiveInput =>
-  ({ ...m05Source(), sourceSystem: org.sourceSystem, importBatchId: batchId, actorUserId });
+  ({ ...m05Source(), sourceSystem: org.sourceSystem, importBatchId: batchId, actorUserId, sourceOrganizationMap: { empresa: org.branchId } });
 
 /** Escritas da projeção M05 desta organização (o mapa operacional do pátio, criado antes da carga, fica de fora). */
 async function m05Written(tenant: string) {
@@ -256,7 +256,7 @@ test("runner retoma o mesmo lote após esgotamento sem escrita parcial nem dupli
     tenantId: org.tenant, sourceSystem: org.sourceSystem, sourceSnapshot: "m05-heartbeat", extractorVersion: "extractor-v1",
     transformerVersion: "transformer-v1", dictionaryVersion: "dictionary-v1", scope: "archive", columns, tables,
     manifest: Object.fromEntries(tables.map((table) => [table.name, table.rows.length])),
-    sourceOrganizationMapVersion: "synthetic-approved-map-v1", sourceOrganizationMap: {},
+    sourceOrganizationMapVersion: "synthetic-approved-map-v1", sourceOrganizationMap: { empresa: org.branchId },
     actorUserId: org.user, m05Projection: m05Source(),
   };
   // Pior caso: cada tentativa faz TODAS as escritas do M05 no banco e só então falha, antes de confirmar.

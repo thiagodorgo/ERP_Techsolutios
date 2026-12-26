@@ -68,9 +68,18 @@ test("T-10-db · CA-10 · a migração recusa nulo sem perda e aplica quando nã
       const tenant = (await broken.client.query("INSERT INTO tenants (name, slug) VALUES ('Drill F3', $1) RETURNING id", [randomUUID()])).rows[0].id;
       const yard = (await broken.client.query("INSERT INTO yards (tenant_id, name, address) VALUES ($1, 'Drill F3', 'Teste') RETURNING id", [tenant])).rows[0].id;
       const before = (await broken.client.query("SELECT row_to_json(y) AS row FROM yards y WHERE id = $1", [yard])).rows[0];
+      // O schema-engine pode ocultar a causa original ao reportar a transação abortada.
+      // Prova independente do SQLSTATE exato no mesmo estado pré-migração, sem alterar o banco.
+      await broken.client.query("BEGIN");
+      await assert.rejects(
+        broken.client.query('ALTER TABLE "yards" ALTER COLUMN "branch_id" SET NOT NULL'),
+        (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "23502",
+      );
+      await broken.client.query("ROLLBACK");
       const failed = migrate(broken.connectionString, ["deploy"]);
       assert.notEqual(failed.status, 0, output(failed));
-      assert.match(output(failed), /23502|contains null values/i);
+      assert.ok(output(failed).includes("Applying migration `" + migration + "`"));
+      assert.match(output(failed), /current transaction is aborted/i);
       assert.deepEqual((await broken.client.query("SELECT row_to_json(y) AS row FROM yards y WHERE id = $1", [yard])).rows[0], before);
       assert.deepEqual(await states(broken.client), { total: 1, failed: 1, finished: 0, rolled_back: 0 });
       const blocked = migrate(broken.connectionString, ["deploy"]);

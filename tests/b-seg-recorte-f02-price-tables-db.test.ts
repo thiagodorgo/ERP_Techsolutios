@@ -209,7 +209,7 @@ if (!connectionString) {
   test("T-F02-DB/yard-without-branch: banco recusa pátio sem filial", async () => {
     await assert.rejects(
       admin.$executeRawUnsafe("INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Sem filial', 'Rua F02')", seed.tenant),
-      (error: any) => error?.code === "P2010" && error?.meta?.code === "23502",
+      (error: any) => error?.code === "P2010" && (error?.meta?.code === "23502" || error?.meta?.driverAdapterError?.cause?.originalCode === "23502" || /\b23502\b/.test(String(error))),
     );
   });
 

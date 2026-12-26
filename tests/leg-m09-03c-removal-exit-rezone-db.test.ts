@@ -410,7 +410,7 @@ async function cleanup(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards"]) {
+        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards", "branches"]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
         }
       });

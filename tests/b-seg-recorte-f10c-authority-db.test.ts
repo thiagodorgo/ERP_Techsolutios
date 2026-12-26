@@ -119,9 +119,9 @@ if (!connectionString) {
       "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user",
     );
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
       import("../src/app.js"),

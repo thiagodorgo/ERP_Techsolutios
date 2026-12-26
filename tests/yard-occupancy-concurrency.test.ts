@@ -21,7 +21,8 @@ if (!connectionString) {
     const tenantId = await createTenant(client, suffix);
     try {
       const actor = makeActor(tenantId);
-      const yard = await repo.createYard({ tenantId, name: `Pátio ${suffix}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenantId);
+      const yard = await repo.createYard({ tenantId, branchId, name: `Pátio ${suffix}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
       const area = await repo.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: `Quadra ${suffix}` });
       const spot = await repo.createSpot({ tenantId, areaId: area.id, code: `A-${suffix}` });
 
@@ -55,7 +56,8 @@ if (!connectionString) {
     const tenantId = await createTenant(client, suffix);
     try {
       const actor = makeActor(tenantId);
-      const yard = await repo.createYard({ tenantId, name: `Pátio ${suffix}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenantId);
+      const yard = await repo.createYard({ tenantId, branchId, name: `Pátio ${suffix}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
       const area = await repo.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: `Quadra ${suffix}` });
       const spots = await Promise.all(
         Array.from({ length: CONCURRENCY }, (_, index) => repo.createSpot({ tenantId, areaId: area.id, code: `A-${index}-${suffix}` })),
@@ -90,7 +92,8 @@ if (!connectionString) {
     const tenantId = await createTenant(client, suffix);
     try {
       const actor = makeActor(tenantId);
-      const yard = await repo.createYard({ tenantId, name: `Pátio ${suffix}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenantId);
+      const yard = await repo.createYard({ tenantId, branchId, name: `Pátio ${suffix}`, address: "Rua X, 1", timezone: "America/Sao_Paulo" });
       const area = await repo.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: `Quadra ${suffix}` });
       const from = await repo.createSpot({ tenantId, areaId: area.id, code: `FROM-${suffix}` });
       const to = await repo.createSpot({ tenantId, areaId: area.id, code: `TO-${suffix}` });
@@ -181,6 +184,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
       await tx.yardSpot.deleteMany({ where: { tenant_id: tenantId } });
       await tx.yardArea.deleteMany({ where: { tenant_id: tenantId } });
       await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
       await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
       await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
     });

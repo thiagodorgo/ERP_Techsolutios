@@ -46,7 +46,7 @@ if (!rawConnection) {
     tenantIdsToCleanup.push(tenant.id);
     const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenant.id);
     const yard = await prisma.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${label}`, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true } });
-    return { tenantId: tenant.id, yardId: yard.id };
+    return { tenantId: tenant.id, yardId: yard.id, branchId };
   }
 
   const actor = (tenantId: string) => ({ tenantId, userId: randomUUID(), roles: ["manager"] as never[], permissions: ["price_tables:read", "price_tables:create", "price_tables:update"] as never[] });
@@ -123,7 +123,7 @@ if (!rawConnection) {
 
     const owner = await tenantWithYard("FkPatio");
     const repo = new PrismaYardRepository(prisma);
-    const base = { tenantId: owner.tenantId, name: "Pátio FK", address: "Rua FK, 1", timezone: "America/Sao_Paulo", active: true } as Parameters<typeof repo.createYard>[0];
+    const base = { tenantId: owner.tenantId, branchId: owner.branchId, name: "Pátio FK", address: "Rua FK, 1", timezone: "America/Sao_Paulo", active: true } as Parameters<typeof repo.createYard>[0];
     await assert.rejects(
       () => repo.createYard({ ...base, policeStationId: randomUUID() }),
       (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_police_station_reference",

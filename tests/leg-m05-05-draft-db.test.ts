@@ -88,18 +88,18 @@ async function organization(label: string, options: { readonly profile: "platfor
     : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
       ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
       : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
-  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile };
+  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile, branchId };
 }
 
 function input(org: Awaited<ReturnType<typeof organization>>, rows: Array<Record<string, unknown>>): M05ArchiveInput {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
   return {
-    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId: org.user,
+    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId: org.user, sourceOrganizationMap: { empresa: org.branchId },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...s.payloadFields, ...s.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));
     }),
-    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), ...row })) },
+    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), pa_empresa: "empresa", ...row })) },
   };
 }
 

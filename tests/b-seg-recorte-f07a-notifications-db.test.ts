@@ -104,7 +104,8 @@ if (!connectionString) {
     // Canais: no pátio A só POSTAL; no B só EDICT. No empate da organização vence EDICT (ordem alfabética).
     const a = await yard(tenant!.id, "A", "POSTAL", branch!.id, userOrg);
     const b = await yard(tenant!.id, "B", "EDICT", branch!.id, userOrg);
-    const other = await yard(otherTenant!.id, "C", "EDICT", null, userOther);
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, otherTenant!.id);
+    const other = await yard(otherTenant!.id, "C", "EDICT", otherBranch, userOther);
     const grant = (userId: string, type: string, yardId: string | null, profileId: string | null) =>
       q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,jurisdiction_profile_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$2::uuid,$2::uuid)", tenant!.id, userId, type, yardId, profileId);
     await grant(userA, "YARD", a.yard, null);
@@ -148,9 +149,9 @@ if (!connectionString) {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
       import("../src/app.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/services/core-saas.service.js"), import("../src/modules/core-saas/store/core-saas.store.js"),

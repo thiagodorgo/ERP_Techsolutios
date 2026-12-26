@@ -180,6 +180,7 @@ if (!connectionString) {
       } finally {
         await db.$executeRawUnsafe(`DELETE FROM tow_drivers WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
         await db.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
+        await db.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
         await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id IN ($1::uuid, $2::uuid)`, a, b);
       }
     } finally {
