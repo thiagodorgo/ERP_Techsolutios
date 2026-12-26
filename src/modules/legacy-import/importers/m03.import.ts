@@ -121,7 +121,9 @@ function transformM03Row(
   const issue = (issueCode: LegacyImportIssueDraft["issueCode"], severity: LegacyImportIssueDraft["severity"], reason: string) => {
     issues.push({ sourceTable: table, sourceKeyRef: ref, issueCode, severity, reason });
   };
-  const image = Object.fromEntries([...allowed].map((column) => [column, row[column] ?? null]));
+  const image = Object.fromEntries([...allowed].map((column) => [
+    column, Object.hasOwn(row, column) ? row[column] ?? null : core?.payload[column] ?? null,
+  ]));
   const effective = columns.map((column): LegacyColumnPlan => {
     const name = column.column;
     const value = image[name];

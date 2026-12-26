@@ -1,6 +1,6 @@
-import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable } from "../legacy-archive/legacy-archive.types.js";
+import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable, LegacyArchiveProjectionError, type LegacyArchiveSourceTable } from "../legacy-archive/legacy-archive.types.js";
 import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.js";
-import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
+import { composePhysicalPayload, M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
 import { m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput } from "./importers/m03.import.js";
 import { canonicalJson } from "./legacy-row.transformer.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
@@ -586,7 +586,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         }
       }
-      if (saved.integrity_sha256 !== record.integritySha256) {
+      if (!m03Yards && saved.integrity_sha256 !== record.integritySha256) {
         throw new LegacyImportError(
           "legacy_import_checkpoint_identity_mismatch",
           `source_record_changed:${record.sourceTable}:${record.sourceKey}`,
@@ -711,7 +711,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const next = m03Cursor(record.sourceTable, record.sourceKey);
         if (cursor !== null && next <= cursor) throw new Error("legacy_m03_cursor_order");
         cursor = next;
-        assertLegacyArchiveProjection(record.sourceTable, record.payload, record.payloadSchemaVersion);
+        assertM03Projection(record.sourceTable, record.payload, record.payloadSchemaVersion);
+        if (createHash("sha256").update(canonicalJson(record.payload), "utf8").digest("hex") !== record.integritySha256) {
+          throw new Error("legacy_m03_payload_hash_mismatch");
+        }
         let yardId: string | null = null;
         if (row.yardSourceKey && !resolvedYards.has(row.yardSourceKey)) {
           const maps = await tx.legacyRecordMap.findMany({
@@ -2174,21 +2177,23 @@ async function completeM03Record(
   });
   if (!origin || origin.source_snapshot !== batch.source_snapshot || saved.source_system !== record.sourceSystem
     || saved.branch_id !== (record.branchId ?? null)) throw new Error("legacy_m03_origin_conflict");
-  if (saved.integrity_sha256 !== record.integritySha256 || saved.payload_schema_version !== record.payloadSchemaVersion) {
-    if (!isLegacyArchiveSourceTable(record.sourceTable)) throw new Error("legacy_m03_invalid_page");
-    const payload: unknown = saved.payload;
-    assertLegacyArchiveProjection(record.sourceTable, payload, saved.payload_schema_version);
-    if (sanitizeLegacyCardRow(payload, record.sourceTable) !== payload
-      || createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex") !== saved.integrity_sha256
-      || Object.entries(payload).some(([key, value]) => !Object.hasOwn(record.payload, key) || !isDeepStrictEqual(record.payload[key], value))) {
-      throw new Error("legacy_m03_payload_conflict");
-    }
+  if (!isLegacyArchiveSourceTable(record.sourceTable)) throw new Error("legacy_m03_invalid_page");
+  const previous: unknown = saved.payload;
+  assertM03Projection(record.sourceTable, previous, saved.payload_schema_version);
+  if (sanitizeLegacyCardRow(previous, record.sourceTable) !== previous ||
+    createHash("sha256").update(canonicalJson(previous), "utf8").digest("hex") !== saved.integrity_sha256) {
+    throw new Error("legacy_m03_payload_conflict");
+  }
+  const payload = composePhysicalPayload([previous, record.payload]);
+  assertM03Projection(record.sourceTable, payload, record.payloadSchemaVersion);
+  const integrity = createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex");
+  if (integrity !== saved.integrity_sha256 || saved.payload_schema_version !== record.payloadSchemaVersion) {
     const updated = await tx.historicalRecord.updateMany({
       where: { tenant_id: tenantId, id: saved.id, integrity_sha256: saved.integrity_sha256, payload_schema_version: saved.payload_schema_version },
       data: {
-        payload: record.payload as Prisma.InputJsonObject,
+        payload: payload as Prisma.InputJsonObject,
         payload_schema_version: record.payloadSchemaVersion,
-        integrity_sha256: record.integritySha256,
+        integrity_sha256: integrity,
       },
     });
     if (updated.count !== 1) throw new Error("legacy_m03_payload_conflict");
@@ -2225,4 +2230,13 @@ function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: numb
 function assertM03CheckpointUnchanged(previous: Prisma.JsonValue, incoming: Readonly<Record<string, unknown>>): void {
   if (previous && typeof previous === "object" && !Array.isArray(previous) && previous.m03
     && !isDeepStrictEqual(previous.m03, incoming.m03)) throw new Error("legacy_m03_cursor_conflict");
+}
+
+function assertM03Projection(table: LegacyArchiveSourceTable, payload: unknown, version: string): asserts payload is Readonly<Record<string, unknown>> {
+  try {
+    assertLegacyArchiveProjection(table, payload, version);
+  } catch (error) {
+    if (error instanceof LegacyArchiveProjectionError) throw new Error("legacy_m03_payload_invalid");
+    throw error;
+  }
 }
