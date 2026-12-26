@@ -91,3 +91,24 @@ test("início de atendimento é recusado para chamado cancelado", async () => {
   } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
   assert.equal(escreveu, false);
 });
+
+test("validação de etapa sem alteração não grava despacho nem evento", async () => {
+  let escritas = 0;
+  const tx = {
+    $queryRaw: async () => [],
+    authorityRemovalRequest: { findFirst: async () => null },
+    fieldDispatch: {
+      findFirst: async () => ({ id: "despacho", work_order_id: "os", status: "arrived", operator_user_id: "ator" }),
+      updateManyAndReturn: async () => { escritas++; return []; },
+    },
+  };
+  const repo = new PrismaFieldDispatchRepository(tx as never);
+  const result = await repo.transitionWithEvent({
+    tenantId: "org", dispatchId: "despacho", expected: { status: "arrived", operatorUserId: "ator" },
+    patch: { kind: "status", status: "arrived", actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "chegada" },
+    validateOnly: true,
+  } as never);
+  assert.equal(escritas, 0);
+  assert.equal(result.kind, "noop");
+});

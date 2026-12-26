@@ -239,6 +239,15 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
         if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
       }
     }
+    if (input.validateOnly) {
+      const current = await this.client.fieldDispatch.findFirst({
+        where: { tenant_id: input.tenantId, id: input.dispatchId },
+        select: { status: true, operator_user_id: true },
+      });
+      if (!current) return { kind: "not_found" };
+      return current.status === input.expected.status && current.operator_user_id === input.expected.operatorUserId
+        ? { kind: "noop" } : { kind: "conflict" };
+    }
     if (input.patch.kind === "reassign" && input.patch.towVehicleId !== undefined) {
       await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId);
     }

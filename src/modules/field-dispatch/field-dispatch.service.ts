@@ -798,7 +798,20 @@ export class FieldDispatchService {
         "The dispatch is already in this status; nothing was recorded.",
       );
     }
-    if (nextStatus === current.status) return current;
+    if (nextStatus === current.status) {
+      if (["arrived", "in_service", "completed"].includes(nextStatus)) {
+        const validation = await this.repository.transitionWithEvent({
+          tenantId: actor.tenantId,
+          dispatchId: current.id,
+          expected: { status: current.status, operatorUserId: current.operatorUserId },
+          patch: { kind: "status", status: nextStatus, actorUserId: actor.userId },
+          event: { eventType: statusEventType(nextStatus), message },
+          validateOnly: true,
+        });
+        if (validation.kind !== "noop") this.transitionOutcome(validation);
+      }
+      return current;
+    }
 
     assertStatusTransition(current.status, nextStatus);
     if (nextStatus === "cancelled" && !reason) {

@@ -242,6 +242,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       if (current.status !== input.expected.status || current.operatorUserId !== input.expected.operatorUserId) {
         return { kind: "conflict" } as const;
       }
+      if (input.validateOnly) return { kind: "noop" } as const;
       const now = new Date();
       const dispatch = applyTransitionPatch(current, input.patch, now);
       const event = buildEvent(dispatch, input.event, now);
