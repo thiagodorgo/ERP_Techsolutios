@@ -50,7 +50,13 @@ test("gestor autoriza saída acima do limite", async () => {
 
 test("solicitante não aprova o próprio pedido", async () => {
   const { service, calls } = harness();
-  await assert.rejects(service.approve({ ...actor, userId: "user" }, "request"));
+  await assert.rejects(service.approve({ ...actor, userId: "user" }, "request"), (error: unknown) => (error as { reason?: string }).reason === "cash_out_self_approval_forbidden");
+  assert.ok(!calls.includes("entry:user"));
+});
+
+test("gestor não autoriza sem saldo suficiente na gaveta", async () => {
+  const { service, calls } = harness({ sumCashMovements: async () => ({ inflowCents: 0n, outflowCents: 8000n }) });
+  await assert.rejects(service.approve(actor, "request"), (error: unknown) => (error as { reason?: string }).reason === "cash_out_insufficient_drawer");
   assert.ok(!calls.includes("entry:user"));
 });
 

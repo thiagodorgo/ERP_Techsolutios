@@ -86,8 +86,8 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   const session3Account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa 3" } });
   const session3 = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: session3Account.id, opening_amount: 100, opened_by: org.userId } });
   const split = await Promise.all([
-    service.register(actor, session2.id, withdrawal("30.00", "Mercado   Central")),
-    service.register(actor, session3.id, withdrawal("30.00", "mercado central")),
+    service.register(actor, session2.id, withdrawal("10.00", "Mercado   Central")),
+    service.register(actor, session3.id, withdrawal("10.00", "Outro destino")),
   ]);
   assert.deepEqual(split.map((x) => x.status).sort(), ["paid", "pending"]);
 
@@ -97,20 +97,27 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   await admin.cashOutRequest.update({ where: { tenant_id_id: { tenant_id: org.tenantId, id: waiting.id } }, data: { requested_at: new Date(Date.now() - 48 * 60 * 60 * 1000) } });
   const limit = new CashOutLimitService(new PrismaCashOutLimitUow(role.client));
   await limit.write(actor, { limit_cents: 10000 });
+  const manager = await admin.user.create({ data: { tenant_id: org.tenantId, name: "Gestor", email: `manager-${slug}@example.test`, status: "active" } });
+  await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: manager.id, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
+  const managerActor = { ...actor, userId: manager.id };
   const review = new CashOutReviewService(new PrismaCashOutPaymentUow(role.client));
   const pendingPage = await review.listPending(actor, {});
   assert.ok(pendingPage.items.some((item) => item.id === waiting.id));
   assert.ok(pendingPage.items.every((item) => item.yardId === yard.id));
   const hiddenYard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Outro patio", address: "Endereco" } });
   await assert.rejects(review.listPending(actor, { yard_id: hiddenYard.id }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
-  assert.equal((await review.approve(actor, waiting.id)).status, "paid");
+  await assert.rejects(review.approve(actor, waiting.id), (error: unknown) => (error as { reason?: string }).reason === "cash_out_self_approval_forbidden");
+  assert.equal((await review.approve(managerActor, waiting.id)).status, "paid");
   const subsequent = await service.register(actor, session3.id, withdrawal("50.00", "MERCADO   CENTRAL"));
   assert.equal(subsequent.status, "pending");
   const approvedRow = await admin.cashOutRequest.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org.tenantId, id: waiting.id } } });
-  assert.equal(approvedRow.approved_by, org.userId);
+  assert.equal(approvedRow.approved_by, manager.id);
   assert.ok(approvedRow.approved_at);
 
-  // Espaço Unicode e diferença de caixa atravessam as duas contas como o mesmo destino.
+  // Os próximos pagamentos começam em outro dia de negócio.
+  const yesterday = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  await admin.cashOutRequest.updateMany({ where: { tenant_id: org.tenantId }, data: { requested_at: yesterday, approved_at: yesterday } });
+  // Espaço Unicode e diferença de caixa atravessam as duas contas.
   await limit.write(actor, { limit_cents: 5000 });
   const unicodeA = await service.register(actor, session2.id, withdrawal("30.00", "SİMİT\u00a0  CENTRAL"));
   const unicodeB = await service.register(actor, session3.id, withdrawal("30.00", "SİMİT CENTRAL"));
@@ -250,7 +257,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   // Fechar o MESMO caixa impede balcão e não altera valores congelados.
   const anotherPaid = split.find((item) => item.status === "paid");
   assert.ok(anotherPaid?.cashSessionId);
-  await admin.financialCashSession.update({ where: { id: anotherPaid.cashSessionId }, data: { status: "closed", expected_amount: 70, counted_amount: 70, closed_by: org.userId, closed_at: new Date() } });
+  await admin.financialCashSession.update({ where: { id: anotherPaid.cashSessionId }, data: { status: "closed", expected_amount: 70, counted_amount: 70, difference_amount: 0, closed_by: org.userId, closed_at: new Date() } });
   const frozen = await admin.financialCashSession.findUniqueOrThrow({ where: { id: anotherPaid.cashSessionId } });
   await assert.rejects(service.reverse(actor, anotherPaid.id, { reason: "Correção necessária" }), (error: unknown) => (error as { reason?: string }).reason === "cash_session_closed");
   const stillFrozen = await admin.financialCashSession.findUniqueOrThrow({ where: { id: anotherPaid.cashSessionId } });
