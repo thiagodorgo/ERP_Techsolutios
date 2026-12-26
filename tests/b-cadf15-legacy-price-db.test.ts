@@ -3,9 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Client } from "pg";
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { withUtcSessionTimezone } from "../src/database/pg-connection.js";
+import type { PrismaClient } from "@prisma/client";
+import { createSchemaPrismaClient } from "./helpers/schema-prisma-client.js";
 import { PrismaTariffRepository } from "../src/modules/tariffs/tariff-prisma.repository.js";
 
 test("migration keeps the previous selected price for three billing modes", async () => {
@@ -33,7 +32,7 @@ test("migration keeps the previous selected price for three billing modes", asyn
       before.set(sample.mode, result.rows[0].price);
     }
     await db.query(readFileSync(new URL("../prisma/migrations/20261229151000_tariff_scope_explicit/migration.sql", import.meta.url), "utf8"));
-    prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: withUtcSessionTimezone(process.env.DATABASE_URL) }, { schema }) });
+    prisma = createSchemaPrismaClient(process.env.DATABASE_URL, schema);
     const repo = new PrismaTariffRepository(prisma);
     for (const sample of samples) {
       const selected = await repo.findApplicable(tenant, service, undefined, new Set([sample.table]), new Date("2026-06-01"));

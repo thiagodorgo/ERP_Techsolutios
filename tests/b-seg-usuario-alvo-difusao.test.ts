@@ -260,7 +260,10 @@ test("T-USR-84b todo ponto que grava aviso usa só chaves da lista do tipo", () 
     const usadas = chavesDe(dados.initializer, arquivo);
     const permitidas = valor && ts.isStringLiteral(valor) ? listas[valor.text] : Object.entries(listas).filter(([t]) => /^(approval|scheduled)\./.test(t)).flatMap(([, l]) => l);
     assert.ok(permitidas, `${arquivo}: tipo fora da lista`);
-    assert.deepEqual(usadas.filter((chave) => !permitidas.includes(chave)), [], arquivo);
+    // Chave INTERNA: fica no banco para decidir, na leitura, quem vê o conteúdo do aviso. Nunca entra na lista de saída.
+    const internas = arquivo === "src/modules/authority/authority-removal-triage.notice.ts" ? ["removalContentYardId"] : [];
+    assert.deepEqual(Object.values(listas).flat().filter((chave) => internas.includes(chave)), [], `${arquivo}: chave interna na lista de saída`);
+    assert.deepEqual(usadas.filter((chave) => !permitidas.includes(chave) && !internas.includes(chave)), [], arquivo);
     if (valor && ts.isStringLiteral(valor)) literais.push(valor.text);
   });
   assert.equal(literais.length, 13, literais.join(" "));

@@ -12,8 +12,9 @@ const settle = async () => { for (let i = 0; i < 5; i++) await React.act(async (
 
 test("Nova pessoa: faltou contato ou o motivo do documento, a janela avisa e o botão de salvar continua valendo", async () => {
   const sent: Record<string, unknown>[] = [];
-  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "POST") sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    // A procura de parecidos também é POST e sai sozinha depois de uma pausa na digitação: conta só o cadastro.
+    if (init?.method === "POST" && !String(input).endsWith("/parties/similar")) sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({ data: init?.method === "POST" ? {} : [] }), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   let saved = 0;

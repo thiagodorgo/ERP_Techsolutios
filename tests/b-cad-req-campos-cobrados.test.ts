@@ -17,6 +17,7 @@ import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impou
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
 
 const REGISTRO = JSON.parse(readFileSync(new URL("../config/requisitos-de-criacao.json", import.meta.url), "utf8"));
@@ -382,6 +383,25 @@ const CASOS: Record<string, Caso> = {
     },
     // O número do lote não é recebido pela rota.
     campos: { event_id: "no-endereco", number: [], classification: ["classification"] },
+  },
+  impoundProcess: {
+    monta: async () => ({
+      rota: "/impound-processes",
+      corpo: {
+        profile_id: uuid(), origin_authority: "Autoridade", vehicle_plate: placa(), vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
+        removal_document_number: `REM-${n()}`, yard_id: await patio(), vehicle_type_id: await cria("/vehicle-types", { name: `Tipo ${n()}`, category: "CAR" }),
+      },
+    }),
+    campos: { vehicle_type_id: ["vehicle_type_id"] },
+  },
+  checklistApplicabilityRule: {
+    monta: async () => {
+      const modelo = await post({ rota: "/tenant/checklists", corpo: { name: `Checklist ${n()}`, type: "custom", components: [{ type: "vehicle_selector", label: "Campo" }] } });
+      const publicado = await post({ rota: `/tenant/checklists/${modelo.data.id}/publish`, corpo: { expectedUpdatedAt: modelo.data.updatedAt, applicability: regraSemEfeito() } });
+      assert.equal(publicado.status, 200, publicado.texto);
+      return { rota: "/tenant/checklists/applicability", corpo: { templateId: modelo.data.id, role: "custody_yard", vehicleInspectionType: "CAR", yardId: await patio() } };
+    },
+    campos: { template_id: ["templateId"], applicability_role: ["role"], vehicle_inspection_type: ["vehicleInspectionType"] },
   },
   checklistTemplate: { monta: async () => ({ rota: "/tenant/checklists", corpo: { name: `Checklist ${n()}`, type: "custom", components: [{ type: "vehicle_selector", label: "Campo" }] } }), campos: { name: ["name"] } },
   thirdPartyVehicleIdentity: {

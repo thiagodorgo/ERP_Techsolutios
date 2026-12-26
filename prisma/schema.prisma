@@ -4969,6 +4969,7 @@ model YardArea {
   name          String
   covered       Boolean    @default(false)
   vehicle_class String     @default("ANY")
+  enforce_top_name_unique Boolean @default(true) // só o banco escreve: a migração marcou os nomes repetidos antigos e o gatilho religa ao alterar
   created_by    String?    @db.Uuid
   updated_by    String?    @db.Uuid
   created_at    DateTime   @default(now()) @db.Timestamptz(6)
@@ -6603,7 +6604,7 @@ model ImpoundSettlementReversal {
   client_action_id      String // 1..120 (CHECK no SQL)
   request_fingerprint   String // sha-256 (hex) do pedido canônico (CHECK no SQL)
   reason                String // 3..500 (CHECK no SQL)
-  reopened_charge_count Int // > 0 (CHECK no SQL)
+  reopened_charge_count Int // >= 0 (CHECK no SQL)
   occurred_at           DateTime @db.Timestamptz(6)
   created_at            DateTime @default(now()) @db.Timestamptz(6)
   tenant                Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)

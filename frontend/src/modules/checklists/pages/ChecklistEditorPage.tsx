@@ -1206,6 +1206,7 @@ export function ChecklistEditorPage({
         <div className="ckb-ed-aplic" role="tabpanel" id="ckb-panel-aplicabilidade" aria-labelledby="ckb-tab-aplicabilidade">
           <div className="ckb-ed-aplic-inner">
             <ApplicabilitySection
+              key={checklist.id}
               status={applicability.status}
               rules={applicability.rules}
               pending={applicability.pending}

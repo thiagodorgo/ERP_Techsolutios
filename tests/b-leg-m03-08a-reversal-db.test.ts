@@ -839,7 +839,21 @@ if (!connectionString) {
       await addCharge(w, p, "150.00");
       const act = await pay(w, p, "150.00");
       await exec(`UPDATE impound_processes SET status = $2 WHERE id = $1::uuid`, p, status);
-      if (allowed.has(status) || ["AUCTIONED", "AUCTION_CLOSED", "CLOSED"].includes(status)) assert.equal((await undo(w.org, p, act.id)).status, 201, status);
+      if (allowed.has(status) || ["AUCTIONED", "AUCTION_CLOSED", "CLOSED"].includes(status)) {
+        const reply = await undo(w.org, p, act.id);
+        assert.equal(reply.status, 201, `${status} ${JSON.stringify(reply.body)}`);
+        // Arrematado ou encerrado: só o Financeiro volta (título cancelado, contra-lançamento); as cobranças seguem quitadas.
+        const [charges] = await rows(`SELECT count(*)::int AS total, count(*) FILTER (WHERE settled_at IS NULL)::int AS open FROM process_charges WHERE process_id = $1::uuid`, p);
+        const [counter] = await rows(`SELECT count(*)::int AS n, min(direction) AS direction, min(amount)::text AS amount FROM financial_entries WHERE reversal_of = $1::uuid`, act.entryId);
+        const [title] = await rows(`SELECT status, paid_amount::text AS paid FROM financial_titles WHERE id = $1::uuid`, act.titleId);
+        const [process] = await rows(`SELECT status FROM impound_processes WHERE id = $1::uuid`, p);
+        assert.deepEqual(counter, { n: 1, direction: "out", amount: "150.00" }, status);
+        assert.deepEqual([title!.status, Number(title!.paid)], ["cancelled", 0], status);
+        assert.equal(process!.status, status);
+        const [record] = await rows(`SELECT reopened_charge_count AS n FROM impound_settlement_reversals WHERE settlement_id = $1::uuid`, act.id);
+        if (allowed.has(status)) assert.ok(record!.n > 0 && charges!.open === record!.n, `${status}: cobranças reabertas`);
+        else assert.deepEqual([record!.n, charges!.open], [0, 0], `${status}: nenhuma cobrança reaberta`);
+      }
       else await refuses(status, p, act.id, "409 reversal_not_allowed");
     }
   });

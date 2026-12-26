@@ -90,6 +90,8 @@
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
     "template_id": "Modelo",
+    "applicability_role": "Etapa da vistoria",
+    "vehicle_inspection_type": "Tipo de vistoria na custódia",
     "to_spot_id": "Vaga de destino",
     "to_yard_id": "Pátio de destino",
     "topic": "Tópico",
@@ -1306,6 +1308,24 @@
         "classification"
       ]
     },
+    "checklistApplicabilityRule": {
+      "classe": "CADASTRO",
+      "exige": [
+        "template_id",
+        "applicability_role",
+        "vehicle_inspection_type"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/checklists/checklist.service.ts",
+        "funcao": "createApplicabilityRule"
+      },
+      "tela": null,
+      "teste": "tests/b-cadsem-aplicabilidade-rotas-db.test.ts",
+      "rotas": [
+        "POST /api/v1/tenant/checklists/applicability"
+      ],
+      "falta": null
+    },
     "checklistTemplate": {
       "classe": "CADASTRO",
       "exige": [
@@ -2125,7 +2145,6 @@
     "MODELO authSession",
     "MODELO chargeEntryReceipt",
     "MODELO checklistAcknowledgement",
-    "MODELO checklistApplicabilityRule",
     "MODELO checklistAttachment",
     "MODELO checklistMarker",
     "MODELO checklistRun",

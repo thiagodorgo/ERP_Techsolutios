@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 
 grantFleetScreensForRouteTests();
 
@@ -36,7 +37,7 @@ test("[links] detalhe da OS resolve resumo dos quatro cadastros vinculados", asy
     const service = await requestJson(baseUrl, "/api/v1/service-catalog", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { name: "Remocao de veiculo", base_price: 250.5 },
+      body: exigenciasDoServico({ name: "Remocao de veiculo", base_price: 250.5 }),
     });
     // Ω3F-3b (#4) — OS com cliente + serviço exige tarifa vigente na tabela do cliente.
     await seedTariff(seed.tenantA.id, service.body.data.id);

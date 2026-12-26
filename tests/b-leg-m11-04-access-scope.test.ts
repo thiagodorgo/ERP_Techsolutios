@@ -112,6 +112,7 @@ test("serviços reais aplicam grants do ator e não confiam em filtro opcional d
       allowedBranchIds: ["filial-a"],
       allowedYardIds: ["patio-a"],
       active: undefined,
+      missingComplete: undefined,
       missingFiscal: undefined,
       search: undefined,
       limit: 20,

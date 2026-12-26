@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { getBaseUrl, closeServer } from "./helpers/auth-identity-fixture.js";
-import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 
 test("service and tariff HTTP routes validate before writing to Postgres", { timeout: 180_000 }, async () => {
   assert.ok(process.env.DATABASE_URL);
@@ -20,7 +20,12 @@ test("service and tariff HTTP routes validate before writing to Postgres", { tim
     const suffix = randomUUID();
     const tenant = await db.tenant.create({ data: { name: "F15", slug: `f15-${suffix}`, modules: ["patios", "master_data"] } });
     const user = await db.user.create({ data: { tenant_id: tenant.id, name: "Admin", email: `${suffix}@example.test`, status: "active" } });
-    const role = await ensureSharedGlobalRole(db, { key: "tenant_admin", scope: "tenant" });
+    // Papel da própria organização, com as permissões que as rotas pedem: não depende de outra suíte ter provisionado o papel global.
+    const role = await db.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", name: `Admin ${suffix}`, scope: "tenant" } });
+    for (const key of ["screen:billing_catalog", "service_catalog:create", "tariffs:create"]) {
+      const permission = await ensurePermission(db, key);
+      await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
     await db.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: role.id } });
     const session = await db.authSession.create({ data: { tenant_id: tenant.id, user_id: user.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
     const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["tenant_admin"], session_id: session.id });
