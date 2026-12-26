@@ -13,3 +13,10 @@ test("sugestao: nada recebido so sem sinal nenhum", () => {
   assert.equal(suggestConference({ ...clean, frozenUnpaid: true }, true), "person");
   assert.equal(suggestConference({ ...clean, openCharge: true }, true), "person");
 });
+
+test("registro: aceita hash de evidencia opcional e rejeita formato invalido", async () => {
+  const { parseLegacyCheckBody } = await import("../src/modules/release/legacy-billed-period-check.validators.js");
+  const body = { status: "confirmed", nothing_billed: true, expected_check_id: null, other_charges: { answer: "none" } };
+  assert.equal(parseLegacyCheckBody({ ...body, evidence_hash: "a".repeat(64) }).evidenceHash, "a".repeat(64));
+  assert.throws(() => parseLegacyCheckBody({ ...body, evidence_hash: "bad" }));
+});

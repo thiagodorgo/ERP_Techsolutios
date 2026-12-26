@@ -25,9 +25,10 @@ export type LegacyCheckBody = {
   readonly otherCharges: LegacyOtherChargesAnswer | null; // null só em "divergente"
   readonly note: string | null;
   readonly expectedCheckId: string | null;
+  readonly evidenceHash?: string;
 };
 
-const BODY_KEYS = new Set(["status", "legacy_billed_through", "nothing_billed", "prepaid", "other_charges", "note", "expected_check_id"]);
+const BODY_KEYS = new Set(["status", "legacy_billed_through", "nothing_billed", "prepaid", "other_charges", "note", "expected_check_id", "evidence_hash"]);
 const OTHER_KEYS = new Set(["answer", "new_items", "existing_charge_ids"]);
 const ITEM_KEYS = new Set(["kind", "description", "amount"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,6 +47,8 @@ export function parseLegacyCheckBody(raw: unknown): LegacyCheckBody {
   // Sem o identificador lido, a segunda pessoa gravaria por cima da primeira sem saber.
   if (body.expected_check_id === undefined) throw invalid("expected_check_required", "Informe o registro que você leu, ou nulo se não havia nenhum.");
   const expectedCheckId = body.expected_check_id === null ? null : uuid(body.expected_check_id);
+  const evidenceHash = body.evidence_hash;
+  if (evidenceHash !== undefined && (typeof evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(evidenceHash))) throw invalid("invalid_evidence_hash", "Hash de evidência inválido.");
   const note = parseNote(body.note);
   const nothingBilled = bool(body.nothing_billed, "nothing_billed");
   const prepaid = bool(body.prepaid, "prepaid");
@@ -64,7 +67,7 @@ export function parseLegacyCheckBody(raw: unknown): LegacyCheckBody {
     }
     if (note === null) throw noteRequiredError();
   }
-  return { status, legacyBilledThrough: through, prepaid, otherCharges: otherCharges ?? null, note, expectedCheckId };
+  return { status, legacyBilledThrough: through, prepaid, otherCharges: otherCharges ?? null, note, expectedCheckId, evidenceHash };
 }
 
 export type LegacyCheckDays = {

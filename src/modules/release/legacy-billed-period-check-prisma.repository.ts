@@ -105,6 +105,11 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   const postsTypedItems = (input.otherCharges?.newItems.length ?? 0) > 0; // TYPED_AMOUNT_UNDER_LOCK
   if (postsTypedItems) await assertOrganizationWideTx(tx, input.actor);
 
+  if (input.evidenceHash !== undefined) {
+    const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: input.processId }, select: { source_key: true } });
+    const evidence = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { integrity_sha256: true } }) : null;
+    if (input.evidenceHash !== evidence?.integrity_sha256) throw new ReleaseError(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_billed_period_evidence_changed", "A evidência mudou; atualize a revisão.");
+  }
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
   if (!origin.legacyMapped) throw notMappedError(origin); // LEGACY_CHECK_P2
   if (await isReleaseActive(tx, input.tenantId, input.processId, locked.status)) throw releaseActiveError();
