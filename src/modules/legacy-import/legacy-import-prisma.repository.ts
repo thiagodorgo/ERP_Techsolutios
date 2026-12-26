@@ -695,7 +695,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
       const zero = { read: 0, written: 0, held: 0, structureOnly: 0, work: 0 };
       const totals = { ...(current?.totals ?? zero) };
-      const byTable = { ...current?.byTable };
+      const updatedTables: Partial<Record<M03SourceTable, typeof zero>> = {};
       const pageIssues = input.page.flatMap((entry) => entry.issues);
       const actual = input.page.map(({ record }) => record);
       const yardIds = new Map<string, string>();
@@ -741,7 +741,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         }
         if (yardId) yardIds.set(record.sourceKey, yardId);
         const table = record.sourceTable as M03SourceTable;
-        const tableTotals = byTable[table] ??= { ...zero };
+        const tableTotals = updatedTables[table] ??= { ...(current?.byTable[table] ?? zero) };
         for (const count of [totals, tableTotals]) {
           count.read++;
           if (orphan || row.destination === "hold") count.held++;
@@ -756,7 +756,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         table: last?.sourceTable as M03SourceTable | undefined ?? current?.table ?? null,
         lastKey: last?.sourceKey ?? current?.lastKey ?? null,
         totals,
-        byTable,
+        byTable: { ...current?.byTable, ...updatedTables },
         complete: input.complete,
       };
       const counters = {
