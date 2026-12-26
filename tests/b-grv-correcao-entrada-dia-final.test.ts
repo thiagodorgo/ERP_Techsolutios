@@ -1,3 +1,4 @@
+import { recipientForStart } from "./helpers/f22-regression-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -82,7 +83,7 @@ async function open(entry: string, options: Options = {}) {
     // Congelado em 22/06 10:00. A liberação de memória grava o congelamento de agora (a do banco preserva o que já existe),
     // então ele é reposto depois de iniciar.
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
-    await release.start(who as never, processId, { recipient_name: "Quem retira" });
+    await release.start(who as never, processId, recipientForStart);
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await release.setRecipient(who as never, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
