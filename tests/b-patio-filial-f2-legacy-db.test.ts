@@ -25,7 +25,7 @@ import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-is
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { LegacyImportLeaseIdentity, ProjectLegacyM01ProcessesInput } from "../src/modules/legacy-import/legacy-import.types.js";
 import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
-import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, withRoleCatalogLock, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -372,7 +372,7 @@ if (!connectionString) {
       const config = path.join(work, "prisma.config.ts");
       writeFileSync(config, `export default { schema: ${JSON.stringify(path.resolve("prisma/schema.prisma"))}, ` +
         `migrations: { path: ${JSON.stringify(migrations)} }, datasource: { url: process.env.DATABASE_URL } };\n`);
-      await admin.$executeRawUnsafe(`CREATE ROLE "${ownerRole}" LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS`);
+      await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`CREATE ROLE "${ownerRole}" LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS`));
 
       // Semente: org 1 numa filial (histórico), org 2 só com processo da carga, org 3 sem nada; `ambiguity`
       // acrescenta a segunda filial à organização indicada.
@@ -422,11 +422,13 @@ if (!connectionString) {
           await loaded("1", orgs.process.a);
           if (ambiguity === "process") await loaded("2", orgs.process.b);
 
-          await seed.$executeRawUnsafe(`GRANT USAGE, CREATE ON SCHEMA public TO "${ownerRole}"`);
-          for (const table of ["tenants", "branches", "historical_records", "legacy_import_batches", "impound_processes", "legacy_record_maps"]) {
-            await seed.$executeRawUnsafe(`ALTER TABLE ${table} OWNER TO "${ownerRole}"`);
-          }
-          await seed.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON _prisma_migrations TO "${ownerRole}"`);
+          await withRoleCatalogLock(seed, async (tx) => {
+            await tx.$executeRawUnsafe(`GRANT USAGE, CREATE ON SCHEMA public TO "${ownerRole}"`);
+            for (const table of ["tenants", "branches", "historical_records", "legacy_import_batches", "impound_processes", "legacy_record_maps"]) {
+              await tx.$executeRawUnsafe(`ALTER TABLE ${table} OWNER TO "${ownerRole}"`);
+            }
+            await tx.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON _prisma_migrations TO "${ownerRole}"`);
+          });
           return orgs;
         } finally {
           await seed.$disconnect();
@@ -477,7 +479,7 @@ if (!connectionString) {
       }
     } finally {
       for (const name of databases) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-      await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS "${ownerRole}"`);
+      await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`DROP ROLE IF EXISTS "${ownerRole}"`));
       rmSync(work, { recursive: true, force: true });
     }
   });
