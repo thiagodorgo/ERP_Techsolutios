@@ -2,6 +2,7 @@ import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } fro
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
+import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
@@ -19,6 +20,8 @@ export type LegacyArchivePage = { readonly records: readonly HistoricalRecord[];
 export type LegacyArchiveReadScope = {
   readonly organizationWide: boolean;
   readonly branchIds: readonly string[];
+  readonly financialBranchIds?: readonly string[];
+  readonly yardIds?: readonly string[];
 };
 
 // B-LEG-M02-15b-fix (PR-2) — linha de contador selecionada para o DTO allowlist (sem tenant, vinculação de
@@ -78,14 +81,17 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
   countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[], scope?: LegacyArchiveReadScope): Promise<readonly LegacyArchiveSourceCount[]> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const visibleSources = scope?.organizationWide === false
-        ? sources.filter((source) => !FINANCIAL_LEGACY_SOURCES.includes(source))
+        ? sources.filter((source) => hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source))
         : sources;
       const grouped = await tx.historicalRecord.groupBy({
         by: ["source_table"],
         where: {
           tenant_id: tenantId,
           source_table: { in: [...visibleSources] },
-          ...branchScopeWhere(scope),
+          OR: [
+            { source_table: { in: visibleSources.filter((source) => !isM03Source(source)) }, ...branchScopeWhere(scope) },
+            { source_table: { in: visibleSources.filter(isM03Source) }, ...legacyArchiveScopeWhere(scope) },
+          ],
         },
         _count: { _all: true },
       });
@@ -107,9 +113,13 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         tenant_id: tenantId,
         id: recordId,
         ...(sourceTable ? { source_table: sourceTable } : {}),
-        ...(sourceTable && sourceIsOrganizationOnly(sourceTable) && scope?.organizationWide === false
-          ? { id: { in: [] } }
-          : branchScopeWhere(scope)),
+        AND: sourceTable ? [scopeWhereForSource(sourceTable, scope)] : [{
+          OR: [
+            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES] }, ...branchScopeWhere(scope) },
+            { source_table: { in: [...M03_ARCHIVE_FINANCIAL_SOURCES] }, ...legacyArchiveScopeWhere(scope) },
+            ...(scope?.organizationWide === false ? [] : [{ source_table: { in: [...FINANCIAL_LEGACY_SOURCES] } }]),
+          ],
+        }],
       },
     }));
   }
@@ -243,9 +253,7 @@ function buildWhere(
   const where: Prisma.HistoricalRecordWhereInput = {
     tenant_id: tenantId,
     source_table: filters.sourceTable,
-    ...(sourceIsOrganizationOnly(filters.sourceTable) && scope?.organizationWide === false
-      ? { id: { in: [] } }
-      : branchScopeWhere(scope)),
+    AND: [scopeWhereForSource(filters.sourceTable, scope)],
     ...(filters.recordClass ? { record_class: filters.recordClass } : {}),
     ...(filters.periodState ? { period_state: filters.periodState } : {}),
     ...("recordIds" in filters && filters.recordIds ? { id: { in: [...filters.recordIds] } } : {}),
@@ -263,13 +271,34 @@ function buildWhere(
           { business_date: new Date(cursor.businessDate), id: { lt: cursor.id } },
           { business_date: null },
         ] };
-    where.AND = [cursorFilter];
+    where.AND = [scopeWhereForSource(filters.sourceTable, scope), cursorFilter];
   }
   return where;
 }
 
-function sourceIsOrganizationOnly(source: LegacyArchiveSourceTable): boolean {
-  return FINANCIAL_LEGACY_SOURCES.includes(source);
+function isM03Source(source: LegacyArchiveSourceTable): source is M03SourceTable {
+  return Object.hasOwn(M03_YARD_CARRIERS, source);
+}
+
+function scopeWhereForSource(source: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  if (isM03Source(source)) return legacyArchiveScopeWhere(scope);
+  if (FINANCIAL_LEGACY_SOURCES.includes(source) && scope?.organizationWide === false) return { id: { in: [] } };
+  return branchScopeWhere(scope);
+}
+
+export function legacyArchiveScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  if (scope?.organizationWide) return {};
+  const link = { target_entity_type: "Yard", relation: "record_yard" };
+  return {
+    AND: [
+      { source_table: { in: M03_ARCHIVE_FINANCIAL_SOURCES.filter(hasM03YardCarrier) } },
+      { links: { some: link } },
+      { OR: [
+        { branch_id: { in: [...(scope?.financialBranchIds ?? scope?.branchIds ?? [])] } },
+        { links: { some: { ...link, target_entity_id: { in: [...(scope?.yardIds ?? [])] } } } },
+      ] },
+    ],
+  };
 }
 
 function branchScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
@@ -284,7 +313,7 @@ function branchScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalReco
 
 // B-LEG-M02-15b-fix (PR-2) — recorte do acervo para o registro histórico: ORGANIZATION vê tudo; o resto vê
 // por filial (branch_id) e pelo vínculo de pátio (record_yard). Sem nenhuma dimensão, não casa nada (falha fechada).
-export function legacyArchiveScopeWhere(scope: LegacyArchiveRecordScope): Prisma.HistoricalRecordWhereInput {
+export function legacyArchiveRecordScopeWhere(scope: LegacyArchiveRecordScope): Prisma.HistoricalRecordWhereInput {
   if (scope.organizationWide) return {};
   const branchIds = [...scope.branchIds];
   const yardIds = [...scope.yardIds];
@@ -299,7 +328,7 @@ export function legacyArchiveScopeWhere(scope: LegacyArchiveRecordScope): Prisma
 
 // B-LEG-M02-15b-fix (PR-2) — o mesmo recorte para o contador, só que em cima do processo (branch/uop em
 // branchIds, pátio em yardIds ou órgão em authorityIds, o critério de yardProcessInScope) ou do registro
-// histórico via legacyArchiveScopeWhere. Sem processo e sem registro, só a organização enxerga.
+// histórico via legacyArchiveRecordScopeWhere. Sem processo e sem registro, só a organização enxerga.
 export function legacyM02CounterScopeWhere(scope: EffectiveUserAccessScope): Prisma.LegacyM02MediaCounterWhereInput {
   if (scope.organizationWide) return {};
   const branchIds = [...scope.branchIds];
@@ -320,7 +349,7 @@ export function legacyM02CounterScopeWhere(scope: EffectiveUserAccessScope): Pri
           ],
         },
       },
-      { historical_record: legacyArchiveScopeWhere({ organizationWide: false, branchIds, yardIds }) },
+      { historical_record: legacyArchiveRecordScopeWhere({ organizationWide: false, branchIds, yardIds }) },
     ],
   };
 }

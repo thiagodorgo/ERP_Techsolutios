@@ -11,7 +11,7 @@ import { PrismaYardRepository, RlsPrismaYardRepository } from "../src/modules/ya
 import { YardService } from "../src/modules/yard/yard.service.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { exigenciasDoPatio, insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-PATIO-FILIAL-OBRIGATORIA · F1 · T-03-db (CA-03) — filial de outra organização ou inexistente responde o MESMO
 // 422 `invalid_branch_reference` e nada grava. Executado sob papel efêmero NOSUPERUSER NOBYPASSRLS (o superusuário
@@ -33,6 +33,8 @@ if (!connectionString) {
       if (role) await role.drop();
       if (tenantIds.length > 0) {
         await admin.yard.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.yardGroup.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.financialAccount.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await admin.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });
       }
@@ -81,12 +83,12 @@ if (!connectionString) {
     let foreign: unknown;
     let random: unknown;
     try {
-      await service.create(actorA, { name: "Pátio com filial de B", address: "Rua", branch_id: fx.filialB });
+      await service.create(actorA, { ...exigenciasDoPatio(), name: "Pátio com filial de B", address: "Rua", branch_id: fx.filialB });
     } catch (error) {
       foreign = error;
     }
     try {
-      await service.create(actorA, { name: "Pátio com filial aleatória", address: "Rua", branch_id: randomUUID() });
+      await service.create(actorA, { ...exigenciasDoPatio(), name: "Pátio com filial aleatória", address: "Rua", branch_id: randomUUID() });
     } catch (error) {
       random = error;
     }
@@ -123,7 +125,11 @@ if (!connectionString) {
     assert.deepEqual(yardB, { name: "Pátio B", branch_id: fx.filialB });
 
     // Criar com a filial de A grava `branch_id` = filial de A.
-    const created = await service.create(actorA, { name: "Pátio novo de A", address: "Rua", branch_id: fx.filialA });
+    const conta = await admin.financialAccount.create({ data: { tenant_id: fx.tenantA, name: "Caixa de A" } });
+    const grupo = await admin.yardGroup.create({ data: { tenant_id: fx.tenantA, name: "Grupo de A" } });
+    const created = await service.create(actorA, {
+      ...exigenciasDoPatio(), financialAccountId: conta.id, yardGroupId: grupo.id, name: "Pátio novo de A", address: "Rua", branch_id: fx.filialA,
+    });
     const row = await admin.yard.findUniqueOrThrow({ where: { id: created.id }, select: { tenant_id: true, branch_id: true } });
     assert.deepEqual(row, { tenant_id: fx.tenantA, branch_id: fx.filialA });
     assert.deepEqual(await counts(), { a: before.a + 1, b: before.b });

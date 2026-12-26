@@ -1,3 +1,4 @@
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import {
   isLegacyArchiveSourceTable,
@@ -46,12 +47,14 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
     "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos", "teste",
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
     "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split",
+    ...M03_ARCHIVE_FINANCIAL_SOURCES.filter((source) => source !== "conta_corrente" && source !== "itens_planilha"),
   ],
 };
 
 // B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
 export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
-  "conferencia_evidencia", "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga",
+  ...M03_ARCHIVE_FINANCIAL_SOURCES,
+  "conferencia_evidencia", "webhook", "itens_planilha_setor_antiga",
   "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split", "pessoas",
 ];
 

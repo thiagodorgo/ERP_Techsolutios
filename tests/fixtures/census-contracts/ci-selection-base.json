@@ -125,6 +125,7 @@
     "tests/legacy-import-resume-db.test.ts",
     "tests/legacy-import-rls-db.test.ts",
     "tests/legacy-import-run-permission-migration-drill-db.test.ts",
+    "tests/b-leg-m03-11a-archive-db.test.ts",
     "tests/legacy-import-runner-db.test.ts",
     "tests/leilao-deserto-db.test.ts",
     "tests/leilao-revenda-db.test.ts",

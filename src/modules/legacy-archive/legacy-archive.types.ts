@@ -2,6 +2,8 @@
 // Fonte: docs/migracao-legado/inventario-esquema-m14.csv (B-LEG-M14-01), medido com 330 colunas.
 // A classificação é fail-closed: campo não listado não entra no JSON consultável.
 
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
+
 export type LegacyArchiveJsonPrimitive = string | number | boolean | null;
 export type LegacyArchiveJsonValue =
   | LegacyArchiveJsonPrimitive
@@ -9,6 +11,78 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  "veiculos_itens": {
+    version: "veiculos_itens@1",
+    payloadFields: ["vei_id", "vei_id_veic", "vei_id_planilha_setor", "vei_item", "vei_descricao", "vei_tipo_cobranca", "vei_quant", "vei_selecionado", "vei_empresa", "vei_apagado", "vei_valunit", "vei_valtotal", "vei_quant_cobrada", "vei_inicio", "vei_final", "vei_obs"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "veiculos_custo": {
+    version: "veiculos_custo@1",
+    payloadFields: ["vc_cod_servico", "vc_id", "vc_id_veic"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "tipo_veiculo": {
+    version: "tipo_veiculo@1",
+    payloadFields: ["tv_id", "tv_descricao", "tv_empresa", "tv_apagado"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "plataforma_valores": {
+    version: "plataforma_valores@1",
+    payloadFields: ["pv_id", "pv_id_plataforma", "pv_cod_servico", "pv_desc_servico", "pv_valor"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "plataforma": {
+    version: "plataforma@1",
+    payloadFields: ["pl_id", "pl_nome", "pl_tx_pix", "pl_tx_cart_cred", "pl_tx_boleto"],
+    attachmentFields: [],
+    redactedFields: ["pl_token", "pl_secretkey", "pl_tokensandbox", "pl_secretkeysandbox"],
+    structureFields: ["pl_tx_cart_deb"],
+    structureOnly: false,
+  },
+  "patios_planilha": {
+    version: "patios_planilha@1",
+    payloadFields: ["pap_id", "pap_patio", "pap_item", "pap_descricao", "pap_empresa", "pap_tipo_cobranca", "pap_valor", "pap_apagado", "pap_tipo_veiculo"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "itens_planilha_setor": {
+    version: "itens_planilha_setor@1",
+    payloadFields: ["its_id", "its_setor", "its_item", "its_descricao", "its_empresa", "its_tipo_cobranca", "its_valor", "its_apagado", "its_tipo_veiculo", "its_valor_novo"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "contas": {
+    version: "contas@1",
+    payloadFields: ["ct_pix_chave", "ct_idtransaction", "ct_plataforma", "ct_id"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: ["ct_bloq", "ct_pix_id", "ct_bloq_digitableline", "ct_bloq_barcode", "ct_bloq_url", "ct_bloq_codegateway", "cl_bloq_intermediador_nome", "cl_bloq_intermediador_id"],
+    structureOnly: false,
+  },
+  "auto_socorro_planilha": {
+    version: "auto_socorro_planilha@1",
+    payloadFields: ["asp_id", "asp_auto_socorro", "asp_item", "asp_descricao", "asp_empresa", "asp_tipo_cobranca", "asp_valor", "asp_apagado", "asp_tipo_veiculo"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
   "leilao_nome": { version: "leilao_nome@1", payloadFields: ["le_id", "le_empresa", "le_nome", "le_apagado", "le_data", "le_classificacao", "le_cadastro", "le_status", "le_data_edital"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
   "leilao_classificacao": { version: "leilao_classificacao@1", payloadFields: ["lc_id", "lc_empresa", "lc_nome", "lc_apagado"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
   "leilao_veiculos": { version: "leilao_veiculos@1", payloadFields: ["lv_id", "lv_id_leilao", "lv_id_veic", "lv_classificacao", "lv_status", "lv_apagado", "lv_valor_divida", "lv_valor_arremate"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
@@ -407,10 +481,10 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
   },
   "conta_corrente": {
     version: "conta_corrente@2",
-    payloadFields: ["cc_plataforma", "cc_tipo_pessoa"],
+    payloadFields: ["cc_plataforma", "cc_tipo_pessoa", "cc_id", "cc_id_plataforma", "cc_id_pessoa", "cc_docto", "cc_saldo", "cc_bloq", "cc_pix_chave", "cc_status_nome", "cc_idtransaction", "cc_bloq_digitableline", "cc_bloq_barcode", "cc_bloq_url", "cc_bloq_codegateway", "cc_bloq_aceite", "cc_bloq_intermediador_nome", "cc_bloq_intermediador_id", "cc_empresa", "cc_cart_id_adquirente", "cc_cart_cod_autorizacao", "card_last4"],
     attachmentFields: [],
-    redactedFields: [],
-    structureFields: [],
+    redactedFields: ["cc_json", "cc_cart_token", "cc_cart_num"],
+    structureFields: ["cc_pix_id"],
     structureOnly: false,
   },
   "duvidas": {
@@ -456,8 +530,8 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "itens_planilha": {
-    version: "itens_planilha@1",
-    payloadFields: ["it_franquia", "it_cobranca_max"],
+    version: "itens_planilha@2",
+    payloadFields: ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id"],
     attachmentFields: [],
     redactedFields: [],
     structureFields: [],
@@ -842,13 +916,18 @@ export function payloadSchemaVersion<T extends LegacyArchiveSourceTable>(table: 
 export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable>(
   table: T,
   payload: unknown,
+  version: string = payloadSchemaVersion(table),
 ): asserts payload is LegacyArchivePayloadFor<T> {
   if (!isPlainObject(payload)) {
     throw new LegacyArchiveProjectionError("payload_not_object");
   }
 
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table];
-  const allowed = new Set<string>(schema.payloadFields);
+  const prior = table === "conta_corrente" && version === "conta_corrente@1" ? ["cc_plataforma"]
+    : table === "itens_planilha" && version === "itens_planilha@1" ? ["it_franquia", "it_cobranca_max"] : null;
+  if (!prior && version !== schema.version) throw new LegacyArchiveProjectionError("payload_schema_version_mismatch");
+  const retainStructure = (M03_ARCHIVE_FINANCIAL_SOURCES as readonly string[]).includes(table);
+  const allowed = new Set<string>(prior ?? [...schema.payloadFields, ...(retainStructure ? schema.structureFields : [])]);
   for (const [key, value] of Object.entries(payload)) {
     if (!allowed.has(key)) {
       throw new LegacyArchiveProjectionError(`field_not_allowed:${table}.${key}`);
@@ -859,6 +938,9 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
       } else if (LEGACY_M08_VEICULOS_ATTACHMENT_COUNTER_COLUMNS.has(key)) {
         assertLegacyVehicleAttachmentCounter(value, key);
       }
+    }
+    if (table === "conta_corrente" && key === "card_last4" && (typeof value !== "string" || !/^\*{12}\d{4}$/.test(value))) {
+      throw new LegacyArchiveProjectionError("invalid_card_mask");
     }
     assertSafeJson(value, key);
   }

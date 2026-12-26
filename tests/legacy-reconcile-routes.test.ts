@@ -19,7 +19,9 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
   const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
   const user = core.createUser({ tenantId: tenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["finance"] });
   const report = reconcileLegacySnapshot(syntheticReconciliationSnapshot());
-  const service = new LegacyReconciliationService(new RouteReconciliationRepository(tenant.id, report));
+  const service = new LegacyReconciliationService(new RouteReconciliationRepository(tenant.id, report), {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
   const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyReconciliationService: async () => service });
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
