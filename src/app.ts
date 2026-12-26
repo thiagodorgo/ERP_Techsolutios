@@ -1,3 +1,4 @@
+import { createProviderRouter } from "./modules/provider-connections/provider.routes.js";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
@@ -385,6 +386,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createTeamRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFaqRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createReferenceDocumentRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createProviderRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialInstitutionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldDispatchRouter(service));
   // J-MAPAS-7 — Índice de conclusão de OS por técnico. GET /operations/technician-performance: agregado

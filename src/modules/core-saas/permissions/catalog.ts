@@ -121,6 +121,8 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M12-07 — financeiras (credor do veículo financiado): read amplo; manage = gestão/operação.
   "financial_institutions:read",
   "financial_institutions:manage",
+  "provider_connections:read",
+  "provider_connections:manage",
   "price_tables:read",
   "branches:read",
   "suppliers:read",
@@ -1885,6 +1887,7 @@ export const ROLE_PERMISSIONS = {
     "screen:mobile.towInspection",
   ],
   auditor: [
+    "provider_connections:read",
     "faq:read",
     "authority_removals:read",
     "screen:ajuda:duvidas",

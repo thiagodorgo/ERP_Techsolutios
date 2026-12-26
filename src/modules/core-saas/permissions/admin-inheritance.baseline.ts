@@ -69,6 +69,8 @@ export const ADMIN_INHERITANCE_BASELINE = [
   "service_catalog:read",
   "financial_institutions:read",
   "financial_institutions:manage",
+  "provider_connections:read",
+  "provider_connections:manage",
   "price_tables:read",
   "branches:read",
   "suppliers:read",

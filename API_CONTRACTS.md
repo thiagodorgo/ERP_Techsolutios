@@ -2719,3 +2719,11 @@ Nenhuma rota e nenhuma permissão nova.
     Campo ausente é falta de acesso, não lista vazia. Não dá acesso ao conteúdo do arquivo.
   - `exitAct`: o ato gravado, só para quem registra aquele tipo de saída (a judicial também para
     `impound:read_judicial_removals`), com `document`; `debtOpenAmount` só com `charging:read` (senão o campo não vem).
+
+### Conexões de provedores
+
+A organização vem da sessão autenticada. O cadastro é da organização. As atribuições a pátios pertencem à F3.
+
+- GET `/api/v1/provider-connections` exige `provider_connections:read` e retorna a lista com estado, ambiente e indicadores mascarados por tipo de credencial.
+- POST `/api/v1/provider-connections` exige `provider_connections:manage` e recebe `kind`, `provider`, `environment` e `label`. Retorna 201 com o rascunho.
+- PUT `/api/v1/provider-connections/:connectionId/credentials` exige `provider_connections:manage` e recebe `kind` e `value`. Retorna 200 com configuração, sufixo e data. Erros incluem 403 por autoridade insuficiente, 404 por conexão ausente, 409 por confirmação pendente, 422 por entrada inválida e 503 por cofre indisponível.

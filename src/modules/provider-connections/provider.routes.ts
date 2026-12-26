@@ -1,0 +1,37 @@
+import { Router, type Request, type Response } from "express";
+import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
+import { ProviderStore } from "./provider-store.js";
+
+async function execute(request: Request, response: Response, status: number, work: (store: ProviderStore) => Promise<unknown>) {
+  const actor = requireTenantContext(request);
+  const { prisma } = await import("../../database/prisma.js");
+  try {
+    const result = await work(new ProviderStore(prisma, actor));
+    response.status(status).json(result);
+  } catch (error) {
+    if (error instanceof Error && "status" in error && typeof error.status === "number"
+        && [403, 404, 409, 422, 503].includes(error.status) && /^[a-z_]+$/.test(error.message)) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
+    response.status(500).json({ error: "provider_storage_error" });
+  }
+}
+
+export function createProviderRouter() {
+  const router = Router();
+  router.use("/provider-connections", tenantContextMiddleware, createPersistentRbacContextMiddleware());
+  router.get("/provider-connections", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 200, store => store.list());
+  }));
+  router.post("/provider-connections", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 201, store => store.create(req.body ?? {}));
+  }));
+  router.put("/provider-connections/:connectionId/credentials", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 200, store => store.rotate(readRouteParam(req.params.connectionId), req.body ?? {}));
+  }));
+  return router;
+}
