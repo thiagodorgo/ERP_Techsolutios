@@ -57,6 +57,8 @@ test("EditalModal envia classe canônica explícita", async () => {
   assert.match(text(container), /classifica/i);
 
   await change(classification, "CONSERVED");
+  assert.ok(inputs[2], "data de publicação deve existir");
+  await change(inputs[2], "2026-10-05");
   await submit(form);
   assert.equal(received.length, 1);
   assert.equal(received[0]?.classification, "CONSERVED");

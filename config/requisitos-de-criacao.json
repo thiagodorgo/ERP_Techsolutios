@@ -22,6 +22,7 @@
     "authorization_document_id": "Documento da autorização",
     "authorized_until": "Validade da autorização",
     "bank": "Banco",
+    "business_days": "Prazo em dias úteis",
     "base_yard_id": "Pátio de base",
     "branch_id": "Filial",
     "category": "Categoria",
@@ -54,6 +55,7 @@
     "phone": "Telefone",
     "plate": "Placa",
     "price": "Preço",
+    "published_at": "Data de publicação",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
     "reason": "Motivo",
@@ -1183,6 +1185,15 @@
       "naoCobrados": [
         "price"
       ]
+    },
+    "auctionRoundEdict": {
+      "classe": "CADASTRO",
+      "exige": ["classification", "published_at", "business_days"],
+      "conferidoEm": { "arquivo": "src/modules/auction/auction.service.ts", "funcao": "registerEdict" },
+      "tela": "frontend/src/modules/patios/auction/components/EditalModal.tsx",
+      "teste": "tests/b-cadsem-edital-completo.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/auction/edicts"],
+      "falta": null
     },
     "auctionEdict": {
       "classe": "CADASTRO",

@@ -343,6 +343,15 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/inventory-items", corpo: { sku: `SKU-${n()}`, name: `Item ${n()}`, unit: "un", purchasePrice: 10, salePrice: 12 } }),
     campos: { price: ["purchasePrice", "salePrice"] },
   },
+  auctionRoundEdict: {
+    monta: async () => {
+      const repo = getMemoryImpoundRepositoryForTests();
+      const process = await repo.openFromRemovalAtomic({ tenantId, serviceOrderId: uuid(), profileId: uuid(), originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: new Date(), actorId: undefined });
+      await repo.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "ACTIVE_CUSTODY", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined } });
+      return { rota: `/impound-processes/${process.id}/auction/edicts`, corpo: { round_number: 1, edict_reference: "EDITAL-1", classification: "CONSERVED", published_at: "2026-01-01", business_days: 15 } };
+    },
+    campos: { classification: ["classification"], published_at: ["published_at"], business_days: ["business_days"] },
+  },
   auctionEdict: {
     monta: async () => ({ rota: "/auction-events", corpo: { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2027-02-01", branch_id: await filial(), edict_on: "2027-01-10" } }),
     campos: { branch_id: ["branch_id"], edict_date: ["edict_on"] },
