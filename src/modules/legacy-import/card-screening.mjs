@@ -8,12 +8,6 @@ const PAYMENT_CREDENTIAL_COLUMNS = {
   plataforma: new Set(["pl_token", "pl_secretkey", "pl_tokensandbox", "pl_secretkeysandbox"]),
   plataforma_pessoa: new Set(["pp_token", "pp_secretkey", "pp_tokensandbox", "pp_secretkeysandbox"]),
 };
-const GATEWAY_IDENTIFIERS = new Set([
-  "conta_corrente.cc_idtransaction", "conta_corrente.cc_bloq_digitableline",
-  "conta_corrente.cc_bloq_barcode", "conta_corrente.cc_bloq_codegateway",
-  "contas.ct_idtransaction", "contas.ct_bloq_digitableline",
-  "contas.ct_bloq_barcode", "contas.ct_bloq_codegateway",
-]);
 /** @type {readonly ["card_last4"]} */
 export const CC_JSON_DERIVED_FIELDS = ["card_last4"];
 const CARD_NUMBER_FIELD = /^(?:cardnumber|numerocartao|pan)$/;
@@ -221,7 +215,6 @@ export function sanitizeLegacyCardRow(row, table = "", occurrences = []) {
         return result === parsed ? value : JSON.stringify(result);
       }
       if (CARD_LABEL.test(value)) return redact();
-      if (depth === 0 && GATEWAY_IDENTIFIERS.has(table + "." + column) && /^\d+$/.test(value)) return value;
       const formatClass = depth === 0 ? legacyCarrierFormatClass(column) : "none";
       const benignIdentifier = isOwnFormatIdentifier(value, formatClass);
       const ambiguousCard = benignIdentifier && formatClass === "cnpj_cpf" && isCardCandidate(value.replace(/\D/g, ""));

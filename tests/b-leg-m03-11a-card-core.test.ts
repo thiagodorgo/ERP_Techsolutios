@@ -28,11 +28,20 @@ test("neutral PAN is masked and reported without its value", () => {
   assert.deepEqual(occurrences, [{ table: "contas", column: "observation" }]);
 });
 
-test("known gateway identifier remains intact", () => {
+test("a gateway identifier without a PAN candidate remains intact", () => {
   const occurrences: Array<{ table: string; column: string }> = [];
-  const result = sanitizeLegacyCardRow({ ct_idtransaction: "4111111111111111" }, "contas", occurrences);
-  assert.equal(result.ct_idtransaction, "4111111111111111");
+  const id = "transaction-synthetic-f13";
+  const result = sanitizeLegacyCardRow({ ct_idtransaction: id }, "contas", occurrences);
+  assert.equal(result.ct_idtransaction, id);
   assert.deepEqual(occurrences, []);
+});
+
+test("gateway field names do not exempt a PAN candidate", () => {
+  const occurrences: Array<{ table: string; column: string }> = [];
+  const fixture = ["4111", "1111", "1111", "1111"].join("");
+  const result = sanitizeLegacyCardRow({ ct_idtransaction: fixture }, "contas", occurrences);
+  assert.equal(result.ct_idtransaction, "************1111");
+  assert.deepEqual(occurrences, [{ table: "contas", column: "ct_idtransaction" }]);
 });
 
 test("gateway identifier exemption never applies to nested untrusted data", () => {
