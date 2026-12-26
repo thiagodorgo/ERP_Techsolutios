@@ -162,3 +162,13 @@ test("F1: total de moedas acompanha os totais financeiros", async () => {
   const report = buildBillingReport([{ processId: "p", amount: "10.00", currency: "BRL" }]);
   assert.equal(report.currency, "BRL");
 });
+
+test("F1: relatório limita a página sem alterar os totais", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const source = { list: async () => [{ processId: "a", amount: "10.00", currency: "BRL", yardId: "y" }, { processId: "b", amount: "20.00", currency: "BRL", yardId: "y" }] };
+  const scopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" }, { limit: 1, offset: 1 });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].processId, "b");
+  assert.equal(result.totals.total, "30.00");
+});

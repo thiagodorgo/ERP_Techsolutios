@@ -9,9 +9,9 @@ export interface BillingSource {
 }
 export class BillingReportService {
   constructor(private readonly source: BillingSource, private readonly scopes: UserAccessScopeReader) {}
-  async list(actor: { tenantId: string; userId: string }, query: BillingVehiclesQuery) {
+  async list(actor: { tenantId: string; userId: string }, query: BillingVehiclesQuery, pagination?: { limit: number; offset: number }) {
     const scope = await resolveActorAccessScope(this.scopes, actor);
     const rows = await this.source.list(actor.tenantId, scope, query);
-    return { ...buildBillingReport(rows.filter((row) => canAccessRequiredYard(scope, row.yardId))), view: query.view, appliedFilters: { ...query } };
+    return { ...buildBillingReport(rows.filter((row) => canAccessRequiredYard(scope, row.yardId)), pagination), view: query.view, appliedFilters: { ...query } };
   }
 }
