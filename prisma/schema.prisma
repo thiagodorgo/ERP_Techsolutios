@@ -1962,6 +1962,8 @@ model MaintenanceOrderItem {
   id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String           @db.Uuid
   maintenance_order_id String           @db.Uuid
+  client_action_id String? @db.Uuid
+  client_action_fingerprint String? @db.Char(64)
   item_type            String // service|product|stock (app-level, SEM CHECK; labels SERVIÇO/PRODUTO/ESTOQUE)
   description          String
   unit_value           Decimal          @db.Decimal(12, 2) // coluna NOVA (invariante 12,2), diferente do cost legado 20,6
