@@ -20,6 +20,7 @@ export type LegacyMoneyExplanation = {
 };
 
 export type LegacyReconciliationSnapshot = {
+  readonly geographicProjection?: import("./importers/geographic.js").LegacyGeographyProjection;
   readonly batchId: string;
   tables: Array<{
     readonly sourceTable: string;
@@ -35,6 +36,7 @@ export type LegacyReconciliationSnapshot = {
     source: LegacyMoneyAmounts;
     target: LegacyMoneyAmounts;
   }>;
+  geography?: readonly { sourceTable: string; sourceKey: string; field: string; sourceValue: unknown; targetValue: unknown }[];
   moneyExplanations?: readonly LegacyMoneyExplanation[];
   fiscal: Array<{
     documentKey: string;
@@ -57,15 +59,17 @@ export type LegacyReconciliationSnapshot = {
 };
 
 export type LegacyReconciliationBlocker = {
-  readonly code: "MONEY_UNEXPLAINED" | "COUNT_UNEXPLAINED" | "FISCAL_UNEXPLAINED" | "MEDIA_REQUIRED_MISSING" | "PARITY_UNEXPLAINED";
+  readonly code: "GEOGRAPHY_FIELD_MISMATCH" | "MONEY_UNEXPLAINED" | "COUNT_UNEXPLAINED" | "FISCAL_UNEXPLAINED" | "MEDIA_REQUIRED_MISSING" | "PARITY_UNEXPLAINED";
   readonly dimension: string;
   readonly differenceCents?: string;
   readonly differenceCount?: number;
+  readonly sourceRef?: string;
 };
 
 export type LegacyReconciliationReport = {
-  readonly version: "legacy_reconciliation@1";
+  readonly version: "legacy_reconciliation@1" | "legacy_reconciliation@2";
   readonly batchId: string;
+  readonly geography?: Readonly<Record<string, number>>;
   readonly status: "ready" | "blocked";
   readonly counts: {
     readonly tables: readonly {

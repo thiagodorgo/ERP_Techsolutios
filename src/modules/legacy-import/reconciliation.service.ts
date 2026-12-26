@@ -7,7 +7,10 @@ export class LegacyReconciliationService {
   constructor(private readonly repository: LegacyReconciliationRepository) {}
 
   async generate(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
-    const report = reconcileLegacySnapshot(snapshot);
+    const geography = snapshot.geographicProjection
+      ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
+      : snapshot.geography;
+    const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
     await this.repository.save(tenantId, actorUserId, report);
     return report;
   }
@@ -19,7 +22,13 @@ export class LegacyReconciliationService {
     const rows = await this.repository.list(actor.tenantId, batchId);
     if (rows.length === 0) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
     const first = rows[0]!;
-    if (rows.some((row) => row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
+    const dimensions = first.report_version === "legacy_reconciliation@1"
+      ? ["counts", "money", "fiscal", "media", "parity"]
+      : first.report_version === "legacy_reconciliation@2"
+        ? ["counts", "money", "fiscal", "media", "parity", "geography"]
+        : [];
+    if (rows.length !== dimensions.length || new Set(rows.map((row) => row.dimension)).size !== dimensions.length ||
+        rows.some((row) => !dimensions.includes(row.dimension) || row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
       throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
     }
     return {
