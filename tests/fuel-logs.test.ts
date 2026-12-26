@@ -99,6 +99,14 @@ test("[F1] vencimento padrão respeita o dia brasileiro na virada UTC", async ()
   assert.equal(result.fuelLog.paymentDueDate, "2026-06-30");
 });
 
+test("[F1] reenvio com vencimento padrão explícito corresponde ao omitido", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T12:00:00Z", liters: 40, total_value: 200, odometer: 1400, client_action_id: randomUUID() };
+  const first = await service.create(actor, body);
+  const replay = await service.create(actor, { ...body, payment_due_date: "2026-07-01" });
+  assert.equal(replay.fuelLog.id, first.fuelLog.id);
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,

@@ -627,6 +627,8 @@ function clientActionConflictError(): FuelLogError {
 function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): ClientActionKey | undefined {
   const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
   if (clientActionId === undefined) return undefined;
+  const dueDate = body.payment_due_date ?? body.paymentDueDate;
+  const defaultDueDate = deriveBusinessDate(parseFueledAt(body.fueled_at ?? body.fueledAt));
 
   return {
     clientActionId: clientActionId.toLowerCase(),
@@ -648,7 +650,7 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       paymentMode: (body.payment_mode ?? body.paymentMode) as string | undefined,
-      paymentDueDate: (body.payment_due_date ?? body.paymentDueDate) as string | undefined,
+      paymentDueDate: dueDate === defaultDueDate ? undefined : dueDate as string | undefined,
     }),
   };
 }
