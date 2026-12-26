@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { ServiceQuoteYardScope } from "../financial-entries/financial-yard-scope-sql.js";
 
 export type ServiceQuoteActorContext = {
   readonly tenantId: string;
@@ -51,6 +52,9 @@ export type ListServiceQuoteInput = {
   readonly search?: string;
   readonly limit: number;
   readonly offset: number;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — presente só para quem é restrito a pátio (nunca para a organização inteira,
+  // nem na memória, que não guarda pátio nem concessão). A lista recorta na consulta, linhas e total.
+  readonly visibleTo?: ServiceQuoteYardScope;
 };
 
 export type ListServiceQuoteResult = {
