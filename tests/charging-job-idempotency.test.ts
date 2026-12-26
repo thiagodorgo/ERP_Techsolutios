@@ -87,6 +87,7 @@ if (!connectionString) {
       const process = await impound.create(actor, {
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
+        vehicle_plate: "ABC1D23", owner_name: "Proprietario Teste",
         vehicle_unidentified: true,
         unidentified_reason: "Aguardando vistoria de recepção",
         vehicle_brand: "Fiat",

@@ -137,7 +137,7 @@ async function seedProcess(input: { plate: string; renavam: string; yardId?: str
     // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
     vehicle_brand: "VW",
     vehicle_model: "Gol",
-    vehicle_color: "Prata",
+    vehicle_color: "Prata", owner_name: "Proprietario Teste",
     removal_document_number: "REM-2026-0001",
     yard_id: input.yardId ?? randomUUID(),
   });

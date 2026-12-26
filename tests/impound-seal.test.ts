@@ -22,7 +22,7 @@ const actor = (tenantId = randomUUID()): ImpoundActorContext => ({
 function body(seal?: string) {
   return {
     profile_id: randomUUID(), origin_authority: "Órgão", vehicle_plate: "ABC1D23",
-    vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Azul",
+    vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Azul", owner_name: "Proprietario Teste",
     removal_document_number: "REM-1", yard_id: randomUUID(),
     ...(seal ? { seal_number: seal } : {}),
   };

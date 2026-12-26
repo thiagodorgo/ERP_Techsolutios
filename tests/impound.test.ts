@@ -42,7 +42,7 @@ function setup() {
 const MINIMUM_ENTRY = {
   vehicle_brand: "Fiat",
   vehicle_model: "Uno",
-  vehicle_color: "Prata",
+  vehicle_color: "Prata", owner_name: "Proprietario Teste",
   removal_document_number: "REM-2026-0001",
   yard_id: randomUUID(),
 };
@@ -74,7 +74,7 @@ test("create: processo nasce IN_REMOVAL com evento de abertura (seq=1, head coer
 test("create sem origin_authority → 400 required_field", async () => {
   const service = setup();
   await assert.rejects(
-    () => service.create(actor(), { profile_id: randomUUID(), vehicle_plate: "ABC1D23" }),
+    () => service.create(actor(), { ...MINIMUM_ENTRY, profile_id: randomUUID(), vehicle_plate: "ABC1D23" }),
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "required_field",
   );
 });
@@ -82,7 +82,7 @@ test("create sem origin_authority → 400 required_field", async () => {
 test("create sem profile_id → 400 (profile NOT NULL)", async () => {
   const service = setup();
   await assert.rejects(
-    () => service.create(actor(), { origin_authority: "X", vehicle_plate: "ABC1D23" }),
+    () => service.create(actor(), { ...MINIMUM_ENTRY, origin_authority: "X", vehicle_plate: "ABC1D23" }),
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400,
   );
 });
@@ -145,7 +145,7 @@ test("unidentified=true + reason (sem placa) → OK", async () => {
 test("unidentified=true SEM reason → 400 unidentified_reason_required (CHECK identity no app)", async () => {
   const service = setup();
   await assert.rejects(
-    () => service.create(actor(), { profile_id: randomUUID(), origin_authority: "X", vehicle_unidentified: true }),
+    () => service.create(actor(), { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23", vehicle_unidentified: true }),
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "unidentified_reason_required",
   );
 });
