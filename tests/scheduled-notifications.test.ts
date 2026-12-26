@@ -80,6 +80,25 @@ test("T-87 fonte inexistente recebe 422 e a criação avulsa continua disponíve
   });
 });
 
+test("F24 preserva a ordem de manutenção como fonte do lembrete histórico", async () => {
+  await withScheduledApi(async ({ baseUrl }) => {
+    const tenantId = randomUUID();
+    const { getMemoryMaintenanceOrderRepositoryForTests } = await import("../src/modules/maintenance-orders/maintenance-order.service.js");
+    const order = await getMemoryMaintenanceOrderRepositoryForTests().create({
+      tenantId, vehicleId: randomUUID(), type: "preventiva", status: "agendada", description: "Próxima manutenção",
+    });
+    const result = await requestJson(baseUrl, "/api/v1/notifications/scheduled", {
+      method: "POST", headers: authHeaders(tenantId, randomUUID(), "manager"),
+      body: {
+        title: "Manutenção", message: "Verificar", visibility: "private", notify_at: "2999-01-01T09:00",
+        source_type: "maintenance_item", source_id: order.id,
+      },
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.equal(result.body.data.sourceId, order.id);
+  });
+});
+
 test("[NOTIF-03] notify_at naïve é ancorado ao fuso de negócio (America/Sao_Paulo, UTC-3)", async () => {
   await withScheduledApi(async ({ baseUrl }) => {
     const tenant = randomUUID();

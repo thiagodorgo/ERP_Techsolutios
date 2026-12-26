@@ -312,7 +312,10 @@ type ExpiryHarness = {
 function buildExpiryHarness(): ExpiryHarness {
   resetNotificationRuntimeForTests();
   const schedRepo = new InMemoryScheduledNotificationRepository();
-  const schedService = new ScheduledNotificationService(schedRepo, createMemoryNotificationService());
+  const policies = new InMemoryInsurancePolicyRepository();
+  const schedService = new ScheduledNotificationService(schedRepo, createMemoryNotificationService(), async (tenantId, type, id) =>
+    type === "insurance_policy" && Boolean(await policies.findById(tenantId, id)),
+  );
   const expiryCalls: Record<string, unknown>[] = [];
   const references: InsurancePolicyReferenceResolvers = {
     resolveVehicle: async (_actor, id) => id === VEHICLE_V || id === VEHICLE_W,
@@ -329,7 +332,7 @@ function buildExpiryHarness(): ExpiryHarness {
       });
     },
   };
-  return { service: new InsurancePolicyService(new InMemoryInsurancePolicyRepository(), references), schedService, schedRepo, expiryCalls };
+  return { service: new InsurancePolicyService(policies, references), schedService, schedRepo, expiryCalls };
 }
 
 test("[SEG-01] vencimento cria 1 ScheduledNotification PRIVADA (source_type/source_id/notify_at); dedupe ao editar (2× → 1)", async () => {
