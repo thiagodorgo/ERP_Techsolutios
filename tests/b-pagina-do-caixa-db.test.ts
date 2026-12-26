@@ -723,6 +723,15 @@ test("T-F2-02: people e toReview do historico respeitam o alcance por patio", op
   assert.equal(hist.total, 1);
   assert.deepEqual(hist.people.map((p) => p.id), [c.userId]);
   assert.deepEqual(hist.toReview, { count: 1, short: "10.00", over: "0.00" });
+
+  // Quem alcança os dois pátios e escolhe um vê a soma e as pessoas só dele.
+  await h.admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: yardB.id, created_by: c.userId, updated_by: c.userId } });
+  const both = historyOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/history", { headers: c.headers }));
+  assert.deepEqual(both.toReview, { count: 2, short: "10.00", over: "55.00" });
+  const chosen = historyOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/history?yard_id=${yardB.id}`, { headers: c.headers }));
+  assert.equal(chosen.total, 1);
+  assert.deepEqual(chosen.people.map((p) => p.id), [outsider]);
+  assert.deepEqual(chosen.toReview, { count: 1, short: "0.00", over: "55.00" });
 });
 
 test("T-13: patio desativado diz o estado do quadro", opcoes(120_000), async () => {
