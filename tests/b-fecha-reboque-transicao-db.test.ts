@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 
 async function fixture() {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL obrigatório");
@@ -18,7 +19,10 @@ async function fixture() {
   await db.legacyRecordMap.create({ data: { tenant_id: tenant.id, source_system: "patio_legacy", source_table: "reboques", source_key: "1", source_key_normalized: "1", target_model: "ProviderVehicle", target_id: vehicle.id, relation_type: "1:1", import_batch_id: batch.id } });
   const user = await db.user.create({ data: { tenant_id: tenant.id, name: "Operador", email: `${suffix}@example.invalid` } });
   await db.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
-  const role = await db.role.findFirstOrThrow({ where: { key: "tenant_admin", tenant_id: null } });
+  // Papel próprio da organização: o teste não depende da semeadura dos papéis globais.
+  const role = await db.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
+  const permission = await ensurePermission(db as never, "provider_vehicles:update");
+  await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
   await db.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: role.id } });
   const authorizations = [{ va_id: "1", va_empresa: "8", va_placa_reboque: "ABC1234", va_liberado_ate: "2099-01-01", va_apagado: "N" }];
   return { db, tenant, branch, vehicle, user, authorizations, mapping: { "8": branch.id } };
@@ -64,7 +68,7 @@ test("T-03 aplicação exige operador autorizado, registra auditoria e não sobr
     const request = { tenantId: f.tenant.id, operatorId: f.user.id, authorization: "aprovação para recuperação", authorizations: f.authorizations, mapping: f.mapping };
     await assert.rejects(() => applyTransition(f.db, { ...request, operatorId: randomUUID() }));
     const otherUser = await f.db.user.create({ data: { tenant_id: f.tenant.id, name: "Sem alcance", email: `${randomUUID()}@example.invalid` } });
-    const role = await f.db.role.findFirstOrThrow({ where: { key: "tenant_admin", tenant_id: null } });
+    const role = await f.db.role.findFirstOrThrow({ where: { key: "tenant_admin", tenant_id: f.tenant.id } });
     await f.db.userRoleAssignment.create({ data: { tenant_id: f.tenant.id, user_id: otherUser.id, role_id: role.id } });
     await assert.rejects(() => applyTransition(f.db, { ...request, operatorId: otherUser.id }), /reboque_fora_do_alcance/);
     assert.equal((await f.db.providerVehicle.findUniqueOrThrow({ where: { id: f.vehicle.id } })).authorized_until, null);
