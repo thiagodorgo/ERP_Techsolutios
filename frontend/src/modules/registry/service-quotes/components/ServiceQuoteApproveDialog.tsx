@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { CepField } from "../../../../components/patterns/CepField";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Accordion, Alert, Button, Input, Modal } from "../../../../components/ui";
 import { WorkOrderYardField } from "../../../work-orders/components/WorkOrderForm";
 import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
@@ -82,6 +82,7 @@ export function ServiceQuoteApproveDialog({
   readonly onClose: () => void;
 }) {
   const [rule, setRule] = useState<DestinationRule | "loading">(destinationRule ?? "loading");
+  const cepFill = useCepFill();
   const [form, setForm] = useState<FormState>({});
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ApproveFormField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -198,8 +199,8 @@ export function ServiceQuoteApproveDialog({
           onValueChange={(value) => update("serviceZipCode", value)}
           line={{ value: form.serviceAddress ?? "", onChange: (value) => update("serviceAddress", value) }}
           onFound={(found) => {
-            if (found.cidade) update("serviceCity", found.cidade);
-            if (found.uf) update("serviceState", found.uf);
+            update("serviceCity", cepFill("serviceCity", form.serviceCity ?? "", found.cidade));
+            update("serviceState", cepFill("serviceState", form.serviceState ?? "", found.uf));
           }}
         />
       </div>
@@ -239,8 +240,8 @@ export function ServiceQuoteApproveDialog({
           onValueChange={(value) => update("destinationZipCode", value)}
           line={{ value: form.destinationAddress ?? "", onChange: (value) => update("destinationAddress", value) }}
           onFound={(found) => {
-            if (found.cidade) update("destinationCity", found.cidade);
-            if (found.uf) update("destinationState", found.uf);
+            update("destinationCity", cepFill("destinationCity", form.destinationCity ?? "", found.cidade));
+            update("destinationState", cepFill("destinationState", form.destinationState ?? "", found.uf));
           }}
         />
       </div>

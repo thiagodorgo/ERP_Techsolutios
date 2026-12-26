@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
-import { CepField } from "../../../../components/patterns/CepField";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { normalizeDigits } from "../../../../lib/mascaras-br";
 import { validateCustomer } from "../customers.adapter";
@@ -48,6 +48,7 @@ export function CustomerFormModal({
   const [phone, setPhone] = useState(customer?.phone ?? "");
   const [email, setEmail] = useState(customer?.email ?? "");
   const [address, setAddress] = useState(customer?.address ?? "");
+  const cepFill = useCepFill();
   const [city, setCity] = useState(customer?.city ?? "");
   const [state, setState] = useState(customer?.state ?? "");
   const [zipCode, setZipCode] = useState(customer?.zipCode ?? "");
@@ -136,8 +137,8 @@ export function CustomerFormModal({
               aria-invalid={fieldErrors.zipCode ? true : undefined}
               aria-describedby={fieldErrors.zipCode ? `${FIELD_ID.zipCode}-error` : undefined}
               onFound={(found) => {
-                if (found.cidade) setCity(found.cidade);
-                if (found.uf) setState(found.uf);
+                setCity(cepFill("cidade", city, found.cidade));
+                setState(cepFill("uf", state, found.uf));
               }}
             />
             {fieldErrors.zipCode ? (

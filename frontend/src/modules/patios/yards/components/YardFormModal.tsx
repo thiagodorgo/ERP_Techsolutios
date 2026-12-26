@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useRef, useState } from "react";
 
-import { CepField } from "../../../../components/patterns/CepField";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import {
@@ -98,6 +98,7 @@ export function YardFormModal({
   const [legalName, setLegalName] = useState(textOrEmpty(yard?.legalName));
   const [tradeName, setTradeName] = useState(textOrEmpty(yard?.tradeName));
   const [cityIbgeCode, setCityIbgeCode] = useState(textOrEmpty(yard?.cityIbgeCode));
+  const cepFill = useCepFill();
   const [street, setStreet] = useState(textOrEmpty(yard?.street));
   const [addressNumber, setAddressNumber] = useState(textOrEmpty(yard?.addressNumber));
   const [addressComplement, setAddressComplement] = useState(textOrEmpty(yard?.addressComplement));
@@ -349,11 +350,11 @@ export function YardFormModal({
               aria-invalid={fieldErrors.zipCode ? true : undefined}
               aria-describedby={fieldErrors.zipCode ? `${FIELD_ID.zipCode}-error` : undefined}
               onFound={(found) => {
-                if (found.logradouro) setStreet(found.logradouro);
-                if (found.bairro) setAddressNeighborhood(found.bairro);
-                if (found.cidade) setAddressCity(found.cidade);
-                if (found.uf) setAddressState(found.uf);
-                if (found.ibge) setCityIbgeCode(found.ibge);
+                setStreet(cepFill("logradouro", street, found.logradouro));
+                setAddressNeighborhood(cepFill("bairro", addressNeighborhood, found.bairro));
+                setAddressCity(cepFill("cidade", addressCity, found.cidade));
+                setAddressState(cepFill("uf", addressState, found.uf));
+                setCityIbgeCode(cepFill("ibge", cityIbgeCode, found.ibge));
               }}
             />
             {fieldErrors.zipCode ? (

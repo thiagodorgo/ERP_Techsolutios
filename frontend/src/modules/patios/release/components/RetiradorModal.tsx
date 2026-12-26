@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 import { Alert, Button, Input, Modal, Select, formatBrazilianPostalCode } from "../../../../components/ui";
-import { CepField } from "../../../../components/patterns/CepField";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessPartyDto, ProcessesApiContext } from "../../processes/processes.types";
 import type { CepAddress } from "../../../registry/geo/cep.types";
@@ -88,6 +88,7 @@ export function RetiradorModal({
   readonly onSubmit: (input: RecipientInput) => Promise<RetiradorFailure | null>;
   readonly onClose: () => void;
 }) {
+  const cepFill = useCepFill();
   const people = useProcessPeople(context, processId);
   const [partyId, setPartyId] = useState("");
   const [values, setValues] = useState<Partial<Record<Field | "document" | "authorization", string>>>({});
@@ -119,7 +120,7 @@ export function RetiradorModal({
       ["recipientCity", address.cidade],
       ["recipientState", address.uf],
     ];
-    for (const [key, next] of found) if (next && asked(key)) type(key, next);
+    for (const [key, next] of found) if (next && asked(key)) type(key, cepFill(key, value(key), next));
   }
 
   function emptyRequired(all: boolean): Errors {

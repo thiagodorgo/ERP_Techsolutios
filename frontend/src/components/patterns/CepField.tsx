@@ -39,6 +39,16 @@ const rowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: 
 const statusStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
 const warningStyle: CSSProperties = { ...statusStyle, color: "var(--color-status-warning)" };
 
+/** Conserva o que foi digitado e permite atualizar valores preenchidos pela busca anterior. */
+export function useCepFill() {
+  const filled = useRef<Record<string, string>>({});
+  return (key: string, current: string, next: string): string => {
+    if (!next || (current.trim() && current !== filled.current[key])) return current;
+    filled.current[key] = next;
+    return next;
+  };
+}
+
 export function cepAddressLine(address: CepAddress, withCity = false): string {
   const street = [address.logradouro, address.bairro].filter(Boolean).join(", ");
   if (!withCity) return street;

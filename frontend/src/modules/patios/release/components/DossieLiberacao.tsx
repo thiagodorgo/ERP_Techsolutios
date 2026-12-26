@@ -2,7 +2,7 @@ import { UserCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
-import { CepField } from "../../../../components/patterns/CepField";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Badge, Button, Card, Checkbox, Input } from "../../../../components/ui";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessesApiContext } from "../../processes/processes.types";
@@ -74,6 +74,7 @@ export function DossieLiberacao({
   // Rascunhos: null = segue o que está gravado, e a atualização automática não apaga o que a pessoa digitou.
   const [draftParty, setDraftParty] = useState<string | null>(null);
   const [draftInvoice, setDraftInvoice] = useState<InvoiceRecipientRole | null>(null);
+  const cepFill = useCepFill();
   const [typed, setTyped] = useState<RecipientContactInput>({});
   const [authorization, setAuthorization] = useState("");
   // A versão que estava na tela no primeiro toque. Fica presa enquanto houver rascunho: é ela que diz ao servidor o que esta
@@ -154,10 +155,10 @@ export function DossieLiberacao({
   /** O CEP preenche rua, bairro, cidade e UF de uma vez, como se tivessem sido digitados. */
   function fillByCep(address: { readonly logradouro: string; readonly bairro: string; readonly cidade: string; readonly uf: string }): void {
     const found: RecipientContactInput = {
-      ...(address.logradouro ? { recipientStreet: address.logradouro } : {}),
-      ...(address.bairro ? { recipientNeighborhood: address.bairro } : {}),
-      ...(address.cidade ? { recipientCity: address.cidade } : {}),
-      ...(address.uf ? { recipientState: address.uf } : {}),
+      ...(address.logradouro ? { recipientStreet: cepFill("recipientStreet", contactValue("recipientStreet"), address.logradouro) } : {}),
+      ...(address.bairro ? { recipientNeighborhood: cepFill("recipientNeighborhood", contactValue("recipientNeighborhood"), address.bairro) } : {}),
+      ...(address.cidade ? { recipientCity: cepFill("recipientCity", contactValue("recipientCity"), address.cidade) } : {}),
+      ...(address.uf ? { recipientState: cepFill("recipientState", contactValue("recipientState"), address.uf) } : {}),
     };
     touch();
     setContactOwner((held) => held ?? savedPartyId);

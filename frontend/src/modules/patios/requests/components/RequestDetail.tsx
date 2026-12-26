@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { StatePanel } from "../../../../components/patterns";
-import { CepField } from "../../../../components/patterns/CepField";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Input, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { actionMessage, contentEntries, formOf, missingIn, PENDING_LABELS, reasonOf, triagePatch } from "../requests.adapter";
@@ -38,6 +38,7 @@ export function RequestDetail({
   /** A fila mudou; `notice` aparece acima da lista (a linha pode sair do filtro). */
   readonly onChanged: (notice?: string) => void;
 }) {
+  const cepFill = useCepFill();
   const [load, setLoad] = useState<Load | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
@@ -230,8 +231,8 @@ export function RequestDetail({
               disabled={busy !== null}
               line={{ value: form.address, onChange: set("address") }}
               onFound={(found) => {
-                if (found.cidade) set("city")(found.cidade);
-                if (found.uf) set("state")(found.uf);
+                set("city")(cepFill("city", form.city, found.cidade));
+                set("state")(cepFill("state", form.state, found.uf));
               }}
             />
             <Input {...fieldProps("address", "Endereço da remoção")} maxLength={500} onChange={(event) => set("address")(event.target.value)} />

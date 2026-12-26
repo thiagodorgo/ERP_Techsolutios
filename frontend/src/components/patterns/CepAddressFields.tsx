@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { useState } from "react";
 
 import { Input } from "../ui";
-import { CepField } from "./CepField";
+import { CepField, useCepFill } from "./CepField";
 import type { CepApiContext } from "../../modules/registry/geo/cep.types";
 
 // B-LEG-M12-01 (emenda ENDERECO-E-CEP, item 2) — componente ÚNICO de endereço, na biblioteca.
@@ -48,6 +48,7 @@ const EMPTY: AddressFormValue = {
 };
 
 export function CepAddressFields({ context, value, onChange, disabled }: CepAddressFieldsProps) {
+  const cepFill = useCepFill();
   const [fields, setFields] = useState<AddressFormValue>({ ...EMPTY, ...(value ?? {}) });
 
   function commit(next: AddressFormValue) {
@@ -79,12 +80,12 @@ export function CepAddressFields({ context, value, onChange, disabled }: CepAddr
               commit({
                 ...fields,
                 cep: address.cep,
-                logradouro: address.logradouro || fields.logradouro,
-                complemento: fields.complemento || address.complemento,
-                bairro: address.bairro || fields.bairro,
-                cidade: address.cidade || fields.cidade,
-                uf: address.uf || fields.uf,
-                ibge: address.ibge || fields.ibge,
+                logradouro: cepFill("logradouro", fields.logradouro, address.logradouro),
+                complemento: cepFill("complemento", fields.complemento, address.complemento),
+                bairro: cepFill("bairro", fields.bairro, address.bairro),
+                cidade: cepFill("cidade", fields.cidade, address.cidade),
+                uf: cepFill("uf", fields.uf, address.uf),
+                ibge: cepFill("ibge", fields.ibge, address.ibge),
               })
             }
           />
