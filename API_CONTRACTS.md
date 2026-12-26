@@ -805,6 +805,9 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
     `{ data: [Item], pagination: { total, limit, offset } }`. Sem `status`, os juntados a outro ficam fora. Ordem: com informação
     nova; em aberto, do mais antigo; os demais, do mais recente.
   - `GET /authority-removals/:callId` (`read`) → `{ data: Detalhe }`. Aberto por quem aceita, tira a marca de informação nova.
+  - `GET /authority-removals/:callId/handoff` (`read`) → `{ data: { call, workOrder, dispatch, timeline } }`;
+    OS e despacho podem ser nulos. O evento leva tipo, situação anterior e posterior, autor e instante; não leva texto livre
+    nem metadados. A leitura não altera o chamado e recusa outro pátio ou organização com 404.
   - `GET /authority-removals/:callId/options` (`receive`) → `{ data: { yards: [{ id, name }], services: [{ id, name }] } }`.
   - `PATCH /authority-removals/:callId/triage` (`receive`) com `expectedUpdatedAt` (obrigatório) e `ownerName`, `plate`,
     `vehicleModel`, `vehicleColor`, `address`, `city`, `state`, `latitude` + `longitude`, `yardId`, `serviceCatalogId`: ausente

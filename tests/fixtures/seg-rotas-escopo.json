@@ -47,6 +47,7 @@
   "GET /api/v1/authority-credentials": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/authority-removals": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/authority-removals/:callId": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
+  "GET /api/v1/authority-removals/:callId/handoff": {"escopo":"PATIO","prova":"src/modules/authority/authority-removal-queue.repository.ts#canAccessScopedResource"},
   "GET /api/v1/authority-removals/:callId/options": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/authority-removals/preferences": {"escopo":"NA","motivo":"SESSAO_PROPRIA: preferência de alarme do próprio usuário da sessão na fila de pedidos"},
   "GET /api/v1/authority-units": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
