@@ -10,7 +10,7 @@ import { entryDateInputValue, entryDateToIso } from "../processes.adapter";
 import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", alignItems: "start", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 // B-CORRECAO-DEPOIS-DA-SAIDA — passagem encerrada: a pessoa sabe antes de salvar que a nova data não mexe na cobrança.
@@ -126,7 +126,7 @@ export function EditarProcessoModal({
   return (
     <Modal title="Corrigir dados do processo" open onClose={onClose} size="lg">
       <form onSubmit={submit} noValidate>
-        <div style={gridStyle}>
+        <div className="work-order-form-grid" style={gridStyle}>
           <Input label="Placa" value={plate} maxLength={16} onChange={(event) => setPlate(event.target.value.toUpperCase())} />
           <div>
           <Select label="Tipo de veículo" value={vehicleTypeId} aria-invalid={vehicleTypeError ? true : undefined} onChange={(event) => { setVehicleTypeId(event.target.value); setVehicleTypeError(null); }}>

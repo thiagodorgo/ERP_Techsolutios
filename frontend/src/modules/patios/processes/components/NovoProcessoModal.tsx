@@ -400,7 +400,7 @@ export function NovoProcessoModal({
   const timesWarning = removalTimesWarning(form.removalCalledTime, form.removalArrivalTime);
 
   const vehicleStep = (
-    <div style={gridStyle}>
+    <div className="work-order-form-grid" style={gridStyle}>
       <h3 style={sectionTitle}>Veículo</h3>
       <div style={fullWidth}>
         <Checkbox label="Bem não identificado (sem placa, chassi e RENAVAM legíveis)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
@@ -466,7 +466,7 @@ export function NovoProcessoModal({
   );
 
   const originStep = (
-    <div style={gridStyle}>
+    <div className="work-order-form-grid" style={gridStyle}>
       <h3 style={sectionTitle}>Quem pediu a remoção</h3>
       <Field
         error={fieldError("profileId")}
