@@ -100,3 +100,19 @@ test("serviço de despacho recusa ação de outro técnico como conflito", async
   assert.equal(result.conflicts[0]?.error?.reason, "not_assigned_to_actor");
   assert.equal(effects, 0);
 });
+
+test("entrada com permissão apenas de despacho não devolve recibo de OS após revogação", async () => {
+  const { resetMobileWorkOrderSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+  resetMobileWorkOrderSyncRuntimeForTests();
+  const actor = { tenantId: "org", userId: "revogado", roles: ["field_technician"], permissions: ["work_orders:status", "field_dispatch:update"] };
+  let calls = 0;
+  const service = { setMileage: async () => { calls++; return { id: "os", createdAt: new Date(), updatedAt: new Date() }; } };
+  const body = { actions: [{ client_action_id: "replay-revogado", type: "work_order.mileage", payload: { work_order_id: "os", mileage_start: 10 } }] };
+  const first = await syncMobileWorkOrderActions(actor as never, body, async () => service as never);
+  assert.equal(first.summary.accepted, 1);
+  const revoked = { ...actor, permissions: ["field_dispatch:update"] };
+  const replay = await syncMobileWorkOrderActions(revoked as never, body, async () => service as never);
+  assert.equal(replay.rejected[0]?.error?.reason, "permission_required");
+  assert.equal(replay.summary.already_applied, 0);
+  assert.equal(calls, 1);
+});

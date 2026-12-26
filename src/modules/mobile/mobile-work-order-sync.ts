@@ -133,7 +133,7 @@ export async function syncMobileWorkOrderActions(
     const receiptKey = buildReceiptKey(actor, action.client_action_id);
     const existingReceipt = syncReceipts.get(receiptKey);
 
-    if (existingReceipt && action.type !== "field_dispatch.status_change") {
+    if (existingReceipt && action.type !== "field_dispatch.status_change" && mayReplayCachedAction(actor, action.type)) {
       if (existingReceipt.fingerprint !== fingerprint) {
         conflicts.push(buildIdempotencyConflict(action, existingReceipt.result));
         continue;
@@ -221,6 +221,19 @@ function assertSyncActor(actor: AuthenticatedActor | undefined): asserts actor i
       "One of these permissions is required: work_orders:create, work_orders:status, work_orders:assign, field_dispatch:update.",
     );
   }
+}
+
+// O envelope também aceita apenas permissão de despacho. Nunca devolva o estado de um recibo de OS
+// antes de confirmar que a permissão da própria ação continua vigente. A pré-entrada tem guardas e
+// escopo próprios no serviço e deve passar por ele novamente, não pelo cache do processo.
+function mayReplayCachedAction(actor: AuthenticatedActor, type: string): boolean {
+  if (type === WORK_ORDER_CREATE_ACTION_TYPE) return actor.permissions.includes("work_orders:create");
+  if (type === "work_order.assign") return actor.permissions.includes("work_orders:assign");
+  if (type === "work_order.approval_request") return actor.permissions.includes(APPROVAL_REQUEST_PERMISSION);
+  if (type === "work_order.mileage" || type === "work_order.unable_to_start" || type === "work_order.status_change") {
+    return actor.permissions.includes("work_orders:status");
+  }
+  return false;
 }
 
 function parseSyncRequest(body: unknown): {
