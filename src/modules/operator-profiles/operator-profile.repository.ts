@@ -12,8 +12,7 @@ import { OperatorProfileError } from "./operator-profile.types.js";
 export interface OperatorProfileRepository {
   create(input: CreateOperatorProfileInput): Promise<OperatorProfile>;
   list(input: ListOperatorProfileInput): Promise<ListOperatorProfileResult>;
-  // B-SEG-USUARIO-ALVO B1 — userIds do tenant (para o alcance em lote da lista) e perfis por id (para o
-  // filtro de custódia do estoque), sem o portão de alcance.
+  // Candidatos da organização para a decisão em lote no serviço.
   listUserIds(tenantId: string): Promise<readonly string[]>;
   findByIds(tenantId: string, profileIds: readonly string[]): Promise<readonly OperatorProfile[]>;
   findById(tenantId: string, profileId: string): Promise<OperatorProfile | undefined>;
@@ -62,9 +61,10 @@ export class InMemoryOperatorProfileRepository implements OperatorProfileReposit
   }
 
   async list(input: ListOperatorProfileInput): Promise<ListOperatorProfileResult> {
+    const allowed = input.userIds && new Set(input.userIds);
     const filtered = this.sorted()
       .filter((profile) => profile.tenantId === input.tenantId)
-      .filter((profile) => input.userIds === undefined || input.userIds.includes(profile.userId))
+      .filter((profile) => !allowed || allowed.has(profile.userId))
       .filter((profile) => input.isActive === undefined || profile.isActive === input.isActive)
       .filter((profile) => input.hasConsent === undefined || profile.trackingConsent === input.hasConsent)
       .filter((profile) => matchesSearch(profile, input.search));

@@ -218,9 +218,14 @@ export class TelemetryService {
       }
     }
 
+    if (!latestByProfile.size) return [];
+    const service = await this.resolveOperatorProfileService();
+    const profiles = await service.readableProfiles(actor, [...latestByProfile.keys()]); // usuario-alvo=telemetria-aparelhos
     const views: DeviceView[] = [];
     for (const [profileId, event] of latestByProfile.entries()) {
-      const label = await this.resolveLabel(actor, profileId);
+      const profile = profiles.get(profileId);
+      if (!profile) continue;
+      const label = profile.fullName?.trim() || "Profissional";
       views.push(toDeviceView(event, label));
     }
     return views;

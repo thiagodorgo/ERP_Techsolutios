@@ -163,8 +163,7 @@ export class OperatorProfileService {
     body: RawRecord,
     options: HolderConsentLock = {},
   ): Promise<OperatorProfile> {
-    // Carrega o atual (isolamento cross-tenant e perfil fora do alcance → 404) para resolver a transição
-    // de consentimento LGPD; a própria pessoa segue editando o próprio perfil sem exigir canManage (armadilha B1).
+    // A revogação pelo próprio titular no app não autoriza alterações cadastrais.
     const loaded = await this.loadReadable(actor, profileId);
     if (!loaded) {
       throw new OperatorProfileError(404, "OPERATOR_PROFILE_NOT_FOUND", "not_found", "Operator profile was not found.");
@@ -227,7 +226,7 @@ export class OperatorProfileService {
     options: HolderConsentLock = {},
   ): Promise<HolderConsentGrantResult> {
     const current = await this.get(actor, profileId);
-    if (current.userId !== actor.userId) {
+    if (!isSamePerson(current.userId, actor.userId)) {
       throw new OperatorProfileError(
         422,
         "OPERATOR_PROFILE_CONSENT_HOLDER_ONLY",
