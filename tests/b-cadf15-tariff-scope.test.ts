@@ -33,25 +33,27 @@ test("specific service retains its price when an all-services tariff has the sam
   assert.equal((await resolve())?.unitPrice, specific.unitPrice);
 });
 
-test("specific tariff wins over a newer general tariff", async () => {
+test("newer validity keeps precedence over service scope", async () => {
   const repository = new InMemoryTariffRepository();
   const service = new TariffService(repository);
   const id = "22222222-2222-4222-8222-222222222222";
   const specific = await service.create(actor, { ...base, serviceCatalogId: id, unitPrice: 23 });
-  await service.create(actor, { ...base, appliesToAllServices: true, validFrom: "2026-02-01", unitPrice: 99 });
+  const general = await service.create(actor, { ...base, appliesToAllServices: true, validFrom: "2026-02-01", unitPrice: 99 });
   const selected = await repository.findApplicable(actor.tenantId, id, undefined, new Set([base.priceTableId]), new Date("2026-06-01"));
-  assert.equal(selected?.id, specific.id);
+  assert.notEqual(general.id, specific.id);
+  assert.equal(selected?.id, general.id);
 });
 
-test("specific tariff wins over general tariff for the customer", async () => {
+test("customer specificity keeps precedence over service scope", async () => {
   const repository = new InMemoryTariffRepository();
   const service = new TariffService(repository);
   const id = "22222222-2222-4222-8222-222222222222";
   const customer = "33333333-3333-4333-8333-333333333333";
   const specific = await service.create(actor, { ...base, serviceCatalogId: id, unitPrice: 23 });
-  await service.create(actor, { ...base, appliesToAllServices: true, customerId: customer, unitPrice: 99 });
+  const general = await service.create(actor, { ...base, appliesToAllServices: true, customerId: customer, unitPrice: 99 });
   const selected = await repository.findApplicable(actor.tenantId, id, customer, new Set([base.priceTableId]), new Date("2026-06-01"));
-  assert.equal(selected?.id, specific.id);
+  assert.notEqual(general.id, specific.id);
+  assert.equal(selected?.id, general.id);
 });
 
 test("legacy all-services tariff does not change the previous specific-service selection", async () => {
