@@ -462,6 +462,13 @@ if (!connectionString) {
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 100, 100, 1, 'manual', 'draft') RETURNING id::text`,
         org, orc.catalogo2, workOrderId, createdBy,
       )) as Json[])[0]!.id as string;
+    // Orçamento JÁ APROVADO: a OS nasceu da aprovação (created_work_order_id), o work_order_id segue nulo.
+    const inserirAprovado = async (createdWorkOrderId: string | null, createdBy: string | null): Promise<string> =>
+      ((await admin.$queryRawUnsafe(
+        `INSERT INTO service_quotes (tenant_id, service_catalog_id, work_order_id, created_work_order_id, created_by, frozen_unit_price, frozen_total, quantity, price_source, status)
+         VALUES ($1::uuid, $2::uuid, NULL, $3::uuid, $4::uuid, 100, 100, 1, 'manual', 'approved') RETURNING id::text`,
+        org, orc.catalogo2, createdWorkOrderId, createdBy,
+      )) as Json[])[0]!.id as string;
 
     await t.test("rascunho sem OS: o autor vê, o colega do mesmo pátio não", async () => {
       const semOs = await gravou(autor, "POST", "/service-quotes", { service_catalog_id: orc.catalogo, quantity: 1, price_source: "manual", unit_price: 100, currency: "BRL" });
@@ -480,6 +487,19 @@ if (!connectionString) {
       assert.equal((await chamar(autor, "GET", `/service-quotes/${noB}`)).status, 200);
       assert.equal((await chamar(colega, "GET", `/service-quotes/${noB}`)).status, 200);
       assert.equal((await chamar(restritos["só do pátio A"]!, "GET", `/service-quotes/${noB}`)).status, 404);
+    });
+
+    await t.test("aprovado: a OS nova sem pátio fica só do autor", async () => {
+      const aprovadoSemPatio = await inserirAprovado(orc.wos.abertoSemPatio, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${aprovadoSemPatio}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${aprovadoSemPatio}`)).status, 404, "a OS nova ainda não tem pátio");
+    });
+
+    await t.test("aprovado: a OS nova guardada no pátio B passa aos do pátio B", async () => {
+      const aprovadoNoB = await inserirAprovado(orc.wos.guardaB, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${aprovadoNoB}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${aprovadoNoB}`)).status, 200);
+      assert.equal((await chamar(restritos["só do pátio A"]!, "GET", `/service-quotes/${aprovadoNoB}`)).status, 404);
     });
 
     await t.test("criar com OS fora do alcance: 404 work_order_not_found e nada nasce", async () => {

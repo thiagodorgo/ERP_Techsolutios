@@ -363,7 +363,8 @@ export class ServiceQuoteService {
     if (env.CORE_SAAS_PERSISTENCE !== "prisma") return true; // memória: toda a organização
     const scope = await resolveActorYardScope(actor);
     if (scope.organizationWide) return true;
-    const yardId = quote.workOrderId === undefined ? undefined : await resolveServiceQuoteOsYard(actor.tenantId, quote.workOrderId);
+    const effectiveWorkOrderId = quote.workOrderId ?? quote.createdWorkOrderId;
+    const yardId = effectiveWorkOrderId === undefined ? undefined : await resolveServiceQuoteOsYard(actor.tenantId, effectiveWorkOrderId);
     if (yardId === undefined) return quote.createdBy === actor.userId; // autor
     return scope.yardIds.has(yardId);
   }
