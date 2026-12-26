@@ -17,6 +17,10 @@ declare module "express-serve-static-core" {
 // Leitura não é recusada: a tela recomeça sozinha na organização nova.
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+export function permitsPersonalDataCompletion(method: string, path: string): boolean {
+  return method === 'PATCH' && path === '/users/me/personal-data';
+}
+
 export type AttachAuthenticatedActorOptions = {
   readonly acceptPasswordChangeSession?: boolean;
 };

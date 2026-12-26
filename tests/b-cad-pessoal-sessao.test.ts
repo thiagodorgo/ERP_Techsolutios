@@ -25,3 +25,10 @@ test("token de dados pessoais restritos preserva seu escopo na verificação", a
  test('sessão sem prazo vencido conserva os papéis', () => {
   assert.deepEqual(resolveAccessTokenScope(false, ['tenant_admin'], false), { roles: ['tenant_admin'], restricted: false });
 });
+
+ test('o portão restrito permite apenas PATCH de dados pessoais', async () => {
+  const { permitsPersonalDataCompletion } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  assert.equal(permitsPersonalDataCompletion('PATCH', '/users/me/personal-data'), true);
+  assert.equal(permitsPersonalDataCompletion('GET', '/users/me/personal-data'), false);
+  assert.equal(permitsPersonalDataCompletion('PATCH', '/users/me/personal-data/extra'), false);
+});
