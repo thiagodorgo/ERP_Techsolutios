@@ -45,6 +45,7 @@ export class PresentationService {
   ): Promise<PresentationListResult> {
     const state = parseState(query.state);
     const notified = parseNotified(query.notified);
+    const overdue = parseOverdue(query.overdue);
     const page = parsePositiveInteger(query.page, 1, 10_000);
     const pageSize = parsePositiveInteger(
       query.page_size ?? query.pageSize,
@@ -55,6 +56,7 @@ export class PresentationService {
       tenantId: actor.tenantId,
       state,
       notified,
+      overdue,
       limit: pageSize,
       offset: (page - 1) * pageSize,
       now,
@@ -336,5 +338,17 @@ function parseNotified(value: unknown): boolean | undefined {
     "PRESENTATION_INVALID",
     "invalid_notified",
     "notified must be true or false.",
+  );
+}
+
+function parseOverdue(value: unknown): boolean | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "true" || value === true) return true;
+  if (value === "false" || value === false) return false;
+  throw new PresentationError(
+    400,
+    "PRESENTATION_INVALID",
+    "invalid_overdue",
+    "overdue must be true or false.",
   );
 }

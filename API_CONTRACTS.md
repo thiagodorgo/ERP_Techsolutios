@@ -2336,7 +2336,7 @@ Os portões abaixo substituem `impound:read` e o par `impound:transition` + `rel
 
 | Método | Caminho | Permissões | Observação |
 |---|---|---|---|
-| GET | `/api/v1/impound-presentations` | `presentation:read` | Lista paginada, filtrada pelo escopo de pátio/autoridade antes da contagem; cada item inclui `version` e `overdue`, verdadeiro quando o prazo passou e a obrigação não foi apresentada nem anulada. |
+| GET | `/api/v1/impound-presentations` | `presentation:read` | Lista paginada, filtrada pelo escopo de pátio/autoridade antes da contagem; cada item inclui `version` e `overdue`, verdadeiro quando o prazo passou e a obrigação não foi apresentada nem anulada. O filtro opcional `overdue=true|false` aplica esse mesmo critério antes da contagem e da paginação e pode ser combinado com `notified=true|false`; valores inválidos retornam 400. |
 | POST | `/api/v1/impound-processes/:processId/presentations` | `impound:transition` + `release:process` + `presentation:read` | Cria a obrigação a partir da liberação para reparo; o terceiro portão preserva exatamente quem cria hoje. |
 | PATCH | `/api/v1/impound-processes/:processId/presentations/:presentationId` | `presentation:manage` | Corrige somente o prazo de obrigação aberta. Corpo `{due_at, reason, expected_version}`; motivo 5–500, versão positiva. Sucesso cria histórico append-only e incrementa `version`; versão antiga/obrigação fechada → 409; organização ou pátio fora do escopo → 404 uniforme; erro não deixa escrita parcial. |
 | POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/complete` | `presentation:manage` | Baixa como apresentado; não reabre custódia nem cria diária. |

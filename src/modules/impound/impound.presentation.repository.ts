@@ -23,6 +23,7 @@ export type PresentationListQuery = {
   readonly tenantId: string;
   readonly state?: PresentationState;
   readonly notified?: boolean;
+  readonly overdue?: boolean;
   readonly limit: number;
   readonly offset: number;
   readonly now: Date;
@@ -81,6 +82,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       if (row.tenantId !== input.tenantId) continue;
       const state = derivePresentationState(row, input.now);
       if (input.state && state !== input.state) continue;
+      if (input.overdue !== undefined && isPresentationOverdue(row, input.now) !== input.overdue) continue;
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
       if (!canAccessScopedResource(scope, { yardId: process.yardId })) continue;

@@ -105,6 +105,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
         SELECT ${input.tenantId}::uuid AS tenant_id,
                ${input.state ?? null}::text AS state,
                ${input.notified ?? null}::boolean AS notified,
+               ${input.overdue ?? null}::boolean AS overdue,
                ${input.now}::timestamptz AS now,
                ${input.limit}::int AS lim,
                ${input.offset}::int AS off
@@ -138,6 +139,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
              (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
              (params.state = 'PRESENTED' AND p.voided_at IS NULL AND p.presented_at IS NOT NULL) OR
              (params.state = 'VOIDED'    AND p.voided_at IS NOT NULL))
+           AND (params.overdue IS NULL OR params.overdue =
+             (p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at < params.now))
            AND (params.notified IS NULL OR
              (params.notified = true  AND pn.status = 'ISSUED') OR
              (params.notified = false AND (pn.id IS NULL OR pn.status <> 'ISSUED')))

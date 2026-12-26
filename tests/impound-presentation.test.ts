@@ -354,3 +354,30 @@ test("M05-08a atraso independente respeita prazo exato e encerramento", async ()
   const after = await scene.service.list(scene.user, {}, now);
   assert.equal((after.items.find((item) => item.presentation.id === first.presentation.id) as { overdue?: boolean })?.overdue, false);
 });
+
+test("M05-08a filtro de atraso combina emissão, limite e paginação antes da contagem", async () => {
+  const past = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(past);
+  const notified = await scene.add(past);
+  const first = await scene.add(new Date(past.getTime() + 1));
+  const second = await scene.add(new Date(past.getTime() + 2));
+  const atBoundary = await scene.add(now);
+  const closed = await scene.add(new Date(past.getTime() + 3));
+  await issueNotification(scene, notified.row.id, past);
+  await scene.service.complete(scene.user, closed.row.id, closed.presentation.id, now);
+
+  const allOverdue = await scene.service.list(scene.user, { overdue: "true" }, now);
+  assert.equal(allOverdue.total, 3);
+  assert.deepEqual(scene.idsOf(allOverdue), [notified.presentation.id, first.presentation.id, second.presentation.id].sort());
+  const page1 = await scene.service.list(scene.user, { overdue: "true", notified: "false", page: 1, page_size: 1 }, now);
+  const page2 = await scene.service.list(scene.user, { overdue: true, notified: false, page: 2, page_size: 1 }, now);
+  assert.equal(page1.total, 2);
+  assert.equal(page2.total, 2);
+  assert.deepEqual(page1.items.map((item) => item.presentation.id), [first.presentation.id]);
+  assert.deepEqual(page2.items.map((item) => item.presentation.id), [second.presentation.id]);
+  const notOverdue = await scene.service.list(scene.user, { overdue: "false" }, now);
+  assert.deepEqual(scene.idsOf(notOverdue), [atBoundary.presentation.id, closed.presentation.id].sort());
+  await assert.rejects(() => scene.service.list(scene.user, { overdue: "talvez" }, now),
+    (error: unknown) => error instanceof PresentationError && error.statusCode === 400 && error.reason === "invalid_overdue");
+});
