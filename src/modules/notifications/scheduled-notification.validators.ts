@@ -5,6 +5,7 @@ import {
   SCHEDULED_NOTIFICATION_VISIBILITIES,
   ScheduledNotificationError,
   type ScheduledNotificationStatus,
+  type ScheduledNotificationSourceType,
 } from "./scheduled-notification.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -99,13 +100,32 @@ export function parseCustomRecipientIds(value: unknown, visibility: string): str
 }
 
 // source_type OPCIONAL ∈ allowlist; ausente → 'manual' (avulsa). Contrato foundation p/ consumidores futuros.
-export function parseSourceType(value: unknown): string {
+export function parseSourceType(value: unknown): ScheduledNotificationSourceType {
   const normalized = optionalString(value)?.toLowerCase();
   if (normalized === undefined) return "manual";
   if (!SOURCE_TYPE_ALLOWLIST.has(normalized)) {
     throw new ScheduledNotificationError(400, "SCHEDULED_NOTIFICATION_INVALID", "invalid_source_type", "source_type is invalid.");
   }
-  return normalized;
+  return normalized as ScheduledNotificationSourceType;
+}
+
+export type ScheduledSourceLookup = (
+  tenantId: string, type: Exclude<ScheduledNotificationSourceType, "manual">, id: string,
+) => Promise<boolean>;
+
+export async function validateScheduledSource(
+  tenantId: string,
+  sourceType: ScheduledNotificationSourceType,
+  value: unknown,
+  exists: ScheduledSourceLookup,
+): Promise<string | undefined> {
+  if (sourceType === "manual") return parseOptionalUuid(value, "source_id");
+  const sourceId = optionalString(value);
+  if (!sourceId || !uuidPattern.test(sourceId) || !await exists(tenantId, sourceType, sourceId)) {
+    throw new ScheduledNotificationError(422, "SCHEDULED_NOTIFICATION_INVALID", "scheduled_notification_source_invalid",
+      "Selecione uma fonte existente nesta organização para agendar o aviso.");
+  }
+  return sourceId;
 }
 
 export function parseOptionalUuid(value: unknown, field: string): string | undefined {

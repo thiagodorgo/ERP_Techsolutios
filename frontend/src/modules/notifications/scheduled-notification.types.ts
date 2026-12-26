@@ -76,6 +76,7 @@ export type CentralScheduledNotificationView = {
 export type CentralScheduledNotificationStatusFilter = "all" | ScheduledNotificationStatus;
 
 export type CentralScheduledNotificationFilters = {
+  readonly invalidSource?: boolean;
   readonly status?: ScheduledNotificationStatus;
   readonly from?: string;
   readonly to?: string;
