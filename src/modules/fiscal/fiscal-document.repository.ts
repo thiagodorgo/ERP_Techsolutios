@@ -178,6 +178,7 @@ export type FiscalDocumentListQuery = {
   readonly issuedFrom?: Date;
   readonly issuedTo?: Date;
   readonly q?: string;
+  readonly searchPersonalName?: boolean;
   readonly sort?: "issued_at:asc" | "issued_at:desc";
   // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
   // sem grant ORGANIZATION não enxerga nada.
@@ -268,7 +269,7 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
     if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
     amounts.push(row.totalAmount);
   }
-  const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase())) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
+  const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase()))) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
   const ordered = [...filtered].sort((left, right) => {
     if (!left.issuedAt || !right.issuedAt) return (left.issuedAt ? -1 : right.issuedAt ? 1 : 0) || right.id.localeCompare(left.id);
     const delta = left.issuedAt.getTime() - right.issuedAt.getTime();

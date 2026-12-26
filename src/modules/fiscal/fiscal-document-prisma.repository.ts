@@ -282,7 +282,8 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const statusFilter = query.status === "PROCESSING" ? Prisma.sql`AND status IN ('PROCESSING', 'DRAFT', 'UNKNOWN')` : query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
       const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
       const issuedFilter = query.issuedFrom && query.issuedTo ? Prisma.sql`AND issued_at >= ${query.issuedFrom} AND issued_at <= ${query.issuedTo}` : Prisma.empty;
-      const searchFilter = query.q ? Prisma.sql`AND strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0` : Prisma.empty;
+      const searchFilter = query.q ? Prisma.sql`AND (strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0
+        OR (${query.searchPersonalName === true} AND strpos(lower(COALESCE(recipient_snapshot->>'displayName', '')), lower(${query.q})) > 0))` : Prisma.empty;
       // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
       const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
         : query.sort === "issued_at:desc" ? Prisma.sql`issued_at DESC NULLS LAST, id DESC`

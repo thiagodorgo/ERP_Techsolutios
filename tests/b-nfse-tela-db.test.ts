@@ -242,6 +242,24 @@ if (!connectionString) {
     // RLS sob role efêmera: o tenant alheio continua invisível na tabela crua.
     const role = await createEphemeralRole(client, connectionString);
     try {
+      const scopedService = new FiscalDocumentService(
+        new PrismaFiscalDocumentRepository(role.client),
+        new FiscalService(new RlsPrismaFiscalRepository(role.client)),
+        new RlsPrismaProcessPartyRoleRepository(role.client),
+        new PrismaFiscalYardAuthorizer(role.client),
+      );
+      const query = { q: "tomador", tenant_id: foreign.tenantId };
+      const withoutPersonal = await scopedService.listFiscalDocuments(actor, query);
+      assert.equal(withoutPersonal.pagination.totalItems, 0, "sem leitura pessoal a busca não revela nome");
+      assert.equal(withoutPersonal.totalAmountCents, 0);
+      const withPersonal = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+      const scopedList = await scopedService.listFiscalDocuments(withPersonal, query);
+      const scopedReport = await scopedService.reportFiscalDocuments(withPersonal, query);
+      assert.equal(scopedList.pagination.totalItems, 2, "pátio B e tenant forjado ficam fora");
+      assert.equal(scopedList.totalAmountCents, 16000);
+      assert.equal(scopedReport.items.length, 2);
+      assert.equal(scopedReport.totalAmountCents, 16000);
+      assert.ok(scopedReport.items.every((item) => item.yardId === ctx.yardId));
       const scoped = await withTenantRls(role.client, ctx.tenantId, async (tx: any) => {
         const own = await tx.$queryRaw<Array<{ n: number }>>`
           SELECT count(*)::int AS n FROM fiscal_documents WHERE tenant_id = ${ctx.tenantId}::uuid`;

@@ -369,3 +369,25 @@ test("T-02 M07-07: yard_id e page_size aplicam restrições, filtros de unidade 
     await assert.rejects(service.reportFiscalDocuments(who, bad), (e: {reason?: string}) => e.reason === "list_query_invalid");
   }
 });
+
+test("T-02 M07-07: busca por tomador exige leitura pessoal na lista e no relatório", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId, status: "CONFIRMED", number: "NF-77", totalAmount: "7.00" }) as never);
+  const service = serviceScoped([yardId]);
+  const ordinary = actor(tenantId);
+  const personal = { ...ordinary, permissions: [...ordinary.permissions, "parties:read_personal"] };
+  const query = { q: "tomador" };
+  for (const result of [await service.listFiscalDocuments(ordinary, query), await service.reportFiscalDocuments(ordinary, query)]) {
+    assert.equal(result.pagination.totalItems, 0);
+    assert.equal(result.totalAmountCents, 0);
+  }
+  for (const result of [await service.listFiscalDocuments(personal, query), await service.reportFiscalDocuments(personal, query)]) {
+    assert.equal(result.pagination.totalItems, 1);
+    assert.equal(result.totalAmountCents, 700);
+    assert.equal(JSON.stringify(result.items).includes("Tomador"), false, "o retrato pessoal não entra no DTO de lista");
+  }
+});

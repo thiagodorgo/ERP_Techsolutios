@@ -235,14 +235,14 @@ export class FiscalDocumentService {
     const query = parseFiscalDocumentListQuery(rawQuery);
     const scope = await this.yardAuthorizer.resolveAccessScope(actor);
     const scopeYardIds = scope.organizationWide ? null : [...scope.yardIds];
-    return this.documents.listPaginated(actor.tenantId, { ...query, scopeYardIds, now: new Date() });
+    return this.documents.listPaginated(actor.tenantId, { ...query, searchPersonalName: actor.permissions.includes("parties:read_personal"), scopeYardIds, now: new Date() });
   }
 
   async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
     const query = parseFiscalDocumentListQuery(rawQuery);
     const scope = await this.yardAuthorizer.resolveAccessScope(actor);
     const result = await this.documents.listPaginated(actor.tenantId, {
-      ...query, page: 1, pageSize: 100, scopeYardIds: scope.organizationWide ? null : [...scope.yardIds], now: new Date(),
+      ...query, searchPersonalName: actor.permissions.includes("parties:read_personal"), page: 1, pageSize: 100, scopeYardIds: scope.organizationWide ? null : [...scope.yardIds], now: new Date(),
     });
     if (result.pagination.totalItems > 100) {
       throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
