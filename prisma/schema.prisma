@@ -1919,6 +1919,8 @@ model FuelLog {
   // Ω4C PR-05 — MARCAÇÃO do posto (enum-app internal|external validado na app, SEM CHECK).
   // Default 'external' faz backfill semanticamente correto das linhas legadas (D-Ω4C-FUEL-STATION-TYPE).
   station_type  String         @default("external")
+  payment_mode  String         @default("not_informed")
+  payment_due_date DateTime?   @db.Date
   // Ω4C PR-05 — fornecedor do abastecimento EXTERNO (nullable; INTERNO/legado ficam NULL).
   // FK COMPOSTA (tenant_id, supplier_id) -> suppliers RESTRICT (D-Ω4C-FUEL-SUPPLIER).
   supplier_id   String?        @db.Uuid
@@ -1996,6 +1998,8 @@ model MaintenanceOrderItem {
   id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String           @db.Uuid
   maintenance_order_id String           @db.Uuid
+  client_action_id String? @db.Uuid
+  client_action_fingerprint String? @db.Char(64)
   item_type            String // service|product|stock (app-level, SEM CHECK; labels SERVIÇO/PRODUTO/ESTOQUE)
   description          String
   unit_value           Decimal          @db.Decimal(12, 2) // coluna NOVA (invariante 12,2), diferente do cost legado 20,6

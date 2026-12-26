@@ -185,6 +185,8 @@ export type CreateFinancialTitleForSourceInput = {
 export type UpdateFinancialTitleInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
+  /** Uso interno pela origem; o PATCH público não aceita trocar o tipo. */
+  readonly partyType?: string;
   readonly partyId?: string;
   readonly partyName?: string;
   readonly document?: string;
@@ -193,6 +195,9 @@ export type UpdateFinancialTitleInput = {
   readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount?: number;
+  /** Uso interno da origem; o PATCH público não aceita emissão/competência. */
+  readonly issueDate?: Date;
+  readonly competencia?: string;
   readonly dueDate?: Date;
   readonly accountId?: string;
   // B-LEG-M04-02b (§3.6) — PATCH: ausente = não muda (não há "limpar").

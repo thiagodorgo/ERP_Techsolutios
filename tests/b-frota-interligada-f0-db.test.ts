@@ -20,12 +20,12 @@ import test, { after } from "node:test";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { assertApplicationNamePropagated, buildApplicationName, dropHarnessObjects, runHarnessDdl, withApplicationName } from "./helpers/pg-barrier.js";
+import { assertApplicationNamePropagated, buildApplicationName, countBlockedStatements, dropHarnessObjects, runHarnessDdl, withApplicationName } from "./helpers/pg-barrier.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("frota-interligada-f0");
-const GRANTED = ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"] as const;
+const GRANTED = ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel", "maintenance_orders:create", "maintenance_orders:update", "screen:fleet.maintenance"] as const;
 const FALHA = "frota_f0_falha_forcada";
 
 type Json = Record<string, any>;
@@ -104,7 +104,7 @@ if (!databaseUrl) {
    * Falha forçada no COMMIT (gatilho de restrição adiado): o ato inteiro já rodou, e só então o banco recusa. Vale só
    * para a organização dada, e some no fim do caso.
    */
-  async function falhandoNoCommit<T>(w: { readonly tenantId: string }, tabela: "fuel_logs" | "stock_movements", work: () => Promise<T>): Promise<T> {
+  async function falhandoNoCommit<T>(w: { readonly tenantId: string }, tabela: "fuel_logs" | "stock_movements" | "maintenance_order_items" | "financial_titles", work: () => Promise<T>): Promise<T> {
     const nome = `${FALHA}_${randomUUID().slice(0, 8)}`;
     let erroDoCorpo: unknown;
     try {
@@ -209,6 +209,252 @@ if (!databaseUrl) {
     server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(memStore))).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  test("[FI-01-db] conta automática e replay no mesmo ato", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const request = {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
+      total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
+    };
+    const first = await call(w.autorA, "POST", "/fuel-logs", request);
+    const replay = await call(w.autorA, "POST", "/fuel-logs", request);
+    assert.deepEqual([first.status, replay.status], [201, 200], JSON.stringify([first.body, replay.body]));
+    assert.equal(first.body.data.id, replay.body.data.id);
+    const actual = await rows<{ amount: number; source_id: string; competencia: string }>(
+      `SELECT amount::float8 AS amount, source_id::text, competencia FROM financial_titles
+        WHERE tenant_id = $1::uuid AND source_type = 'fuel_log' AND deleted_at IS NULL`, w.tenantId,
+    );
+    assert.deepEqual(actual, [{ amount: 123.45, source_id: first.body.data.id, competencia: "2026-01" }]);
+  });
+
+  test("[FI-01] abastecer cria a conta na mesma transação, sem permissão de título", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const request = { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000, client_action_id: randomUUID() };
+    const failed = await falhandoNoCommit(w, "financial_titles", () => call(w.autorA, "POST", "/fuel-logs", request));
+    assert.ok(failed.status >= 400, JSON.stringify(failed));
+    const count = async () => rows<{ fuels: number; titles: number }>(
+      `SELECT (SELECT count(*)::int FROM fuel_logs WHERE tenant_id=$1::uuid) fuels,
+              (SELECT count(*)::int FROM financial_titles WHERE tenant_id=$1::uuid AND deleted_at IS NULL) titles`, w.tenantId,
+    );
+    assert.deepEqual(await count(), [{ fuels: 0, titles: 0 }]);
+    const created = await call(w.autorA, "POST", "/fuel-logs", request);
+    assert.equal(created.status, 201, JSON.stringify(created));
+    assert.deepEqual(await count(), [{ fuels: 1, titles: 1 }]);
+  });
+
+  test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000 });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    const titleIds = () => rows<{ id: string }>(`SELECT id::text FROM financial_titles WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid AND deleted_at IS NULL`, w.tenantId, created.body.data.id);
+    const first = await titleIds();
+    assert.equal(first.length, 1);
+    const disabled = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { is_active: false });
+    assert.equal(disabled.status, 200, JSON.stringify(disabled));
+    assert.deepEqual(await titleIds(), []);
+    const enabled = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { is_active: true });
+    assert.equal(enabled.status, 200, JSON.stringify(enabled));
+    const second = await titleIds();
+    assert.equal(second.length, 1);
+    assert.notEqual(second[0]!.id, first[0]!.id);
+  });
+
+  test("[FI-07-db] mês fechado recusa pela rota e não grava gasto nem conta", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, '2026-01', 'closed')`, w.tenantId);
+    const reply = await call(w.autorA, "POST", "/fuel-logs", {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
+      total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
+    });
+    assert.equal(reply.status, 422, JSON.stringify(reply));
+    assert.equal(reply.body.error?.reason, "period_closed");
+    const actual = await rows<{ fuels: number; titles: number }>(
+      `SELECT (SELECT count(*)::int FROM fuel_logs WHERE tenant_id = $1::uuid) fuels,
+              (SELECT count(*)::int FROM financial_titles WHERE tenant_id = $1::uuid) titles`, w.tenantId,
+    );
+    assert.deepEqual(actual, [{ fuels: 0, titles: 0 }]);
+  });
+
+  test("[FI-03-db] corrigir gasto corrige a conta", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    const changed = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
+    assert.equal(changed.status, 200, JSON.stringify(changed));
+    const actual = await rows<{ fuel: number; title: number }>(
+      `SELECT f.total_value::float8 AS fuel, t.amount::float8 AS title FROM fuel_logs f
+       JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL
+       WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id,
+    );
+    assert.deepEqual(actual, [{ fuel: 100, title: 100 }]);
+  });
+
+  test("[FI-05-db] conta com pagamento recusa correção e desfaz gasto pela rota", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", {
+      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    await admin.$executeRawUnsafe(`UPDATE financial_titles SET paid_amount=10, status='partially_paid' WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid`, w.tenantId, created.body.data.id);
+    const refused = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
+    assert.equal(refused.status, 409, JSON.stringify(refused));
+    assert.equal(refused.body.error?.reason, "fleet_cost_already_paid");
+    const actual = await rows<{ fuel: number; title: number; paid: number }>(
+      `SELECT f.total_value::float8 AS fuel, t.amount::float8 AS title, t.paid_amount::float8 AS paid FROM fuel_logs f
+       JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL
+       WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id,
+    );
+    assert.deepEqual(actual, [{ fuel: 123.45, title: 123.45, paid: 10 }]);
+  });
+
+  test("[FI-05-db] abatimento ou cheque pendente impede alteração do custo", async () => {
+    for (const kind of ["abatement", "cheque"] as const) {
+      const w = await seedFrota();
+      await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+      const created = await call(w.autorA, "POST", "/fuel-logs", {
+        vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+      });
+      assert.equal(created.status, 201, JSON.stringify(created));
+      const fuelId = created.body.data.id;
+      const titleId = await one(`SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid AND deleted_at IS NULL`, w.tenantId, fuelId);
+      const accountId = await one(`INSERT INTO financial_accounts (tenant_id, name) VALUES ($1::uuid, 'Conta de teste') RETURNING id`, w.tenantId);
+      if (kind === "cheque") {
+        await admin.$executeRawUnsafe(`INSERT INTO cheques (tenant_id, account_id, title_id, direction, cheque_number, bank, amount, status) VALUES ($1::uuid, $2::uuid, $3::uuid, 'issued', '1', '001', 10, 'registered')`, w.tenantId, accountId, titleId);
+      } else {
+        const entryId = await one(`INSERT INTO financial_entries (tenant_id, account_id, title_id, direction, amount, payment_method, competencia) VALUES ($1::uuid, $2::uuid, $3::uuid, 'out', 10, 'pix', '2026-01') RETURNING id`, w.tenantId, accountId, titleId);
+        await admin.$executeRawUnsafe(`INSERT INTO financial_title_abatements (tenant_id, title_id, settlement_entry_id, amount, reason, created_by) VALUES ($1::uuid, $2::uuid, $3::uuid, 5, 'teste', $4::uuid)`, w.tenantId, titleId, entryId, w.autorA.userId);
+      }
+      const refused = await call(w.autorA, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 100 });
+      assert.equal(refused.status, 409, `${kind}: ${JSON.stringify(refused)}`);
+      assert.equal(refused.body.error?.reason, "fleet_cost_already_paid");
+      const actual = await rows<{ fuel: number; title: number }>(`SELECT f.total_value::float8 AS fuel, t.amount::float8 AS title FROM fuel_logs f JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, fuelId);
+      assert.deepEqual(actual, [{ fuel: 123.45, title: 123.45 }]);
+    }
+  });
+
+  test("[FI-05-db] permissão recusada não altera o custo nem a conta", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000 });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    await admin.$executeRawUnsafe(`DELETE FROM user_permission_grants WHERE tenant_id=$1::uuid AND user_id=$2::uuid AND permission_id IN (SELECT id FROM permissions WHERE key='fuel_logs:update')`, w.tenantId, w.autorB.userId);
+    const refused = await call(w.autorB, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
+    assert.equal(refused.status, 403, JSON.stringify(refused));
+    const actual = await rows<{ fuel: number; title: number }>(`SELECT f.total_value::float8 AS fuel, t.amount::float8 AS title FROM fuel_logs f JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id);
+    assert.deepEqual(actual, [{ fuel: 123.45, title: 123.45 }]);
+  });
+
+  test("[FI-05-db] duas baixas concorrentes do mesmo custo geram um pagamento", async () => {
+    const w = await seedFrota();
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
+    assert.equal(created.status, 201, JSON.stringify(created));
+    const titleId = await one(`SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid AND deleted_at IS NULL`, w.tenantId, created.body.data.id);
+    const accountId = await one(`INSERT INTO financial_accounts (tenant_id, name) VALUES ($1::uuid, 'Conta de teste') RETURNING id`, w.tenantId);
+    const { concederOrganizacao } = await import("./helpers/financeiro-montagem.js");
+    await concederOrganizacao(admin, w.tenantId, w.autorA.userId);
+    const { createDefaultFinancialEntryService } = await import("../src/modules/financial-entries/financial-entry.service.js");
+    const service = await createDefaultFinancialEntryService();
+    const actor = { tenantId: w.tenantId, userId: w.autorA.userId, roles: [], permissions: ["financial_payables:read" as const] };
+    const body = { account_id: accountId, amount: 100, payment_method: "pix" };
+    let pending: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await admin.$transaction(async (tx: any) => {
+        await tx.$queryRawUnsafe(`SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE`, w.tenantId, titleId);
+        pending = Promise.allSettled([service.payTitle(actor, titleId, body), service.payTitle(actor, titleId, body)]);
+        const deadline = Date.now() + 4000;
+        let blocked = 0;
+        do {
+          blocked = await countBlockedStatements(admin, { applicationName, fragment: "SELECT id FROM financial_titles" });
+          if (blocked >= 2) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        } while (Date.now() < deadline);
+        assert.equal(blocked, 2, `os dois pagamentos devem aguardar a trava do título; observados: ${blocked}`);
+      }, { timeout: 10000 });
+    } catch (error) {
+      await pending;
+      throw error;
+    }
+    assert.ok(pending);
+    const outcomes = await pending;
+    assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1, JSON.stringify(outcomes));
+    assert.equal(outcomes.filter((outcome) => outcome.status === "rejected").length, 1);
+    const actual = await rows<{ paid: number; entries: number }>(`SELECT t.paid_amount::float8 AS paid, (SELECT count(*)::int FROM financial_entries e WHERE e.tenant_id=t.tenant_id AND e.title_id=t.id) AS entries FROM financial_titles t WHERE t.tenant_id=$1::uuid AND t.id=$2::uuid`, w.tenantId, titleId);
+    assert.deepEqual(actual, [{ paid: 100, entries: 1 }]);
+  });
+
+  test("[FI-07-db] mudança de competência fechada não altera gasto nem conta", async () => {
+    for (const period of ["2026-01", "2026-02"]) {
+      const w = await seedFrota();
+      await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
+      const created = await call(w.autorA, "POST", "/fuel-logs", {
+        vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+      });
+      assert.equal(created.status, 201, JSON.stringify(created));
+      await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, $2, 'closed')`, w.tenantId, period);
+      const refused = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { fueled_at: "2026-02-02T10:00:00Z" });
+      assert.equal(refused.status, 422, JSON.stringify(refused));
+      assert.equal(refused.body.error?.reason, "period_closed");
+      const actual = await rows<{ fuel_date: string; issue_date: string; competencia: string }>(
+        `SELECT f.fueled_at::text AS fuel_date, t.issue_date::text AS issue_date, t.competencia FROM fuel_logs f
+         JOIN financial_titles t ON t.tenant_id=f.tenant_id AND t.source_id=f.id AND t.source_type='fuel_log' AND t.deleted_at IS NULL
+         WHERE f.tenant_id=$1::uuid AND f.id=$2::uuid`, w.tenantId, created.body.data.id,
+      );
+      assert.equal(actual.length, 1);
+      assert.ok(actual[0]!.fuel_date.startsWith("2026-01-02 10:00:00"));
+      assert.ok(actual[0]!.issue_date.startsWith("2026-01-02 10:00:00"));
+      assert.equal(actual[0]!.competencia, "2026-01");
+      if (period === "2026-01") {
+        const note = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { notes: "observação" });
+        assert.equal(note.status, 200, JSON.stringify(note));
+      }
+    }
+  });
+
+  test("[F0-17] item de estoque da oficina repetido: um item, um movimento, saldo uma vez", async () => {
+    for (const concurrent of [false, true]) {
+      const w = await seedFrota();
+      const orderId = await one(`INSERT INTO maintenance_orders (tenant_id, vehicle_id, type, description) VALUES ($1::uuid, $2::uuid, 'corretiva', 'Revisão') RETURNING id`, w.tenantId, w.vehicleId);
+      const route = `/maintenance-orders/${orderId}/items`;
+      const body = { client_action_id: randomUUID(), item_type: "stock", description: "Peça", stock_item_id: w.itemId, quantity: 100, unit_value: 5.5 };
+      const replies = concurrent
+        ? await Promise.all([call(w.autorA, "POST", route, body), call(w.autorA, "POST", route, body)])
+        : [await call(w.autorA, "POST", route, body), await call(w.autorA, "POST", route, body)];
+      assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 201], JSON.stringify(replies));
+      assert.equal(replies[0]!.body.data?.id, replies[1]!.body.data?.id);
+      const [actual] = await rows<{ items: number; movements: number; balance: number }>(`SELECT
+        (SELECT count(*)::int FROM maintenance_order_items WHERE tenant_id = $1::uuid) AS items,
+        (SELECT count(*)::int FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'maintenance_item') AS movements,
+        (SELECT COALESCE(sum(quantidade_sinalizada), 0)::float8 FROM stock_movements WHERE tenant_id = $1::uuid AND item_id = $2::uuid AND custody_type = 'base' AND custody_vehicle_id IS NULL) AS balance`, w.tenantId, w.itemId);
+      assert.deepEqual(actual, { items: 1, movements: 1, balance: 900 });
+      const conflict = await call(w.autorA, "POST", route, { ...body, quantity: 101 });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.body.error?.reason, "client_action_conflict");
+    }
+  });
+
+  test("[F0-17] falha na criação da peça desfaz item e baixa", async () => {
+    const w = await seedFrota();
+    const orderId = await one(`INSERT INTO maintenance_orders (tenant_id, vehicle_id, type, description) VALUES ($1::uuid, $2::uuid, 'corretiva', 'Revisão') RETURNING id`, w.tenantId, w.vehicleId);
+    const route = `/maintenance-orders/${orderId}/items`;
+    const body = { client_action_id: randomUUID(), item_type: "stock", description: "Peça", stock_item_id: w.itemId, quantity: 100, unit_value: 5.5 };
+    const reply = await falhandoNoCommit(w, "maintenance_order_items", () => call(w.autorA, "POST", route, body));
+    assert.ok(reply.status >= 400);
+    const [actual] = await rows<{ items: number; movements: number; balance: number }>(`SELECT
+      (SELECT count(*)::int FROM maintenance_order_items WHERE tenant_id = $1::uuid) AS items,
+      (SELECT count(*)::int FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'maintenance_item') AS movements,
+      (SELECT COALESCE(sum(quantidade_sinalizada), 0)::float8 FROM stock_movements WHERE tenant_id = $1::uuid AND item_id = $2::uuid AND custody_type = 'base' AND custody_vehicle_id IS NULL) AS balance`, w.tenantId, w.itemId);
+    assert.deepEqual(actual, { items: 0, movements: 0, balance: 1000 });
+    assert.equal((await call(w.autorA, "POST", route, body)).status, 201);
   });
 
   test("[FI-02] mesma chave, em sequência e em corrida: um abastecimento, um movimento, saldo abatido uma vez", async () => {

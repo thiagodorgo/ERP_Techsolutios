@@ -489,3 +489,38 @@ test("[MANUT/RN-BAIXA-01/07] saldo insuficiente → 409 sem item órfão; editar
     },
   );
 });
+
+test("[F0-17] reenvio de item de estoque devolve o mesmo item", async () => {
+  const { service } = buildHarness();
+  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
+  const first = await service.addItem(actor, order.id, body);
+  const second = await service.addItem(actor, order.id, body);
+  assert.equal(second.id, first.id);
+  assert.equal((await service.listItems(actor, order.id)).length, 1);
+});
+
+test("[F0-17] reenvio com conteúdo diferente deve ser recusado", async () => {
+  const { service } = buildHarness();
+  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
+  await service.addItem(actor, order.id, body);
+  await assert.rejects(() => service.addItem(actor, order.id, { ...body, quantity: 2 }), (error: any) => error.reason === "client_action_conflict");
+});
+
+test("[F0-17] a mesma chave em outra ordem deve ser recusada", async () => {
+  const { service } = buildHarness();
+  const firstOrder = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Primeira." });
+  const secondOrder = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Segunda." });
+  const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
+  await service.addItem(actor, firstOrder.id, body);
+  await assert.rejects(() => service.addItem(actor, secondOrder.id, body), (error: any) => error.reason === "client_action_conflict");
+});
+
+test("[F0-17] a mesma chave por outra pessoa é recusada", async () => {
+  const { service } = buildHarness();
+  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
+  await service.addItem(actor, order.id, body);
+  await assert.rejects(() => service.addItem({ ...actor, userId: randomUUID() }, order.id, body), (error: any) => error.reason === "client_action_conflict");
+});

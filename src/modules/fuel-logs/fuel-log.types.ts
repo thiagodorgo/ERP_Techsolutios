@@ -22,6 +22,8 @@ export const STATION_TYPES = ["internal", "external"] as const;
 
 export type StationType = (typeof STATION_TYPES)[number];
 
+export type FuelPaymentMode = "on_account" | "paid_now" | "fleet_card" | "internal" | "expense_report" | "not_informed";
+
 export const DEFAULT_STATION_TYPE: StationType = "external";
 
 /** Labels PT-BR de apresentação — nunca vaze o termo técnico (internal/external) para a UI (§3). */
@@ -50,6 +52,8 @@ export type FuelLog = {
   readonly odometer: number;
   readonly station?: string;
   readonly stationType: StationType;
+  readonly paymentMode?: FuelPaymentMode;
+  readonly paymentDueDate?: string;
   readonly supplierId?: string;
   /**
    * Ω4C PR-08b — item de estoque baixado no abastecimento INTERNO (nullable; externo/legado ficam NULL). A baixa
@@ -137,11 +141,14 @@ export type UpdateFuelLogInput = Partial<
     | "operatorId"
     | "workOrderId"
     | "fuelType"
+    | "fueledAt"
     | "liters"
     | "totalValue"
     | "odometer"
     | "station"
     | "stationType"
+    | "paymentMode"
+    | "paymentDueDate"
     | "notes"
     | "isActive"
     | "updatedBy"

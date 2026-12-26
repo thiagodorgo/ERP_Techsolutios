@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import type {
   CreateFuelLogInput,
   FuelLog,
+  FuelPaymentMode,
   FuelType,
   ListFuelLogsInput,
   ListFuelLogsResult,
@@ -33,6 +34,8 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
         odometer: input.odometer,
         station: input.station ?? null,
         station_type: input.stationType,
+        payment_mode: input.paymentMode ?? "not_informed",
+        payment_due_date: input.paymentDueDate ? new Date(`${input.paymentDueDate}T00:00:00Z`) : null,
         supplier_id: input.supplierId ?? null,
         stock_item_id: input.stockItemId ?? null,
         client_action_id: input.clientActionId ?? null,
@@ -78,6 +81,11 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
     return fuelLog ? mapFuelLogRecord(fuelLog) : undefined;
   }
 
+  async findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+    await this.client.$queryRaw`SELECT id FROM fuel_logs WHERE tenant_id = ${tenantId}::uuid AND id = ${fuelLogId}::uuid FOR UPDATE`;
+    return this.findById(tenantId, fuelLogId);
+  }
+
   async update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {
     const updated = await this.client.fuelLog.updateManyAndReturn({
       where: {
@@ -88,11 +96,14 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
         operator_id: nullable(input.operatorId),
         work_order_id: nullable(input.workOrderId),
         fuel_type: input.fuelType,
+        fueled_at: input.fueledAt,
         liters: input.liters,
         total_value: input.totalValue,
         odometer: input.odometer,
         station: nullable(input.station),
         station_type: input.stationType,
+        payment_mode: input.paymentMode,
+        payment_due_date: input.paymentDueDate === undefined ? undefined : new Date(`${input.paymentDueDate}T00:00:00Z`),
         supplier_id: nullable(input.supplierId),
         stock_item_id: nullable(input.stockItemId),
         notes: nullable(input.notes),
@@ -142,6 +153,10 @@ export class RlsPrismaFuelLogRepository implements FuelLogRepository {
 
   findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findById(tenantId, fuelLogId));
+  }
+
+  findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findByIdForUpdate(tenantId, fuelLogId));
   }
 
   update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {
@@ -202,6 +217,8 @@ function mapFuelLogRecord(record: {
   readonly odometer: number;
   readonly station: string | null;
   readonly station_type: string;
+  readonly payment_mode: string;
+  readonly payment_due_date: Date | null;
   readonly supplier_id: string | null;
   readonly stock_item_id: string | null;
   readonly client_action_id: string | null;
@@ -226,6 +243,8 @@ function mapFuelLogRecord(record: {
     odometer: record.odometer,
     station: record.station ?? undefined,
     stationType: (record.station_type as StationType) ?? "external",
+    paymentMode: record.payment_mode as FuelPaymentMode,
+    paymentDueDate: record.payment_due_date?.toISOString().slice(0, 10),
     supplierId: record.supplier_id ?? undefined,
     stockItemId: record.stock_item_id ?? undefined,
     clientActionId: record.client_action_id ?? undefined,

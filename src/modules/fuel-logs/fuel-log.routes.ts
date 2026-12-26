@@ -70,6 +70,11 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
     "/fuel-logs",
     createPayableSourceRoutes({
       sourceType: "fuel_log",
+      launchPayable: async (finance, actor, sourceId, amount, dueDate, requestedYard) => {
+        const { civilDueDate } = await import("../financial-titles/financial-title.validators.js");
+        const yardId = await finance.resolveSourceYard(actor, requestedYard);
+        return (await resolveService()).launchPayable(actor, sourceId, amount, civilDueDate(dueDate), yardId);
+      },
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).get(actor, sourceId);
       },

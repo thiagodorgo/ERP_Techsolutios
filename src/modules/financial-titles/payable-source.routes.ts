@@ -34,6 +34,7 @@ export type PayableSourceOwnershipResolver = (
 export type CreatePayableSourceRoutesOptions = {
   readonly sourceType: string;
   readonly resolveOwnership: PayableSourceOwnershipResolver;
+  readonly launchPayable?: (service: FinancialTitleService, actor: FinancialTitleActorContext, sourceId: string, amount: number, dueDate: Date, yardId?: string) => Promise<FinancialTitle>;
   // Injetável nos testes; default = serviço financeiro padrão (memory/prisma conforme env).
   readonly resolveService?: () => Promise<FinancialTitleService>;
 };
@@ -60,7 +61,9 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
       const [service, actor, sourceId] = await resolveContext(request, resolveService, resolveOwnership);
       const body = (request.body ?? {}) as Record<string, unknown>;
 
-      const title = await service.createForSource(actor, {
+      const title = options.launchPayable
+        ? await options.launchPayable(service, actor, sourceId, parseAmount(body.amount), parseDueDate(body.due_date ?? body.dueDate), readRequestedYard(body) ?? undefined)
+        : await service.createForSource(actor, {
         sourceType,
         sourceId,
         direction: "payable",

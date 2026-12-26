@@ -32,6 +32,89 @@ const actor: FuelLogActorContext = {
   permissions: [],
 };
 
+test("[F1] forma reservada expense_report não pode ser enviada pelo corpo", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  await assert.rejects(
+    () => service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "expense_report" }),
+    (error: any) => error.reason === "invalid_payment_mode",
+  );
+});
+
+test("[F1] forma reservada not_informed não pode ser enviada pelo corpo", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  await assert.rejects(
+    () => service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "not_informed" }),
+    (error: any) => error.reason === "invalid_payment_mode",
+  );
+});
+
+test("[F1] forma desconhecida não pode ser enviada pelo corpo", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  await assert.rejects(
+    () => service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "desconhecida" }),
+    (error: any) => error.reason === "invalid_payment_mode",
+  );
+});
+
+test("[F1] a forma informada permanece no abastecimento", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account" });
+  assert.equal((result.fuelLog as FuelLog & { paymentMode?: string }).paymentMode, "on_account");
+});
+
+test("[F1] reenvio com forma de pagamento diferente é conflito", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", client_action_id: randomUUID() };
+  await service.create(actor, body);
+  await assert.rejects(() => service.create(actor, { ...body, payment_mode: "paid_now" }), (error: any) => error.reason === "client_action_conflict");
+});
+
+test("[F1] reenvio com vencimento diferente é conflito", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", payment_due_date: "2026-07-10", client_action_id: randomUUID() };
+  await service.create(actor, body);
+  await assert.rejects(() => service.create(actor, { ...body, payment_due_date: "2026-07-11" }), (error: any) => error.reason === "client_action_conflict");
+});
+
+test("[F1] o vencimento informado permanece no abastecimento", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", payment_due_date: "2026-07-10" });
+  assert.equal((result.fuelLog as FuelLog & { paymentDueDate?: string }).paymentDueDate, "2026-07-10");
+});
+
+test("[F1] vencimento inválido é rejeitado", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  await assert.rejects(() => service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T00:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account", payment_due_date: "2026-02-30" }), (error: any) => error.reason === "invalid_payment_due_date");
+});
+
+test("[F1] vencimento omitido usa a data do abastecimento", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T12:00:00Z", liters: 40, total_value: 200, odometer: 1400, payment_mode: "on_account" });
+  assert.equal(result.fuelLog.paymentDueDate, "2026-07-01");
+});
+
+test("[F1] vencimento padrão respeita o dia brasileiro na virada UTC", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T02:00:00Z", liters: 40, total_value: 200, odometer: 1400 });
+  assert.equal(result.fuelLog.paymentDueDate, "2026-06-30");
+});
+
+test("[F1] reenvio com vencimento padrão explícito corresponde ao omitido", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T12:00:00Z", liters: 40, total_value: 200, odometer: 1400, client_action_id: randomUUID() };
+  const first = await service.create(actor, body);
+  const replay = await service.create(actor, { ...body, payment_due_date: "2026-07-01" });
+  assert.equal(replay.fuelLog.id, first.fuelLog.id);
+});
+
+test("[F1] reenvio com forma padrão explícita corresponde à omitida", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T12:00:00Z", liters: 40, total_value: 200, odometer: 1400, client_action_id: randomUUID() };
+  const first = await service.create(actor, body);
+  const replay = await service.create(actor, { ...body, payment_mode: "on_account" });
+  assert.equal(replay.fuelLog.id, first.fuelLog.id);
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,
@@ -435,4 +518,52 @@ test("[F0a] reativar abastecimento com o combustível devolvido → 409 stock_ba
   );
   assert.equal((await service.get(actor, criado.fuelLog.id)).fuelLog.isActive, false);
   assert.equal((await inventory.getItem(actor, itemId)).saldo, 100);
+});
+
+test("[F0a] reenvio sem data explícita preserva a chave após o relógio avançar", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-07-10T12:00:00Z") });
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, liters: 40, total_value: 200, odometer: 1400, client_action_id: randomUUID() };
+  const first = await service.create(actor, body);
+  t.mock.timers.tick(2000);
+  const replay = await service.create(actor, body);
+  assert.equal(replay.fuelLog.id, first.fuelLog.id);
+  await assert.rejects(() => service.create(actor, { ...body, fueled_at: "1970-01-01T00:00:00Z" }), (error: any) => error.reason === "client_action_conflict");
+});
+
+test("[FI-02] reenvio concorrente de tanque em memória não dá baixa órfã", async () => {
+  const inventory = new InventoryService(new InMemoryInventoryRepository(), {});
+  const itemId = await seedFuelStock(inventory, 100);
+  let service: FuelLogService;
+  let arrivals = 0;
+  let release!: () => void;
+  const both = new Promise<void>((resolve) => { release = resolve; });
+  const references: FuelLogReferenceResolvers = {
+    resolveVehicle: async () => { if (++arrivals === 2) release(); await both; return true; },
+    postStockExit: async (a, x) => { await inventory.createExitForSource(a, { sourceType: "fuel_log", sourceId: x.sourceId, itemId: x.stockItemId, quantity: x.quantity, vehicleId: x.vehicleId }); },
+    reverseStockExit: async (a, id) => { await inventory.removeExitForSource(a, "fuel_log", id); },
+    hasActiveStockExit: async (a, id) => (await inventory.findExitBySource(a, "fuel_log", id)) !== undefined,
+    unit: { run: (a, work) => service.runMemoryUnit(a, work, true) },
+  };
+  service = new FuelLogService(new InMemoryFuelLogRepository(), references);
+  const body = { vehicle_id: VEHICLE_V, station_type: "internal", stock_item_id: itemId, liters: 40, total_value: 200, odometer: 1000, client_action_id: randomUUID() };
+  const [one, two] = await Promise.all([service.create(actor, body), service.create(actor, body)]);
+  assert.equal(one.fuelLog.id, two.fuelLog.id);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 60);
+});
+
+test("[FI-02] falha depois da baixa em memória não deixa movimento nem muda saldo", async () => {
+  const { createMemoryInventoryService, resetInventoryRuntimeForTests } = await import("../src/modules/inventory/inventory.service.js");
+  const { createMemoryFuelLogService } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  resetInventoryRuntimeForTests();
+  const inventory = createMemoryInventoryService();
+  const itemId = await seedFuelStock(inventory, 100);
+  const service = createMemoryFuelLogService();
+  const sourceId = randomUUID();
+  await assert.rejects(() => service.runMemoryUnit(actor, async (unit) => {
+    await unit.postExit({ sourceId, stockItemId: itemId, quantity: 40, vehicleId: VEHICLE_V });
+    throw new Error("falha forçada depois da baixa");
+  }, true), /falha forçada depois da baixa/);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 100);
+  assert.equal(await inventory.findExitBySource(actor, "fuel_log", sourceId), undefined);
 });

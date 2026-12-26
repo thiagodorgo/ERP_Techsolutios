@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
 import { createDefaultFuelLogService } from "../fuel-logs/fuel-log.service.js";
@@ -109,6 +109,7 @@ export type MaintenanceStockExitInput = {
 export type MaintenanceResolvedSupplier = { readonly id: string; readonly name: string };
 
 export type MaintenanceOrderReferenceResolvers = {
+  readonly itemUnit?: MaintenanceItemUnitOfWork;
   readonly resolveVehicle?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
   /**
    * B-FROTA-COMPRAS fatia (a) — resolve o fornecedor TIPADO no tenant do ator, com a mesma visibilidade da rota
@@ -140,6 +141,10 @@ export type MaintenanceOrderReferenceResolvers = {
     vehicleId: string,
   ) => Promise<readonly TraccarOdometerSample[]>;
 };
+
+export interface MaintenanceItemUnitOfWork {
+  run<T>(actor: MaintenanceOrderActorContext, work: (items: MaintenanceOrderItemRepository, postExit: (input: MaintenanceStockExitInput) => Promise<void>, reverseExit: (id: string) => Promise<void>) => Promise<T>): Promise<T>;
+}
 
 export type MaintenanceOrderDetailResult = {
   readonly order: MaintenanceOrder;
@@ -336,6 +341,14 @@ export class MaintenanceOrderService {
     maintenanceOrderId: string,
     body: RawRecord,
   ): Promise<MaintenanceOrderItem> {
+    return (await this.addItemOrReplay(actor, maintenanceOrderId, body)).item;
+  }
+
+  async addItemOrReplay(
+    actor: MaintenanceOrderActorContext,
+    maintenanceOrderId: string,
+    body: RawRecord,
+  ): Promise<{ item: MaintenanceOrderItem; replayed: boolean }> {
     const order = await this.getEntity(actor, maintenanceOrderId);
 
     const itemType: MaintenanceItemType = parseItemType(body.item_type ?? body.itemType);
@@ -345,21 +358,33 @@ export class MaintenanceOrderService {
     const notes = parseOptionalItemNotes(body.notes);
     // Ω4C PR-08b (RN-BAIXA-06) — só o item ESTOQUE baixa; service/product ignoram stock_item_id (sem efeito).
     const stockItemId = itemType === "stock" ? parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId") : undefined;
+    const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id")?.toLowerCase();
+    const fingerprint = clientActionId ? createHash("sha256").update(JSON.stringify([actor.userId, order.id, itemType, description, unitValue, quantity, stockItemId ?? null, notes ?? null])).digest("hex") : undefined;
+    const findReplay = async (): Promise<MaintenanceOrderItem | undefined> => {
+      if (!clientActionId) return undefined;
+      const existing = await this.itemRepository.findByClientAction(actor.tenantId, clientActionId);
+      if (existing && existing.clientActionFingerprint !== fingerprint) {
+        throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "client_action_conflict", "Esta ação já foi usada com outros dados.");
+      }
+      return existing;
+    };
+    const replay = await findReplay();
+    if (replay) return { item: replay, replayed: true };
 
     // Ω4C PR-08b (RN-BAIXA-01) — EXIT-FIRST: pré-gera o id e posta a baixa (guard atômico → 409
     // insufficient_balance) ANTES de persistir a linha → nunca deixa consumo órfão. A viatura entra só como
     // vehicle_id ATRIBUÍDO do movimento (custódia continua BASE — não amplifica).
     const itemId = randomUUID();
     const shouldDecrement = itemType === "stock" && stockItemId !== undefined;
-    if (shouldDecrement) {
-      await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
-    }
-
     try {
-      return await this.itemRepository.create({
+      const create = async (items: MaintenanceOrderItemRepository, postExit: (input: MaintenanceStockExitInput) => Promise<void>) => {
+        // Insert first: the unique action key serializes concurrent requests before either can deduct stock.
+        const item = await items.create({
         id: itemId,
         tenantId: actor.tenantId,
         maintenanceOrderId: order.id,
+        clientActionId,
+        clientActionFingerprint: fingerprint,
         itemType,
         description,
         unitValue,
@@ -368,11 +393,22 @@ export class MaintenanceOrderService {
         notes,
         createdBy: actor.userId,
         updatedBy: actor.userId,
-      });
+        });
+        if (shouldDecrement) await postExit({ sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
+        return item;
+      };
+      if (this.references.itemUnit) return { item: await this.references.itemUnit.run(actor, create), replayed: false };
+      // The in-memory adapter has no transaction, so retain the existing compensation behavior.
+      if (shouldDecrement) await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
+      return { item: await create(this.itemRepository, async () => {}), replayed: false };
     } catch (error) {
       // Saga com compensação (R1): o EXIT já foi postado mas o insert do item falhou → estorna e re-lança.
-      if (shouldDecrement) {
+      if (!this.references.itemUnit && shouldDecrement) {
         await this.reverseStockExit(actor, itemId);
+      }
+      if (this.references.itemUnit && error instanceof MaintenanceItemActionTakenError) {
+        const winner = await findReplay();
+        if (winner) return { item: winner, replayed: true };
       }
       throw error;
     }
@@ -421,6 +457,14 @@ export class MaintenanceOrderService {
     const normalizedItemId = parseRequiredUuid(itemId, "itemId");
     await this.assertItemBelongsToOrder(actor, maintenanceOrderId, normalizedItemId);
 
+    if (this.references.itemUnit) {
+      return this.references.itemUnit.run(actor, async (items, _postExit, reverseExit) => {
+        const deleted = await items.softDelete(actor.tenantId, normalizedItemId);
+        if (!deleted) throw itemNotFoundError();
+        await reverseExit(normalizedItemId);
+        return deleted;
+      });
+    }
     const deleted = await this.itemRepository.softDelete(actor.tenantId, normalizedItemId);
     if (!deleted) {
       throw itemNotFoundError();
@@ -639,6 +683,8 @@ export class MaintenanceOrderService {
   }
 }
 
+export class MaintenanceItemActionTakenError extends Error {}
+
 function itemNotFoundError(): MaintenanceOrderError {
   return new MaintenanceOrderError(404, "MAINTENANCE_ITEM_NOT_FOUND", "not_found", "Maintenance order item was not found.");
 }
@@ -734,12 +780,14 @@ export async function createDefaultMaintenanceOrderRepository(): Promise<Mainten
 async function createPrismaMaintenanceOrderService(): Promise<MaintenanceOrderService> {
   const { createPrismaMaintenanceOrderRepository } = await import("./maintenance-order-prisma.repository.js");
   const { createPrismaMaintenanceOrderItemRepository } = await import("./maintenance-order-item-prisma.repository.js");
+  const { PrismaMaintenanceItemUnit } = await import("./maintenance-order-item-unit.js");
+  const { prisma } = await import("../../database/prisma.js");
   const [repository, itemRepository] = await Promise.all([
     createPrismaMaintenanceOrderRepository(),
     createPrismaMaintenanceOrderItemRepository(),
   ]);
 
-  return new MaintenanceOrderService(repository, createDefaultReferenceResolvers(), itemRepository);
+  return new MaintenanceOrderService(repository, { ...createDefaultReferenceResolvers(), itemUnit: new PrismaMaintenanceItemUnit(prisma) }, itemRepository);
 }
 
 /**

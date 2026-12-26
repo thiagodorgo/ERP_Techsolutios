@@ -229,7 +229,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       // por row lock (EvalPlanQual). Nenhum campo lateral pode escapar se o CAS falhar.
       const updatedCount = await this.client.$executeRaw`
         UPDATE financial_titles
-           SET party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
+           SET party_type = CASE WHEN ${input.partyType !== undefined} THEN ${input.partyType ?? null} ELSE party_type END,
+               party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
                party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
                document = CASE WHEN ${input.document !== undefined} THEN ${input.document ?? null} ELSE document END,
                category = CASE WHEN ${input.category !== undefined} THEN ${input.category ?? null} ELSE category END,
@@ -242,6 +243,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
                    THEN CASE WHEN paid_amount = ${input.amount ?? null}::numeric(12,2) THEN 'paid' ELSE 'partially_paid' END
                  ELSE status
                END,
+               issue_date = CASE WHEN ${input.issueDate !== undefined} THEN ${input.issueDate ?? null}::timestamptz ELSE issue_date END,
+               competencia = CASE WHEN ${input.competencia !== undefined} THEN ${input.competencia ?? null} ELSE competencia END,
                due_date = CASE WHEN ${input.dueDate !== undefined} THEN ${input.dueDate ?? null}::timestamptz ELSE due_date END,
                account_id = CASE WHEN ${input.accountId !== undefined} THEN ${input.accountId ?? null}::uuid ELSE account_id END,
                origin_category_id = CASE WHEN ${input.originCategoryId !== undefined} THEN ${input.originCategoryId ?? null}::uuid ELSE origin_category_id END,

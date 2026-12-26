@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { readMemoryFuelOwner } from "../fleet-finance/fleet-cost-owner.js";
 import type {
   ChequeRepository,
   InMemoryChequeRepository,
@@ -83,6 +84,8 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 // -----------------------------------------------------------------------------------------------
 
 export interface FinancialUowContext {
+  /** Posse da conta, lida na transação corrente, sem conceder acesso à Frota. */
+  isFleetManagedFuelLog(sourceId: string): Promise<boolean>;
   readonly titles: FinancialTitleRepository;
   // B-LEG-M04-02b (§3.4) — o ato de lançar NA MESMA unidade dos títulos: a reivindicação da chave
   // (claim, INSERT ... ON CONFLICT DO NOTHING) e as N parcelas commitam ou morrem juntas.
@@ -164,6 +167,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
       const ctx: FinancialUowContext = {
+        isFleetManagedFuelLog: (sourceId) => readMemoryFuelOwner(tenantId, sourceId),
         titles: journaledTitles(this.deps.titles, titleJournal),
         launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
         titleChanges:

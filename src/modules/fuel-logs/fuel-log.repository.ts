@@ -13,6 +13,7 @@ export interface FuelLogRepository {
   create(input: CreateFuelLogInput): Promise<FuelLog>;
   list(input: ListFuelLogsInput): Promise<ListFuelLogsResult>;
   findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
+  findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
   update(input: UpdateFuelLogInput): Promise<FuelLog | undefined>;
   /** R1.2 — highest odometer already recorded for a vehicle (all logs, active or not). */
   maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined>;
@@ -64,6 +65,10 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
     return fuelLog?.tenantId === tenantId ? fuelLog : undefined;
   }
 
+  async findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+    return this.findById(tenantId, fuelLogId);
+  }
+
   async update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {
     const current = await this.findById(input.tenantId, input.fuelLogId);
     if (!current) return undefined;
@@ -90,6 +95,11 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
 
   async listByVehicleAscending(tenantId: string, vehicleId: string): Promise<FuelLog[]> {
     return sortChronologically(this.vehicleLogs(tenantId, vehicleId));
+  }
+
+  restoreOneForUow(tenantId: string, fuelLogId: string, before: FuelLog | undefined): void {
+    if (before?.tenantId === tenantId) this.fuelLogs.set(fuelLogId, before);
+    else if (this.fuelLogs.get(fuelLogId)?.tenantId === tenantId) this.fuelLogs.delete(fuelLogId);
   }
 
   reset(): void {

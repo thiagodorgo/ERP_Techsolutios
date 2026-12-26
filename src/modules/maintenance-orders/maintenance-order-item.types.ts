@@ -10,6 +10,8 @@ export type MaintenanceOrderItem = {
   readonly id: string;
   readonly tenantId: string;
   readonly maintenanceOrderId: string;
+  readonly clientActionId?: string;
+  readonly clientActionFingerprint?: string;
   readonly itemType: MaintenanceItemType;
   readonly description: string;
   readonly unitValue: number;
@@ -31,6 +33,8 @@ export type CreateMaintenanceOrderItemInput = {
   readonly id?: string;
   readonly tenantId: string;
   readonly maintenanceOrderId: string;
+  readonly clientActionId?: string;
+  readonly clientActionFingerprint?: string;
   readonly itemType: MaintenanceItemType;
   readonly description: string;
   readonly unitValue: number;
