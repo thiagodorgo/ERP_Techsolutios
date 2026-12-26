@@ -18,7 +18,7 @@ if (!connectionString) {
 } else {
   type Json = Record<string, any>;
   type Reply = { readonly status: number; readonly body: Json };
-  type User = "yardA" | "yardNoBranch" | "branchX" | "branchEmpty" | "legacyX" | "org" | "none";
+  type User = "yardA" | "yardNoBranch" | "branchX" | "branchEmpty" | "legacyX" | "org" | "none" | "authorityOnly";
   type Vehicle = "vxA" | "vyB" | "legX" | "legY" | "global" | "other";
 
   const admin = createPrismaClient(connectionString);
@@ -75,11 +75,18 @@ if (!connectionString) {
     await user("legacyX", seed.branchX);
     await user("none");
 
+    // Atores sem recorte de filial/pátio mas com o prestador visível por AUTORIDADE: o filtro de pátio continua deixando
+    // a geral passar, então só o filtro impossível de filial fecha a lista — isola M-F10a-EMPTY-OR no no-grant.
+    const authority = await id("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'FEDERAL')", seed.tenant, "Autoridade F10a");
+    const authorityOnlyUser = await user("authorityOnly");
+    await q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,branch_id,yard_id,team_id,jurisdiction_profile_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'AUTHORITY',NULL,NULL,NULL,$3::uuid,$2::uuid,$2::uuid)", seed.tenant, authorityOnlyUser, authority);
+
     // Um prestador atende a filial X (link BRANCH) e os pátios A e "sem filial" (links YARD): visível aos atores do teste.
     seed.supplier = await id("INSERT INTO suppliers (tenant_id,name) VALUES ($1::uuid,$2)", seed.tenant, "Prestador dos pátios");
     for (const [type, br, yd] of [["BRANCH", seed.branchX, null], ["YARD", null, seed.yardA], ["YARD", null, seed.yardNoBranch]] as const) {
       await q("INSERT INTO supplier_access_scopes (tenant_id,supplier_id,scope_type,branch_id,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::uuid,$6::uuid)", seed.tenant, seed.supplier, type, br, yd, orgUser);
     }
+    await q("INSERT INTO supplier_access_scopes (tenant_id,supplier_id,scope_type,branch_id,yard_id,jurisdiction_profile_id,is_active,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'AUTHORITY',NULL,NULL,$3::uuid,true,$4::uuid,$4::uuid)", seed.tenant, seed.supplier, authority, orgUser);
     seed.otherSupplier = await id("INSERT INTO suppliers (tenant_id,name) VALUES ($1::uuid,$2)", seed.other, "Prestador alheio");
 
     const vehicle = (plate: string, branchId: string | null, yardId: string | null, supplierId: string, tenantId: string = seed.tenant) =>
@@ -188,6 +195,10 @@ if (!connectionString) {
     for (const query of ["", "?search=F10A", "?is_active=true", "?kind=MUNK", "?search=guincho&limit=1"]) {
       assert.deepEqual(await list("none", query), { plates: [], total: 0 }, `consulta "${query}"`);
     }
+    // Sem recorte de filial/pátio o prestador ainda pode estar visível por AUTORIDADE: só o filtro impossível de
+    // FILIAL fecha a lista (o pátio segue deixando a geral passar). É o que a M-F10a-EMPTY-OR derruba.
+    assert.deepEqual(await list("authorityOnly"), { plates: [], total: 0 });
+    assert.deepEqual(await list("authorityOnly", "?search=F10A"), { plates: [], total: 0 });
     await assertUniformNotFound("none", "GET", seed.vehicles.vxA);
     await assertUniformNotFound("none", "PATCH", seed.vehicles.vxA, { plate: newPlate() });
   });

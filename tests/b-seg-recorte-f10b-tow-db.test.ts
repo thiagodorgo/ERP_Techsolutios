@@ -19,7 +19,7 @@ if (!connectionString) {
   type Json = Record<string, any>;
   type Reply = { readonly status: number; readonly body: Json };
   type User = "yardA" | "yardNoBranch" | "branchX" | "branchEmpty" | "legacyX" | "org" | "none";
-  type Driver = "xA1" | "yA1" | "gA1" | "yB1" | "nb1" | "nul1" | "other";
+  type Driver = "xA1" | "yA1" | "gA1" | "yB1" | "nb1" | "nul1" | "other" | "w1";
 
   const admin = createPrismaClient(connectionString);
   let role: EphemeralRole | undefined;
@@ -75,7 +75,9 @@ if (!connectionString) {
     seed.linkedUser = await user("linked");
 
     seed.supplier = await id("INSERT INTO suppliers (tenant_id,name) VALUES ($1::uuid,$2)", seed.tenant, "Prestador dos pátios");
-    for (const [type, br, yd] of [["BRANCH", seed.branchX, null], ["YARD", null, seed.yardA], ["YARD", null, seed.yardNoBranch]] as const) {
+    // A filial W (sem pátio) também enxerga o prestador: é o único ator cujo filtro de pátio fica VAZIO com a filial
+    // legível não vazia — isola o filtro impossível de pátio para a mutação M-F10b-EMPTY-OR.
+    for (const [type, br, yd] of [["BRANCH", seed.branchX, null], ["BRANCH", branchEmpty, null], ["YARD", null, seed.yardA], ["YARD", null, seed.yardNoBranch]] as const) {
       await q("INSERT INTO supplier_access_scopes (tenant_id,supplier_id,scope_type,branch_id,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::uuid,$6::uuid)", seed.tenant, seed.supplier, type, br, yd, orgUser);
     }
     seed.otherSupplier = await id("INSERT INTO suppliers (tenant_id,name) VALUES ($1::uuid,$2)", seed.other, "Prestador alheio");
@@ -90,6 +92,7 @@ if (!connectionString) {
     seed.drivers.yB1 = await driver("Condutor YB", seed.branchY, seed.yardB, seed.supplier);
     seed.drivers.nb1 = await driver("Condutor NB", null, seed.yardNoBranch, seed.supplier);
     seed.drivers.nul1 = await driver("Condutor NULL", null, null, seed.supplier);
+    seed.drivers.w1 = await driver("Condutor W", branchEmpty, null, seed.supplier);
     seed.drivers.other = await driver("Condutor de outra", null, null, seed.otherSupplier, seed.other);
   }
 
@@ -166,10 +169,10 @@ if (!connectionString) {
     assert.deepEqual(await list("yardA"), { names: VISIBLE_TO_X, total: 2 });
     assert.deepEqual(await list("branchX"), { names: VISIBLE_TO_X, total: 2 });
     assert.deepEqual(await list("legacyX"), { names: VISIBLE_TO_X, total: 2 }, "filial legada do usuário vale como concessão");
-    assert.deepEqual(await list("org"), { names: ["Condutor GA", "Condutor NB", "Condutor NULL", "Condutor XA", "Condutor YA", "Condutor YB"], total: 6 });
+    assert.deepEqual(await list("org"), { names: ["Condutor GA", "Condutor NB", "Condutor NULL", "Condutor W", "Condutor XA", "Condutor YA", "Condutor YB"], total: 7 });
     assert.deepEqual(await list("none"), { names: [], total: 0 });
     assert.deepEqual(await list("yardNoBranch"), { names: ["Condutor NB"], total: 1 }, "pátio sem filial lê a geral do próprio pátio");
-    assert.deepEqual(await list("branchEmpty"), { names: [], total: 0 });
+    assert.deepEqual(await list("branchEmpty"), { names: [], total: 0 }, "filial W sem pátio e com prestador visível fecha pelo pátio vazio");
   });
 
   test("T-F10b-DB/get: filial Y (mesmo pátio A), outra organização e id desconhecido dão o mesmo 404", async () => {

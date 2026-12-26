@@ -94,9 +94,12 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
   }
 
   // Leitura por pátio de lotação: quem vê a empresa inteira vê todos; quem não vê, só os dos pátios do alcance
-  // efetivo. Guincheiro sem pátio não pertence a pátio nenhum e fica fora.
+  // efetivo. Guincheiro sem pátio não pertence a pátio nenhum e fica fora: sem pátio no alcance, filtro impossível
+  // (nunca `{ OR: [] }`, que dentro de AND pode casar tudo no Prisma 7.8).
   private yardWhere(reach: EffectiveUserAccessScope): Prisma.TowDriverWhereInput[] {
-    return reach.organizationWide ? [] : [{ yard_id: { in: [...reach.yardIds] } }];
+    if (reach.organizationWide) return [];
+    if (reach.yardIds.size === 0) return [{ yard_id: { in: [] } }]; // segrecorte:F10b:empty predicate
+    return [{ yard_id: { in: [...reach.yardIds] } }];
   }
 
   private branchReadWhere(access: SupplierActorAccess, readable: ReadableBranchResourceScope): Prisma.TowDriverWhereInput[] {
@@ -276,7 +279,7 @@ function readableBranchWhere(readable: ReadableBranchResourceScope): Prisma.TowD
   const reachable: Prisma.TowDriverWhereInput[] = [];
   if (readable.branchIds.size > 0) reachable.push({ branch_id: { in: [...readable.branchIds] } });
   if (readable.includesGlobal) reachable.push({ branch_id: null });
-  if (reachable.length === 0) return { id: { in: [] } }; // segrecorte:F10b:empty predicate
+  if (reachable.length === 0) return { id: { in: [] } };
   return { OR: reachable };
 }
 
