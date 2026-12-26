@@ -433,6 +433,23 @@ if (!url) {
     await admin.yardTransfer.create({ data: { tenant_id: org.tenantId, process_id: processId, from_yard_id: org.yards[0], to_yard_id: org.yards[1], to_spot_id: spot.id, status: "RECEIVED", authorization_document_id: document.id, authorization_document_kind: "RELEASE_DOCUMENT", authorization_reference: "autorização", created_by: org.userId, closed_by: org.userId, closed_at: new Date("2026-06-12T12:00:00Z"), plate_confirmed: true } });
     await admin.impoundProcess.update({ where: { id: processId }, data: { yard_id: org.yards[1] } });
     const item = { service_catalog_id: serviceItem.id, quantity: "5", seen_unit_price_cents: 4500 };
+    const mixedProcess = await seedUnpaid(org);
+    const manual = { kind: "ADDITIONAL", description: "  DISTANCIA  ", amount: "90.00" };
+    const mixedBefore = await snapshot(mixedProcess);
+    for (const items of [[manual, item], [item, manual], [manual, { ...manual, description: "Distância" }]]) {
+      await assert.rejects(api.register(org.actor, mixedProcess, confirmed("2026-06-14", posted(items))), (error: Refusal) => error.statusCode === 422);
+      assert.equal(await snapshot(mixedProcess), mixedBefore);
+    }
+    const manualProcess = await seedUnpaid(org);
+    const manualCheck = await api.register(org.actor, manualProcess, confirmed("2026-06-14", posted([manual])));
+    const manualBefore = await snapshot(manualProcess);
+    await assert.rejects(api.register(org.actor, manualProcess, confirmed("2026-06-14", { ...posted([item]), expected_check_id: manualCheck.id, note: "revisão" })), (error: Refusal) => error.statusCode === 422);
+    assert.equal(await snapshot(manualProcess), manualBefore);
+    const catalogProcess = await seedUnpaid(org);
+    const catalogCheck = await api.register(org.actor, catalogProcess, confirmed("2026-06-14", posted([item])));
+    const catalogBefore = await snapshot(catalogProcess);
+    await assert.rejects(api.register(org.actor, catalogProcess, confirmed("2026-06-14", { ...posted([manual]), expected_check_id: catalogCheck.id, note: "revisão" })), (error: Refusal) => error.statusCode === 422);
+    assert.equal(await snapshot(catalogProcess), catalogBefore);
     const before = await snapshot(processId);
     await assert.rejects(api.register(actor, processId, confirmed("2026-06-14", posted([item, { ...item, service_catalog_id: foreignService.id }]))), (error: Refusal) => error.statusCode === 404 && error.reason === "service_not_found");
     assert.equal(await snapshot(processId), before, "o primeiro lançamento também é desfeito");

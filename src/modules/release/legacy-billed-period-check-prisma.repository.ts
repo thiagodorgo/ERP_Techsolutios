@@ -237,6 +237,7 @@ async function settleOtherCharges(
     if (stillOpen.length > 0) throw otherChargesStillOpenError();
     return [];
   }
+  await assertNoMixedChargeDuplicates(tx, input.tenantId, answer, standing, lines);
   assertOtherChargesAreNew(answer, standing, lines);
   const postedIds: string[] = [];
   const catalog = new PrismaServiceCatalogRepository(tx);
@@ -263,6 +264,36 @@ async function settleOtherCharges(
     postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);
   }
   return [...new Set([...stillOpen, ...answer.existingChargeIds, ...postedIds])];
+}
+
+// Compara nomes lidos no banco sob a trava do processo, inclusive entre conferências.
+async function assertNoMixedChargeDuplicates(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  answer: LegacyOtherChargesAnswer,
+  standing: readonly ProcessCharge[],
+  lines: readonly ProcessCharge[],
+): Promise<void> {
+  const manualNew = answer.newItems.filter((item): item is LegacyTypedChargeItem => !("serviceCatalogId" in item));
+  const catalogNew = answer.newItems.flatMap((item) => "serviceCatalogId" in item ? [item.serviceCatalogId] : []);
+  const catalogStanding = lines.filter((line) => {
+    if (!line.serviceCatalogId || (line.kind !== "ADDITIONAL" && line.kind !== "REMOVAL")) return false;
+    const net = dailyNetCents(line.id, lines);
+    const reversed = lines.some((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id && other.clientActionId === undefined);
+    return net > 0 || (net === 0 && !reversed);
+  });
+  const manualStanding = standing.filter((line) => !line.serviceCatalogId);
+  if ((manualNew.length === 0 || catalogNew.length + catalogStanding.length === 0) &&
+      (catalogNew.length === 0 || manualStanding.length === 0)) return;
+  const ids = [...new Set([...catalogNew, ...catalogStanding.flatMap((line) => line.serviceCatalogId ? [line.serviceCatalogId] : [])])];
+  const services = await tx.serviceCatalog.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, name: true } });
+  const names = new Map(services.map((service) => [service.id, normalizeChargeDescription(service.name)]));
+  const newCatalogNames = new Set(catalogNew.map((id) => names.get(id)).filter((name): name is string => name !== undefined));
+  const allCatalogNames = new Set([...newCatalogNames, ...catalogStanding.map((line) => names.get(line.serviceCatalogId!)).filter((name): name is string => name !== undefined)]);
+  if (manualNew.some((item) => allCatalogNames.has(normalizeChargeDescription(item.description))) ||
+      manualStanding.some((line) => newCatalogNames.has(normalizeChargeDescription(line.description)))) {
+    throw invalid("legacy_mixed_charge_repeated", "Este serviço já aparece como cobrança manual ou do catálogo. Use a quantidade do serviço e corrija o item existente.");
+  }
 }
 
 function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: readonly ProcessCharge[], lines: readonly ProcessCharge[]): void {

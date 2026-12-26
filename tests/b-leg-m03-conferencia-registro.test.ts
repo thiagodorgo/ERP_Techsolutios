@@ -332,6 +332,7 @@ function fakeTx(options: { mapped?: boolean; promoted?: boolean; enteredAt?: Dat
     historicalLink: { count: async () => (options.promoted ? 1 : 0) },
     impoundRelease: { count: async () => options.releases ?? 0 },
     processCharge: { findMany: async () => charges },
+    serviceCatalog: { findMany: async () => [{ id: CATALOG, name: "Distância especial" }] },
     legacyBilledPeriodCheck: {
       findFirst: async () => checks.at(-1) ?? null,
       findMany: async () => checks,
@@ -459,4 +460,36 @@ test("catálogo: total que não cabe no banco responde 422 pela rota", async () 
     assert.deepEqual([response.status, response.body.error.reason], [422, "item_total_out_of_range"]);
     assert.match(response.body.error.message, /9999999999\.99/);
   });
+});
+
+
+test("duplicidade: manual e catálogo no mesmo pedido usa nome do banco", async () => {
+  const db = fakeTx();
+  const manual = { kind: "ADDITIONAL", description: "  DISTANCIA   especial ", amount: "90.00" };
+  const catalog = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
+  for (const items of [[manual, catalog], [catalog, manual]]) {
+    await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: items } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
+    assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [0, 0, 0]);
+  }
+});
+
+test("duplicidade: manuais normalizados no mesmo pedido são recusados", () => {
+  const items = [{ kind: "ADDITIONAL", description: "Taxa Especial", amount: "90.00" }, { kind: "ADDITIONAL", description: " taxa   especiál ", amount: "90.00" }];
+  assert.throws(() => parseLegacyCheckBody(confirmed({ other_charges: { answer: "posted", new_items: items } })), reasonIs("other_charges_repeated", 422));
+});
+
+test("duplicidade: catálogo não relança manual anterior com nome equivalente", async () => {
+  const db = fakeTx();
+  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: " DISTANCIA  especial ", quantity: "1.00", unit_amount: "90.00", total_amount: "90.00", currency: "BRL", created_at: NOW, updated_at: NOW });
+  const item = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
+  await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
+  assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);
+});
+
+test("duplicidade: manual não relança catálogo anterior com nome equivalente", async () => {
+  const db = fakeTx();
+  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "outra descrição gravada", service_catalog_id: CATALOG, quantity: "2.00", unit_amount: "45.00", total_amount: "90.00", currency: "BRL", created_at: NOW, updated_at: NOW });
+  const item = { kind: "ADDITIONAL", description: "distancia especial", amount: "90.00" };
+  await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
+  assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);
 });
