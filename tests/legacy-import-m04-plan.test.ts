@@ -93,3 +93,11 @@ test("M04 exige descrição nas entradas e saídas", async () => {
   assert.equal(compileLegacyM04EntryPlan(entries).length, 23);
   assert.throws(() => compileLegacyM04EntryPlan(entries.map((entry, i) => i === 0 ? { ...entry, description: "" } : entry)), /legacy_m04_entry_destination/);
 });
+
+test("M04 rejeita descrição trocada entre entradas", async () => {
+  const { compileLegacyM04EntryPlan } = await import("../src/modules/legacy-import/importers/m04.js");
+  const csv = readFileSync(new URL("../docs/migracao-legado/entradas-saidas-m04.csv", import.meta.url), "utf8").trimEnd().split(/\r?\n/).slice(1);
+  const entries = csv.map((line) => { const parts = line.split(";"); return { id: parts[0]!, description: parts[3]! }; });
+  const changed = entries.map((entry, index) => index === 0 ? { ...entry, description: "destino indevido" } : entry);
+  assert.throws(() => compileLegacyM04EntryPlan(changed), /legacy_m04_entry_destination/);
+});

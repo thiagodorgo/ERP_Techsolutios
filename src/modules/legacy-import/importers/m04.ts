@@ -124,11 +124,13 @@ export function projectLegacyM04AccountRow(plan: readonly LegacyColumnPlan[], in
   return { kind: "ready", values: read.values, amount };
 }
 
+const M04_ENTRY_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({"E-014": "CadBancos.php grava bancos", "E-017": "CadClientes.php grava pessoas", "E-019": "CadColaboradores.php grava pessoas", "E-025": "CadFornecedores.php grava log", "E-026": "CadFornecedores.php grava pessoas", "E-071": "CaixaAbrir.php grava bancos", "E-072": "CaixaAbrir.php grava log", "E-075": "FatNotaEntrada.php grava caixa_aberto", "E-080": "FatOrdemServico.php grava caixa_aberto", "E-085": "FinLancaDespesa.php grava bancos", "E-086": "FinLancaDespesa.php grava caixa_aberto", "E-087": "FinLancaDespesa.php grava contas", "E-089": "FinLancaDespesa.php grava log", "E-091": "FinLancaDespesa2.php grava bancos", "E-092": "FinLancaDespesa2.php grava caixa_aberto", "E-093": "FinLancaDespesa2.php grava contas", "E-095": "FinLancaDespesa2.php grava log", "E-097": "FinMovCaixa.php grava bancos", "E-098": "FinMovCaixa.php grava log", "E-099": "Modal/CaixaAbrir.php grava bancos", "E-100": "Modal/CaixaAbrir.php grava log", "E-152": "logs.php grava bancos", "E-195": "veicNotificar.php grava bancos"});
+
 /** Compila o inventário descritivo; não executa os destinos das entradas. */
 export function compileLegacyM04EntryPlan(entries: readonly { readonly id: string; readonly description: string }[]): readonly { readonly id: string; readonly description: string }[] {
   validateLegacyM04Entries(entries.map((entry) => entry.id));
   return Object.freeze(entries.map((entry) => {
-    if (!entry.description.trim()) throw new Error(`legacy_m04_entry_destination:${entry.id}`);
+    if (M04_ENTRY_DESCRIPTIONS[entry.id] !== entry.description) throw new Error(`legacy_m04_entry_destination:${entry.id}`);
     return Object.freeze({ ...entry });
   }));
 }
