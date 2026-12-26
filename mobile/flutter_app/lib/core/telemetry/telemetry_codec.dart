@@ -46,7 +46,8 @@ class TelemetryCodec {
         .map(
           (item) => TelemetrySyncResult(
             clientActionId: _clientActionId(item)!,
-            status: _readNonEmptyString(item['status']) ?? 'rejected',
+            // Sem status não é recusa: o item fica guardado.
+            status: _readNonEmptyString(item['status']) ?? 'unknown',
             reason: _readNonEmptyString(item['reason']),
           ),
         )

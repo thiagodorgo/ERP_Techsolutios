@@ -336,6 +336,9 @@ void main() {
       'android.permission.INTERNET',
       'android.permission.ACCESS_FINE_LOCATION',
       'android.permission.ACCESS_COARSE_LOCATION',
+      // D-DONO-2512-APP-TRES-RESPOSTAS: a localização segue minimizada.
+      'android.permission.FOREGROUND_SERVICE',
+      'android.permission.FOREGROUND_SERVICE_LOCATION',
     });
   });
 }

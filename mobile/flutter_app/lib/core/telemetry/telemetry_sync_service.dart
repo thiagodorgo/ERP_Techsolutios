@@ -20,51 +20,106 @@ class TelemetryFlushSummary {
 
   /// Total efetivamente removido do buffer (estados terminais).
   int get purged => accepted + alreadyApplied + rejected;
+
+  TelemetryFlushSummary operator +(TelemetryFlushSummary other) =>
+      TelemetryFlushSummary(
+        accepted: accepted + other.accepted,
+        alreadyApplied: alreadyApplied + other.alreadyApplied,
+        rejected: rejected + other.rejected,
+        failed: failed + other.failed,
+      );
 }
 
 /// Flush em lote da telemetria (D-Ω4C-TELE-FLUTTER-IDEMP), plugado no
 /// `AutoSyncCoordinator` num try/catch ISOLADO. Puxa ≤50 pendentes → POST →
 /// mapeia por `clientActionId`:
 ///  - accepted / already_applied → purga (terminal-sucesso; idempotente);
-///  - rejected → descarta SEM retry (validação/consent — retry não ajuda);
-///  - ausente no `results` / erro de rede → `failed` + retry com backoff (cap
-///    `maxRetry`, depois descarta p/ não inchar o buffer).
+///  - rejected → descarta SEM retry (recusa definitiva DAQUELE item);
+///  - lote recusado com 400/422 → reenvio item a item na mesma passada: o item
+///    que sozinho recebe 400/422 é recusa definitiva e sai; os outros seguem;
+///  - qualquer outra coisa (rede, prazo, 401, 403, 404, 408, 409, 429, 5xx,
+///    resposta sem status, sessão vencida ou trocada; item sem resposta ou com
+///    outro status) → o item fica guardado como `failed` e tenta de novo, sem
+///    teto: falha passageira nunca apaga. A espera crescente é do
+///    `AutoSyncCoordinator`.
 class TelemetrySyncService {
   TelemetrySyncService({
     required TelemetryLocalStore store,
     required TelemetryApi api,
     this.maxBatchSize = 50,
-    this.maxRetry = 5,
   }) : _store = store,
        _api = api;
 
   final TelemetryLocalStore _store;
   final TelemetryApi _api;
   final int maxBatchSize;
-  final int maxRetry;
 
   Future<TelemetryFlushSummary> flushTenant(String tenantId) async {
     final pending = await _store.pendingForTenant(
       tenantId,
       limit: maxBatchSize,
-      maxRetry: maxRetry,
     );
     if (pending.isEmpty) return const TelemetryFlushSummary();
 
-    List<TelemetrySyncResult> results;
     try {
-      results = await _api.sendBatch(pending);
+      return await _apply(pending, await _api.sendBatch(pending));
     } catch (error) {
       // dart format off
       if (error is ApiSessionChangedError) return const TelemetryFlushSummary(); // sessão trocou: telemetria
       // dart format on
-      final mapped = _mapError(error);
-      for (final event in pending) {
-        await _markFailed(event, mapped.code, mapped.safeMessage);
-      }
+      if (_refusesContent(error)) return _flushOneByOne(pending);
+      await _markAllFailed(pending, error);
       return TelemetryFlushSummary(failed: pending.length);
     }
+  }
 
+  /// O servidor recusou o conteúdo do lote: cada item vai sozinho, para o ruim
+  /// não prender os outros. Falha de outro tipo interrompe o reenvio e nada do
+  /// que falta é apagado.
+  Future<TelemetryFlushSummary> _flushOneByOne(
+    List<TelemetryEvent> pending,
+  ) async {
+    var total = const TelemetryFlushSummary();
+    for (var i = 0; i < pending.length; i++) {
+      final event = pending[i];
+      try {
+        total += await _apply([event], await _api.sendBatch([event]));
+      } catch (error) {
+        if (error is ApiSessionChangedError) return total;
+        if (_isDefinitiveRefusal(error)) {
+          await _store.remove(event.localId);
+          total += const TelemetryFlushSummary(rejected: 1);
+        } else if (error is TelemetryUnidentifiedRefusal) {
+          await _markAllFailed([event], error);
+          total += const TelemetryFlushSummary(failed: 1);
+        } else {
+          final left = pending.sublist(i);
+          await _markAllFailed(left, error);
+          return total + TelemetryFlushSummary(failed: left.length);
+        }
+      }
+    }
+    return total;
+  }
+
+  bool _isDefinitiveRefusal(Object error) =>
+      error is ApiServerError &&
+      (error.statusCode == 400 || error.statusCode == 422);
+
+  bool _refusesContent(Object error) =>
+      _isDefinitiveRefusal(error) || error is TelemetryUnidentifiedRefusal;
+
+  Future<void> _markAllFailed(List<TelemetryEvent> events, Object error) async {
+    final mapped = _mapError(error);
+    for (final event in events) {
+      await _markFailed(event, mapped.code, mapped.safeMessage);
+    }
+  }
+
+  Future<TelemetryFlushSummary> _apply(
+    List<TelemetryEvent> sent,
+    List<TelemetrySyncResult> results,
+  ) async {
     final resultMap = {
       for (final result in results) result.clientActionId: result,
     };
@@ -73,7 +128,7 @@ class TelemetrySyncService {
     var rejected = 0;
     var failed = 0;
 
-    for (final event in pending) {
+    for (final event in sent) {
       final result = resultMap[event.clientActionId];
       if (result == null) {
         // Sem resposta do servidor → retry (pode ser lote parcial/transiente).
@@ -115,21 +170,16 @@ class TelemetrySyncService {
     );
   }
 
+  /// `retryCount` é só diagnóstico: não tira nada da fila.
   Future<void> _markFailed(
     TelemetryEvent event,
     String code,
     String safeMessage,
   ) async {
-    final nextRetry = event.retryCount + 1;
-    if (nextRetry >= maxRetry) {
-      // Cap de retry esgotado → descarta p/ não inchar o buffer dedicado.
-      await _store.remove(event.localId);
-      return;
-    }
-    await _store.save(
+    await _store.markFailedIfPresent(
       event.copyWith(
         syncStatus: SyncStatus.failed,
-        retryCount: nextRetry,
+        retryCount: event.retryCount + 1,
         lastErrorCode: code,
         lastSafeError: safeMessage,
       ),

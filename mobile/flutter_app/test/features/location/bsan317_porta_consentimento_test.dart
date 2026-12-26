@@ -323,12 +323,9 @@ void main() {
     expect(w.port.positions, 1, reason: 'com consentimento, o plugin lê');
 
     w.api.script.add(const ApiNetworkError()); // a revogação fica pendente
-    // B-APP-TEMAS: no layout único, "Retirar o aceite" fica no fim da tela.
-    await t.ensureVisible(find.byKey(const Key('consent-revoke')));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('consent-revoke')));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Retirar e bloquear'));
+    // D-DONO-2412: a tela não retira mais; a revogação segue no serviço.
+    expect(find.byKey(const Key('consent-revoke')), findsNothing);
+    await w.sync.revoke(_tenant);
     await t.pumpAndSettle();
     final pending = await w.store.pendingDecisionFor(_owner);
     await container.read(deviceLocationProvider).currentLocation();
@@ -503,9 +500,7 @@ void main() {
 
   testWidgets('W12. P14: um aceite que volta 403 leva ao "Acesso não '
       'permitido", sem "Confirme de novo" nem "Permitir"; com consentimento '
-      'registrado, o "Acesso não permitido" mantém o Revogar, que funciona', (
-    t,
-  ) async {
+      'registrado, o "Acesso não permitido" não oferece ação', (t) async {
     // (i) a sessão em cache ainda tem `field_location:send`; a organização
     // recusa o aceite com 403.
     final w = _World();
@@ -534,12 +529,8 @@ void main() {
     await t.pumpWidget(_app(w2, send: false));
     await t.pumpAndSettle();
     expect(find.text('Acesso não permitido'), findsOneWidget);
-    await t.tap(find.byKey(const Key('consent-revoke')));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Retirar e bloquear'));
-    await t.pumpAndSettle();
-    expect(w2.api.calls, ['grant', 'revoke']);
-    expect((await w2.store.status()).kind, LocationConsentDecisionKind.revoked);
+    expect(find.byKey(const Key('consent-revoke')), findsNothing);
+    expect(w2.api.calls, ['grant']);
   });
 
   group('W11 (com a Roboto do SDK)', () {
