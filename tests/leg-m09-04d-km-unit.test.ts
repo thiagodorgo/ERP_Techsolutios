@@ -36,3 +36,15 @@ test("pré-entrada deriva km dentro da transação depois de concluir a OS", asy
     event: { message: "concluída", metadata: {} }, assertCompletable: () => {},
   } as never), sentinel);
 });
+
+test("SQL da derivação condiciona a escrita ao km de entrega nulo", async () => {
+  const { deriveTowKmOnCompletion } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
+  let sql = "";
+  let bindings: unknown[] = [];
+  await deriveTowKmOnCompletion({ $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
+    sql = parts.join("?"); bindings = values; return 1;
+  } } as never, "org", "os");
+  assert.deepEqual(bindings, ["org", "os"]);
+  assert.match(sql, /\bUPDATE\s+work_orders\b/i);
+  assert.match(sql, /\btow_km_to_delivery\s+IS\s+NULL\b/i);
+});
