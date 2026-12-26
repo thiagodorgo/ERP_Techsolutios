@@ -79,3 +79,7 @@ test('prazo legado cruza a virada do ano sem antecipar o bloqueio', async () => 
 test('CPF pessoal não aceita separadores não previstos', () => {
   assert.throws(() => normalizePersonalCpf('529/982/247-25'), /cpf_invalido/);
 });
+
+test('CPF pessoal rejeita entrada com quebra de linha', () => {
+  assert.throws(() => normalizePersonalCpf('52998224725\n'), /cpf_invalido/);
+});
