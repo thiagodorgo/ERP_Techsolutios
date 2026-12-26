@@ -92,7 +92,7 @@ export class JurisdictionService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
-    return result; // segrecorte:F10d:read predicate
+    return { ...result, items: result.items.map((profile) => visibleApplication(profile, reach)) }; // segrecorte:F10d:read predicate
   }
 
   async create(actor: JurisdictionActorContext, body: RawRecord): Promise<JurisdictionProfile> {
@@ -136,7 +136,7 @@ export class JurisdictionService {
     if (!profile || (!reach.organizationWide && (reach.yardIds.size === 0 || (!profile.appliesToAllYards && !profile.yardIds.some((yard) => reach.yardIds.has(yard)))))) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
-    return profile;
+    return visibleApplication(profile, reach);
   }
 
   async update(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<JurisdictionProfile> {
@@ -231,6 +231,10 @@ export class JurisdictionService {
       ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId)
       : resolveActorAccessScope(reader, actor);
   }
+}
+
+function visibleApplication(profile: JurisdictionProfile, reach: EffectiveUserAccessScope): JurisdictionProfile {
+  return reach.organizationWide ? profile : { ...profile, yardIds: profile.yardIds.filter((yard) => reach.yardIds.has(yard)) };
 }
 
 export function buildPrismaJurisdictionService(client: PrismaClient): JurisdictionService {

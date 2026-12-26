@@ -41,8 +41,11 @@ test("leitura respeita a aplicação por pátio", async () => {
   const actor = { tenantId, userId, roles: [], permissions: [] };
   const admin = new JurisdictionService(repo, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const limited = new JurisdictionService(repo, { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yardA }] });
-  const visible = await admin.create(actor, { name: "Dentro", scope: "PUBLIC_AGREEMENT", yardIds: [yardA] });
+  const visible = await admin.create(actor, { name: "Dentro", scope: "PUBLIC_AGREEMENT", yardIds: [yardA, yardB] });
   const hidden = await admin.create(actor, { name: "Fora", scope: "PUBLIC_AGREEMENT", yardIds: [yardB] });
-  assert.deepEqual((await limited.list(actor, {})).items.map((item) => item.id), [visible.id]);
+  const listed = await limited.list(actor, {});
+  assert.deepEqual(listed.items.map((item) => item.id), [visible.id]);
+  assert.deepEqual(listed.items[0]!.yardIds, [yardA]);
+  assert.deepEqual((await limited.get(actor, visible.id)).yardIds, [yardA]);
   await assert.rejects(() => limited.get(actor, hidden.id), (error: any) => error.statusCode === 404);
 });
