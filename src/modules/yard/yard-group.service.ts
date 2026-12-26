@@ -154,8 +154,14 @@ function yardGroupNotFound(): YardError {
 
 function isUniqueNameViolation(error: unknown): boolean {
   if (!error || typeof error !== "object" || !("code" in error) || error.code !== "P2002") return false;
-  const target = "meta" in error && error.meta && typeof error.meta === "object" && "target" in error.meta ? error.meta.target : undefined;
-  return Array.isArray(target) ? target.includes("name") : typeof target === "string" && target.includes("yard_groups_tenant_id_name_active_key");
+  const meta = "meta" in error && error.meta && typeof error.meta === "object" ? error.meta : undefined;
+  if (!meta) return false;
+  const target = "target" in meta ? meta.target : undefined;
+  if (Array.isArray(target)) return target.includes("name");
+  // Com o adaptador do driver, `target` não vem: a restrição está em `meta.driverAdapterError.cause.constraint`.
+  const constraint = (meta as { driverAdapterError?: { cause?: { constraint?: unknown } } }).driverAdapterError?.cause?.constraint;
+  const text = typeof target === "string" ? target : JSON.stringify(constraint ?? "");
+  return text.includes("yard_groups_tenant_id_name_active_key") || /"fields":\[[^\]]*\bname\b/.test(text);
 }
 
 function yardGroupDuplicateName(): YardError {
