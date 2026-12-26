@@ -326,6 +326,15 @@
   gap: var(--space-16);
 }
 
+.work-order-grant-dialog button,
+.work-order-grant-dialog input {
+  min-height: 44px;
+}
+
+.work-order-grant-dialog .ui-modal > header button {
+  min-width: 44px;
+}
+
 .ui-button {
   display: inline-flex;
   align-items: center;

@@ -52,7 +52,7 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
       setError("Não foi possível concluir a alteração. Consulte novamente e tente outra vez.");
     } finally { if (mounted.current) setBusy(false); }
   }
-  return <div ref={dialogRoot}><Modal title="Inserir chamado" size="lg" open onClose={onClose}>
+  return <div ref={dialogRoot} className="work-order-grant-dialog"><Modal title="Inserir chamado" size="lg" open onClose={onClose}>
     <p>{user.name}</p>
     {grants ? <p>Acesso efetivo: {effective ? "ligado" : "desligado"}</p> : error ? null : <p>Consultando liberação…</p>}
     {error ? <Alert title="Não foi possível concluir" tone="danger">{error}</Alert> : null}
