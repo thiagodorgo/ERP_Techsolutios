@@ -11,7 +11,7 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
   const db = createPrismaClient(process.env.DATABASE_URL);
   try {
     const tag = randomUUID();
-    const rows = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${tag}, ${tag}) RETURNING id::text`;
+    const rows = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug, modules) VALUES (${tag}, ${tag}, ARRAY['patios']) RETURNING id::text`;
     const tenantId = rows[0]!.id;
     const users = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, ${tag}, ${`${tag}@example.com`}, 'active') RETURNING id::text`;
     const yards = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${tag}, 'Rua de teste') RETURNING id::text`;
