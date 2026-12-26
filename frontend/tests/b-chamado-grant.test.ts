@@ -9,6 +9,7 @@ test("liberação grava allow antes de remover deny e confirma consulta", async 
     const method = options?.method ?? "GET";
     calls.push(method);
     if (method === "GET") return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    if (method === "DELETE") return new Response(null, { status: 204 });
     return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   try {
