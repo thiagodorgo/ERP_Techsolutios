@@ -71,6 +71,7 @@ model Tenant {
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
+  yard_transfers                YardTransfer[]
   impound_holds                ImpoundHold[]
   auction_pickup_authorizations AuctionPickupAuthorization[]
   auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
@@ -526,6 +527,8 @@ model User {
   charge_comments_authored         ProcessChargeComment[]
   charge_entry_receipts_actor      ChargeEntryReceipt[]
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
+  yard_transfers_created           YardTransfer[]          @relation("YardTransferCreatedBy")
+  yard_transfers_closed            YardTransfer[]          @relation("YardTransferClosedBy")
   late_entry_grants_requested      ImpoundLateEntryGrant[] @relation("ImpoundLateEntryRequester")
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
@@ -2171,6 +2174,7 @@ model Attachment {
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
   authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
+  authorized_yard_transfers YardTransfer[]
   judicial_order_exits ProcessExit[]   @relation("ProcessExitOrderDocument")
 
   @@unique([tenant_id, id])
@@ -4636,6 +4640,8 @@ model Yard {
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
   process_exits        ProcessExit[]    @relation("ProcessExitDestinationYard")
+  yard_transfers_from  YardTransfer[]  @relation("YardTransferFromYard")
+  yard_transfers_to    YardTransfer[]  @relation("YardTransferToYard")
   payment_ledgers      ImpoundPaymentLedger[]
   user_access_scopes UserAccessScope[]
   supplier_access_scopes SupplierAccessScope[]
@@ -4874,6 +4880,8 @@ model YardSpot {
   // first → impound_processes(tenant_id,id) RESTRICT (I9: processo com vaga não some). Aditiva NOT VALID+VALIDATE
   // na migração (current_process_id está NULL na base viva — a alocação só ganha wire HTTP neste PR).
   current_process    ImpoundProcess? @relation("YardSpotCurrentProcess", fields: [tenant_id, current_process_id], references: [tenant_id, id], onDelete: Restrict)
+  yard_transfers_from YardTransfer[] @relation("YardTransferFromSpot")
+  yard_transfers_to   YardTransfer[] @relation("YardTransferToSpot")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, area_id, code])
@@ -5499,6 +5507,7 @@ model ImpoundProcess {
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
+  yard_transfers         YardTransfer[]
   holds                  ImpoundHold[]
   auction_pickup_authorizations AuctionPickupAuthorization[] // B-LEG-M06-05a
   auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
@@ -5650,6 +5659,50 @@ model ProcessExit {
   @@index([tenant_id, authorization_document_id])
   @@index([tenant_id, order_document_id])
   @@map("process_exits")
+}
+
+model YardTransfer {
+  id                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                   String    @db.Uuid
+  process_id                  String    @db.Uuid
+  from_yard_id                String    @db.Uuid
+  to_yard_id                  String    @db.Uuid
+  from_spot_id                String?   @db.Uuid
+  to_spot_id                  String    @db.Uuid
+  status                      String    @default("IN_TRANSIT")
+  authorization_document_id   String    @db.Uuid
+  authorization_document_kind String
+  authorization_reference     String
+  authorization_issuer_name   String?
+  authorization_issuer_body   String?
+  same_person_reason          String?
+  reason                      String?
+  debt_open_amount            Decimal?  @db.Decimal(12, 2)
+  debt_snapshot               Json?
+  created_by                  String    @db.Uuid
+  created_at                  DateTime  @default(now()) @db.Timestamptz(6)
+  closed_at                   DateTime? @db.Timestamptz(6)
+  closed_by                   String?   @db.Uuid
+  plate_confirmed             Boolean?
+  divergence_note             String?
+  cancel_reason               String?
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_tenant_fk")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_process_fk")
+  from_yard Yard @relation("YardTransferFromYard", fields: [tenant_id, from_yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_from_yard_fk")
+  to_yard Yard @relation("YardTransferToYard", fields: [tenant_id, to_yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_to_yard_fk")
+  from_spot YardSpot? @relation("YardTransferFromSpot", fields: [tenant_id, from_spot_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_from_spot_fk")
+  to_spot YardSpot @relation("YardTransferToSpot", fields: [tenant_id, to_spot_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_to_spot_fk")
+  authorization_document Attachment @relation(fields: [tenant_id, authorization_document_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_document_fk")
+  creator User @relation("YardTransferCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_created_by_fk")
+  closer User? @relation("YardTransferClosedBy", fields: [tenant_id, closed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "yard_transfers_closed_by_fk")
+
+  @@unique([tenant_id, id])
+  // O índice único de troca aberta é parcial e está na migração.
+  @@index([tenant_id, authorization_document_id], map: "yard_transfers_tenant_document_idx")
+  @@index([tenant_id, status], map: "yard_transfers_tenant_status_idx")
+  @@index([tenant_id, process_id, closed_at], map: "yard_transfers_tenant_process_closed_idx")
+  @@map("yard_transfers")
 }
 
 // B-LEG-M06-05a — retirada física pelo arrematante. Autorização imutável em cadeia de versões (raiz única por
