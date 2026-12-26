@@ -57,8 +57,23 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
       const actor = requireTenantContext(request);
       const query = parseAuditQuery(request);
 
+      const eventClass = readOptionalString(request.query.eventClass);
+      if (eventClass && eventClass !== "financial_adjustment") {
+        throw unprocessable("eventClass", "Unknown event class.");
+      }
+
       const all = await service.getAuditEventsForTenant(actor.tenantId);
       const visible = await resolveReadableActors(actor, [...new Set(all.map((event) => event.actor_user_id))]);
+
+      if (eventClass === "financial_adjustment") {
+        // O recorte por pessoa entra antes de contar e paginar: o total é o de quem lê. usuario-alvo=auditoria-financeira
+        const page = await service.getFinancialAuditEvents(actor.tenantId, { ...query, visibleActorIds: [...visible] });
+        const nextOffset = page.total > query.offset + query.limit ? query.offset + query.limit : undefined;
+        response.status(200).json({ data: page.events.map(toFinancialAuditEventView), total: page.total,
+          ...(nextOffset === undefined ? {} : { nextOffset }) });
+        return;
+      }
+
       const filtered = all
         .filter((event) => visible.has(event.actor_user_id)) // usuario-alvo=auditoria-lista
         .filter((event) => matchesFilters(event, query))
@@ -75,6 +90,21 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
   );
 
   return router;
+}
+
+function toFinancialAuditEventView(event: AuditEvent & { readonly actorLabel: string }) {
+  const kind = event.action === "financial_entry.reversed" ? "reversal"
+    : event.action === "financial_title.status_changed" ? "cancellation" : "deletion";
+  const descriptions: Readonly<Record<string, string>> = {
+    "financial_account.deleted": "Exclusão de conta financeira",
+    "financial_entry.deleted": "Exclusão de lançamento financeiro",
+    "financial_entry.reversed": "Estorno de lançamento financeiro",
+    "financial_title.deleted": "Exclusão de título financeiro",
+    "financial_title.status_changed": "Cancelamento de título financeiro",
+  };
+  const description = descriptions[event.action] ?? "Ajuste financeiro";
+  return { id: event.id, kind, action: event.action, actorId: event.actor_user_id,
+    actorLabel: event.actorLabel, occurredAt: event.timestamp, description };
 }
 
 // §2.8: allowlist estrita. metadata (ipAddress/userAgent) NUNCA sai. tenant_id aqui é o do PRÓPRIO ator
