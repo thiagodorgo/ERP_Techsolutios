@@ -14,6 +14,7 @@ export function billingChargeWhere(tenantId: string, scope: EffectiveUserAccessS
   const process = {
     ...(scope.organizationWide ? (query.yardId ? { yard_id: query.yardId } : {}) : { yard_id: { in: query.yardId ? [...scope.yardIds].filter((id) => id === query.yardId) : [...scope.yardIds] } }),
     ...(query.branchId ? { branch_id: query.branchId } : {}),
+    ...(query.withAdjustment === undefined ? {} : { charges: query.withAdjustment ? { some: { kind: "ADJUSTMENT" } } : { none: { kind: "ADJUSTMENT" } } }),
     ...(query.orderBy === "entry" ? { entered_at: window } : {}),
     ...(query.orderBy === "exit" ? { releases: { some: { status: "COMPLETED", released_at: window } } } : {}),
   };
@@ -24,7 +25,7 @@ export class PrismaBillingSource {
   constructor(private readonly client: import("@prisma/client").PrismaClient) {}
 
   async list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery) {
-    if (query.groupBy || query.situation || query.withAdjustment !== undefined) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
+    if (query.groupBy || query.situation) throw new Error("BILLING_FILTER_NOT_IMPLEMENTED");
     const { withTenantRls } = await import("../../../database/rls.js");
     return withTenantRls(this.client, tenantId, async (tx) => {
       const where = billingChargeWhere(tenantId, scope, query);

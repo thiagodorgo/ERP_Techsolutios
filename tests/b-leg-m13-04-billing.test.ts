@@ -214,3 +214,11 @@ test("F1: filial fora do alcance não chega à fonte", async () => {
   await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", branchId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   assert.equal(called, false);
 });
+
+test("F1: filtro de ajuste seleciona processos com ou sem ajuste", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const base = { view: "vehicles" as const, from: "2026-01-01", to: "2026-01-31" };
+  assert.deepEqual(billingChargeWhere("org", scope, { ...base, withAdjustment: true }).process?.charges, { some: { kind: "ADJUSTMENT" } });
+  assert.deepEqual(billingChargeWhere("org", scope, { ...base, withAdjustment: false }).process?.charges, { none: { kind: "ADJUSTMENT" } });
+});

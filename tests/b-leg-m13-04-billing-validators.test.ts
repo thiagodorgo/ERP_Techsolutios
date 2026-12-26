@@ -51,3 +51,8 @@ test("F1: filtros camelCase de pátio e filial são aplicados", () => {
   assert.equal(result.yardId, "11111111-1111-4111-8111-111111111111");
   assert.equal(result.branchId, "22222222-2222-4222-8222-222222222222");
 });
+
+test("F1: filtros duplicados divergentes são rejeitados", () => {
+  const base = { view: "vehicles", from: "2026-01-01", to: "2026-01-31" };
+  assert.throws(() => parseBillingReportQuery({ ...base, yard_id: "11111111-1111-4111-8111-111111111111", yardId: "22222222-2222-4222-8222-222222222222" }), /INVALID_BILLING_QUERY/);
+});
