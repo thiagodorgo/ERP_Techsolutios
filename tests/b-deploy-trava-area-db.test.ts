@@ -373,7 +373,7 @@ if (!connectionString) {
       const erros: string[] = [];
       let comparadas = 0;
       for (const linha of outras.filter((item) => item.evidence === ESTE_ARQUIVO)) {
-        const corpo = linha.method === "GET" ? undefined : {};
+        const corpo = linha.method === "GET" ? undefined : linha.pattern.endsWith("/presentations/:presentationId/void") ? { reason: "Correção de registro" } : {};
         const deB = await chamar(quem, linha.method, preencher(linha, b), corpo);
         if (linha.method === "GET" && [b.sinal, b.processo, b.patio].some((marca) => deB.texto.includes(marca))) {
           erros.push(`mostra o pátio B · ${linha.pattern}: ${deB.texto.slice(0, 200)}`);
