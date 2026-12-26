@@ -12,13 +12,16 @@ import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { buildApplicationName, countBlockedStatements, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const APP = buildApplicationName("fin-carimbo");
 
-// As rotas do carimbo exigem só as duas primeiras; as outras duas são da devolução de cheque, pela rota real; o alcance de organização inteira vem do serviço.
-const PERMISSIONS = ["financial_titles:update", "financial_entries:update", "cheques:update", "financial_entries:create"] as const;
+// As rotas do carimbo exigem só as duas primeiras; as outras são das rotas reais de cheque e de pagamento; o alcance de organização inteira vem do serviço.
+const PERMISSIONS = [
+  "financial_titles:update", "financial_entries:update", "cheques:update", "financial_entries:create",
+  "financial_titles:read", "financial_entries:read", "cheques:read", "cheques:create", "cheques:unlink_title",
+] as const;
 
 if (!connectionString) {
   test("B-SEG-FINANCEIRO-CARIMBO no PostgreSQL", { skip: "Defina DATABASE_URL (PostgreSQL migrado)." });
@@ -64,6 +67,8 @@ if (!connectionString) {
     app.use("/api/v1", createFinancialYardStampRouter());
     const { createChequeRouter } = await import("../src/modules/cheques/index.js");
     app.use("/api/v1", createChequeRouter());
+    const { createFinancialEntryRouter } = await import("../src/modules/financial-entries/index.js");
+    app.use("/api/v1", createFinancialEntryRouter());
     base = `${await listen(app)}/api/v1`;
   });
 
@@ -807,5 +812,225 @@ if (!connectionString) {
     }, { timeout: 30_000 });
     assert.deepEqual(ok(await undoing.pending).kept, [ch]);
     assert.deepEqual([await yardE(cleared), await yardE(bounced)], [yardId, yardId]);
+  });
+
+  // --- Achados da conferência: cheque antigo ligado depois, família com dois pátios e corridas ---
+
+  /** Dois pátios, conta só de A, conta só de B, conta dos dois, e duas pessoas da organização inteira. */
+  const twoYards = async () => {
+    const org = await organization();
+    const A = await org.yard();
+    const B = await org.yard();
+    const [accA, accB, both] = [await org.account([A]), await org.account([B]), await org.account([A, B])];
+    const [boss, payer] = [await org.user("org"), await org.user("org")];
+    const workOrderTitle = async () => {
+      const wo = await org.workOrder();
+      const id = await org.title(null, { work_order_id: wo });
+      await org.process(A, { service_order_id: wo });
+      return id;
+    };
+    return { org, A, B, accA, accB, both, boss, payer, workOrderTitle };
+  };
+  type Pair = readonly [type: string, recordId: string, yardId: string | null];
+  const manual = (actor: Actor, familyId: string, pairs: readonly Pair[]) =>
+    call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: pairs.map(([type, record_id, yard_id]) => ({ type, record_id, yard_id, family_id: familyId })) });
+  const certain = async (actor: Actor) => ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201).batchId as string;
+  const applyBatch = (actor: Actor, batchId: string) => call(actor, "POST", `/financial-yard-stamps/batches/${batchId}/apply`, {});
+  const undoBatch = (actor: Actor, batchId: string) => call(actor, "POST", `/financial-yard-stamps/batches/${batchId}/undo`, { reason: "pátio marcado por engano" });
+  const linkCheque = (actor: Actor, chequeId: string, titleId: string) => call(actor, "PATCH", `/cheques/${chequeId}`, { title_id: titleId });
+  const pay = (actor: Actor, titleId: string, accountId: string) =>
+    call(actor, "POST", `/financial-titles/${titleId}/pay`, { amount: 100, payment_method: "pix", account_id: accountId });
+  const chequeRow = async (id: string) => admin.cheque.findUniqueOrThrow({ where: { id } });
+  const batchStatus = async (id: string) => (await admin.financialYardStampBatch.findUniqueOrThrow({ where: { id } })).status;
+  const moneyOf = async (titleId: string) => {
+    const row = await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } });
+    const entries = await admin.financialEntry.findMany({ where: { title_id: titleId } });
+    return { yard: row.yard_id, status: row.status, paid: Number(row.paid_amount), entries: entries.map((entry) => entry.yard_id) };
+  };
+
+  /** Prende o título por fora, põe os dois concorrentes na fila NESTA ordem (barreira de bloqueio) e solta. */
+  const race = async (titleId: string, first: () => Promise<Reply>, second: () => Promise<Reply>): Promise<[Reply, Reply]> => {
+    const waiting = async (expected: number) => {
+      const deadline = Date.now() + 8_000;
+      while ((await countBlockedStatements(admin, { applicationName: APP, fragment: "financial_titles" })) < expected) {
+        if (Date.now() > deadline) assert.fail(`barreira: ${expected} concorrente(s) não esperaram pelo título`);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    };
+    const pending = await admin.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM financial_titles WHERE id = ${titleId}::uuid FOR UPDATE`;
+      const one = first();
+      await waiting(1);
+      const two = second();
+      await waiting(2);
+      return { one, two };
+    }, { timeout: 30_000 });
+    return [await pending.one, await pending.two];
+  };
+
+  test("P2a cheque antigo do mesmo patio ligado depois de aplicar segura a familia no desfazer", async () => {
+    const { org, A, accA, boss, payer, workOrderTitle } = await twoYards();
+    const t = await workOrderTitle();
+    const ch = await org.cheque(A, accA); // mais velho que o lote
+    const batchId = await certain(boss);
+    ok(await applyBatch(boss, batchId));
+    ok(await linkCheque(payer, ch, t));
+    const undo = ok(await undoBatch(boss, batchId));
+    assert.deepEqual([undo.undone, undo.keptReasons], [[], [{ familyId: t, reason: "linked_record_after" }]]);
+    assert.deepEqual([await yardsOfTitle(t), (await chequeRow(ch)).yard_id], [A, A]);
+  });
+
+  test("P2b cheque antigo sem patio, que herdou o patio do carimbo, nunca fica para tras num desfazer", async () => {
+    const { org, A, both, boss, payer } = await twoYards();
+    const t = await org.title(null);
+    const ch = await org.cheque(null, both);
+    const { batchId } = ok(await manual(boss, t, [["title", t, A]]), 201);
+    ok(await applyBatch(boss, batchId));
+    ok(await linkCheque(payer, ch, t));
+    assert.equal((await chequeRow(ch)).yard_id, A, "o cheque herda o pátio do carimbo");
+    const undo = ok(await undoBatch(boss, batchId));
+    assert.deepEqual([undo.undone, undo.keptReasons], [[], [{ familyId: t, reason: "linked_record_after" }]]);
+    assert.deepEqual([await yardsOfTitle(t), (await chequeRow(ch)).yard_id], [A, A], "título e cheque seguem juntos");
+  });
+
+  test("P2b2 cheque ja ligado antes, solto e ligado de novo depois de aplicar, tambem herda e segura a familia", async () => {
+    const { org, A, both, boss, payer } = await twoYards();
+    const t = await org.title(null);
+    const ch = await org.cheque(null, both, { title_id: t });
+    const { batchId } = ok(await manual(boss, t, [["title", t, A]]), 201);
+    ok(await applyBatch(boss, batchId));
+    ok(await call(payer, "POST", `/cheques/${ch}/unlink-title`, { justification: "troca da forma de pagamento" }));
+    ok(await linkCheque(payer, ch, t));
+    assert.equal((await chequeRow(ch)).yard_id, A);
+    const undo = ok(await undoBatch(boss, batchId));
+    assert.deepEqual([undo.undone, undo.keptReasons], [[], [{ familyId: t, reason: "linked_record_after" }]]);
+  });
+
+  test("P2b3 cheque que o proprio lote marcou nao conta como ligado depois: tudo volta ao vazio", async () => {
+    const { org, A, both, boss } = await twoYards();
+    const [t1, t2] = [await org.title(null), await org.title(null)];
+    const [ch1, ch2] = [await org.cheque(null, both, { title_id: t1 }), await org.cheque(null, both, { title_id: t2 })];
+    // t1 e ch1 na mesma família; t2 e ch2 cada um na sua.
+    const records = [["title", t1, t1], ["cheque", ch1, t1], ["title", t2, t2], ["cheque", ch2, ch2]].map(([type, record_id, family_id]) => ({ type, record_id, family_id, yard_id: A }));
+    const { batchId } = ok(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
+    ok(await applyBatch(boss, batchId));
+    const yards = async () => [await yardsOfTitle(t1), (await chequeRow(ch1)).yard_id, await yardsOfTitle(t2), (await chequeRow(ch2)).yard_id];
+    assert.deepEqual(await yards(), [A, A, A, A]);
+    const undo = ok(await undoBatch(boss, batchId));
+    assert.deepEqual([undo.undone.length, undo.kept], [3, []]);
+    assert.deepEqual(await yards(), [null, null, null, null]);
+  });
+
+  test("P2c cheque antigo ligado entre simular e aplicar recusa o lote inteiro, a mao e no modo certo", async () => {
+    const { org, A, B, accA, accB, boss, payer, workOrderTitle } = await twoYards();
+    const t = await org.title(null);
+    const ch = await org.cheque(B, accB);
+    const { batchId } = ok(await manual(boss, t, [["title", t, A]]), 201);
+    ok(await linkCheque(payer, ch, t));
+    const refused = await applyBatch(boss, batchId);
+    assert.deepEqual([reason(refused), refused.body.data], [[409, "batch_outdated"], { families: [t] }]);
+    assert.deepEqual([await yardsOfTitle(t), (await chequeRow(ch)).yard_id, await batchStatus(batchId)], [null, B, "draft"]);
+
+    // No modo certo, o cheque que já é do mesmo pátio não entra no lote, mas a família também mudou.
+    const wo = await workOrderTitle();
+    const same = await org.cheque(A, accA);
+    const certainId = await certain(boss);
+    ok(await linkCheque(payer, same, wo));
+    assert.deepEqual(reason(await applyBatch(boss, certainId)), [409, "batch_outdated"]);
+    assert.equal(await yardsOfTitle(wo), null);
+  });
+
+  test("P5b a mao, a mesma familia com dois patios e recusada ao simular e ao aplicar, sem gravar nada", async () => {
+    const { org, A, B, accB, boss } = await twoYards();
+    const t = await org.title(null, { status: "paid", paid_amount: 100 });
+    const e = await org.entry(null, accB, { title_id: t });
+    const refused = await manual(boss, t, [["title", t, A], ["entry", e, B]]);
+    assert.deepEqual([reason(refused), refused.body.data], [[422, "family_yard_mismatch"], { families: [t] }]);
+    // A mesma família escrita com maiúsculas não escapa.
+    const upper = [["title", t, A, t], ["entry", e, B, t.toUpperCase()]].map(([type, record_id, yard_id, family_id]) => ({ type, record_id, yard_id, family_id }));
+    assert.deepEqual(reason(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: upper })), [422, "family_yard_mismatch"]);
+    assert.equal(await admin.financialYardStampBatch.count({ where: { tenant_id: org.tenantId } }), 0, "nenhum rascunho");
+
+    // Rascunho que já está gravado com dois pátios: o aplicar também recusa.
+    const { batchId } = ok(await manual(boss, t, [["title", t, B], ["entry", e, B]]), 201);
+    await admin.financialYardStampItem.updateMany({ where: { batch_id: batchId, record_id: t }, data: { proposed_yard_id: A } });
+    assert.deepEqual(reason(await applyBatch(boss, batchId)), [422, "family_yard_mismatch"]);
+    assert.deepEqual([await yardsOfTitle(t), await yardE(e), await batchStatus(batchId)], [null, null, "draft"]);
+  });
+
+  test("P5b2 a mao, titulo num patio e cheque em outro, com conta que serve aos dois, e recusado", async () => {
+    const { org, A, B, both, boss } = await twoYards();
+    const t = await org.title(null);
+    const ch = await org.cheque(null, both, { title_id: t });
+    assert.deepEqual(reason(await manual(boss, t, [["title", t, A], ["cheque", ch, B]])), [422, "family_yard_mismatch"]);
+    assert.deepEqual([await yardsOfTitle(t), (await chequeRow(ch)).yard_id], [null, null]);
+  });
+
+  test("R1 pagar por conta de outro patio atras do aplicar recebe a mesma recusa de quem chega depois", async () => {
+    const { A, accA, accB, boss, payer, workOrderTitle } = await twoYards();
+    const t = await workOrderTitle();
+    const batchId = await certain(boss);
+    const [applied, paid] = await race(t, () => applyBatch(boss, batchId), () => pay(payer, t, accB));
+    assert.equal(applied.status, 200);
+    assert.deepEqual(reason(paid), [422, "account_not_linked_to_yard"]);
+    assert.deepEqual(await moneyOf(t), { yard: A, status: "open", paid: 0, entries: [] });
+    assert.deepEqual(reason(await pay(payer, t, accB)), reason(paid), "em sequência, a mesma recusa");
+
+    // Pela conta do mesmo pátio, a corrida termina com o dinheiro no pátio do título.
+    const same = await workOrderTitle();
+    const other = await certain(boss);
+    const [appliedSame, paidSame] = await race(same, () => applyBatch(boss, other), () => pay(payer, same, accA));
+    assert.deepEqual([appliedSame.status, paidSame.status], [200, 201]);
+    assert.deepEqual(await moneyOf(same), { yard: A, status: "paid", paid: 100, entries: [A] });
+  });
+
+  test("R1b pagar atras do desfazer nao leva o patio que o titulo acabou de perder", async () => {
+    const { both, boss, payer, workOrderTitle } = await twoYards();
+    const t = await workOrderTitle();
+    const batchId = await certain(boss);
+    ok(await applyBatch(boss, batchId));
+    const [undone, paid] = await race(t, () => undoBatch(boss, batchId), () => pay(payer, t, both));
+    assert.deepEqual(ok(undone).undone, [t]);
+    assert.deepEqual(reason(paid), [400, "yard_id_required"]);
+    assert.deepEqual(await moneyOf(t), { yard: null, status: "open", paid: 0, entries: [] });
+    assert.deepEqual(reason(await pay(payer, t, both)), reason(paid), "em sequência, a mesma recusa");
+  });
+
+  test("R5 ligar cheque de outro patio atras do aplicar recebe a mesma recusa de quem chega depois", async () => {
+    const { org, A, B, accB, boss, payer, workOrderTitle } = await twoYards();
+    const withYard = await workOrderTitle();
+    const ch = await org.cheque(B, accB);
+    const first = await certain(boss);
+    const [applied, linked] = await race(withYard, () => applyBatch(boss, first), () => linkCheque(payer, ch, withYard));
+    assert.equal(applied.status, 200);
+    assert.deepEqual(reason(linked), [400, "invalid_title_reference"]);
+    assert.deepEqual(reason(await linkCheque(payer, ch, withYard)), reason(linked), "em sequência, a mesma recusa");
+    assert.deepEqual([await yardsOfTitle(withYard), (await chequeRow(ch)).title_id], [A, null]);
+
+    // Cheque novo, já ligado ao título, em conta que só serve ao outro pátio.
+    const t = await workOrderTitle();
+    const second = await certain(boss);
+    const create = () => call(payer, "POST", "/cheques", { account_id: accB, title_id: t, direction: "received", cheque_number: "77", bank: "001", amount: 100, currency: "BRL" });
+    const [appliedToo, created] = await race(t, () => applyBatch(boss, second), create);
+    assert.equal(appliedToo.status, 200);
+    assert.deepEqual(reason(created), [422, "account_not_linked_to_yard"]);
+    assert.deepEqual(reason(await create()), reason(created), "em sequência, a mesma recusa");
+    assert.deepEqual([await yardsOfTitle(t), await admin.cheque.count({ where: { title_id: t } })], [A, 0]);
+  });
+
+  test("P3a dois lotes do mesmo titulo ao mesmo tempo: um grava, o outro recebe 409 e nada fica pela metade", async () => {
+    const { org, A, B, boss, payer } = await twoYards();
+    for (let round = 0; round < 6; round += 1) {
+      const [t, own] = [await org.title(null), await org.title(null)]; // `own` só está no lote de B
+      const forA = ok(await manual(boss, t, [["title", t, A]]), 201).batchId as string;
+      const forB = ok(await manual(payer, t, [["title", t, B], ["title", own, B]]), 201).batchId as string;
+      const [first, second] = await race(t, () => applyBatch(boss, forA), () => applyBatch(payer, forB));
+      assert.equal(first.status, 200, "quem chegou primeiro grava");
+      assert.deepEqual(reason(second), [409, "batch_outdated"]);
+      assert.deepEqual([await yardsOfTitle(t), await yardsOfTitle(own)], [A, null]);
+      assert.deepEqual([await batchStatus(forA), await batchStatus(forB)], ["applied", "draft"]);
+      assert.equal(await admin.financialYardStampItem.count({ where: { batch_id: forB, status: "applied" } }), 0);
+      assert.equal(await admin.financialTitleChange.count({ where: { title_id: t } }), 1);
+    }
   });
 }

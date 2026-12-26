@@ -43,7 +43,7 @@ export class FinancialYardStampPrismaRepository {
           record_id: item.recordId,
           proposed_yard_id: family.yardId,
           origin: family.origin,
-          proof: { ...family.proof, ...(item.state ? { recordState: item.state } : {}) } as Prisma.InputJsonValue,
+          proof: { ...family.proof, ...(item.state ? { recordState: item.state } : {}), ...(item.links ? { recordLinks: item.links } : {}) } as Prisma.InputJsonValue,
           status: "proposed" as const,
         })),
       );
@@ -126,7 +126,8 @@ export class FinancialYardStampPrismaRepository {
     };
   }
 
-  /** Trava os títulos, depois os cheques, depois os lançamentos, cada grupo por id (a ordem da baixa e do estorno). */
+  /** Trava os títulos, depois os cheques, depois os lançamentos, cada grupo por id (a ordem da baixa e do estorno).
+   *  Já na força da escrita: com trava compartilhada, dois lotes do mesmo título entrariam juntos e um derrubaria o outro. */
   async lockFamilyRecords(tx: Prisma.TransactionClient, tenantId: string, items: readonly StampRecordRef[]): Promise<void> {
     const byType = groupStampItemsByType(items);
     const idsOf = (type: string) => [...new Set((byType.get(type) ?? []).map((item) => item.recordId))].sort();
@@ -137,19 +138,19 @@ export class FinancialYardStampPrismaRepository {
         await tx.$executeRaw`
           SELECT 1 FROM financial_titles
           WHERE tenant_id = ${tenantId}::uuid AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
-          FOR SHARE
+          ORDER BY id FOR NO KEY UPDATE
         `;
       } else if (type === "cheque") {
         await tx.$executeRaw`
           SELECT 1 FROM cheques
           WHERE tenant_id = ${tenantId}::uuid AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
-          FOR SHARE
+          ORDER BY id FOR NO KEY UPDATE
         `;
       } else {
         await tx.$executeRaw`
           SELECT 1 FROM financial_entries
           WHERE tenant_id = ${tenantId}::uuid AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
-          FOR SHARE
+          ORDER BY id FOR NO KEY UPDATE
         `;
       }
     }

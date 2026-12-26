@@ -6,7 +6,7 @@ import {
   titleRestoreConflictError,
   type FinancialYardAccess,
 } from "../financial-entries/financial-entry.repository.js";
-import { canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "../financial-entries/financial-yard-scope.js";
+import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "../financial-entries/financial-yard-scope.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import {
@@ -211,7 +211,8 @@ export class ChequeService {
     const yardId = await this.resolveChequeYard(actor, account.id, chequeYardWithTitle(requestedYardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
-      await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, direction, amount, currency);
+      const lockedTitleYardId = await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, direction, amount, currency);
+      assertMoneyYardAfterLock({ readTitleYardId: title.yardId, lockedTitleYardId, requestedYardId: requestedYardId?.toLowerCase(), moneyYardId: yardId, mismatchError: invalidTitleReferenceError });
       return ctx.cheques.create({ ...input, yardId });
     });
   }
@@ -262,10 +263,12 @@ export class ChequeService {
     const title = await this.validateTitleLink(actor, titleId, current.direction, current.amount, current.currency);
     // Cheque antigo sem pátio, em conta de vários: quem vê a organização escolhe o pátio no corpo.
     const requestedYardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined;
-    const yardId = await this.resolveChequeYard(actor, current.accountId, chequeYardWithTitle(current.yardId ?? requestedYardId, title));
+    const chequeYardId = current.yardId ?? requestedYardId;
+    const yardId = await this.resolveChequeYard(actor, current.accountId, chequeYardWithTitle(chequeYardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
-      await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, current.direction, current.amount, current.currency);
+      const lockedTitleYardId = await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, current.direction, current.amount, current.currency);
+      assertMoneyYardAfterLock({ readTitleYardId: title.yardId, lockedTitleYardId, requestedYardId: chequeYardId?.toLowerCase(), moneyYardId: yardId, mismatchError: invalidTitleReferenceError });
       const updated = await ctx.cheques.update({ ...input, yardId, expectedTitleId: current.titleId ?? null });
       if (!updated) return this.throwChequeWriteConflict(actor, current.id, current.titleId);
       return updated;
@@ -597,7 +600,7 @@ export class ChequeService {
     chequeDirection: string,
     amount: number,
     currency: string,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, titleId);
     if (!locked || locked.deletedAt != null) throw invalidTitleReferenceError();
     if (locked.status === "cancelled") throw titleCancelledError();
@@ -607,6 +610,7 @@ export class ChequeService {
     if (locked.direction !== expectedDirection) throw titleDirectionMismatchError();
     if (locked.currency !== currency) throw currencyMismatchError();
     assertExactOpenBalance(locked, amount);
+    return locked.yardId; // o pátio de agora, que a marcação do legado pode ter mudado
   }
 
   // 0 linhas na escrita → relê para dizer o porquê: sumiu → 404; saiu de 'registered' → 422 cheque_not_editable (o caso

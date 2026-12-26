@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 
 import type { Prisma } from "@prisma/client";
 
-import { stampRecordKey, type StampFamily, type StampOrigin, type StampRecordRef } from "./financial-yard-stamp.types.js";
+import { groupStampItemsByType, stampRecordKey, type StampFamily, type StampOrigin, type StampRecordRef } from "./financial-yard-stamp.types.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -252,25 +252,39 @@ export async function propagationByTitle(
   return rows;
 }
 
-type RecordPicture = { readonly state: string; readonly yardId: string | null };
+type RecordPicture = { readonly state: string; readonly yardId: string | null; readonly links: string[] };
 
 async function recordPictures(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<Map<string, RecordPicture>> {
-  const ids = families.flatMap((family) => family.items.map((item) => item.recordId));
+  const items = families.flatMap((family) => family.items);
+  const ids = items.map((item) => item.recordId);
+  const titleIds = (groupStampItemsByType(items).get("title") ?? []).map((item) => item.recordId);
+  const rows = await propagationByTitle(ctx, [...new Set(titleIds)], [...new Set(ids)]);
   const pictures = new Map<string, RecordPicture>();
-  for (const row of await propagationByTitle(ctx, [], [...new Set(ids)])) {
+  for (const row of rows) {
     const key = stampRecordKey({ type: row.type, recordId: row.record_id });
     // Só o resumo: a prova do lote não guarda valor.
-    pictures.set(key, { state: createHash("sha256").update(`${key}:${row.amount_cents}`).digest("hex"), yardId: row.yard_id });
+    pictures.set(key, { state: createHash("sha256").update(`${key}:${row.amount_cents}`).digest("hex"), yardId: row.yard_id, links: [] });
+  }
+  // O cheque pode ser mais velho que o lote: o que prova a ligação é o par cheque e título, nunca a data do cheque.
+  for (const row of rows) {
+    if (row.type !== "cheque" || !row.title_id) continue;
+    const link = [row.record_id, row.title_id, row.yard_id ?? ""].join(":");
+    pictures.get(stampRecordKey({ type: "cheque", recordId: row.record_id }))?.links.push(link);
+    pictures.get(stampRecordKey({ type: "title", recordId: row.title_id }))?.links.push(link);
   }
   return pictures;
 }
 
-/** O retrato de cada registro das famílias (existe? com que valor?): simular grava, aplicar confere. */
+function withPicture(item: StampRecordRef, picture: RecordPicture | undefined): StampRecordRef {
+  return { ...item, state: picture?.state, links: picture?.links.join() };
+}
+
+/** O retrato de cada registro das famílias (existe? com que valor? com que cheques?): simular grava, aplicar e desfazer conferem. */
 export async function withRecordStates(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<StampFamily[]> {
   const pictures = await recordPictures(ctx, families);
   return families.map((family) => ({
     ...family,
-    items: family.items.map((item) => ({ ...item, state: pictures.get(stampRecordKey(item))?.state })),
+    items: family.items.map((item) => withPicture(item, pictures.get(stampRecordKey(item)))),
   }));
 }
 
@@ -285,7 +299,7 @@ export async function closedFamilies(ctx: YardStampEvidenceContext, families: re
       ...family,
       items: family.items
         .filter((item) => yardOf(item) === null)
-        .map((item) => ({ ...item, state: pictures.get(stampRecordKey(item))?.state })),
+        .map((item) => withPicture(item, pictures.get(stampRecordKey(item)))),
     }));
 }
 
