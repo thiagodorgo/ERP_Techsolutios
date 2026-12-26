@@ -55,6 +55,20 @@ export const YARD_AREAS: readonly YardArea[] = [
   { method: "GET", pattern: "/creation-requirements", area: "criterios-de-criacao", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
 
+  // B-LEG-M05-01 F2: toda operação confere o pátio do caminho e a organização no servidor.
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:read"],
+    evidence: "tests/leg-m05-01-routes-db.test.ts" }, [
+    "GET /payouts/yards/:yardId/recipients",
+    "GET /payouts/yards/:yardId/rules",
+  ]),
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:manage_rules"],
+    evidence: "tests/leg-m05-01-routes-db.test.ts" }, [
+    "POST /payouts/yards/:yardId/recipients",
+    "POST /payouts/yards/:yardId/recipients/:recipientId/confirm-account",
+    "POST /payouts/yards/:yardId/rules",
+    "POST /payouts/yards/:yardId/rules/:ruleId/activate",
+  ]),
+
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },

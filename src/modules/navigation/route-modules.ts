@@ -117,6 +117,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "insurance-policies": ["vehicles"],
   "damages": ["vehicles"],
   "yards": ["patios"],
+  "payouts": ["patios"],
   "yard-areas": ["patios"],
   "yard-spots": ["patios"],
   "yard-cash-sessions": ["patios"],

@@ -55,6 +55,8 @@ import { createServiceCatalogRouter } from "./modules/service-catalog/index.js";
 import { createPriceTableRouter } from "./modules/price-tables/index.js";
 import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardRouter } from "./modules/yard/index.js";
+import { createPayoutRouter } from "./modules/payouts/payout.routes.js";
+import { rejectPlatformIdentities } from "./modules/payouts/payout-platform-identity.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
 import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
@@ -195,6 +197,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-SAN3-18 (item 16) — o gate de módulo: recusa (403) toda chamada com JWT a uma área que a organização do ator não
   // contratou, e toda rota sem classe. Montado UMA vez, depois de /auth e antes da primeira montagem de organização.
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.
+  // A identidade de plataforma é recusada por esta superfície antes do gate de módulo.
+  app.use("/api/v1/payouts/yards/:yardId", attachAuthenticatedActor(), rejectPlatformIdentities);
   app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));
   // B-DEPLOY-ACESSOS-INICIAIS (F6) — quem não vê a empresa inteira não entra em área que ainda não separa por pátio. A
   // classe de cada rota está em src/modules/navigation/yard-areas.ts. O ator já foi posto na linha de cima.
@@ -268,6 +272,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob yard:read/create/update; a ocupação
   // (allocate/vacate/move) é serviço interno em PR-01 (superfície HTTP dirigida pela autoridade = PR-06).
   app.use("/api/v1", attachAuthenticatedActor(), createYardRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter());
   // Ω5P PR-02 — Perfis normativos (parametrização nacional: prazos legais, diária, teto, checklist de liberação).
   // Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob jurisdiction:read/create/
   // update + GET /jurisdiction-defaults (foundation dos defaults federais que charging PR-07/auction PR-09 leem).

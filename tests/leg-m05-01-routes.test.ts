@@ -88,3 +88,40 @@ test("T-12/T-19: payload não escolhe organização nem pátio", async () => {
     assert.deepEqual(after.body.items, []);
   } finally { await h.close(); }
 });
+
+test("T-19P: montagem real serve a leitura tenant e exige módulo de pátio", async () => {
+  const [{ app }, { getMemoryYardRepositoryForTests }, { getMemoryUserAccessScopeStoreForTests }, { classifyRoute }] = await Promise.all([
+    import("../src/app.js"), import("../src/modules/yard/yard.service.js"),
+    import("../src/modules/core-saas/services/user-access-scope.service.js"), import("../src/modules/navigation/route-modules.js"),
+  ]);
+  const tenantId = randomUUID(), userId = randomUUID();
+  const yard = await getMemoryYardRepositoryForTests().createYard({ tenantId, branchId: randomUUID(), name: "Pátio", address: "Endereço", timezone: "UTC" });
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "YARD", resourceId: yard.id }] });
+  for (const method of ["GET", "POST"]) {
+    assert.deepEqual(classifyRoute(method, `/payouts/yards/${yard.id}/recipients`), { kind: "MODULO", modules: ["patios"] });
+    assert.deepEqual(classifyRoute(method, `/payouts/yards/${yard.id}/rules`), { kind: "MODULO", modules: ["patios"] });
+  }
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/payouts/yards/${yard.id}/recipients`,
+      { headers: { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" } });
+    assert.equal(response.status, 200, await response.text());
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});
+
+test("T-16: token de plataforma é recusado pelo app antes do gate de módulo", async () => {
+  const [{ app }, { signAccessToken }] = await Promise.all([import("../src/app.js"), import("../src/modules/auth/services/jwt.service.js")]);
+  const token = await signAccessToken({ user_id: randomUUID(), tenant_id: "platform", email: "ator@example.test", roles: ["platform_admin"] });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/payouts/yards/${randomUUID()}/recipients`;
+    for (const method of ["GET", "POST"]) {
+      const response = await fetch(url, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) });
+      const body = await response.json() as { error?: { reason?: string } };
+      assert.equal(response.status, 403);
+      assert.equal(body.error?.reason, "platform_identity_forbidden");
+    }
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});
