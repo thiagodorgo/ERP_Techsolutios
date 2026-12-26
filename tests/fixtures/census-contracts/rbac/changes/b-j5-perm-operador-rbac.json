@@ -50,7 +50,7 @@
       "kind": "grant",
       "role": "legacy_yard_operator",
       "permission": "charging:entry_items",
-      "after": "screen:impound_charges"
+      "after": "release:process"
     },
     {
       "kind": "grant",

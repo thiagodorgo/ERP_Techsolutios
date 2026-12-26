@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -24,7 +25,7 @@ if (!connectionString) {
   process.env.JWT_SECRET ??= "dev-only-change-me";
   process.env.JWT_EXPIRES_IN ??= "15m";
 
-  test("B-J5-PERM T-PO-01/02/04/05/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async () => {
+  test("B-J5-PERM T-PO-01/02/04/05/06/09: lançamento, isenção e lista vazia com JWT e RBAC persistido", async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const admin = createPrismaClient(connectionString);
     const role = await createEphemeralRole(admin, connectionString);
@@ -138,6 +139,36 @@ if (!connectionString) {
         const result = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
         const expected = ["operator", "auditor", "finance", "field_technician"].includes(key) ? 403 : 201;
         assert.equal(result.status, expected, `${key}: ${JSON.stringify(result.body)}`);
+      }
+      // Executa o INSERT da migração para o tenant desta fixture, preservando o predicado real de allow/deny.
+      const migrationSql = readFileSync(new URL("../prisma/migrations/20261227100000_grant_charging_entry_items/migration.sql", import.meta.url), "utf8");
+      const copyStart = migrationSql.indexOf("INSERT INTO user_permission_grants");
+      const copyEnd = migrationSql.indexOf("ON CONFLICT (tenant_id, user_id, permission_id, effect) DO NOTHING;", copyStart);
+      assert.ok(copyStart >= 0 && copyEnd > copyStart, "INSERT de cópia não encontrado");
+      const conflict = "ON CONFLICT (tenant_id, user_id, permission_id, effect) DO NOTHING;";
+      const copySql = migrationSql.slice(copyStart, copyEnd + conflict.length).replace(
+        "AND g.revoked_at IS NULL", "AND g.revoked_at IS NULL AND g.tenant_id = $1::uuid",
+      );
+      assert.ok(copySql.includes("g.tenant_id = $1::uuid"), "filtro da fixture ausente");
+      const createPermission = await admin.permission.findUniqueOrThrow({ where: { key: "charging:create" } });
+      const screenPermission = await admin.permission.findUniqueOrThrow({ where: { key: "screen:impound_charges" } });
+      for (const [effect, roleKey, expected] of [["allow", "field_technician", 201], ["deny", "manager", 403]] as const) {
+        const fixture = await seedTenant(`individual-${effect}`);
+        owners.set(fixture.id, fixture.owner.id);
+        const roleRow = systemRoles.find((r) => r.key === roleKey);
+        assert.ok(roleRow);
+        const { user, token } = await userWith(fixture.id, roleRow);
+        await admin.userPermissionGrant.create({ data: {
+          tenant_id: fixture.id, user_id: user.id, permission_id: createPermission.id, effect,
+          expires_at: new Date(Date.now() + 86_400_000), reason: "teste", created_by: fixture.owner.id, updated_by: fixture.owner.id,
+        } });
+        if (effect === "allow") await admin.userPermissionGrant.create({ data: {
+          tenant_id: fixture.id, user_id: user.id, permission_id: screenPermission.id, effect: "allow",
+          expires_at: new Date(Date.now() + 86_400_000), reason: "teste", created_by: fixture.owner.id, updated_by: fixture.owner.id,
+        } });
+        await admin.$executeRawUnsafe(copySql, fixture.id);
+        const result = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
+        assert.equal(result.status, expected, `${effect}: ${JSON.stringify(result.body)}`);
       }
       const exemptFixture = await seedTenant("manager-exemption");
       owners.set(exemptFixture.id, exemptFixture.owner.id);
