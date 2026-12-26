@@ -934,13 +934,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "importacao-do-antigo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F13",
     reach: [
       "legacy_import:hold_resolve", "legacy_import:media_upload", "legacy_import:read",
-      "legacy_import:read_holds", "legacy_import:read_reconciliation",
+      "legacy_import:read_holds", "legacy_import:read_reconciliation", "legacy_import:write",
     ],
     evidence: null,
   }, [
     "GET /legacy-import/issues",
     "POST /legacy-import/issues/:issueId/resolve",
     "GET /legacy-import/batches/:batchId/reconciliation",
+    "POST /legacy-import/batches/:batchId/reconciliation/m10",
     "POST /legacy-import/media-uploads",
     "GET /legacy-import/media-uploads/:uploadId",
     "POST /legacy-import/media-uploads/:uploadId/abort",

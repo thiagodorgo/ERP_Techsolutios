@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-05a-reconciliation-db.test.ts",
+  "destination": "postgres",
+  "reason": "A reconciliação 05a verifica snapshot, cardinalidade, lease e rollback no PostgreSQL migrado."
+}

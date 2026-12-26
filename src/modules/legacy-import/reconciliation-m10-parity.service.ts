@@ -1,5 +1,9 @@
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { isLegacyRowDeleted } from "./contracts/legacy-deletion-marks.js";
 import { LEGACY_M02_TABLE_SPECS } from "./importers/m02.js";
+import { LEGACY_M06_TABLES } from "./importers/m06.js";
+import { planLegacyM08PartyMapKeys } from "./importers/m08.import.js";
+import { LEGACY_M08_TABLES, type LegacyM08Table } from "./importers/m08.js";
 import {
   convertLegacyCallStatus, decimalText, isDeleted, legacyBusinessDate, legacyCallInstant, nonNegativeDecimalText,
   nonZeroKey, normalizeLegacyPlate, providerVehicleKindFromLegacy, text,
@@ -41,18 +45,14 @@ const fieldStates = {
   map_duplicate: "mapDuplicate",
 } as const;
 const inspectionTables = new Set(LEGACY_M02_TABLE_SPECS.map(({ name }) => name));
-const partyTables = new Set([
-  "veiculos", "veiculos_adicional", "veiculos_apresentar", "veiculos_autorizados", "veiculos_documentos",
-  "pessoas", "patios", "autoridades", "motoristas", "atendimento", "conta_corrente", "itens_planilha_setor_split",
-  "patio_split", "plataforma_pessoa",
-]);
+const partyTables: ReadonlySet<string> = new Set(LEGACY_M08_TABLES);
 const positionColumns = [
   "at_motorista_latitude", "at_motorista_longitude", "at_motorista_latitude_atual",
   "at_motorista_longitude_atual", "at_km_ate_chegada",
 ] as const;
 const projectionExceptions = [
   { sourceTable: "veiculos", targetModel: "ImpoundProcess", owner: "M01" },
-  { sourceTable: "conta_corrente", targetModel: "M06", owner: "M06" },
+  ...LEGACY_M06_TABLES.map((sourceTable) => ({ sourceTable, targetModel: "M06", owner: "M06" as const })),
   { sourceTable: "veiculos", targetModel: "M13", owner: "M13" },
 ] as const;
 
@@ -98,9 +98,8 @@ export function buildM10ParitySnapshot(input: {
     return entry;
   }
 
-  function assessMap(record: M10ParityArchiveRecord, model: string, owner: M10ParityMapEntry["owner"], key = record.source_key) {
+  function assessMap(record: M10ParityArchiveRecord, model: string, owner: M10ParityMapEntry["owner"], key = record.source_key, mapped = lookup({ ...record, source_key: key }, model)) {
     const entry = mapEntry(record.source_table, model, owner);
-    const mapped = lookup({ ...record, source_key: key }, model);
     entry.acervo++;
     if (mapped.state === "found") {
       entry.mapOk++;
@@ -115,11 +114,22 @@ export function buildM10ParitySnapshot(input: {
   const fieldsByTable = new Map<string, typeof fields>();
   for (const field of fields) append(fieldsByTable, field.catalog.sourceTable, field);
   const records = [...input.records].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const authorizationDates = new Map<string, Set<unknown>>();
+  for (const record of records) {
+    if (record.source_table !== "veiculos_autorizados") continue;
+    const row = asFields(record.payload);
+    if (!Object.hasOwn(row, "va_liberado_ate") || !Object.hasOwn(row, "va_apagado")) continue;
+    const mapped = lookup(record, "ProviderVehicle");
+    if (mapped.state !== "found") continue;
+    if (!authorizationDates.has(mapped.id)) authorizationDates.set(mapped.id, new Set());
+    authorizationDates.get(mapped.id)!.add(authorizationDate(row));
+  }
   const seenM09 = new Set<string>();
+  addExpectedPartyOrigins(records, partyOrigins);
   for (const record of records) {
     const row = asFields(record.payload);
     const ownFields = fieldsByTable.get(record.source_table) ?? [];
-    const comparedModels = new Set<string>();
+    const comparedModels = new Map<string, Lookup | null>();
     const resolve = (table: string, key: string, model: string) =>
       lookup({ ...record, source_table: table, source_key: key }, model);
     for (const { catalog, result } of ownFields) {
@@ -128,41 +138,26 @@ export function buildM10ParitySnapshot(input: {
         continue;
       }
       const model = catalog.targetModel;
-      const mapped = lookup(record, model);
-      const compare = context(record, row, mapped, resolve, targetAt);
-      if (model === "FieldDispatchEvent" && mapped.state === "map_missing") {
-        const dispatch = dispatchExpected(row, resolve);
-        if (dispatch === false) {
-          result.notApplicable++;
-          continue;
-        }
-        if (dispatch !== true) {
-          if (!comparedModels.has(model)) {
-            mapEntry(record.source_table, model, "M09").targetMissing++;
-            addDifference(mapDifferences, { sourceTable: record.source_table, fieldCode: model, state: dispatch, historicalRecordId: record.id, targetId: null });
-            comparedModels.add(model);
-          }
-          markField(result, record, null, dispatch, fieldDifferences);
-          continue;
-        }
-      }
-      if (!comparedModels.has(model)) {
+      let mapped = comparedModels.get(model);
+      if (mapped === undefined) {
+        mapped = lookup(record, model);
         if (model === "FieldDispatchEvent" && mapped.state === "map_missing") {
-          const entry = mapEntry(record.source_table, model, "M09");
-          entry.acervo++;
-          entry.targetMissing++;
-          addDifference(mapDifferences, { sourceTable: record.source_table, fieldCode: model, state: "target_missing", historicalRecordId: record.id, targetId: null });
-        } else {
-          assessMap(record, model, "M09");
+          const required = dispatchExpected(row, resolve);
+          mapped = required === false ? null : { state: required === true ? "target_missing" : required };
         }
-        comparedModels.add(model);
+        if (mapped !== null) assessMap(record, model, "M09", record.source_key, mapped);
+        comparedModels.set(model, mapped);
         seenM09.add(lookupKey(record, model));
       }
-      if (mapped.state !== "found") {
-        const state = model === "FieldDispatchEvent" && mapped.state === "map_missing" ? "target_missing" : mapped.state;
-        markField(result, record, mapped.id ?? null, state, fieldDifferences);
+      if (mapped === null) {
+        result.notApplicable++;
+      } else if (mapped.state !== "found") {
+        markField(result, record, mapped.id ?? null, mapped.state, fieldDifferences);
+      } else if (catalog.normalizer === "authorizationDate" && (authorizationDates.get(mapped.id)?.size ?? 0) > 1) {
+        result.compared++;
+        markField(result, record, mapped.id, "different", fieldDifferences);
       } else {
-        compareField(catalog, result, record, row, mapped, compare, fieldDifferences);
+        compareField(catalog, result, record, row, mapped, context(record, row, mapped, resolve, targetAt), fieldDifferences);
       }
     }
 
@@ -172,28 +167,27 @@ export function buildM10ParitySnapshot(input: {
       // Os papéis válidos do M08 usam chaves da forma origem#papel, cada qual com sua cardinalidade.
       if (keys) {
         for (const key of [...keys].sort()) assessMap(record, "Party", "M08", key);
-      } else if (record.source_table === "pessoas") {
-        assessMap(record, "Party", "M08");
       }
     }
   }
 
-  // M09 também projeta tabelas carregadas antes de existir um arquivo comparável para elas.
-  for (const field of fields) {
-    if (!("targetColumn" in field.catalog)) continue;
-    const { sourceTable, targetModel } = field.catalog;
-    const missingArchive = new Set<string>();
-    for (const map of input.maps) {
-      if (map.import_batch_id !== input.batchId || map.source_table !== sourceTable || map.target_model !== targetModel) continue;
-      const key = lookupKey(map, targetModel);
-      if (!seenM09.has(key)) missingArchive.add(key);
-    }
-    field.result.held += missingArchive.size;
+  // Mapas do lote sem acervo comparável contam em espera, uma vez por origem.
+  const absentArchive = new Map<string, Set<string>>();
+  for (const map of input.maps) {
+    if (map.import_batch_id !== input.batchId) continue;
+    const key = lookupKey(map, map.target_model);
+    if (seenM09.has(key)) continue;
+    const group = JSON.stringify([map.source_table, map.target_model]);
+    if (!absentArchive.has(group)) absentArchive.set(group, new Set());
+    absentArchive.get(group)!.add(key);
   }
   for (const { catalog, result } of fields) {
-    if (!("targetColumn" in catalog) || result.held === 0) continue;
-    const entry = mapEntry(result.sourceTable, catalog.targetModel, "M09");
-    entry.held = Math.max(entry.held, result.held);
+    if (!("targetColumn" in catalog)) continue;
+    const group = JSON.stringify([catalog.sourceTable, catalog.targetModel]);
+    const held = absentArchive.get(group)?.size ?? 0;
+    if (held === 0) continue;
+    result.held += held;
+    mapEntry(catalog.sourceTable, catalog.targetModel, "M09").held = held;
   }
 
   for (const { sourceTable, targetModel, owner } of projectionExceptions) {
@@ -213,6 +207,32 @@ export function buildM10ParitySnapshot(input: {
       result: { fields: fields.map(({ result }) => result), blockers: projectionAppeared ? ["projection_appeared"] : [], ...fieldDifferences },
     },
   };
+}
+
+function addExpectedPartyOrigins(records: readonly M10ParityArchiveRecord[], origins: Map<string, Set<string>>) {
+  const partitions = new Map<string, M10ParityArchiveRecord[]>();
+  const deletedBySystem = new Map<string, Set<string>>();
+  for (const record of records) {
+    if (!partyTables.has(record.source_table)) continue;
+    const key = JSON.stringify([record.source_system, record.source_table, record.branch_id]);
+    append(partitions, key, record);
+    if (record.source_table === "veiculos" && isLegacyRowDeleted("veiculos", asFields(record.payload))) {
+      if (!deletedBySystem.has(record.source_system)) deletedBySystem.set(record.source_system, new Set());
+      deletedBySystem.get(record.source_system)!.add(record.source_key);
+    }
+  }
+  for (const group of partitions.values()) {
+    const { source_system, source_table } = group[0]!;
+    const planned = planLegacyM08PartyMapKeys(
+      source_table as LegacyM08Table, group.map((record) => asFields(record.payload)),
+      deletedBySystem.get(source_system) ?? new Set(),
+    );
+    for (const { sourceKey, mapKey } of planned) {
+      const key = lookupKey({ source_system, source_table, source_key: sourceKey }, "Party");
+      if (!origins.has(key)) origins.set(key, new Set());
+      origins.get(key)!.add(mapKey);
+    }
+  }
 }
 
 function compareMapEntries(a: M10ParityMapEntry, b: M10ParityMapEntry) {
@@ -299,7 +319,7 @@ function context(record: M10ParityArchiveRecord, row: Fields, mapped: Lookup, re
       case "nonNegativeDecimalText": return { value: nonNegativeDecimalText(value) };
       case "legacyCallInstant": return { value: legacyCallInstant(row.at_data, row.at_hora)?.toISOString() ?? null };
       case "convertLegacyCallStatus": return { value: convertLegacyCallStatus({ aberto: row.at_aberto, emAtendimento: row.at_em_atendimento, chegou: row.at_chegou }) };
-      case "authorizationDate": return { value: text(row.va_apagado)?.toUpperCase() === "N" ? businessDate(legacyBusinessDate(row.va_liberado_ate)) : null };
+      case "authorizationDate": return { value: authorizationDate(row) };
       case "credentialStatus": return { value: isDeleted(value) ? "REVOKED" : "SUSPENDED" };
       case "archiveBranch": return { value: record.branch_id };
       case "sector": return reference(value, "setores", "AuthorityUnit");
@@ -321,6 +341,10 @@ function context(record: M10ParityArchiveRecord, row: Fields, mapped: Lookup, re
     return value instanceof Date ? value.toISOString() : value;
   }
   return { normalize, actual };
+}
+
+function authorizationDate(row: Fields) {
+  return text(row.va_apagado)?.toUpperCase() === "N" ? businessDate(legacyBusinessDate(row.va_liberado_ate)) : null;
 }
 
 function businessDate(value: unknown) {

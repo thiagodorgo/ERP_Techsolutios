@@ -685,6 +685,7 @@
   "POST /api/v1/inventory-items/abc-recalculate": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/jurisdiction-profiles": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/legacy-archive/records/:recordId/promotions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10": {"escopo":"ORGANIZACAO","motivo":"REVISADO: reconciliação de acervo e lote limitada à organização autenticada"},
   "POST /api/v1/legacy-import/issues/:issueId/resolve": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/legacy-import/media-uploads": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/legacy-import/media-uploads/:uploadId/abort": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

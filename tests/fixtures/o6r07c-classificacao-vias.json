@@ -2855,6 +2855,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/legacy-import/issues/:issueId/resolve": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

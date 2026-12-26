@@ -685,6 +685,7 @@
  "POST /api/v1/inventory-items/abc-recalculate": "{inventory}",
  "POST /api/v1/jurisdiction-profiles": "{patios}",
  "POST /api/v1/legacy-archive/records/:recordId/promotions": "{patios}",
+ "POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10": "NUCLEO",
  "POST /api/v1/legacy-import/issues/:issueId/resolve": "NUCLEO",
  "POST /api/v1/legacy-import/media-uploads": "NUCLEO",
  "POST /api/v1/legacy-import/media-uploads/:uploadId/abort": "NUCLEO",

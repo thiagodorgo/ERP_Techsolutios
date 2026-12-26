@@ -167,6 +167,17 @@ function planFor(table: LegacyM08Table, rows: readonly LegacyM08Row[]): LegacyPe
   }
 }
 
+/** Chaves primárias do de-para que o projetor usa para o acervo de uma mesma partição. */
+export function planLegacyM08PartyMapKeys(
+  table: LegacyM08Table,
+  rows: readonly LegacyM08Row[],
+  deletedVehicleKeys: ReadonlySet<string>,
+): readonly Pick<PlannedParty, "sourceKey" | "mapKey">[] {
+  const projected = rows.filter((row) =>
+    !isLegacyRowDeleted(table, row) && !belongsToDeletedVehicle(table, row, deletedVehicleKeys) && !isClosedEntry(table, row));
+  return planFor(table, projected).parties.map(({ sourceKey, mapKey }) => ({ sourceKey, mapKey }));
+}
+
 function sourceKey(table: LegacyM08Table, row: LegacyM08Row): string {
   return text(row[LEGACY_M08_KEY_COLUMNS[table]]);
 }

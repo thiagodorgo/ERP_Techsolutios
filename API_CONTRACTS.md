@@ -2394,6 +2394,31 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   cobrança. O recorte é decidido de novo dentro da transação de cada ato e de cada leitura de dinheiro: processo
   movido de pátio ou pátio revogado depois da primeira checagem dá o mesmo 404, sem nada gravado (B-LEG-M03-03r).
 
+### Reconciliação do acervo M10 (05a)
+
+`POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10` exige `legacy_import:write` e
+`legacy_import:read_reconciliation`. Envie sem corpo ou com `{}`. O servidor usa a organização
+e o usuário autenticados. Um lote concluído retorna `201` com `data.reportVersion` igual a
+`m10_parity@1`, `data.status` por dimensão (`map_integrity` e `field_parity`),
+`data.integritySha256` e `data.generatedAt`. Cada dimensão pode ficar `ok` ou `blocked`.
+
+O relatório usa o acervo M14 e o estado do destino no instante da geração. A operação do ERP após
+a virada pode produzir novas diferenças. Divergências da versão 1 ficam em espera, com contagens
+e referências internas opacas. M08 e M02 entram pela integridade do mapa, incluindo o run de
+vistoria no M02. M01, M06 e M13 permanecem fora da comparação desta fatia
+(`P-M1005A-SEM-PROJECAO`).
+
+A rota responde `400 invalid_batch_id` ou `400 unexpected_body`, `403` sem as permissões,
+`404 legacy_import_batch_not_found` para lote indisponível e `409` com
+`batch_not_done`, `legacy_import_load_in_progress` ou `reconciliation_concurrent`.
+
+`GET /api/v1/legacy-import/batches/:batchId/reconciliation` mantém as permissões
+`legacy_import:read` e `legacy_import:read_reconciliation`. O parâmetro `version` aceita
+`legacy_reconciliation@1` e `m10_parity@1`. Sem parâmetro, devolve a versão antiga quando
+presente e usa a versão M10 nos demais lotes. Versão desconhecida retorna
+`400 invalid_report_version`. A verificação de integridade usa as linhas da versão selecionada.
+
+
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
 
 Leitura só (GET). A organização vem só do ator autenticado; `tenant_id` em query, corpo ou cabeçalho não muda o
