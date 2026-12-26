@@ -600,6 +600,15 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:money:read", "reports:read"],
+    evidence: "tests/b-leg-m13-04-billing-db.test.ts",
+  }, [
+    "GET /reports/billing",
+    "GET /reports/billing/export",
+    "GET /reports/billing/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["reports:export", "reports:read"],
     evidence: "tests/leg-m13-05-edicts-db.test.ts",
   }, [
