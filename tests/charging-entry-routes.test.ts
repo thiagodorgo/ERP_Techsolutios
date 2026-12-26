@@ -112,6 +112,24 @@ test("B-J5-PERM: chave de itens não autoriza isenção e não grava", async () 
   assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
 }));
 
+test("B-J5-PERM: valor digitado exige lançar cobrança; sem ela vale o preço da tarifa", async () => withApi(async (api) => {
+  const permissions = ["charging:entry_items", "screen:impound_charges"];
+  const processId = await api.open(api.a);
+  const serviceCatalogId = await api.item(api.a, "AMOUNT", 100);
+  const before = await api.counts(api.a, processId);
+  const denied = await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId, unitAmount: "0.01" }] }, permissions);
+  assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  assert.equal(denied.body.error.reason, "entry_amount_forbidden");
+  assert.deepEqual(await api.counts(api.a, processId), before);
+  const created = await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId }] }, permissions);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.data.charges[0].totalAmount, "100.00");
+  const manager = await api.open(api.a);
+  const typed = await api.post(api.a, manager, { clientActionId: randomUUID(), items: [{ serviceCatalogId, unitAmount: "80.00" }] });
+  assert.equal(typed.status, 201, JSON.stringify(typed.body));
+  assert.equal(typed.body.data.charges[0].totalAmount, "80.00");
+}));
+
 test("charging-entry-routes — replay usa o corpo canônico do cliente", async () => withApi(async (api) => {
   const processId = await api.open(api.a);
   const serviceCatalogId = await api.item(api.a, "UNIT", 10);
