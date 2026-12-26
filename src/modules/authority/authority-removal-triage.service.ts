@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
+import { canReadJoinedEntry } from "./authority-removal-queue.repository.js";
 import {
   AuthorityRemovalQueueError,
   removalNotFound,
@@ -87,7 +88,7 @@ export class AuthorityRemovalTriageService {
         yardId: pick(patch.yardId, row.yardId),
         serviceCatalogId: pick(patch.serviceCatalogId, row.serviceCatalogId),
       };
-      await unit.saveTriage(callId, actor.userId, columns);
+      await unit.saveTriage(callId, actor.userId, columns, !!scope && row.joinedEntries.every((entry) => canReadJoinedEntry(scope, entry, row)));
       // Só os NOMES dos campos que mudaram: nenhum valor vai à auditoria.
       const changedFields = (Object.keys(columns) as Array<keyof RemovalTriageColumns>).filter((name) => columns[name] !== row[name]);
       await unit.audit({ actorUserId: actor.userId, action: "authority_removal.triaged", callId, metadata: { changedFields } });

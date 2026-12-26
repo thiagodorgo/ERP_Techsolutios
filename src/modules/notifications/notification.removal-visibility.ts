@@ -3,17 +3,20 @@ import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import type { Notification, NotificationActorContext } from "./notification.types.js";
 
-export type ReadableRemovalNoticesResolver = (actor: NotificationActorContext, items: readonly Notification[]) => Promise<ReadonlySet<string> | undefined>;
+export type ReadableRemovalNoticesResolver = (actor: NotificationActorContext, items: readonly Notification[]) => Promise<{ content: ReadonlySet<string>; principal: ReadonlySet<string> } | undefined>;
 
 export async function hideUnreadableRemovalNotices(resolve: ReadableRemovalNoticesResolver | undefined, actor: NotificationActorContext, items: readonly Notification[]): Promise<readonly Notification[]> {
   const targets = items.filter((item) => item.sourceType === "authority_removal_request");
   if (!resolve || targets.length === 0) return items;
-  let readable: ReadonlySet<string> | undefined;
-  try { readable = await resolve(actor, targets); } catch { readable = new Set(); }
+  let readable: { content: ReadonlySet<string>; principal: ReadonlySet<string> } | undefined;
+  try { readable = await resolve(actor, targets); } catch { readable = { content: new Set(), principal: new Set() }; }
   if (!readable) return items;
-  return items.map((item) => item.sourceType !== "authority_removal_request" || readable!.has(item.id)
-    ? item
-    : { ...item, message: "Os dados deste pedido não estão disponíveis para você.", sourceId: undefined, actionUrl: undefined, metadata: {} });
+  return items.map((item) => {
+    if (item.sourceType !== "authority_removal_request") return item;
+    if (!readable!.content.has(item.id)) return { ...item, title: "Aviso de pedido", message: "Os dados deste pedido não estão disponíveis para você.", sourceId: undefined, actionUrl: undefined, metadata: {} };
+    const { removalContentYardId: _yard, ...metadata } = item.metadata;
+    return readable!.principal.has(item.id) ? { ...item, metadata } : { ...item, sourceId: undefined, actionUrl: undefined, metadata };
+  });
 }
 
 export function removalNoticeResolver(client: PrismaClient): ReadableRemovalNoticesResolver {
@@ -27,9 +30,11 @@ export function removalNoticeResolver(client: PrismaClient): ReadableRemovalNoti
       LEFT JOIN impound_processes ip ON ip.tenant_id = r.tenant_id AND ip.service_order_id = r.work_order_id
       WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ANY(${ids}::uuid[]) AND ${predicate}`);
     const visible = new Set(rows.map((row) => row.id));
-    return new Set(items.filter((item) => {
+    const principal = new Set(items.filter((item) => !!item.sourceId && visible.has(item.sourceId)).map((item) => item.id));
+    const content = new Set(items.filter((item) => {
       const contentYard = item.metadata.removalContentYardId;
-      return !!item.sourceId && visible.has(item.sourceId) && (reach.organizationWide || (typeof contentYard === "string" && reach.yardIds.has(contentYard)));
+      return !!item.sourceId && (reach.organizationWide || (typeof contentYard === "string" ? reach.yardIds.has(contentYard) : contentYard === undefined && visible.has(item.sourceId)));
     }).map((item) => item.id));
+    return { content, principal };
   });
 }

@@ -305,10 +305,12 @@ export function resetNotificationRuntimeForTests(): void {
 
 async function createPrismaNotificationService(): Promise<NotificationService> {
   const { createPrismaNotificationRepository } = await import("./notification-prisma.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaNotificationRepository();
 
   // Import preguiçoso: work-orders já importa este módulo.
   return new NotificationService(repository, undefined, async (actor, workOrderIds) =>
     (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).readableWorkOrderIds(actor, workOrderIds),
+    removalNoticeResolver(prisma),
   );
 }
