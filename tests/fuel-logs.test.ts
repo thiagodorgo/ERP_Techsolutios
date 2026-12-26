@@ -93,6 +93,12 @@ test("[F1] vencimento omitido usa a data do abastecimento", async () => {
   assert.equal(result.fuelLog.paymentDueDate, "2026-07-01");
 });
 
+test("[F1] vencimento padrão respeita o dia brasileiro na virada UTC", async () => {
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const result = await service.create(actor, { vehicle_id: VEHICLE_V, fueled_at: "2026-07-01T02:00:00Z", liters: 40, total_value: 200, odometer: 1400 });
+  assert.equal(result.fuelLog.paymentDueDate, "2026-06-30");
+});
+
 function makeLog(overrides: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId" | "fueledAt" | "odometer" | "liters">): FuelLog {
   return {
     tenantId: TENANT,
