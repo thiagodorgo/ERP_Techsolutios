@@ -1,18 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Modal } from "../../../components/ui";
-import { listWorkOrderCreateGrants, setWorkOrderCreateGrant } from "../users.service";
-import type { User, UsersApiContext, WorkOrderCreateGrant } from "../users.types";
+import { setWorkOrderCreateGrant } from "../users.service";
+import { useUserPermissionGrants } from "../useUserPermissionGrants";
+import type { User, UsersApiContext } from "../users.types";
 
 export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose }: {
   readonly user: User; readonly context: UsersApiContext; readonly baseAllowed: boolean; readonly onClose: () => void;
 }) {
-  const [grants, setGrants] = useState<WorkOrderCreateGrant[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { grants, setGrants, error, setError, retry } = useUserPermissionGrants(context, user.id);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
   const [expiry, setExpiry] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
   const mounted = useRef(true);
   const dialogRoot = useRef<HTMLDivElement>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -21,13 +20,6 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
     dialogRoot.current?.querySelector<HTMLButtonElement>("button")?.focus();
     return () => { previous?.focus(); };
   }, []);
-  useEffect(() => {
-    let active = true;
-    setGrants(null);
-    listWorkOrderCreateGrants(context, user.id).then((result) => { if (active) { setGrants(result); setError(null); } })
-      .catch(() => { if (active) setError("Não foi possível consultar a liberação."); });
-    return () => { active = false; };
-  }, [context, user.id, revision]);
   const now = Date.now();
   const live = (grants ?? []).filter((grant) => !grant.revokedAt && Date.parse(grant.startsAt) <= now && (!grant.expiresAt || Date.parse(grant.expiresAt) > now));
   const denied = live.some((grant) => grant.effect === "deny");
@@ -62,7 +54,7 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
       <Input label="Validade (opcional)" type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
       <p>Início: agora. Sem validade, a liberação é permanente.</p>
       <Button type="button" disabled={busy} onClick={() => void change(effective ? "deny" : "allow")}>{effective ? "Desligar" : "Ligar"}</Button>
-    </div> : error ? <Button type="button" onClick={() => { setError(null); setRevision((value) => value + 1); }}>Tentar novamente</Button> : null}
+    </div> : error ? <Button type="button" onClick={retry}>Tentar novamente</Button> : null}
     <Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>
   </Modal></div>;
 }
