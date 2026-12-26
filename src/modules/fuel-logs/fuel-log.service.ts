@@ -666,7 +666,9 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
   const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
   if (clientActionId === undefined) return undefined;
   const dueDate = body.payment_due_date ?? body.paymentDueDate;
-  const defaultDueDate = deriveBusinessDate(parseFueledAt(body.fueled_at ?? body.fueledAt));
+  const rawFueledAt = body.fueled_at ?? body.fueledAt;
+  const fingerprintFueledAt = rawFueledAt === undefined || rawFueledAt === null || rawFueledAt === "" ? undefined : parseFueledAt(rawFueledAt);
+  const defaultDueDate = fingerprintFueledAt ? deriveBusinessDate(fingerprintFueledAt) : undefined;
   const paymentMode = body.payment_mode ?? body.paymentMode;
   const defaultPaymentMode = parseStationType(body.station_type ?? body.stationType, DEFAULT_STATION_TYPE) === "internal" ? "internal" : "on_account";
 
@@ -677,7 +679,7 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       vehicleId: parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId"),
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
-      fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
+      fueledAt: fingerprintFueledAt,
       fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
       liters: parseLiters(body.liters),
       totalValue: parseTotalValue(body.total_value ?? body.totalValue),

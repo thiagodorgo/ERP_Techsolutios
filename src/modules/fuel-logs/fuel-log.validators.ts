@@ -257,7 +257,7 @@ export type FuelLogFingerprintInput = {
   readonly vehicleId: string;
   readonly operatorId?: string;
   readonly workOrderId?: string;
-  readonly fueledAt: Date;
+  readonly fueledAt?: Date;
   readonly fuelType: string;
   readonly liters: number;
   readonly totalValue: number;
@@ -284,7 +284,7 @@ export function buildFuelLogFingerprint(input: FuelLogFingerprintInput): string 
     vehicleId: input.vehicleId.toLowerCase(),
     operatorId: input.operatorId?.toLowerCase() ?? null,
     workOrderId: input.workOrderId?.toLowerCase() ?? null,
-    fueledAt: input.fueledAt.toISOString(),
+    fueledAt: input.fueledAt?.toISOString() ?? null,
     fuelType: input.fuelType,
     liters: String(input.liters),
     totalValue: String(input.totalValue),

@@ -519,3 +519,14 @@ test("[F0a] reativar abastecimento com o combustível devolvido → 409 stock_ba
   assert.equal((await service.get(actor, criado.fuelLog.id)).fuelLog.isActive, false);
   assert.equal((await inventory.getItem(actor, itemId)).saldo, 100);
 });
+
+test("[F0a] reenvio sem data explícita preserva a chave após o relógio avançar", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-07-10T12:00:00Z") });
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const body = { vehicle_id: VEHICLE_V, liters: 40, total_value: 200, odometer: 1400, client_action_id: randomUUID() };
+  const first = await service.create(actor, body);
+  t.mock.timers.tick(2000);
+  const replay = await service.create(actor, body);
+  assert.equal(replay.fuelLog.id, first.fuelLog.id);
+  await assert.rejects(() => service.create(actor, { ...body, fueled_at: "1970-01-01T00:00:00Z" }), (error: any) => error.reason === "client_action_conflict");
+});
