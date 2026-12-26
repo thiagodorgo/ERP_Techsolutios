@@ -73,7 +73,7 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
-import { SIMPLE_PREENTRY_MODE, normalizeSimplePreentry } from "./impound.preentry.js";
+import { SIMPLE_PREENTRY_MODE, assertOpeningRequirements, normalizeSimplePreentry } from "./impound.preentry.js";
 import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-correction.js";
 import {
   createDefaultEntryOptionReaders,
@@ -862,6 +862,7 @@ export class ImpoundService {
   async openOrReplay(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
     const mode = body.entry_mode;
     if (mode === SIMPLE_PREENTRY_MODE) return this.createSimplePreentry(actor, body); // EM-M1003-B-R2:web-gate
+    assertOpeningRequirements(body);
     const opening = await this.resolveOpening(actor, body);
     const openActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
     const key = openActionId === undefined ? undefined : { openActionId, openRequestHash: impoundOpenRequestHash(body, OPEN_REQUEST_PARSERS) };

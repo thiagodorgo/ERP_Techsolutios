@@ -122,3 +122,14 @@ test("preentrada so nasce com proprietario, placa, modelo e cor, e diz tudo o qu
     error instanceof ImpoundError && JSON.stringify(error.details) === JSON.stringify({ missing: ["owner_name", "vehicle_color"] }));
   assert.equal((await service.list(actor, {})).total, 0);
 });
+
+test("abertura comum rejeita cada criterio ausente sem gravar", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
+  const full = { profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Preta", owner_name: "Pessoa Teste", removal_document_number: "123", yard_id: randomUUID() };
+  for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color"]) {
+    await assert.rejects(() => service.create(actor, { ...full, [field]: "" }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing", field);
+  }
+  assert.equal((await service.list(actor, {})).total, 0);
+});
