@@ -147,8 +147,8 @@ export class FuelLogService {
    */
   async createOrReplay(actor: FuelLogActorContext, body: RawRecord): Promise<CreateFuelLogOutcome> {
     const paymentMode = body.payment_mode ?? body.paymentMode;
-    if (paymentMode === "expense_report" || paymentMode === "not_informed") {
-      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento reservada.");
+    if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
     }
     const key = readClientActionKey(actor, body);
 
