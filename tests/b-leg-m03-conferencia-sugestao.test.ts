@@ -27,3 +27,12 @@ test("revisao sem resumo informa sugestao manual", async () => {
   assert.equal(dto.evidence, null);
   assert.equal(dto.suggestion, "person");
 });
+
+test("projecao de evidencia conserva itens e rejeita item incompleto", async () => {
+  const { projectReviewEvidence } = await import("../src/modules/release/legacy-billed-period-evidence.js");
+  const item = { kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" };
+  const evidence = { signals: [], frozenUnpaid: false, openCharge: false, items: [item] };
+  const result = projectReviewEvidence("a".repeat(64), evidence);
+  assert.deepEqual(result?.items, [{ ...item, kindReason: "source_unspecified" }]);
+  assert.equal(projectReviewEvidence("a".repeat(64), { ...evidence, items: [{ ...item, amount: undefined }] }), null);
+});

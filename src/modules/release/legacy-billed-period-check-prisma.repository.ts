@@ -342,6 +342,7 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     status,
     block,
     history,
+    evidence,
     legacy: { paidOn: await readLegacyPaidOnTx(tx, tenantId, processId) },
     lines: await charges.listCharges({ tenantId, processId }),
     context,
