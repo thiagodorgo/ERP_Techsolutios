@@ -585,6 +585,11 @@ if (!connectionString) {
     assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 2, pickups: 1, spot: "FREE" });
   });
 
+  // A marca do gestor nasce na organização da plataforma; o teste a reusa ou cria.
+  const platformTenant = () => client.tenant.upsert({
+    where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" }, select: { id: true },
+  });
+
   // F4: a marca pertence à identidade do par organização/usuário, não ao papel manager.
   async function markGroupManager(ctx: Ctx): Promise<{ groupId: string; identityId: string; managerId: string }> {
     const group = await client.economicGroup.create({ data: { name: `Grupo teste ${randomUUID()}` } });
@@ -597,7 +602,7 @@ if (!connectionString) {
     await client.economicGroupMember.create({ data: {
       tenant_id: ctx.tenantId, group_id: group.id, valid_from: new Date("2020-01-01T00:00:00Z"),
     } });
-    const platform = await client.tenant.findUniqueOrThrow({ where: { slug: "platform" }, select: { id: true } });
+    const platform = await platformTenant();
     const managerId = randomUUID();
     f4Managers.push(managerId);
     await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id)
@@ -611,7 +616,7 @@ if (!connectionString) {
     const group = await client.economicGroup.create({ data: { name: `Grupo teste ${randomUUID()}` } });
     f4Groups.push(group.id);
     await client.economicGroupMember.create({ data: { tenant_id: ctx.tenantId, group_id: group.id, valid_from: new Date("2020-01-01T00:00:00Z") } });
-    const platform = await client.tenant.findUniqueOrThrow({ where: { slug: "platform" }, select: { id: true } });
+    const platform = await platformTenant();
     const managerId = randomUUID();
     f4Managers.push(managerId);
     await client.$executeRaw`INSERT INTO economic_group_managers (id, tenant_id, group_id, identity_id) VALUES (${managerId}::uuid, ${platform.id}::uuid, ${group.id}::uuid, ${mark.identityId}::uuid)`;
@@ -696,7 +701,7 @@ if (!connectionString) {
       const [row] = await tx.$queryRaw<Array<{ exceptions: number; audits: number; notices: number }>>`
         SELECT (SELECT count(*)::int FROM auction_same_person_exceptions WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid) AS exceptions,
           (SELECT count(*)::int FROM audit_logs WHERE tenant_id = ${ctx.tenantId}::uuid AND action = 'auction.same_person_exception' AND metadata->>'processId' = ${ctx.processId}) AS audits,
-          (SELECT count(*)::int FROM notifications WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId}::uuid) AS notices`;
+          (SELECT count(*)::int FROM notifications WHERE tenant_id = ${ctx.tenantId}::uuid AND type = 'auction.same_person_exception' AND source_id = ${ctx.processId}) AS notices`;
       return row!;
     });
   }

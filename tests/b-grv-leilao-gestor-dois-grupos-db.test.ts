@@ -28,7 +28,7 @@ if (!connectionString) {
       execFileSync(process.execPath, [cli, "migrate", "deploy"], { cwd: root, env: { ...process.env, DATABASE_URL: url.toString() }, stdio: "pipe", timeout: 900_000 });
       execFileSync(process.execPath, ["--import", "tsx", "prisma/seed.ts"], { cwd: root, env: { ...process.env, DATABASE_URL: url.toString(), NODE_ENV: "test" }, stdio: "pipe", timeout: 900_000 });
       db = createPrismaClient(url.toString());
-      const platform = await db.tenant.findUniqueOrThrow({ where: { slug: "platform" } });
+      const platform = await db.tenant.upsert({ where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" } });
       const tenant = await db.tenant.create({ data: { name: "Organização", slug: `f4-${randomUUID()}` } });
       const user = await db.user.create({ data: { tenant_id: tenant.id, name: "Gestor", email: `${randomUUID()}@example.invalid`, status: "active" } });
       const identity = randomUUID();
