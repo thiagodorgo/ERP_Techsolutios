@@ -6,13 +6,15 @@ import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { CashOutLimitService } from "./cash-out-limit.js";
 import { CashOutPaymentService } from "./cash-out-payment.service.js";
+import { CashOutReviewService } from "./cash-out-review.service.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 
 export type CashOutServiceResolver = () => Promise<Pick<CashOutPaymentService, "register">>;
 export type CashOutLimitServiceResolver = () => Promise<Pick<CashOutLimitService, "read" | "write">>;
+export type CashOutReviewServiceResolver = () => Promise<Pick<CashOutReviewService, "approve" | "reject">>;
 
 /** Não montar no app até a F2 instalar a permissão definitiva e suas concessões. */
-export function createCashOutRouter(resolveService: CashOutServiceResolver = defaultService, resolveLimit: CashOutLimitServiceResolver = defaultLimitService): Router {
+export function createCashOutRouter(resolveService: CashOutServiceResolver = defaultService, resolveLimit: CashOutLimitServiceResolver = defaultLimitService, resolveReview: CashOutReviewServiceResolver = defaultReviewService): Router {
   const router = Router();
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -24,6 +26,18 @@ export function createCashOutRouter(resolveService: CashOutServiceResolver = def
   router.patch("/yard-cash-sessions/cash-out-limit", ...limitGate, handleAsyncRoute(async (request, response) => {
     const value = await (await resolveLimit()).write(requireTenantContext(request), (request.body ?? {}) as Record<string, unknown>);
     response.json({ data: { limit_cents: value } });
+  }));
+  router.post("/yard-cash-sessions/cash-outs/:cashOutId/approve", ...limitGate, handleAsyncRoute(async (request, response) => {
+    const body = request.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+      throw new FinancialCashSessionError(400, "invalid_body_field", "Campo não reconhecido no corpo.");
+    }
+    const result = await (await resolveReview()).approve(requireTenantContext(request), reviewId(readRouteParam(request.params.cashOutId)));
+    response.json({ data: { id: result.id, status: result.status, entry: result.entryId ? { id: result.entryId } : null } });
+  }));
+  router.post("/yard-cash-sessions/cash-outs/:cashOutId/reject", ...limitGate, handleAsyncRoute(async (request, response) => {
+    const result = await (await resolveReview()).reject(requireTenantContext(request), reviewId(readRouteParam(request.params.cashOutId)), (request.body ?? {}) as Record<string, unknown>);
+    response.json({ data: { id: result.id, status: result.status } });
   }));
   // A chave literal ainda não existe no catálogo nesta F1: o cast não concede nada e o portão falha fechado.
   router.post("/yard-cash-sessions/:cashSessionId/cash-outs",
@@ -58,4 +72,20 @@ function defaultLimitService(): Promise<CashOutLimitService> {
     import("./financial-cash-session-prisma.repository.js"),
   ]).then(([database, repository]) => new CashOutLimitService(new repository.PrismaCashOutLimitUow(database.prisma)));
   return limitServicePromise;
+}
+
+function reviewId(value: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new FinancialCashSessionError(400, "invalid_cash_out_id", "Saída inválida.");
+  }
+  return value;
+}
+
+let reviewServicePromise: Promise<CashOutReviewService> | undefined;
+function defaultReviewService(): Promise<CashOutReviewService> {
+  reviewServicePromise ??= Promise.all([
+    import("../../database/prisma.js"),
+    import("./financial-cash-session-prisma.repository.js"),
+  ]).then(([database, repository]) => new CashOutReviewService(new repository.PrismaCashOutPaymentUow(database.prisma)));
+  return reviewServicePromise;
 }
