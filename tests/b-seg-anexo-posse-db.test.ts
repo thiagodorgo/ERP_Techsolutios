@@ -8,7 +8,7 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
 // O trabalho de banco roda no backend-postgres; os dados são exclusivos deste teste.
-test("T-ANX-DB-01 papel sem bypass: custódia de outro pátio ou organização tem o corpo do ausente no download e DELETE", async () => {
+test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organização tem o corpo do ausente no download e DELETE", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é necessário");
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
@@ -52,10 +52,17 @@ test("T-ANX-DB-01 papel sem bypass: custódia de outro pátio ou organização t
       const reachable = await repository.createAttachment({ tenantId: tenant, entityType: "custody_document", entityId: processInScope, fileUrl: "internal://fixture", status: "pending_review", metadata: {} });
       assert.ok(reachable);
       const token = await signAccessToken({ user_id: user.id, tenant_id: tenant, email: user.email, roles: ["tenant_admin"] });
-      return { tenant, user: user.id, attachment: attachment.id, reachable: reachable.id, token };
+      const letterFile = async (process: string) => {
+        const letter = await one("INSERT INTO impound_received_documents (tenant_id, process_id, received_on, description) VALUES ($1::uuid, $2::uuid, '2026-11-02', 'Oficio')", tenant, process);
+        const file = await repository.createAttachment({ tenantId: tenant, entityType: "impound_received_document", entityId: letter, fileUrl: "internal://fixture", status: "pending_review", metadata: {} });
+        assert.ok(file);
+        return file.id;
+      };
+      const outsideLetter = await letterFile(processId), reachableLetter = await letterFile(processInScope);
+      return { tenant, user: user.id, attachment: attachment.id, reachable: reachable.id, outsideLetter, reachableLetter, token };
     };
     const a = await seed(), b = await seed();
-    const permissions = await Promise.all(["impound:read", "impound:update", "legacy_archive:read_people"].map((key) => ensurePermission(admin, key)));
+    const permissions = await Promise.all(["impound:read", "impound:update", "impound:notify", "legacy_archive:read_people"].map((key) => ensurePermission(admin, key)));
     const grant = async (effect: "allow" | "deny") => {
       for (const permission of permissions) await admin.$executeRawUnsafe("INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, now() - interval '1 hour', now() + interval '1 day', 'Teste', $2::uuid, $2::uuid)", a.tenant, a.user, permission.id, effect);
     };
@@ -65,10 +72,12 @@ test("T-ANX-DB-01 papel sem bypass: custódia de outro pátio ou organização t
     };
     await grant("allow");
     assert.equal((await call("GET", a.reachable)).status, 409);
+    assert.equal((await call("GET", a.reachableLetter)).status, 409, "o ofício do pátio do ator segue alcançável");
     for (const method of ["GET", "DELETE"]) {
       const absent = await call(method, randomUUID());
       assert.equal(absent.status, 404);
       assert.deepEqual(await call(method, a.attachment), absent);
+      assert.deepEqual(await call(method, a.outsideLetter), absent);
       assert.deepEqual(await call(method, b.attachment), absent);
     }
     await grant("deny");
@@ -77,10 +86,11 @@ test("T-ANX-DB-01 papel sem bypass: custódia de outro pátio ou organização t
       const absent = await call(method, randomUUID());
       assert.equal(absent.status, 404);
       assert.deepEqual(await call(method, a.attachment), absent);
+      assert.deepEqual(await call(method, a.outsideLetter), absent);
       assert.deepEqual(await call(method, b.attachment), absent);
     }
-    const remaining = await admin.attachment.count({ where: { id: { in: [a.attachment, b.attachment] }, deleted_at: null } });
-    assert.equal(remaining, 2);
+    const remaining = await admin.attachment.count({ where: { id: { in: [a.attachment, a.outsideLetter, b.attachment] }, deleted_at: null } });
+    assert.equal(remaining, 3);
   } finally {
     if (server) await closeServer(server);
     for (const tenant of tenants) await admin.$transaction(async (tx) => {

@@ -226,9 +226,10 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
       () => attachmentService.createUploadedAttachment(actorWithCreatePermission, item.entityType, item.entityId, upload),
       (error: unknown) => (error as { statusCode?: number }).statusCode === 404,
     );
+    // A entidade deste anexo está fora do alcance: a posse vem antes da chave, e a resposta é a do anexo ausente.
     await assert.rejects(
       () => attachmentService.getAttachmentDownload(actorWithoutPermission, attachment.id),
-      (error: unknown) => (error as { statusCode?: number }).statusCode === 403,
+      (error: unknown) => (error as { statusCode?: number }).statusCode === 404,
     );
     await assert.rejects(
       () => attachmentService.getAttachmentDownload(actorWithReadPermission, attachment.id),
