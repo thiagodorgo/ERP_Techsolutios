@@ -256,3 +256,100 @@ test("T-15 parcial: escrita igual carimba versão e duas abas sem leitura pessoa
   assert.equal(JSON.stringify(sameBlind.body).includes("Pessoa de teste"), false);
   assert.deepEqual(await admin.impoundRelease.findUnique({ where: { id: target.releaseId } }), saved);
 });
+
+// T-04: a leitura da conclusão ocorre antes de a outra pessoa confirmar o contato.
+// A fila de locks também permite tirar um retrato depois da gravação vencedora e antes da conclusão.
+async function seedVersionRace(kind: "STANDARD" | "FOR_REPAIR") {
+  const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: `Perfil ${randomUUID()}`, scope: "PUBLIC_AGREEMENT" } });
+  const service = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Remocao ${randomUUID()}`, service_type: "reboque", custody_profile_id: profile.id } });
+  const table = await admin.priceTable.create({ data: { tenant_id: tenantId, name: `Tabela ${randomUUID()}`, currency: "BRL", status: "published", is_active: true } });
+  const tariff = await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Remocao", unit_price: "70.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+  const now = new Date();
+  const actorId = JSON.parse(Buffer.from(actors.a.split(".")[1]!, "base64url").toString("utf8")).sub as string;
+  const process = await admin.impoundProcess.create({ data: {
+    tenant_id: tenantId, profile_id: profile.id, yard_id: yardA, origin_authority: "Autoridade", vehicle_unidentified: true,
+    unidentified_reason: "Teste", status: kind === "STANDARD" ? "RELEASE_IN_PROGRESS" : "ACTIVE_CUSTODY",
+    entered_at: now, frozen_at: kind === "STANDARD" ? now : null, custody_seq_head: 1, custody_hash_head: "b".repeat(64),
+    regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+    regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+    regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+  } });
+  const area = await admin.yardArea.create({ data: { tenant_id: tenantId, yard_id: yardA, kind: "SECTION", name: `Area ${randomUUID()}` } });
+  await admin.yardSpot.create({ data: { tenant_id: tenantId, area_id: area.id, code: "T04", status: "OCCUPIED", current_process_id: process.id } });
+  await admin.custodyEvent.create({ data: { tenant_id: tenantId, process_id: process.id, seq: 1, type: "STATUS_CHANGE", payload: { from: null, to: process.status }, occurred_at: now, prev_hash: "a".repeat(64), hash: "b".repeat(64) } });
+  await admin.processCharge.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", quantity: "1.00", unit_amount: "70.00", total_amount: "70.00", currency: "BRL", tariff_id: tariff.id, service_catalog_id: service.id, client_action_id: randomUUID(), settled_at: now } });
+  const release = await admin.impoundRelease.create({ data: {
+    tenant_id: tenantId, process_id: process.id, kind, status: "AUTHORIZED", recipient_name: "Pessoa de teste",
+    recipient_phone: "11911112222", recipient_street: "Rua de teste", authority_approved_at: now, authority_approved_by: actorId,
+    repair_deadline: kind === "FOR_REPAIR" ? new Date(now.getTime() + 20 * 86400_000) : null,
+  } });
+  // A tarifa mudou depois da abertura; a cobrança de remoção quitada continua em 70.
+  const pivot = new Date(Date.now() - 1_000);
+  await admin.tariff.update({ where: { id: tariff.id }, data: { valid_to: pivot } });
+  const exitTable = await admin.priceTable.create({ data: { tenant_id: tenantId, name: `Tabela saida ${randomUUID()}`, currency: "BRL", status: "published", is_active: true } });
+  await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: exitTable.id, service_catalog_id: service.id, name: "Remocao saida", unit_price: "100.00", currency: "BRL", origin: "test", status: "active", is_active: true, valid_from: pivot } });
+  return { processId: process.id as string, releaseId: release.id as string };
+}
+
+async function versionRaceSnapshot(tx: any, processId: string) {
+  const [snapshot] = await tx.$queryRawUnsafe(`SELECT
+    (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id), '[]'::jsonb) FROM process_charges c WHERE c.tenant_id=$1::uuid AND c.process_id=$2::uuid) charges,
+    (SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.id), '[]'::jsonb) FROM custody_events e WHERE e.tenant_id=$1::uuid AND e.process_id=$2::uuid) events,
+    (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb) FROM audit_logs a WHERE a.tenant_id=$1::uuid) audits,
+    (SELECT to_jsonb(p) FROM impound_processes p WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid) process,
+    (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id), '[]'::jsonb) FROM yard_spots s WHERE s.tenant_id=$1::uuid AND s.current_process_id=$2::uuid) spots,
+    (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb) FROM impound_releases r WHERE r.tenant_id=$1::uuid AND r.process_id=$2::uuid) releases`, tenantId, processId);
+  return snapshot;
+}
+
+for (const kind of ["STANDARD", "FOR_REPAIR"] as const) {
+  test(`T-04 ${kind}: contato concorrente vence e saída velha não deixa efeitos`, async () => {
+    const target = await seedVersionRace(kind);
+    const initial = await request(actors.a, target.processId, "");
+    assert.equal(initial.status, 200, JSON.stringify(initial.body));
+    const version = initial.body.data.version as string;
+    let writer: Promise<Reply> | undefined;
+    let reader: Promise<unknown> | undefined;
+    let loser: Promise<Reply> | undefined;
+    try {
+      await locker.$transaction(async (tx: any) => {
+        await tx.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE", target.processId);
+        writer = request(actors.a, target.processId, "/recipient", { expected_version: version, recipient_phone: "11933334444" });
+        assert.match(await waitForOwnBlockedOrSettled(admin, { applicationName, loser: writer, label: "contato espera processo" }), /^bloqueado:/);
+        reader = role.client.$transaction(async (snapshotTx: any) => {
+          await snapshotTx.$executeRawUnsafe("SELECT set_config('app.current_tenant_id', $1, true)", tenantId);
+          await snapshotTx.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE", target.processId);
+          // A auditoria da rota vencedora é posterior ao commit da escrita. Espere a resposta HTTP
+          // enquanto a saída continua bloqueada, para incluí-la no retrato anterior à recusa.
+          const saved = await writer!;
+          assert.equal(saved.status, 200, JSON.stringify(saved.body));
+          return versionRaceSnapshot(snapshotTx, target.processId);
+        }, { maxWait: 60_000, timeout: 60_000 });
+        assert.match(await waitForOwnBlockedOrSettled(admin, { applicationName, minBlocked: 2, loser: reader, label: "retrato espera contato" }), /^bloqueado:/);
+        loser = request(actors.b, target.processId, kind === "STANDARD" ? "/consume" : "/for-repair/start", { expected_version: version });
+        assert.match(await waitForOwnBlockedOrSettled(admin, { applicationName, minBlocked: 3, loser, label: "saída espera retrato" }), /^bloqueado:/);
+      }, { maxWait: 60_000, timeout: 60_000 });
+    } catch (error) {
+      await Promise.allSettled([writer, reader, loser].filter(Boolean) as Promise<unknown>[]);
+      throw error;
+    }
+    const winner = await writer!;
+    assert.equal(winner.status, 200, JSON.stringify(winner.body));
+    const before = await reader!;
+    const refused = await loser!;
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.error.reason, "release_version_stale");
+    assert.deepEqual(refused.body.error.details, { currentVersion: winner.body.data.version, changedFields: ["recipientPhone"] });
+    assert.deepEqual(await versionRaceSnapshot(admin, target.processId), before);
+    if (kind === "STANDARD") {
+      const control = await request(actors.b, target.processId, "/consume", { expected_version: winner.body.data.version });
+      assert.deepEqual([control.status, control.body.error.reason], [409, "release_debts_unsettled"]);
+      const adjustments = await admin.processCharge.findMany({ where: { tenant_id: tenantId, process_id: target.processId, kind: "ADJUSTMENT" } });
+      assert.equal(adjustments.length, 1);
+      assert.equal(adjustments[0].total_amount.toString(), "30");
+      const again = await request(actors.b, target.processId, "/consume", { expected_version: winner.body.data.version });
+      assert.deepEqual([again.status, again.body.error.reason], [409, "release_debts_unsettled"]);
+      assert.equal(await admin.processCharge.count({ where: { tenant_id: tenantId, process_id: target.processId, kind: "ADJUSTMENT" } }), 1);
+    }
+  });
+}
