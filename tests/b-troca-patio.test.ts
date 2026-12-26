@@ -128,8 +128,8 @@ test("recusa em memória: guincho somente quando explicitamente solicitado", asy
   }
 });
 
-// T-TP-01/04 M: exercita a rota e confere a ocupação e a passagem persistida.
-test("T-TP-01 e T-TP-04 M: início preserva a passagem e recusa destinos inválidos", async () => {
+// T-TP-01/03/04 M: exercita a rota, a autorização e a ocupação.
+test("T-TP-01/03/04 M: início exige documento e preserva a passagem", async () => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetYardRuntimeForTests();
@@ -167,12 +167,12 @@ test("T-TP-01 e T-TP-04 M: início preserva a passagem e recusa destinos inváli
       custodySeqHead: 0, createdAt: now, updatedAt: now });
     await repo.assignSpotAtomic({ tenantId: tenant.id, processId, spotId: from.spot.id, actorId: user.id, occurredAt: now });
     const authorization = await authorizedExit({ tenantId: tenant.id }, processId);
-    const post = async (destinationYardId: string, destinationSpotId: string) => {
+    const post = async (destinationYardId: string, destinationSpotId: string, overrides: Record<string, unknown> = {}) => {
       const response = await fetch(`${base}/api/v1/impound-processes/${processId}/exits`, {
         method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
           "x-role": "tenant_admin", "x-permissions": "impound:read,impound:transition,release:approve" },
         body: JSON.stringify({ ...authorization, destination_type: "SAME_TENANT_YARD", destination_yard_id: destinationYardId,
-          destination_spot_id: destinationSpotId, exit_at: new Date().toISOString(), reason: "Mudança de pátio" }),
+          destination_spot_id: destinationSpotId, exit_at: new Date().toISOString(), reason: "Mudança de pátio", ...overrides }),
       });
       const body = await response.json() as { error?: { reason?: string } };
       return [response.status, body.error?.reason] as const;
@@ -189,7 +189,20 @@ test("T-TP-01 e T-TP-04 M: início preserva a passagem e recusa destinos inváli
       assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
       assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
     }
-    assert.deepEqual(await post(to.yard.id, to.spot.id), [201, undefined]);
+    for (const [overrides, expected] of [
+      [{ document_id: undefined }, [422, "release_document_required"]],
+      [{ authority_reference: " " }, [422, "authority_reference_required"]],
+      [{ document_kind: "POLICE_REPORT" }, [422, "exit_document_kind_mismatch"]],
+    ] as const) {
+      assert.deepEqual(await post(to.yard.id, to.spot.id, overrides), expected);
+      assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.currentProcessId, processId);
+      assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
+    }
+    const { getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+    getMemoryReleaseRepositoryForTests().setLegacyBilledPeriodForTests(tenant.id, processId, { legacyMapped: false, checkedBy: [user.id] });
+    assert.deepEqual(await post(to.yard.id, to.spot.id), [409, "release_second_person_required"]);
+    assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.currentProcessId, processId);
+    assert.deepEqual(await post(to.yard.id, to.spot.id, { same_person_reason: "Somente uma pessoa no plantão" }), [201, undefined]);
     assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.status, "FREE");
     assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
     const after = await repo.findProcessById(tenant.id, processId);
