@@ -1545,6 +1545,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
   }
 
+  // Na troca a dívida vai junto: não exigir quitação nem reconciliar guincho.
+  private async settleTransferDebt(input: OtherDestinationExitInput): Promise<ExitDebt> {
+    const { createDefaultChargeService, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
+    const charges = await createDefaultChargeService();
+    const closing = await charges.accrueProcess(input.tenantId, input.processId, input.recordedAt, input.actorId);
+    if (closing.errors > 0) throw exitChargesMissing();
+    const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const debt = summarizeExitDebt(lines, publicDueCents(lines), false);
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
+    return debt;
+  }
+
   async postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process || !(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(process.status)) return;

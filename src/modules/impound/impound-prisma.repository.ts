@@ -2609,6 +2609,19 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
   }
 
+  // Troca não é saída: só fecha as diárias, apura o saldo e confere o valor exibido.
+  // O guincho já foi prestado e nunca é reconciliado por esta operação.
+  private async settleTransferDebt(input: OtherDestinationExitInput): Promise<ExitDebt> {
+    const { closeDailiesInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
+    const closing = await closeDailiesInReleaseTransaction({
+      tenantId: input.tenantId, processId: input.processId, actorId: input.actorId, occurredAt: input.recordedAt,
+    }, this.client);
+    if (closing.errors > 0) throw exitChargesMissing();
+    const debt = await this.readOpenDebtTx(input);
+    assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
+    return debt;
+  }
+
   private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
     const [{ publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
       import("../charging/charge.service.js"),
