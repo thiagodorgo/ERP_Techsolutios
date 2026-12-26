@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { parseCashOut, normalizeDestinationKey } from "../src/modules/financial-cash-sessions/cash-out.js";
+import { parseCashOut, normalizeDestinationKey, needsCashOutApproval } from "../src/modules/financial-cash-sessions/cash-out.js";
 
 const action = "9a1a2a3a-1111-4111-8111-111111111111";
 const receipt = "9a1a2a3a-2222-4222-8222-222222222222";
@@ -30,4 +30,9 @@ test("rejeita campos invalidos sem arredondar valores", () => {
 
 test("normaliza grafia do destino para a soma diaria", () => {
   assert.equal(normalizeDestinationKey("  MERCADO   Central  "), "mercado central");
+});
+
+test("soma anterior do destino determina necessidade de aprovacao", () => {
+  assert.equal(needsCashOutApproval(2000, 3000, 5000), false);
+  assert.equal(needsCashOutApproval(2000, 4000, 5000), true);
 });

@@ -55,3 +55,8 @@ export function parseCashOut(raw: Record<string, unknown>): CashOutInput {
 export function normalizeDestinationKey(destination: string): string {
   return destination.trim().replace(/\s+/g, " ").toLowerCase();
 }
+
+export function needsCashOutApproval(amountCents: number, sameDestDayCents: number, limitCents: number): boolean {
+  const needsApproval = amountCents + sameDestDayCents > limitCents; // CASH_OUT_LIMIT_SUM
+  return needsApproval;
+}
