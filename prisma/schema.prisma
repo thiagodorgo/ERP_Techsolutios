@@ -5141,6 +5141,7 @@ model Party {
   legal_tenants       Tenant[]             @relation("TenantLegalParty")
   legal_branches      Branch[]             @relation("BranchLegalParty")
   legal_yards         Yard[]               @relation("YardLegalParty")
+  transporter_vehicles ProviderVehicle[]   @relation("ProviderVehicleTransporter")
   release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
   auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerParty")
   auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorParty")
@@ -8715,6 +8716,7 @@ model ProviderVehicle {
   tenant_id        String    @db.Uuid
   branch_id        String?   @db.Uuid
   supplier_id      String?   @db.Uuid
+  transporter_party_id String? @db.Uuid
   yard_id          String?   @db.Uuid
   plate            String // normalizada (maiúsculas/alfanumérica) — CHECK de formato na migração
   kind             String // PLATAFORMA_HIDRAULICA | RAMPA | LANCA | ASA_DELTA | MUNK | LANCA_CAMINHAO | PLATAFORMA_CAMINHAO | CARRO_MOTOS_SOS
@@ -8730,6 +8732,7 @@ model ProviderVehicle {
   tenant      Tenant      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch      Branch?     @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier    Supplier?   @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
+  transporter_party Party? @relation("ProviderVehicleTransporter", fields: [tenant_id, transporter_party_id], references: [tenant_id, id], onDelete: Restrict, map: "provider_vehicles_transporter_party_fkey")
   yard        Yard?       @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   tow_drivers TowDriver[]
   carrier_releases ImpoundRelease[] // B-LEG-M01-06a — lado reverso da FK composta do retrato do transportador
@@ -8738,6 +8741,7 @@ model ProviderVehicle {
   @@index([tenant_id, plate])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, supplier_id])
+  @@index([tenant_id, transporter_party_id])
   @@index([tenant_id, yard_id])
   @@index([tenant_id, kind, is_active])
   @@map("provider_vehicles")
