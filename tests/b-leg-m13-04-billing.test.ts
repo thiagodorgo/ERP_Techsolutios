@@ -236,3 +236,10 @@ test("F1: situação de custódia usa a lista canônica de estados", async () =>
   const where = billingChargeWhere("org", scope, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", situation: "in_custody" });
   assert.deepEqual(where.process?.status, { in: ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"] });
 });
+
+test("F1: situação de arremate filtra estados de arremate", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const where = billingChargeWhere("org", scope, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", situation: "auctioned" });
+  assert.deepEqual(where.process?.status, { in: ["AUCTIONED", "AUCTION_CLOSED"] });
+});
