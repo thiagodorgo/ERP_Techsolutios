@@ -16,6 +16,7 @@ import {
 } from "../src/modules/release/release.service.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
+import { releaseVersionToken } from "../src/modules/release/release-version.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 
@@ -212,9 +213,9 @@ test("T-03 release/consume e saída para reparo recusam sem ato vigente (memóri
   const repairProcess = await makeActiveProcess(repairTenantId);
   const repairRelease = createMemoryReleaseService();
   const deadline = new Date(Date.now() + 20 * MS_PER_DAY).toISOString();
-  await repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" });
+  const mounted = await repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" });
   await assert.rejects(
-    repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" }),
+    repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" }, releaseVersionToken(mounted.view.release)),
     (error: unknown) => (error as { reason?: string }).reason === "release_authority_missing",
     "saída para reparo sem ato vigente deve recusar",
   );
@@ -416,6 +417,10 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
 
   await withReleaseRouter(release, async (baseUrl) => {
     const revokerId = randomUUID();
+    const read = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release`, {
+      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:read" },
+    });
+    const expectedVersion = (await read.json() as { data: { version: string } }).data.version;
     const reverted = await postRevert(baseUrl, tenantId, revokerId, processId, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" });
     assert.equal(reverted.status, 200);
 
@@ -424,7 +429,8 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
 
     const consume = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/consume`, {
       method: "POST",
-      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:transition" },
+      headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:transition" },
+      body: JSON.stringify({ expected_version: expectedVersion }),
     });
     assert.equal(consume.status, 404, "consume recusa depois da revogação (sem release ativa)");
     const body = JSON.parse(await consume.text()) as { error: { reason?: string } };
