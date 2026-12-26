@@ -6,7 +6,7 @@ sv_id;rotulo_dominio;significado_antigo;ocorrencia_dump;modos_tela_antiga;regua_
 5;Em Pátio;veículo recebido e em custódia no pátio;com_ocorrencia;A|F;sim;espera;trabalho;saida_registrada_com_situacao_aberta;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;;aguarda_projecao_m14;ve_status@2
 6;Retirado pelo Proprietário;saída física pelo proprietário;com_ocorrencia;B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@2
 7;Em Processo de Leilão;em custódia e encaminhado ao leilão;com_ocorrencia;A|F;sim;espera;trabalho;saida_registrada_com_situacao_aberta;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;;aguarda_projecao_m14;ve_status@2
-8;Leiloado;arrematado e ainda no pátio pela régua da tela;com_ocorrencia;A|F;sim;espera;trabalho;saida_registrada_com_situacao_aberta;no_patio;;;M06;bloqueada_dependencia;ve_status@2
+8;Leiloado;arrematado e ainda no pátio pela régua da tela;com_ocorrencia;A|F;sim;espera;trabalho;saida_registrada_com_situacao_aberta;no_patio;AUCTION_CLOSED;LEGACY_IMPORT;;aguarda_projecao_m14;ve_status@2
 9;Débitos Quitados;débitos pagos e saída ainda não registrada;com_ocorrencia;A|F;sim;espera;trabalho;saida_registrada_com_situacao_aberta;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;;aguarda_projecao_m14;ve_status@2
 10;Removido Outros Destinos;saída para outro destino;com_ocorrencia;R;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@2
 11;Liberado por Leilão;saída pela via do leilão (origem leilão preservada);com_ocorrencia;L;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@2

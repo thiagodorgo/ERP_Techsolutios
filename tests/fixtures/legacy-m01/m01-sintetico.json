@@ -267,9 +267,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "leiloado_no_antigo_aguarda_ato_de_venda",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "AUCTION_CLOSED",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
    }
   },
   {

@@ -1270,7 +1270,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     readonly sourceSystem: string;
     readonly episodeSourceKey: string;
     readonly vehicleSourceKey: string;
-    readonly legacyEventType: "ENTRY" | "EXIT";
+    readonly legacyEventType: "ENTRY" | "EXIT" | "SALE";
     readonly occurredAt: Date;
     readonly actorId?: string | null;
   }): Promise<{ readonly outcome: "created" | "existing"; readonly event: CustodyEvent }> {

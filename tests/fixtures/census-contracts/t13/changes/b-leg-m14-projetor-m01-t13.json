@@ -6,7 +6,7 @@
   "operations": [
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.impoundProcess\timpoundProcess.create\timpound_processes\tPARAMETRO(tx)\t×1",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.createM01ProcessTx\ttx.impoundProcess\timpoundProcess.create\timpound_processes\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o create grava tenant_id do ator e o snapshot do regime do perfil lido no mesmo tx; processo em genesis. Provado em tests/legacy-m01-projection-db.test.ts (T-05, T-07 sob papel NOSUPERUSER NOBYPASSRLS, T-08)."
     },
     {
@@ -21,7 +21,7 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.createM01ProcessTx\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o mapa veiculos→ImpoundProcess é gravado com tenant_id do ator, depois do processo, na mesma fatia atômica. Provado em tests/legacy-m01-projection-db.test.ts (T-01, T-07, T-08)."
     },
     {

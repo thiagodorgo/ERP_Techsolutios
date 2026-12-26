@@ -22,6 +22,7 @@ import {
   type M01ProjectionStep,
 } from "./m01-projection.js";
 
+import { applyLegacySaleTx, buildLegacySaleDraft } from "./m06-legacy-sale.js";
 import { planM01Restrictions } from "./m01-restrictions.js";
 
 export const LEGACY_M01_SLICE_SIZE = 50;
@@ -285,67 +286,30 @@ async function applySlice(
       continue;
     }
     await ensureBranchClaim(step.branchId);
-    const process = await tx.impoundProcess.create({
-      data: {
-        tenant_id: tenantId,
-        vehicle_plate: step.identity.plate,
-        vehicle_chassis: step.identity.chassis,
-        vehicle_renavam: step.identity.renavam,
-        vehicle_brand: step.identity.brand,
-        vehicle_model: step.identity.model,
-        vehicle_color: step.identity.color,
-        vehicle_year: step.identity.year,
-        engine_number: step.identity.engineNumber,
-        seal_number: step.identity.sealNumber,
-        vehicle_unidentified: step.identity.unidentifiedReason !== null,
-        unidentified_reason: step.identity.unidentifiedReason,
-        yard_id: step.yardId,
-        profile_id: profile.id,
-        branch_id: step.branchId,
-        regime_scope: profile.scope,
-        regime_owner_notif_days: profile.owner_notif_days,
-        regime_notice_edict_day: profile.notice_edict_day,
-        regime_auction_eligible_day: profile.auction_eligible_day,
-        regime_auction_edict_business_days: profile.auction_edict_business_days,
-        regime_daily_model: profile.daily_model,
-        regime_daily_cap: profile.daily_cap,
-        regime_release_requirements: profile.release_requirements,
-        regime_daily_service_catalog_id: profile.daily_service_catalog_id,
-        regime_daily_date_midnight_rule: profile.daily_date_midnight_rule,
-        regime_daily_date_overnight_rule: profile.daily_date_overnight_rule,
-        regime_daily_free_allowance: profile.daily_service_catalog?.free_allowance ?? null,
-        regime_daily_quantity_cap: profile.daily_service_catalog?.quantity_cap ?? null,
-        regime_entry_composition_required: profile.entry_composition_required,
-        status: step.status,
-        entered_at: step.enteredAt === null ? null : new Date(step.enteredAt),
-        declared_entered_at: step.declaredEnteredAt === null ? null : new Date(step.declaredEnteredAt),
-        origin_authority: step.originAuthority,
-        custody_seq_head: 0,
-        custody_hash_head: null,
-        created_by: input.actorUserId ?? null,
-        updated_by: input.actorUserId ?? null,
-      },
-    });
+    let processId: string;
+    if (step.status === "AUCTION_CLOSED") {
+      if (!input.actorUserId) throw new Error("legacy_sale_actor_required");
+      processId = await applyLegacySaleTx(tx, {
+        tenantId,
+        actorUserId: input.actorUserId,
+        sourceSystem: input.sourceSystem,
+        cutoverDate: input.cutoverDate,
+        draft: buildLegacySaleDraft(record, input.cutoverDate),
+      }, (frozenAt, recordSale) => createM01ProcessTx(tx, tenantId, input, step, profile, { frozenAt, recordSale }),
+      (reason) => notice(record.sourceKey, reason));
+    } else {
+      processId = await createM01ProcessTx(tx, tenantId, input, step, profile);
+    }
     const restrictionPlan = restrictionsByVehicle.get(record.sourceKey);
     for (const restriction of restrictionPlan?.restrictions ?? []) {
       await tx.processLegalRestriction.create({ data: {
-        tenant_id: tenantId, process_id: process.id, type: restriction.type, origin: "MANUAL",
+        tenant_id: tenantId, process_id: processId, type: restriction.type, origin: "MANUAL",
         reason: "Registrado no sistema antigo", valid_from: new Date(`${input.cutoverDate}T00:00:00.000Z`),
         legacy_block_code: restriction.legacyBlockCode ?? null,
         created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
       } });
     }
     for (const warning of restrictionPlan?.notices ?? []) await notice(record.sourceKey, warning);
-    await tx.legacyRecordMap.create({
-      data: buildM01MapData({
-        tenantId,
-        sourceSystem: input.sourceSystem,
-        sourceKey: record.sourceKey,
-        targetId: process.id,
-        importBatchId: input.importBatchId,
-        actorUserId: input.actorUserId,
-      }),
-    });
     counters.projected += 1;
     // Aviso não segura a carga nem conta como espera: o processo nasceu.
     if (step.notices.length > 0) {
@@ -355,6 +319,72 @@ async function applySlice(
     await legacyM01ProjectionFailpoint?.(record.sourceKey);
   }
   return counters;
+}
+
+export async function createM01ProcessTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ProjectLegacyM01ProcessesInput,
+  step: Extract<M01ProjectionStep, { kind: "process" }>,
+  profile: Prisma.JurisdictionProfileGetPayload<{
+    include: { daily_service_catalog: { select: { free_allowance: true; quantity_cap: true } } };
+  }>,
+  sale?: { frozenAt: Date; recordSale: (processId: string) => Promise<void> },
+): Promise<string> {
+  const process = await tx.impoundProcess.create({
+    data: {
+      tenant_id: tenantId,
+      vehicle_plate: step.identity.plate,
+      vehicle_chassis: step.identity.chassis,
+      vehicle_renavam: step.identity.renavam,
+      vehicle_brand: step.identity.brand,
+      vehicle_model: step.identity.model,
+      vehicle_color: step.identity.color,
+      vehicle_year: step.identity.year,
+      engine_number: step.identity.engineNumber,
+      seal_number: step.identity.sealNumber,
+      vehicle_unidentified: step.identity.unidentifiedReason !== null,
+      unidentified_reason: step.identity.unidentifiedReason,
+      yard_id: step.yardId,
+      profile_id: profile.id,
+      branch_id: step.branchId,
+      regime_scope: profile.scope,
+      regime_owner_notif_days: profile.owner_notif_days,
+      regime_notice_edict_day: profile.notice_edict_day,
+      regime_auction_eligible_day: profile.auction_eligible_day,
+      regime_auction_edict_business_days: profile.auction_edict_business_days,
+      regime_daily_model: profile.daily_model,
+      regime_daily_cap: profile.daily_cap,
+      regime_release_requirements: profile.release_requirements,
+      regime_daily_service_catalog_id: profile.daily_service_catalog_id,
+      regime_daily_date_midnight_rule: profile.daily_date_midnight_rule,
+      regime_daily_date_overnight_rule: profile.daily_date_overnight_rule,
+      regime_daily_free_allowance: profile.daily_service_catalog?.free_allowance ?? null,
+      regime_daily_quantity_cap: profile.daily_service_catalog?.quantity_cap ?? null,
+      regime_entry_composition_required: profile.entry_composition_required,
+      status: step.status,
+      frozen_at: sale?.frozenAt ?? null,
+      entered_at: step.enteredAt === null ? null : new Date(step.enteredAt),
+      declared_entered_at: step.declaredEnteredAt === null ? null : new Date(step.declaredEnteredAt),
+      origin_authority: step.originAuthority,
+      custody_seq_head: 0,
+      custody_hash_head: null,
+      created_by: input.actorUserId ?? null,
+      updated_by: input.actorUserId ?? null,
+    },
+  });
+  await sale?.recordSale(process.id);
+  await tx.legacyRecordMap.create({
+    data: buildM01MapData({
+      tenantId,
+      sourceSystem: input.sourceSystem,
+      sourceKey: step.sourceKey,
+      targetId: process.id,
+      importBatchId: input.importBatchId,
+      actorUserId: input.actorUserId,
+    }),
+  });
+  return process.id;
 }
 
 function jsonObject(value: Prisma.JsonValue): Readonly<Record<string, unknown>> {
