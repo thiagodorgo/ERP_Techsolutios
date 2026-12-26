@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { toPayoutRecipientDto } from "../src/modules/payouts/payout.dto.js";
+import { toPayoutRecipientDto, toPayoutRuleDto } from "../src/modules/payouts/payout.dto.js";
 
 test("DTO de recebedor não expõe referência de conta nem tenant", () => {
   const dto = toPayoutRecipientDto({
@@ -11,4 +11,13 @@ test("DTO de recebedor não expõe referência de conta nem tenant", () => {
   });
   assert.deepEqual(Object.keys(dto).sort(), ["accountConfirmed", "displayName", "id", "status", "yardId"]);
   assert.equal(JSON.stringify(dto).includes("segredo"), false);
+});
+
+test("DTO de regra expõe somente os campos públicos", () => {
+  const dto = toPayoutRuleDto({
+    id: "r", tenantId: "t", yardId: "y", scope: "YARD", recipientId: "p",
+    percentage: "10.000000", status: "DRAFT", version: 0, reason: "motivo",
+    createdBy: "u", updatedBy: "u", createdAt: new Date(), updatedAt: new Date(),
+  });
+  assert.deepEqual(Object.keys(dto).sort(), ["id", "percentage", "recipientId", "scope", "status", "version", "yardId"]);
 });

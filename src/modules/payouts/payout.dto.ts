@@ -1,4 +1,4 @@
-import type { PayoutRecipient } from "./payout.types.js";
+import type { PayoutRecipient, PayoutRule } from "./payout.types.js";
 
 export function toPayoutRecipientDto(recipient: PayoutRecipient) {
   return {
@@ -7,5 +7,17 @@ export function toPayoutRecipientDto(recipient: PayoutRecipient) {
     displayName: recipient.displayName,
     status: recipient.status,
     accountConfirmed: recipient.accountConfirmedAt != null,
+  };
+}
+
+export function toPayoutRuleDto(rule: PayoutRule) {
+  return {
+    id: rule.id,
+    yardId: rule.yardId,
+    scope: rule.scope,
+    recipientId: rule.recipientId,
+    percentage: rule.percentage,
+    status: rule.status,
+    version: rule.version,
   };
 }
