@@ -222,3 +222,10 @@ test("F1: filtro de ajuste seleciona processos com ou sem ajuste", async () => {
   assert.deepEqual(billingChargeWhere("org", scope, { ...base, withAdjustment: true }).process?.charges, { some: { kind: "ADJUSTMENT" } });
   assert.deepEqual(billingChargeWhere("org", scope, { ...base, withAdjustment: false }).process?.charges, { none: { kind: "ADJUSTMENT" } });
 });
+
+test("F1: situação limita os processos pelo estado de custódia", async () => {
+  const { billingChargeWhere } = await import("../src/modules/reports/billing/billing.repository.js");
+  const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+  const where = billingChargeWhere("org", scope, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", situation: "released" });
+  assert.deepEqual(where.process?.status, { in: ["RELEASED", "RELEASED_FOR_REPAIR"] });
+});
