@@ -1114,15 +1114,8 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
       if (!exit) return false;
       // E2.10: a versão do retirante mora na cadeia de eventos (sem coluna nova); o portão do consume lê a
       // MESMA fonte na sua transação — as duas portas não podem divergir (A5).
-      const versionRows = await prisma.$queryRaw<Array<{ n: number }>>`
-        SELECT COALESCE(MAX(seq), 0)::int AS n
-        FROM custody_events
-        WHERE tenant_id = ${tenantId}::uuid
-          AND process_id = ${processId}::uuid
-          AND type = 'RELEASE_RECIPIENT_CHANGED'
-          AND payload->>'releaseId' = ${releaseRef.id}
-      `;
-      const release = { ...releaseRef, recipientVersion: versionRows[0]?.n ?? 0 };
+      const recipientVersion = await repository.readRecipientVersion(tenantId, processId, releaseRef.id);
+      const release = { ...releaseRef, recipientVersion };
       return evaluateYardExitProof(proofInputFromRunDetails(exit, release)).satisfied;
     },
     createPrismaLegacyBilledPeriodReader(prisma),

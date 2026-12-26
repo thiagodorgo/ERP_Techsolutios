@@ -33,6 +33,7 @@ if (!connectionString) {
     admin = createPrismaClient(adminConnectionString!);
     role = await createEphemeralRole(admin, adminConnectionString!, createPrismaClient);
     runtime = role.client;
+    (globalThis as any).prisma = runtime;
     repo = new RlsPrismaReleaseRepository(runtime);
     checklistRepo = new RlsPrismaChecklistRepository(runtime);
     linkRepo = new RlsPrismaImpoundChecklistLinkRepository(runtime);
@@ -46,6 +47,27 @@ if (!connectionString) {
     await role?.drop();
     await runtime?.$disconnect();
     await admin?.$disconnect();
+  });
+
+  test("serviço libera prova atual após troca sob papel sem bypass", async () => {
+    const [posture] = await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
+    assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
+    const c = await seedScenario(admin, { exitStatus: "completed" });
+    await admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "ORGANIZATION", created_by: c.userId, updated_by: c.userId } });
+    await repo.setRecipient({ tenantId: c.tenantId, processId: c.processId, releaseId: c.releaseId, recipientPartyId: c.partyB, recipientName: "Retirante B", actorId: c.userId });
+    const version = await repo.readRecipientVersion(c.tenantId, c.processId, c.releaseId);
+    assert.ok(version > 0);
+    const metadata = JSON.stringify({ recipientPartyId: c.partyB, recipientVersion: version });
+    await admin.$executeRaw`UPDATE checklist_run_answers SET metadata=${metadata}::jsonb WHERE run_id=${c.runId}::uuid`;
+    await admin.$executeRaw`INSERT INTO checklist_acknowledgements (tenant_id, run_id, acknowledged_by, message, metadata) VALUES (${c.tenantId}::uuid, ${c.runId}::uuid, ${c.userId}::uuid, 'Ciente', ${metadata}::jsonb)`;
+    const { createDefaultReleaseService } = await import("../src/modules/release/release.service.js");
+    const service = await createDefaultReleaseService();
+    const actor: any = { ...ackActor(c), userId: c.userId };
+    const view = await service.get(actor, c.processId);
+    assert.equal(view.checks.find((check: any) => check.code === "YARD_EXIT_INSPECTION")?.satisfied, true);
+    const result = await service.consume(actor, c.processId, undefined);
+    assert.equal(result.release.status, "COMPLETED");
+    assert.equal((await state(admin, c)).processStatus, "RELEASED");
   });
 
   test("T-17 consume recusa saída fora da liberação sem ciência ou de retirante trocado sem efeito", async () => {
