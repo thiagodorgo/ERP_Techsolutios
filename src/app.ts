@@ -91,6 +91,7 @@ import { createFiscalRouter } from "./modules/fiscal/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
 import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
 import { createCepRouter } from "./modules/registry/geo/index.js";
+import { createGeoRouter } from "./modules/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
@@ -369,6 +370,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeoRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createDocumentTypeRouter());

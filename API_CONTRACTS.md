@@ -2735,3 +2735,7 @@ Nenhuma rota e nenhuma permissão nova.
     Campo ausente é falta de acesso, não lista vazia. Não dá acesso ao conteúdo do arquivo.
   - `exitAct`: o ato gravado, só para quem registra aquele tipo de saída (a judicial também para
     `impound:read_judicial_removals`), com `document`; `debtOpenAmount` só com `charging:read` (senão o campo não vem).
+
+### Sugestões de endereço
+
+`GET /api/v1/geo/address-suggestions?q=...` exige `work_orders:create` ou `work_orders:update`. A consulta tem entre 4 e 200 caracteres. Retorna `{ data: { suggestions: string[], reason?: 'disabled' | 'daily_cap' | 'unavailable' } }`; a escolha não é gravada.
