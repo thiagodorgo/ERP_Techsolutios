@@ -119,3 +119,37 @@ test("T-07: Q14-A concede repasse aos papéis tenant aprovados", async () => {
     assert.deepEqual(actual.filter((key) => key === "payouts:read" || key === "payouts:manage_rules").sort(), [...permissions].sort(), role);
   }
 });
+
+test("T-19 HTTP: erro de escopo do serviço conserva 404 opaco no serializador comum", async () => {
+  const { sendRouteError } = await import("../src/modules/core-saas/routes/http.js");
+  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const service = new PayoutService(new InMemoryPayoutRepository(), () => new Date(), {
+    async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: randomUUID() }]; },
+  });
+  const error = await service.createRecipient(actor, { yardId: randomUUID(), displayName: "Outro" }).then(() => null, (e: unknown) => e);
+  assert.ok(error, "o serviço deve recusar o pátio fora do escopo");
+  let status = 0;
+  let body: unknown;
+  const response = { status(code: number) { status = code; return this; }, json(value: unknown) { body = value; return this; } };
+  sendRouteError(response as never, error);
+  assert.equal(status, 404);
+  assert.deepEqual(body, { error: { code: "NOT_FOUND", reason: "not_found", message: "Payout resource was not found." } });
+});
+
+test("T-12 HTTP: erro de percentual conserva 422 e não expõe o percentual de entrada", async () => {
+  const { sendRouteError } = await import("../src/modules/core-saas/routes/http.js");
+  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const yardId = randomUUID();
+  const service = new PayoutService(new InMemoryPayoutRepository(), () => new Date(), {
+    async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+  });
+  const recipient = await service.createRecipient(actor, { yardId, displayName: "Recebedor" });
+  const error = await service.createDraftRule(actor, { yardId, scope: "YARD", recipientId: recipient.id, percentage: "segredo", reason: "teste" }).then(() => null, (e: unknown) => e);
+  assert.ok(error);
+  let status = 0;
+  let body: unknown;
+  const response = { status(code: number) { status = code; return this; }, json(value: unknown) { body = value; return this; } };
+  sendRouteError(response as never, error);
+  assert.equal(status, 422);
+  assert.deepEqual(body, { error: { code: "UNPROCESSABLE_ENTITY", reason: "invalid_percentage", message: "Percentage must be an exact decimal from 0 to 100." } });
+});
