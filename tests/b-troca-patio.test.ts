@@ -250,3 +250,33 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     resetYardRuntimeForTests();
   }
 });
+
+// Controle complementar da posição da guarda: não substitui T-TP-07 HTTP/DB.
+test("guarda física: trajeto impede saída, mas não bloqueio e desbloqueio judicial", async () => {
+  const { assertPhysicalExitAllowedTx } = await import("../src/modules/impound/impound-renajud.js");
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const yardId = randomUUID();
+  let transferReads = 0;
+  let renajudReads = 0;
+  const tx = {
+    yardTransfer: { findFirst: async ({ where }: { where: { tenant_id: string; process_id: string; status: string } }) => {
+      transferReads += 1;
+      assert.deepEqual(where, { tenant_id: tenantId, process_id: processId, status: "IN_TRANSIT" });
+      return { id: randomUUID() };
+    } },
+    $queryRaw: async () => { renajudReads += 1; return [{ blocked: false }]; },
+  };
+  for (const to of [{ status: "RELEASED" as const }, { status: "TRANSFERRED_OUT" as const }, { yardId: randomUUID() }]) {
+    await assert.rejects(
+      () => assertPhysicalExitAllowedTx(tx as never, { tenantId, processId, from: { status: "ACTIVE_CUSTODY", yardId }, to }),
+      (error: unknown) => (error as { reason?: string }).reason === "yard_transfer_in_transit",
+    );
+  }
+  assert.equal(transferReads, 3);
+  assert.equal(renajudReads, 0);
+  for (const [from, to] of [["ACTIVE_CUSTODY", "JUDICIAL_HOLD"], ["JUDICIAL_HOLD", "ACTIVE_CUSTODY"]] as const) {
+    await assert.doesNotReject(() => assertPhysicalExitAllowedTx(tx as never, { tenantId, processId, from: { status: from, yardId }, to: { status: to } }));
+  }
+  assert.equal(transferReads, 3, "bloqueio e desbloqueio não consultam a guarda de saída física");
+});
