@@ -86,6 +86,9 @@ export class PayoutService {
     const id = requiredUuid(recipientId, "recipientId");
     const current = await this.repository.findRecipient(actor.tenantId, id);
     if (!current) throw notFound("recipient_not_found");
+    if (!current.effectiveFrom) {
+      throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
+    }
     if (await this.repository.recipientNameExists(actor.tenantId, current.yardId, current.displayName, current.id)) {
       throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
     }
