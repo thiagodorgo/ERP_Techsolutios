@@ -17,7 +17,7 @@ test("busca encontrada sem contato não cria pessoa nem vínculo e preserva a co
   };
   const client = { $transaction: async (fn: any) => fn(tx) } as unknown as PrismaClient;
   const repository = new PrismaExternalLookupRepository(client);
-  const outcome = await repository.recordResult({ tenantId: "tenant", userId: "user", processId: "process", source: "test", unitCost: "0", currency: "BRL", reservation: { id: "reservation", remaining: 0, usageDate: "2026-12-26" }, result: { status: "FOUND", owner: { displayName: "Pessoa sintética", documentType: "NONE" }, opaqueResult: { reference: "synthetic" } } });
+  const outcome = await repository.recordResult({ tenantId: "tenant", userId: "user", processId: "process", source: "test", unitCost: "0", currency: "BRL", reservation: { id: "reservation", remaining: 0, usageDate: "2026-12-26" }, result: { status: "FOUND", owner: { displayName: "Pessoa sintética", documentType: "CPF", documentKey: "11144477735" }, opaqueResult: { reference: "synthetic" } } });
   assert.equal(outcome.status, "FOUND");
   assert.equal(outcome.partyCreated, false);
   assert.equal(outcome.partyId, undefined);
@@ -26,3 +26,4 @@ test("busca encontrada sem contato não cria pessoa nem vínculo e preserva a co
   assert.equal(roles, 0);
   assert.deepEqual(saved.result_opaque, { reference: "synthetic" });
 });
+
