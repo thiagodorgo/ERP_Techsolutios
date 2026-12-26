@@ -18,3 +18,12 @@ test("F1: valida agrupamento e fonte temporal", () => {
 test("F1: rejeita fonte temporal desconhecida", () => {
   assert.throws(() => parseBillingReportQuery({ view: "vehicles", from: "2026-01-01", to: "2026-01-31", order_by: "updated_at" }));
 });
+
+test("F1: valida situação e seleção de ajuste", () => {
+  const base = { view: "vehicles", from: "2026-01-01", to: "2026-01-31" };
+  const result = parseBillingReportQuery({ ...base, situation: "released", with_adjustment: "false" });
+  assert.equal(result.situation, "released");
+  assert.equal(result.withAdjustment, false);
+  assert.throws(() => parseBillingReportQuery({ ...base, situation: "unknown" }));
+  assert.throws(() => parseBillingReportQuery({ ...base, with_adjustment: "0" }));
+});
