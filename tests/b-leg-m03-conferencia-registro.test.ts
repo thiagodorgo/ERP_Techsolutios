@@ -386,9 +386,3 @@ test("registro: liberacao aberta ou processo encerrado recusa", async () => {
   // Fora para reparo, a custódia não acabou: a conferência continua possível.
   assert.equal((await fakeTx({ status: "RELEASED_FOR_REPAIR" }).register(confirmed())).status, "confirmed");
 });
-
-
-
-
-
-
