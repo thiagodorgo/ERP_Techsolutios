@@ -34,7 +34,8 @@ test("migração permite CPF em organizações diferentes e impede duplicação 
     await client.query(await readFile(migration, "utf8"));
     await assert.rejects(client.query("INSERT INTO users VALUES ('a', '111')"), (error: { code?: string }) => error.code === "23505");
     await client.query("INSERT INTO users (tenant_id, document_key) VALUES ('c', '111')");
-    const index = await client.query("SELECT pg_get_indexdef(indexrelid) AS indexdef FROM pg_index WHERE indrelid = 'pg_temp.users'::regclass AND indexrelid::regclass::text LIKE '%users_tenant_id_document_key_key'");
-    assert.match(index.rows[0].indexdef, /CREATE UNIQUE INDEX .* ON .* USING btree \(tenant_id, document_key\)$/);
+    const index = await client.query("SELECT pg_get_indexdef(i.indexrelid) AS indexdef, n.nspname AS schema_name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE i.indrelid = 'pg_temp.users'::regclass AND c.relname = 'users_tenant_id_document_key_key'");
+    assert.equal(index.rowCount, 1);
+    assert.equal(index.rows[0].indexdef, `CREATE UNIQUE INDEX users_tenant_id_document_key_key ON ${index.rows[0].schema_name}.users USING btree (tenant_id, document_key)`);
   } finally { await client.end(); }
 });
