@@ -298,6 +298,8 @@ if (!connectionString) {
           await assert.rejects(db.query("SELECT 1 FROM public.frota_f0_inexistente"));
         } finally { await db.query("ROLLBACK"); }
         assert.deepEqual((await db.query(`SELECT to_jsonb(i) AS row FROM maintenance_order_items i ORDER BY id`)).rows, oldRows);
+        const objects = await db.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'maintenance_order_items' AND column_name IN ('client_action_id', 'client_action_fingerprint')`);
+        assert.equal(objects.rowCount, 0);
       }
       await db.query(body!);
       assert.deepEqual((await db.query(`SELECT to_jsonb(i) - 'client_action_id' - 'client_action_fingerprint' AS row FROM maintenance_order_items i ORDER BY id`)).rows, oldRows);
