@@ -31,3 +31,12 @@ test("DTO preserva a identidade de uma regra por item", () => {
   assert.equal(dto.yardPriceSheetId, "s");
   assert.equal(dto.priceSheetItemId, "i");
 });
+
+test("DTO preserva a identidade de uma regra vinculada a perfil", () => {
+  const dto = toPayoutRuleDto({
+    id: "r", tenantId: "t", yardId: "y", scope: "YARD", profileId: "perfil",
+    status: "DRAFT", version: 0, reason: "motivo", createdBy: "u", updatedBy: "u",
+    createdAt: new Date(), updatedAt: new Date(),
+  });
+  assert.equal(dto.profileId, "perfil");
+});
