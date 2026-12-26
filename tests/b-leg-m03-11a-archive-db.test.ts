@@ -217,7 +217,7 @@ test("M03 archive runs as NOSUPERUSER NOBYPASSRLS and isolates tenants", { skip:
   assert.equal(pageA.total, 1);
   assert.equal(pageB.total, 1);
   assert.notEqual(pageA.records[0]!.id, pageB.records[0]!.id);
-  const production = createLegacyArchiveService(effectiveClient);
+  const production = await createLegacyArchiveService(effectiveClient);
   await assert.rejects(production.get(financialActor(b.tenantId), pageA.records[0]!.id, filters), { statusCode: 404 });
 });
 

@@ -15,9 +15,7 @@ import {
 } from "../core-saas/access-scope/user-access-scope.js";
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
 import { toLegacyArchiveRecordDto, toLegacyM02MediaCounterDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
-import { PrismaLegacyArchivePeopleRepository, type LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
-import { PrismaLegacyArchiveReadRepository } from "./legacy-archive-prisma.repository.js";
-import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
 import { hasM03YardCarrier, M03_YARD_CARRIERS } from "../legacy-import/importers/m03.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import type {
@@ -351,7 +349,13 @@ function exportApprovalRequired(): LegacyArchiveError {
   return new LegacyArchiveError(403, "LEGACY_ARCHIVE_EXPORT_APPROVAL_REQUIRED", "approval_required", "A exportação precisa de aprovação válida.");
 }
 
-export function createLegacyArchiveService(client: PrismaClient): LegacyArchiveService {
+// Import dinâmico: os repositórios carregam `database/prisma.js`, e o app precisa montar sem DATABASE_URL.
+export async function createLegacyArchiveService(client: PrismaClient): Promise<LegacyArchiveService> {
+  const [{ PrismaLegacyArchiveReadRepository }, { PrismaLegacyArchivePeopleRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("./legacy-archive-prisma.repository.js"),
+    import("./legacy-archive-people-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
   return new LegacyArchiveService(
     new PrismaLegacyArchiveReadRepository(client),
     createDefaultApprovalService,
@@ -364,7 +368,7 @@ export function createLegacyArchiveService(client: PrismaClient): LegacyArchiveS
 let defaultService: LegacyArchiveService | undefined;
 export async function createDefaultLegacyArchiveService(): Promise<LegacyArchiveService> {
   const { prisma } = await import("../../database/prisma.js");
-  return defaultService ??= createLegacyArchiveService(prisma);
+  return defaultService ??= await createLegacyArchiveService(prisma);
 }
 
 function hasReason(error: unknown, reason: string): boolean {
