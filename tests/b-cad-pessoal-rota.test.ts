@@ -31,6 +31,7 @@ test("PATCH pessoal autenticado recusa CPF inválido", async () => {
     assert.ok(address && typeof address !== "string");
     const response = await fetch(`http://127.0.0.1:${address.port}/users/me/personal-data`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ cpf: "11111111111" }) });
     assert.equal(response.status, 422);
+    assert.equal((await response.json()).error.code, "cpf_invalido");
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
