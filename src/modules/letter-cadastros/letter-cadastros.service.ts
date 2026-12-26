@@ -17,7 +17,9 @@ export class LetterCadastrosService {
   async deleteAuctioneer(actor:LetterActor,id:string){const x=await this.repository.deleteAuctioneer(actor.tenantId,parseUuid(id,"auctioneerId"),actor.userId);if(!x)throw this.notFound();return x;}
   async assignAuctioneer(actor:LetterActor,b:Raw){const edict=parseUuid(b.auction_edict_id??b.auctionEdictId,"auction_edict_id");const auctioneer=parseUuid(b.official_auctioneer_id??b.officialAuctioneerId,"official_auctioneer_id");if(!await this.repository.findAuctioneer(actor.tenantId,auctioneer))throw this.notFound();if(!await this.repository.findAuctionEdict(actor.tenantId,edict))throw this.notFound();await this.repository.assignAuctioneerToEdict(actor.tenantId,edict,auctioneer,actor.userId);return this.repository.loadAuctioneerForEdict(actor.tenantId,edict);}
   loadAuctioneerForEdict(tenantId:string,edictId:string){return this.repository.loadAuctioneerForEdict(tenantId,edictId);}
-  listSignatories(actor:LetterActor){return this.repository.listSignatories(actor.tenantId);}
+  async listSignatories(actor: LetterActor) {
+    return this.withinBranchReach(actor, await this.repository.listSignatories(actor.tenantId));
+  }
   async getSignatory(actor:LetterActor,id:string){const x=await this.repository.findSignatory(actor.tenantId,parseUuid(id,"signatoryId"));if(!x)throw this.notFound();return x;}
   async createSignatory(actor:LetterActor,b:Raw){if(b.attachment_id!==undefined||b.attachmentId!==undefined)throw new LetterCadastrosError(422,"LETTER_CADASTROS_INVALID","artifact_link_requires_patch","Create the record before linking its artifact.");const [from,until]=parseDateWindow(b.valid_from??b.validFrom,b.valid_until??b.validUntil);return this.repository.createSignatory({tenantId:actor.tenantId,branchId:parseUuid(b.branch_id??b.branchId,"branch_id"),authorityUnitId:parseOptionalUuid(b.authority_unit_id??b.authorityUnitId,"authority_unit_id"),signatoryRole:parseSignatoryRole(b.signatory_role??b.role),documentType:"NOTIFICATION_LETTER",fullName:parseText(b.full_name??b.fullName,"full_name"),position:parseText(b.position,"position"),registrationNumber:parseOptionalText(b.registration_number??b.registrationNumber,"registration_number"),functionalCard:parseOptionalText(b.functional_card??b.functionalCard,"functional_card"),attachmentId:null,status:"ACTIVE",validFrom:from,validUntil:until,actorUserId:actor.userId});}
   async updateSignatory(actor:LetterActor,idRaw:string,b:Raw){const id=parseUuid(idRaw,"signatoryId");if(b.attachment_id!==undefined||b.attachmentId!==undefined)await this.assertArtifactBelongsToRecord(actor.tenantId,parseUuid(b.attachment_id??b.attachmentId,"attachment_id"),OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,id);const patch:Record<string,unknown>={};if(b.attachment_id!==undefined||b.attachmentId!==undefined)patch.attachmentId=b.attachment_id??b.attachmentId;if(b.status!==undefined)patch.status=b.status;if(b.full_name!==undefined||b.fullName!==undefined)patch.fullName=parseText(b.full_name??b.fullName,"full_name");const x=await this.repository.updateSignatory(actor.tenantId,id,patch,actor.userId);if(!x)throw this.notFound();return x;}
@@ -25,8 +27,17 @@ export class LetterCadastrosService {
   async listSeals(actor:LetterActor, query: Raw = {}) {
     const seals = await this.repository.listSeals(actor.tenantId);
     const missing = query.missing_role === true || query.missing_role === "true";
-    const visible = await Promise.all(seals.map(async seal => ({ seal, allowed: await this.canReachSeal(actor, seal.branchId) })));
-    return visible.filter(x => x.allowed && (!missing || !x.seal.roleTitle?.trim())).map(x => x.seal);
+    const visible = await this.withinBranchReach(actor, seals);
+    return missing ? visible.filter((seal) => !seal.roleTitle?.trim()) : visible;
+  }
+
+  private async withinBranchReach<T extends { readonly branchId: string }>(actor: LetterActor, entries: readonly T[]): Promise<T[]> {
+    const branches = [...new Set(entries.map((entry) => entry.branchId))];
+    const decisions = await Promise.all(branches.map(async (branchId) => ({
+      branchId, allowed: await this.canReachSeal(actor, branchId),
+    })));
+    const visible = new Set(decisions.filter(({ allowed }) => allowed).map(({ branchId }) => branchId));
+    return entries.filter(({ branchId }) => visible.has(branchId));
   }
   private async canReachSeal(actor: LetterActor, branchId: string): Promise<boolean> {
     return this.sealBranchAccess ? this.sealBranchAccess(actor, branchId) : true;
