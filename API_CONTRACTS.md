@@ -2725,3 +2725,5 @@ Nenhuma rota e nenhuma permissão nova.
 `GET /api/v1/reports/notification-edicts/monthly?month=YYYY-MM` exige `impound:notice_edict`. Retorna mês, itens, total, quantidade de linhas incompletas e total do mês anterior. A rota histórica permanece disponível com seu contrato próprio.
 
 `GET /portal/v1/authority/notification-edicts?month=YYYY-MM` exige sessão de autoridade ativa e limita os itens à unidade e descendentes; não retorna o total do mês anterior.
+
+A resposta vem em `data`: `month`, `items`, `totalRecords`, `incompleteRows` e `hasIncompleteRequiredFields`; somente no console vem `previousMonthTotal`. Cada item contém `occurrenceNumber`, `occurrenceDate`, `owner`, `creditor`, `plate`, `chassis`, `brand`, `model`, `color` e `missingFields`, sem identificadores internos. A competência usa o vencimento no fuso de cada pátio e inclui notificações `COMPLEMENTARY_EDICT` nos estados `DUE` e `ISSUED`. As linhas incompletas permanecem na prévia.
