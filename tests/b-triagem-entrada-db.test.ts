@@ -288,19 +288,23 @@ if (!databaseUrl) {
   // Faz o INSERT da credencial bater na chave da placa aberta nas N primeiras vezes (a sequência não volta com a transação).
   async function comViolacao(m: MundoTriagem, credencial: string, vezes: number, dentro: () => Promise<void>): Promise<void> {
     const s = `tri_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    await m.h.admin.$executeRawUnsafe(`CREATE SEQUENCE ${s}_seq`);
-    await m.h.admin.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${s}_seq TO PUBLIC`);
-    await m.h.admin.$executeRawUnsafe(`CREATE FUNCTION ${s}_fn() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
-      IF NEW.credential_id = '${credencial}'::uuid AND nextval('${s}_seq') <= ${vezes} THEN
+    const { withRoleCatalogLock } = await import("./helpers/auth-identity-fixture.js");
+    await withRoleCatalogLock(m.h.admin, async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE SEQUENCE ${s}_seq`);
+      await tx.$executeRawUnsafe(`CREATE FUNCTION ${s}_fn() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $f$ BEGIN
+      IF NEW.credential_id = '${credencial}'::uuid AND nextval('public.${s}_seq') <= ${vezes} THEN
         RAISE EXCEPTION 'duplicate key value violates unique constraint "authority_removal_requests_open_plate_key"' USING ERRCODE = '23505', CONSTRAINT = 'authority_removal_requests_open_plate_key';
       END IF; RETURN NEW; END $f$`);
-    await m.h.admin.$executeRawUnsafe(`CREATE TRIGGER ${s}_tg BEFORE INSERT ON authority_removal_requests FOR EACH ROW EXECUTE FUNCTION ${s}_fn()`);
+      await tx.$executeRawUnsafe(`CREATE TRIGGER ${s}_tg BEFORE INSERT ON authority_removal_requests FOR EACH ROW EXECUTE FUNCTION ${s}_fn()`);
+    });
     try {
       await dentro();
     } finally {
-      await m.h.admin.$executeRawUnsafe(`DROP TRIGGER ${s}_tg ON authority_removal_requests`);
-      await m.h.admin.$executeRawUnsafe(`DROP FUNCTION ${s}_fn()`);
-      await m.h.admin.$executeRawUnsafe(`DROP SEQUENCE ${s}_seq`);
+      await withRoleCatalogLock(m.h.admin, async (tx) => {
+        await tx.$executeRawUnsafe(`DROP TRIGGER ${s}_tg ON authority_removal_requests`);
+        await tx.$executeRawUnsafe(`DROP FUNCTION ${s}_fn()`);
+        await tx.$executeRawUnsafe(`DROP SEQUENCE ${s}_seq`);
+      });
     }
   }
 
