@@ -2,12 +2,16 @@ import type { Request } from "express";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { createDefaultReportService, type ReportService } from "./report.service.js";
-import { parseExportFormat, parseFinancialReportFilters, parseJobId, parsePagination, parseStockReportFilters } from "./report.validators.js";
+import { parseCashFlowProjectionFilters, parseExportFormat, parseFinancialReportFilters, parseJobId, parsePagination, parseStockReportFilters } from "./report.validators.js";
 
 export type ReportServiceResolver = () => Promise<ReportService>;
 
 export class ReportController {
   constructor(private readonly resolveService: ReportServiceResolver = createDefaultReportService) {}
+  async cashFlowProjection(request: Request) {
+    const service = await this.resolveService(); const actor = requireTenantContext(request);
+    return { data: await service.listCashFlowProjection(actor, parseCashFlowProjectionFilters(request.query as Record<string, unknown>)) };
+  }
   async listFinancialTitles(request: Request) {
     const service = await this.resolveService(); const actor = requireTenantContext(request); const query = request.query as Record<string, unknown>;
     return { data: await service.listFinancialTitles(actor, parseFinancialReportFilters(query), parsePagination(query)) };

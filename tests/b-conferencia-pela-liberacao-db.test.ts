@@ -201,7 +201,6 @@ if (!url) {
         yards: { findYardById: async (tenantId: string, yardId: string) => ({ id: yardId, tenant_id: tenantId, name: "Pátio", address: "Rua", timezone: "America/Sao_Paulo", branch_id: null }) },
       } as never,
       undefined,
-      undefined,
       createPrismaLegacyBilledPeriodReader(role.client),
     );
   }

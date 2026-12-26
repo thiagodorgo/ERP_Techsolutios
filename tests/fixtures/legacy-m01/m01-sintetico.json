@@ -25,9 +25,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
    }
   },
   {
@@ -154,9 +155,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
    }
   },
   {
@@ -218,9 +220,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -235,9 +238,9 @@
    "companyKey": "E-FIC-1",
    "expect": {
     "kind": "work",
-    "impoundStatus": "ACTIVE_CUSTODY",
-    "dependency": null,
-    "materialization": "awaiting_m14_projection"
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -251,9 +254,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -267,9 +271,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "leiloado_no_antigo_aguarda_ato_de_venda",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -283,9 +288,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -300,9 +306,9 @@
    "companyKey": "E-FIC-1",
    "expect": {
     "kind": "work",
-    "impoundStatus": "ACTIVE_CUSTODY",
-    "dependency": null,
-    "materialization": "awaiting_m14_projection"
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -378,9 +384,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -395,9 +402,9 @@
    "companyKey": "E-FIC-1",
    "expect": {
     "kind": "work",
-    "impoundStatus": "ACTIVE_CUSTODY",
-    "dependency": null,
-    "materialization": "awaiting_m14_projection"
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -411,9 +418,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "IN_REMOVAL",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
    }
   },
   {
@@ -476,9 +484,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -494,8 +503,8 @@
    "expect": {
     "kind": "work",
     "impoundStatus": "ACTIVE_CUSTODY",
-    "dependency": null,
-    "materialization": "awaiting_m14_projection"
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -509,9 +518,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -527,8 +537,8 @@
    "expect": {
     "kind": "work",
     "impoundStatus": "ACTIVE_CUSTODY",
-    "dependency": null,
-    "materialization": "awaiting_m14_projection"
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
    }
   },
   {
@@ -652,7 +662,7 @@
    "companyKey": "E-FIC-1",
    "expect": {
     "kind": "hold",
-    "reason": "fora_da_lista_em_patio",
+    "reason": "sem_data_saida_fisica",
     "issueCode": "NO_EXIT_DATE"
    }
   },
@@ -683,7 +693,7 @@
    "companyKey": "E-FIC-1",
    "expect": {
     "kind": "hold",
-    "reason": "fora_da_lista_em_patio",
+    "reason": "sem_data_saida_fisica",
     "issueCode": "NO_EXIT_DATE"
    }
   },
@@ -746,7 +756,7 @@
    "companyKey": "E-FIC-1",
    "expect": {
     "kind": "hold",
-    "reason": "fora_da_lista_em_patio",
+    "reason": "sem_data_saida_fisica",
     "issueCode": "NO_EXIT_DATE"
    }
   },
@@ -1167,9 +1177,10 @@
    "yardKey": "P-FIC-1",
    "companyKey": "E-FIC-1",
    "expect": {
-    "kind": "hold",
-    "reason": "saida_registrada_com_situacao_aberta",
-    "issueCode": "AMBIGUOUS_OPEN_STATE"
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
    }
   },
   {

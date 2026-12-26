@@ -267,7 +267,14 @@ if (!connectionString) {
     };
   }
 
-  const vehicle = (fx: M01Fixture, sourceKey: string, yardKey: string) => admin.historicalRecord.create({ data: {
+  const vehicle = async (fx: M01Fixture, sourceKey: string, yardKey: string) => {
+    // A projeção exige a fonte das restrições (veiculos_adicional): uma linha por veículo, sem restrição.
+    await admin.historicalRecord.create({ data: {
+      tenant_id: fx.tenantId, source_system: "legacy-test", source_table: "veiculos_adicional", source_key: `A-${sourceKey}`,
+      record_class: "historical", period_state: "open", business_date: new Date("2019-06-10T00:00:00.000Z"),
+      payload: { vea_id_veic: sourceKey }, payload_schema_version: "veiculos_adicional@1", import_batch_id: fx.batchId,
+    } });
+    return admin.historicalRecord.create({ data: {
     tenant_id: fx.tenantId, source_system: "legacy-test", source_table: "veiculos", source_key: sourceKey,
     record_class: "historical", period_state: "open", business_date: new Date("2019-06-10T00:00:00.000Z"),
     payload: {
@@ -276,6 +283,7 @@ if (!connectionString) {
     },
     payload_schema_version: "veiculos@2", import_batch_id: fx.batchId,
   } });
+  };
 
   function projectionInput(fx: M01Fixture, yards: ReadonlyMap<string, string>): ProjectLegacyM01ProcessesInput {
     const work: M01StatusEntry = {

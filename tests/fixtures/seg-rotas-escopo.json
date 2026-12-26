@@ -337,6 +337,7 @@
   "GET /api/v1/purchase-quotes/:quoteId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reference-documents": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reference-documents/:documentId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/reports/cash-flow-projection": {"escopo":"PATIO","prova":"src/modules/reports/report.service.ts#resolveActorAccessScope"},
   "GET /api/v1/reports/exports/:exportJobId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/financial-titles": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/financial-titles/export": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
