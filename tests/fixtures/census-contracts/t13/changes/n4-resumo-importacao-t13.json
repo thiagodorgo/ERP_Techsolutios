@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "n4-resumo-importacao-t13",
+  "reason": "D-T13-2612-1259-RESUMO: consultas autorizadas do resumo das pendências da carga.",
+  "decisionRef": "D-T13-2612-1259-RESUMO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.summarize\ttx.impoundProcess\timpoundProcess.count\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-1259-RESUMO: summarize recebe a transação com a organização definida; conta por tenant_id os processos importados sem veículo identificado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.summarize\ttx.legacyImportIssue\tlegacyImportIssue.groupBy\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-1259-RESUMO: summarize recebe a transação com a organização definida; conta as pendências por tipo, com tenant_id no filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.summarize\ttx.legacyRecordMap\tlegacyRecordMap.groupBy\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "D-T13-2612-1259-RESUMO: summarize recebe a transação com a organização definida; lista em páginas os processos importados, com tenant_id no filtro."
+    }
+  ]
+}
