@@ -5,6 +5,7 @@ import {
   periodClosedError as entryPeriodClosedError,
   titleRestoreConflictError,
   type FinancialYardAccess,
+  accountNotLinkedToYardError,
 } from "../financial-entries/financial-entry.repository.js";
 import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "../financial-entries/financial-yard-scope.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -337,6 +338,7 @@ export class ChequeService {
       await this.assertLinkedTitlePayable(actor, current.titleId, current.amount);
     }
     await this.assertPostableAccount(actor.tenantId, current);
+    await this.assertAccountServesChequeYard(actor, current);
     const movingYardId = await this.resolveMovingYard(actor, current, body);
 
     const occurredAt = new Date();
@@ -686,6 +688,14 @@ export class ChequeService {
   private async resolveMovingYard(actor: ChequeActorContext, cheque: Cheque, body: RawRecord): Promise<string | undefined> {
     if (cheque.yardId !== undefined) return cheque.yardId;
     return this.resolveChequeYard(actor, cheque.accountId, parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined);
+  }
+
+  // §3.2 do carimbo — conta que deixou de servir ao pátio não volta a receber: compensar cheque de um pátio numa conta sem
+  // vínculo com ele é recusado, venha antes ou depois da marcação. A devolução não passa aqui: ela desfaz na mesma conta.
+  private async assertAccountServesChequeYard(actor: ChequeActorContext, cheque: Cheque): Promise<void> {
+    if (this.yardAccess === undefined || cheque.yardId === undefined) return;
+    const linked = await this.yardAccess.linkedYardIds(actor.tenantId, cheque.accountId);
+    if (!linked.includes(cheque.yardId.toLowerCase())) throw accountNotLinkedToYardError();
   }
 
   // §4.2-6 — cheque visível ligado a título que a pessoa não vê: 422 com o que fazer, a mesma recusa da devolução.

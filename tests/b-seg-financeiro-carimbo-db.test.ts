@@ -1041,6 +1041,23 @@ if (!connectionString) {
     assert.deepEqual(await moneyOf(t), { yard: A, status: "paid", paid: 100, entries: [A] });
     assert.deepEqual([(await chequeRow(ch)).yard_id, (await chequeRow(ch)).status], [A, "cleared"]);
   });
+  test("R6b conta antiga confirmada nao volta a receber: compensar recusa igual antes e depois do carimbo", async () => {
+    const { org, A, B, accB, boss, payer, workOrderTitle } = await twoYards();
+    for (const concurrent of [false, true]) {
+      const t = await workOrderTitle();
+      const ch = await org.cheque(null, accB, { title_id: t, status: "deposited" });
+      const batchId = await certain(boss);
+      const apply = () => call(boss, "POST", `/financial-yard-stamps/batches/${batchId}/apply`, {
+        confirm_former_account: true, justification: "esta conta era deste pátio antes da troca de banco",
+      });
+      const clear = () => call(payer, "POST", `/cheques/${ch}/clear`, { yard_id: B });
+      const [applied, cleared] = concurrent ? await race(t, apply, clear) : [await apply(), await clear()];
+      assert.equal(applied.status, 200, applied.status === 200 ? "" : JSON.stringify(applied.body));
+      assert.deepEqual(reason(cleared), [422, "account_not_linked_to_yard"]);
+      assert.deepEqual(await moneyOf(t), { yard: A, status: "open", paid: 0, entries: [] });
+      assert.deepEqual([(await chequeRow(ch)).yard_id, (await chequeRow(ch)).status], [A, "deposited"]);
+    }
+  });
   test("P3a dois lotes do mesmo titulo ao mesmo tempo: um grava, o outro recebe 409 e nada fica pela metade", async () => {
     const { org, A, B, boss, payer } = await twoYards();
     for (let round = 0; round < 6; round += 1) {
