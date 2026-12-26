@@ -963,6 +963,7 @@ export class ImpoundService {
     const entryDate = await this.resolveDeclaredEntryDate(actor, body, now);
     // §3.3.3 — categoria do veículo derivada do tipo quando não informada (a diária e a prévia dependem dela).
     const vehicleTypeId = parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId");
+    if (!vehicleTypeId) throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
     const vehicleCategory = await this.resolveEntryVehicleCategory(
       actor.tenantId,
       parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
