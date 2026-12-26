@@ -8,7 +8,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 // CHECKLIST P1 PR-02b — smoke do EDITOR de "Modelos de Checklist" (sub-rota
 // /administrator/checklists/:checklistId) recriado sobre o bloco scEditor do protótipo do dono:
 // header (nome/tipo/situação/dirty), abas Estrutura/Aplicabilidade, paleta em PT-BR, canvas com
-// seções, vazio verbatim, esconde-fino do papel somente-leitura, aba Aplicabilidade "Em breve" e
+// seções, vazio verbatim, esconde-fino do papel somente-leitura, aba Aplicabilidade e
 // o ROUND-TRIP da convenção de seções (schema.sections + config.sectionIndex + config.help).
 
 function installBrowserTestGlobals() {
@@ -375,7 +375,7 @@ test("esconde-fino do editor: cada gate decide a sua superfície (execuções n�
   assert.equal(leitor.palette, false);
 });
 
-test("editor: aba Aplicabilidade é ESTÁTICA e assume 'Em breve' (exemplo ilustrativo, nunca dado real)", async () => {
+test("editor: aba Aplicabilidade é a das regras reais (F21) e mantém o cartão do publicar", async () => {
   const html = await renderEditor(WRITE_PERMISSIONS, { tab: "aplicabilidade" });
 
   // Semântica de abas (a11y) — a aba selecionada é anunciada.
@@ -383,21 +383,11 @@ test("editor: aba Aplicabilidade é ESTÁTICA e assume 'Em breve' (exemplo ilust
   assert.match(html, /aria-selected="true"/);
   assert.match(html, /role="tabpanel"/);
 
-  assert.match(html, /Quando este checklist é enviado ao técnico/);
-  assert.match(
-    html,
-    /As regras abaixo definem em quais serviços o modelo entra automaticamente\. Quem despacha a ordem ainda pode ajustar antes de enviar\./,
-  );
+  assert.match(html, /Onde este modelo vale/);
   assert.match(html, /Regras de aplicação/);
-  assert.match(html, /Uma ordem pode receber mais de um checklist/);
-  // O selo "Em breve" é OBRIGATÓRIO na tela (D-007): sem ele, o exemplo passaria por dado real.
-  assert.match(html, /Em breve/);
-  // Linhas-exemplo INERTES: rotuladas como exemplo e com os controles desabilitados.
-  assert.match(html, /Guincho — remoção/);
-  assert.match(html, /Seguradora Atlas/);
-  assert.match(html, /Exemplo ilustrativo/);
-  assert.match(html, /Adicionar regra/);
-  assert.match(html, /disabled/);
+  // Sem efeitos no SSR a leitura ainda não voltou: a tela diz que está carregando, sem regra de exemplo.
+  assert.match(html, /Carregando as regras/);
+  assert.doesNotMatch(html, /Em breve|Exemplo ilustrativo|Seguradora Atlas/);
   // Card "O que acontece ao publicar" verbatim.
   assert.match(html, /O que acontece ao publicar/);
   assert.match(

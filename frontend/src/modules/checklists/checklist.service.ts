@@ -1,6 +1,9 @@
 import { isMockMode } from "../../config/env";
 import {
+  createApplicabilityRuleFromApi,
   createTenantChecklistFromApi,
+  listApplicabilityRulesFromApi,
+  updateApplicabilityRuleFromApi,
   getTenantChecklistFromApi,
   listTenantChecklistComponentsFromApi,
   listTenantChecklistsFromApi,
@@ -8,7 +11,10 @@ import {
   updateTenantChecklistFromApi,
 } from "./checklist.adapter";
 import {
+  createMockApplicabilityRule,
   createMockTenantChecklist,
+  listMockApplicabilityRules,
+  updateMockApplicabilityRule,
   getMockTenantChecklist,
   listMockTenantChecklistComponents,
   listMockTenantChecklists,
@@ -16,6 +22,9 @@ import {
   updateMockTenantChecklist,
 } from "./checklist.mock";
 import type {
+  ApplicabilityRule,
+  ApplicabilityRuleInput,
+  ApplicabilityRulePatch,
   ChecklistApiContext,
   CreateTenantChecklistInput,
   TenantChecklist,
@@ -58,7 +67,31 @@ export function publishTenantChecklist(
   context: ChecklistApiContext,
   checklistId: string,
   expectedUpdatedAt: string,
+  applicability: readonly ApplicabilityRuleInput[] = [],
 ): Promise<TenantChecklist> {
-  if (isMockMode()) return publishMockTenantChecklist(checklistId, expectedUpdatedAt);
-  return publishTenantChecklistFromApi(context, checklistId, expectedUpdatedAt);
+  if (isMockMode()) return publishMockTenantChecklist(checklistId, expectedUpdatedAt, applicability);
+  return publishTenantChecklistFromApi(context, checklistId, expectedUpdatedAt, applicability);
+}
+
+export function listApplicabilityRules(context: ChecklistApiContext): Promise<ApplicabilityRule[]> {
+  if (isMockMode()) return listMockApplicabilityRules();
+  return listApplicabilityRulesFromApi(context);
+}
+
+export function createApplicabilityRule(
+  context: ChecklistApiContext,
+  templateId: string,
+  rule: ApplicabilityRuleInput,
+): Promise<ApplicabilityRule> {
+  if (isMockMode()) return createMockApplicabilityRule(templateId, rule);
+  return createApplicabilityRuleFromApi(context, templateId, rule);
+}
+
+export function updateApplicabilityRule(
+  context: ChecklistApiContext,
+  ruleId: string,
+  patch: ApplicabilityRulePatch,
+): Promise<ApplicabilityRule> {
+  if (isMockMode()) return updateMockApplicabilityRule(ruleId, patch);
+  return updateApplicabilityRuleFromApi(context, ruleId, patch);
 }

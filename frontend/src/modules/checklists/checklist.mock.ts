@@ -1,6 +1,9 @@
 import { ApiError } from "../../services/api/client";
 import { countMockLiveRunsForChecklist } from "./checklist-runtime.mock";
 import type {
+  ApplicabilityRule,
+  ApplicabilityRuleInput,
+  ApplicabilityRulePatch,
   CreateTenantChecklistInput,
   TenantChecklist,
   TenantChecklistComponent,
@@ -236,10 +239,49 @@ export async function updateMockTenantChecklist(checklistId: string, input: Upda
   return withActiveRuns(updated);
 }
 
-export async function publishMockTenantChecklist(checklistId: string, expectedUpdatedAt: string): Promise<TenantChecklist> {
+// F21 — regras em memória do modo demonstração: começam vazias (nada de regra inventada).
+let applicabilityRules: ApplicabilityRule[] = [];
+
+export async function listMockApplicabilityRules(): Promise<ApplicabilityRule[]> {
+  await wait();
+  return applicabilityRules.map((rule) => ({ ...rule }));
+}
+
+export async function createMockApplicabilityRule(templateId: string, rule: ApplicabilityRuleInput): Promise<ApplicabilityRule> {
+  await wait();
+  const created: ApplicabilityRule = {
+    id: `rule-${applicabilityRules.length + 1}`,
+    templateId,
+    role: rule.role,
+    vehicleInspectionType: rule.vehicleInspectionType ?? null,
+    yardId: rule.yardId ?? null,
+    serviceType: null,
+    serviceCatalogId: null,
+    customerId: null,
+    isActive: true,
+  };
+  applicabilityRules = [...applicabilityRules, created];
+  return { ...created };
+}
+
+export async function updateMockApplicabilityRule(ruleId: string, patch: ApplicabilityRulePatch): Promise<ApplicabilityRule> {
+  await wait();
+  const current = applicabilityRules.find((rule) => rule.id === ruleId);
+  if (!current) throw new Error("Regra não encontrada.");
+  const updated: ApplicabilityRule = { ...current, ...patch };
+  applicabilityRules = applicabilityRules.map((rule) => (rule.id === ruleId ? updated : rule));
+  return { ...updated };
+}
+
+export async function publishMockTenantChecklist(
+  checklistId: string,
+  expectedUpdatedAt: string,
+  applicability: readonly ApplicabilityRuleInput[] = [],
+): Promise<TenantChecklist> {
   await wait();
   const current = findChecklist(checklistId);
   assertFreshToken(current, expectedUpdatedAt);
+  for (const rule of applicability) await createMockApplicabilityRule(checklistId, rule);
   const published: TenantChecklist = {
     ...current,
     status: "published",
