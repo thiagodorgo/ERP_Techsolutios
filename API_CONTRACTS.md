@@ -1135,7 +1135,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | GET/POST/GET:id/PATCH:id | `/price-tables` | `price_tables:read`/`create`/`update` | Tabelas de preço (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/service-quotes` | `service_quotes:read`/`create`/`update` | Orçamentos. |
 | PATCH | `/service-quotes/:id/status` | `service_quotes:update` | Muda status do orçamento. |
-| POST | `/service-quotes/:id/approve` | `service_quotes:approve` | Aprova orçamento. |
+| POST | `/service-quotes/:id/approve` | `service_quotes:approve` | Aprova orçamento e cria a OS. Em remoção exige `vehiclePlate`, `vehicleModel` e `vehicleColor` (e `customerName` se o orçamento não tem cliente); faltando → 400 `incomplete_request`. |
 | POST | `/service-quotes/:id/share` | `service_quotes:update` | Compartilha orçamento. |
 | GET/POST/PATCH/DELETE | `/service-quotes/:serviceQuoteId/items` (+ `/:itemId`) | `service_quotes:read`/`create`/`update` | Itens do orçamento. |
 | GET/POST/GET:id/PATCH:id | `/tags` | `tags:read`/`create`/`update` | Tags (+ CRUD padrão). |

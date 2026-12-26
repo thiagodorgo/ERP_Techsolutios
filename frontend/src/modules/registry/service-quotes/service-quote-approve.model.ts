@@ -27,6 +27,10 @@ export function buildServiceQuoteApproveBody(payload: ServiceQuoteApprovePayload
     destinationLatitude: toCoordinate(payload.destinationLatitude),
     destinationLongitude: toCoordinate(payload.destinationLongitude),
     activationMode: payload.activationMode?.trim() || undefined,
+    customerName: payload.customerName?.trim() || undefined,
+    vehiclePlate: payload.vehiclePlate?.trim() || undefined,
+    vehicleModel: payload.vehicleModel?.trim() || undefined,
+    vehicleColor: payload.vehicleColor?.trim() || undefined,
     priority: payload.priority,
     title: payload.title,
     yard_id: payload.yardId,
@@ -73,12 +77,20 @@ export type ApproveFormInput = {
   readonly destinationLatitude?: string;
   readonly destinationLongitude?: string;
   readonly activationMode?: string;
+  // O chamado só nasce completo: proprietário, placa, modelo e cor.
+  readonly customerName?: string;
+  readonly vehiclePlate?: string;
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
   // Pátio responsável. O diálogo SEMPRE manda (vazio = ainda não escolhido, recusado aqui); ausente = quem chama não tem o campo.
   readonly yardId?: string;
 };
 
 export type ApproveFormField =
   | "yardId"
+  | "vehiclePlate"
+  | "vehicleModel"
+  | "vehicleColor"
   | "serviceLatitude"
   | "serviceLongitude"
   | "destinationAddress"
@@ -93,6 +105,9 @@ export const APPROVE_FORM_MESSAGES = {
   destinationLatitude: "Latitude do destino inválida.",
   destinationLongitude: "Longitude do destino inválida.",
   destinationRequired: "Endereço de destino obrigatório para este serviço.",
+  vehiclePlate: "Informe a placa do veículo.",
+  vehicleModel: "Informe o modelo do veículo.",
+  vehicleColor: "Informe a cor do veículo.",
 } as const;
 
 // Para o diálogo pôr a mensagem embaixo do campo certo e o foco no primeiro campo inválido.
@@ -103,6 +118,9 @@ export const APPROVE_FORM_MESSAGE_FIELD: Readonly<Record<string, ApproveFormFiel
   [APPROVE_FORM_MESSAGES.destinationLatitude]: "destinationLatitude",
   [APPROVE_FORM_MESSAGES.destinationLongitude]: "destinationLongitude",
   [APPROVE_FORM_MESSAGES.destinationRequired]: "destinationAddress",
+  [APPROVE_FORM_MESSAGES.vehiclePlate]: "vehiclePlate",
+  [APPROVE_FORM_MESSAGES.vehicleModel]: "vehicleModel",
+  [APPROVE_FORM_MESSAGES.vehicleColor]: "vehicleColor",
 };
 
 // Destino real = endereço OU coordenada válida fora de 0/0 (o mesmo predicado do servidor, `work-order.service.ts:2445-2450`
@@ -123,6 +141,12 @@ export function hasRealDestination(input: {
 export function validateApproveForm(input: ApproveFormInput): string[] {
   const errors: string[] = [];
   if (input.yardId !== undefined && !input.yardId.trim()) errors.push(APPROVE_FORM_MESSAGES.yardRequired);
+  // Serviço que exige destino é remoção: sem placa, modelo e cor o servidor recusa. Nos demais, quem decide é ele.
+  if (input.destinationRule === "required") {
+    if (!input.vehiclePlate?.trim()) errors.push(APPROVE_FORM_MESSAGES.vehiclePlate);
+    if (!input.vehicleModel?.trim()) errors.push(APPROVE_FORM_MESSAGES.vehicleModel);
+    if (!input.vehicleColor?.trim()) errors.push(APPROVE_FORM_MESSAGES.vehicleColor);
+  }
   if (input.serviceLatitude?.trim() && !isValidLatitude(Number(input.serviceLatitude))) errors.push(APPROVE_FORM_MESSAGES.serviceLatitude);
   if (input.serviceLongitude?.trim() && !isValidLongitude(Number(input.serviceLongitude))) errors.push(APPROVE_FORM_MESSAGES.serviceLongitude);
   if (input.destinationLatitude?.trim() && !isValidLatitude(Number(input.destinationLatitude))) errors.push(APPROVE_FORM_MESSAGES.destinationLatitude);
@@ -149,6 +173,10 @@ export function toApprovePayload(input: ApproveFormInput): ServiceQuoteApprovePa
     ["destinationLatitude", input.destinationLatitude],
     ["destinationLongitude", input.destinationLongitude],
     ["activationMode", input.activationMode],
+    ["customerName", input.customerName],
+    ["vehiclePlate", input.vehiclePlate],
+    ["vehicleModel", input.vehicleModel],
+    ["vehicleColor", input.vehicleColor],
     ["yardId", input.yardId],
   ];
   const payload: Partial<Record<keyof ServiceQuoteApprovePayload, string>> = {};
@@ -186,6 +214,9 @@ export function approveErrorOutcome(error: unknown): ApproveErrorOutcome {
   const err = readHttpError(error);
   const yardRefusal = workOrderYardRefusal(err.reason);
   if (yardRefusal) return { message: yardRefusal.message, action: yardRefusal.reloadYards ? "keep_open_reload_yards" : "keep_open" };
+  if (err.status === 400 && err.reason === "incomplete_request") {
+    return { message: "Informe o proprietário, a placa, o modelo e a cor do veículo.", action: "keep_open" };
+  }
   if (err.status === 422) {
     switch (err.reason) {
       case "destination_required":

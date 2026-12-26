@@ -253,6 +253,11 @@ export class ServiceQuoteService {
     }
 
     const activationMode = optionalString(body.activation_mode ?? body.activationMode)?.slice(0, 120);
+    const vehicle = {
+      plate: optionalString(body.vehiclePlate),
+      vehicle: optionalString(body.vehicleModel),
+      color: optionalString(body.vehicleColor),
+    };
     const title = optionalString(body.title) ?? `OS do orçamento ${quote.number ?? quote.id}`;
     const workOrderBody = {
       title,
@@ -272,7 +277,14 @@ export class ServiceQuoteService {
       destinationZipCode: body.destinationZipCode,
       destinationLatitude: body.destinationLatitude,
       destinationLongitude: body.destinationLongitude,
-      service_details: { ...(activationMode ? { activation_mode: activationMode } : {}) },
+      // O chamado só nasce completo: proprietário (cliente do orçamento ou o informado aqui), placa, modelo e cor.
+      ...(quote.customerId ? {} : { customerName: optionalString(body.customerName) }),
+      service_details: {
+        ...(activationMode ? { activation_mode: activationMode } : {}),
+        ...(vehicle.plate ? { plate: vehicle.plate } : {}),
+        ...(vehicle.vehicle ? { vehicle: vehicle.vehicle } : {}),
+        ...(vehicle.color ? { color: vehicle.color } : {}),
+      },
       priority: optionalString(body.priority) ?? "medium",
     };
 

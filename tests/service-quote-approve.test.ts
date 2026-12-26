@@ -318,3 +318,28 @@ test("PATCH em draft edita number/valid_until; approve usa o number no título d
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
   assert.equal(wo.title, "OS do orçamento ORC-2026-001");
 });
+
+test("approve de reboque: sem placa, modelo e cor recusa e o orçamento segue em rascunho; com eles a OS nasce completa", async () => {
+  const svc = setup();
+  const ctx = actor();
+  const customerId = await seedCustomer(ctx);
+  const reboque = await createMemoryServiceCatalogService().create(ctx, { name: `Reboque ${randomUUID()}`, service_type: "reboque" });
+  const quote = await svc.create(ctx, { service_catalog_id: reboque.id, customer_id: customerId, price_source: "manual", unit_price: 99 });
+  const destino = { destinationAddress: "Oficina Central, 200" };
+  await assert.rejects(() => svc.approve(ctx, quote.id, destino), (e: unknown) => (e as { reason?: string }).reason === "incomplete_request");
+  assert.equal((await svc.get(ctx, quote.id)).status, "draft");
+  const { workOrderId } = await svc.approve(ctx, quote.id, { ...destino, vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" });
+  const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
+  assert.deepEqual(wo.serviceDetails, { plate: "ABC1D23", vehicle: "Uno", color: "Prata" });
+});
+
+test("approve de reboque sem cliente: o proprietário informado na aprovação completa o chamado", async () => {
+  const svc = setup();
+  const ctx = actor();
+  const reboque = await createMemoryServiceCatalogService().create(ctx, { name: `Reboque ${randomUUID()}`, service_type: "reboque" });
+  const quote = await svc.create(ctx, { service_catalog_id: reboque.id, price_source: "manual", unit_price: 99 });
+  const corpo = { destinationAddress: "Oficina Central, 200", vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" };
+  await assert.rejects(() => svc.approve(ctx, quote.id, corpo), (e: unknown) => (e as { reason?: string }).reason === "incomplete_request");
+  const { workOrderId } = await svc.approve(ctx, quote.id, { ...corpo, customerName: "Maria da Silva" });
+  assert.ok(workOrderId);
+});

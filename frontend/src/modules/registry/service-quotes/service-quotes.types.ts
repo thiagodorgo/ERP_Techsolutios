@@ -83,6 +83,11 @@ export type ServiceQuoteApprovePayload = {
   readonly destinationLatitude?: string;
   readonly destinationLongitude?: string;
   readonly activationMode?: string;
+  // Só vale quando o orçamento não tem cliente.
+  readonly customerName?: string;
+  readonly vehiclePlate?: string;
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
   readonly priority?: string;
   readonly title?: string;
   // Pátio responsável da OS que a aprovação cria.

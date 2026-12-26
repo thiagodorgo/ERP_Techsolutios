@@ -41,6 +41,10 @@ const FIELD_ID: Record<FieldKey, string> = {
   destinationLatitude: "approve-field-destination-lat",
   destinationLongitude: "approve-field-destination-lng",
   activationMode: "approve-field-activation-mode",
+  customerName: "approve-field-customer-name",
+  vehiclePlate: "approve-field-vehicle-plate",
+  vehicleModel: "approve-field-vehicle-model",
+  vehicleColor: "approve-field-vehicle-color",
 };
 
 // Tempo máximo para saber se o serviço exige destino; passou disso, a regra fica "desconhecida" e o servidor decide.
@@ -50,6 +54,7 @@ const RULE_TIMEOUT_MS = 8000;
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "var(--space-8) var(--space-12)", alignItems: "start" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const twoThirds: CSSProperties = { gridColumn: "span 4" };
+const halfWidth: CSSProperties = { gridColumn: "span 3" };
 const oneThird: CSSProperties = { gridColumn: "span 2" };
 // Janela em paisagem: três colunas quando cabem (pátio, origem, destino); a tela estreita quebra em duas ou uma.
 const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
@@ -270,6 +275,21 @@ export function ServiceQuoteApproveDialog({
                 helper="Texto livre, até 120 caracteres."
                 onChange={(event) => update("activationMode", event.target.value)}
               />
+              <h3 style={sectionTitleStyle}>Veículo</h3>
+              <div style={gridStyle}>
+                <div style={halfWidth}>
+                  <Field id={FIELD_ID.vehiclePlate} label="Placa" required={destinationRequired} value={form.vehiclePlate ?? ""} onChange={(value) => update("vehiclePlate", value.toUpperCase())} error={fieldErrors.vehiclePlate} maxLength={8} />
+                </div>
+                <div style={halfWidth}>
+                  <Field id={FIELD_ID.vehicleColor} label="Cor" required={destinationRequired} value={form.vehicleColor ?? ""} onChange={(value) => update("vehicleColor", value)} error={fieldErrors.vehicleColor} maxLength={40} />
+                </div>
+                <div style={fullWidth}>
+                  <Field id={FIELD_ID.vehicleModel} label="Modelo" required={destinationRequired} value={form.vehicleModel ?? ""} onChange={(value) => update("vehicleModel", value)} error={fieldErrors.vehicleModel} maxLength={120} />
+                </div>
+                <div style={fullWidth}>
+                  <Field id={FIELD_ID.customerName} label="Proprietário" value={form.customerName ?? ""} onChange={(value) => update("customerName", value)} helper="Só é preciso quando o orçamento não tem cliente." maxLength={120} />
+                </div>
+              </div>
             </section>
             <section style={columnStyle}>
               <h3 style={sectionTitleStyle}>Origem do atendimento</h3>
