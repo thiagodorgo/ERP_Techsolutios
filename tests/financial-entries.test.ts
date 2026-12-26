@@ -1661,7 +1661,7 @@ test("reverse financeiro de saída de caixa recusa e preserva o lançamento", as
     direction: "out", amount: 25, currency: "BRL", paymentMethod: "pix",
     occurredAt: now, competencia: deriveCompetencia(now), createdBy: ctx.userId,
   });
-  for (const reason of [undefined, " ", "ab", "Correção da saída"]) {
+  for (const reason of [undefined, " ", "ab", "Correção da saída", "x".repeat(501)]) {
     await assert.rejects(() => entries.reverse(ctx, original.id, { reason }), (e: unknown) => isDomainError(e, 409, "cash_out_reverse_use_cashier"));
   }
   assert.deepEqual(await entries.get(ctx, original.id), original);
