@@ -23,3 +23,14 @@ test("nome inativo ou de outra organização não impede criação", async () =>
   const replacement = await service.createTemplate(actor, input);
   assert.notEqual(replacement.id, first.id);
 });
+
+test("criações concorrentes de mesmo nome admitem apenas uma", async () => {
+  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const results = await Promise.allSettled([service.createTemplate(actor, input), service.createTemplate(actor, input)]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  const rejected = results.find((result) => result.status === "rejected");
+  assert.ok(rejected && rejected.status === "rejected");
+  assert.ok(rejected.reason instanceof ChecklistError);
+  assert.equal(rejected.reason.statusCode, 409);
+  assert.equal(rejected.reason.reason, "template_name_exists");
+});

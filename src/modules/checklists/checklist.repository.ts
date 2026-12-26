@@ -343,6 +343,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
   }
 
   async createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate> {
+    if ([...this.templates.values()].some((template) => template.tenantId === data.tenantId && template.name === data.name && !template.deletedAt && template.status !== "inactive" && template.status !== "archived")) {
+      throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+    }
     const now = new Date();
     const templateId = randomUUID();
     const components = data.components.map((component, index) =>

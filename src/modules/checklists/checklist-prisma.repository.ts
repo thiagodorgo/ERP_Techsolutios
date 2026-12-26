@@ -149,6 +149,15 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   }
 
   async createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate> {
+    // O lock dura até o fim da transação RLS e serializa a leitura e inserção deste nome.
+    await this.client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([data.tenantId, data.name])}, 0))`;
+    const existing = await this.client.checklistTemplate.findFirst({
+      where: { tenant_id: data.tenantId, name: data.name, deleted_at: null, status: { notIn: ["inactive", "archived"] } },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new ChecklistError(409, "CHECKLIST_TEMPLATE_NAME_EXISTS", "template_name_exists", "Já existe um modelo ativo com este nome.");
+    }
     const record = await this.client.checklistTemplate.create({
       data: {
         tenant_id: data.tenantId,
