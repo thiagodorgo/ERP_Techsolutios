@@ -84,6 +84,7 @@ async function openProcess(service: Service, ctx: TenantCtx, plate = "ABC1D23"):
     origin_authority: "Autoridade de teste",
     vehicle_plate: plate,
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",

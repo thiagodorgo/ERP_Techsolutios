@@ -202,9 +202,11 @@ async function setup(): Promise<Deps> {
     const processo = await impound.create({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] } as never, {
       profile_id: profile.id,
       origin_authority: "Autoridade solicitante",
+      vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
       vehicle_unidentified: true,
       unidentified_reason: "Aguardando vistoria de recepção",
       vehicle_brand: "Fiat",
+      owner_name: "Proprietario de teste",
       vehicle_model: "Uno",
       vehicle_color: "Prata",
       removal_document_number: "REM-E18",
@@ -214,9 +216,11 @@ async function setup(): Promise<Deps> {
     const processoSemExigencia = await impound.create({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] } as never, {
       profile_id: profile.id,
       origin_authority: "Autoridade solicitante",
+      vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
       vehicle_unidentified: true,
       unidentified_reason: "Aguardando vistoria de recepção",
       vehicle_brand: "Fiat",
+      owner_name: "Proprietario de teste",
       vehicle_model: "Uno",
       vehicle_color: "Branco",
       removal_document_number: "REM-E18-Y",
