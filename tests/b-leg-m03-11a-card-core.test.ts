@@ -78,3 +78,8 @@ test("unrelated verification value prose remains unchanged", () => {
   const note = "verification value is confirmed";
   assert.equal(sanitizeLegacyCardRow({ note }).note, note);
 });
+
+test("serialized verification value does not discard unrelated fields", () => {
+  const result = sanitizeLegacyCardRow({ payload: '{"verification_value":"123","message":"safe"}' }, "contas");
+  assert.equal(JSON.parse(result.payload as string).message, "safe");
+});
