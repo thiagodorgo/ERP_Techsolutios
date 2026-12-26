@@ -875,6 +875,7 @@ export class ReleaseService {
     processId: string,
     body: RawRecord,
     expectedVersion?: string,
+    options: { readonly versionRequired?: boolean } = {},
   ): Promise<{ readonly view: ReleaseView; readonly transitioned: boolean }> {
     const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
@@ -919,7 +920,7 @@ export class ReleaseService {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A standard release is already in progress for this process.");
     }
     // F1 — a SAÍDA exige a versão (na MONTAGEM não há versão).
-    if (expectedVersion === undefined) throw versionRequiredError();
+    if (options.versionRequired && expectedVersion === undefined) throw versionRequiredError();
 
     // (2) SAÍDA: gate PURO (deadline presente + autoridade + quem-transporta). resolveTransition barra a dupla-saída
     // (processo já RELEASED_FOR_REPAIR ⇒ from===to ⇒ 409 invalid_transition).

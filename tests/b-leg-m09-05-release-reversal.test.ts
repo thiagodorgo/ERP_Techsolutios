@@ -16,7 +16,6 @@ import {
 } from "../src/modules/release/release.service.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
-import { releaseVersionToken } from "../src/modules/release/release-version.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 
@@ -213,9 +212,9 @@ test("T-03 release/consume e saída para reparo recusam sem ato vigente (memóri
   const repairProcess = await makeActiveProcess(repairTenantId);
   const repairRelease = createMemoryReleaseService();
   const deadline = new Date(Date.now() + 20 * MS_PER_DAY).toISOString();
-  const mounted = await repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" });
+  await repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" });
   await assert.rejects(
-    repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" }, releaseVersionToken(mounted.view.release)),
+    repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" }),
     (error: unknown) => (error as { reason?: string }).reason === "release_authority_missing",
     "saída para reparo sem ato vigente deve recusar",
   );

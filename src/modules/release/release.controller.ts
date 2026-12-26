@@ -263,6 +263,7 @@ export class ReleaseController {
         readRouteParam(request.params.processId),
         request.body ?? {},
         parseOptionalExpectedReleaseVersion(request.body ?? {}),
+        { versionRequired: true },
       );
       await recordRequestAuditBestEffort(request, {
         action: result.transitioned ? "release.for_repair_started" : "release.for_repair_setup",

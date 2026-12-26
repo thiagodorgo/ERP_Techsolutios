@@ -135,3 +135,67 @@ test("ReleaseVersionConflictError expõe versão e nomes de campo, nunca valor",
     assert.equal(error.reason, "release_version_stale");
   }
 });
+test("efetivar reparo por HTTP exige versão e recusa versão velha sem sair", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  process.env.LOG_LEVEL = "silent";
+  const { randomUUID } = await import("node:crypto");
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, yards, impounds, releases, charges, { attachReleaseDocument }] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+    import("../src/modules/yard/yard.service.js"),
+    import("../src/modules/impound/impound.service.js"),
+    import("../src/modules/release/release.service.js"),
+    import("../src/modules/charging/charge.service.js"),
+    import("./helpers/release-approval-document.js"),
+  ]);
+  yards.resetYardRuntimeForTests();
+  impounds.resetImpoundRuntimeForTests();
+  releases.resetReleaseRuntimeForTests();
+  charges.resetChargeRuntimeForTests();
+  const tenantId = randomUUID();
+  const store = new InMemoryCoreSaasStore();
+  const registry = new CoreSaasRegistry(store);
+  store.saveTenant({ id: tenantId, name: "Organização de teste", status: "active", modules: ["dashboard", "patios"], createdAt: new Date("2026-01-01T00:00:00.000Z") });
+  const user = registry.createUser({ tenantId, name: "Operador de teste", email: `${randomUUID()}@example.test`, roles: ["manager"] });
+  const yard = await yards.getMemoryYardRepositoryForTests().createYard({ tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
+  const impound = impounds.getMemoryImpoundRepositoryForTests();
+  const processId = (await impound.createProcess({
+    tenantId, profileId: randomUUID(), yardId: yard.id, vehicleUnidentified: false,
+    vehiclePlate: "ABC1D23", vehicleChassis: `CH-${randomUUID()}`, ownerName: "Pessoa de teste", originAuthority: "Autoridade de teste",
+    openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: new Date() },
+  })).id;
+  const event = (from: string, to: string) => ({ type: "STATUS_CHANGE" as const, payload: { from, to, reason: null }, occurredAt: new Date() });
+  await impound.applyTransition({ tenantId, processId, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: event("IN_REMOVAL", "RECEPTION") });
+  await impound.applyTransition({ tenantId, processId, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: event("RECEPTION", "ACTIVE_CUSTODY") });
+  const server = createApp(new MemoryCoreSaasAdapter(registry)).listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Servidor de teste sem porta");
+    const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/release`;
+    const post = async (suffix: string, body: Record<string, unknown>) => {
+      const response = await fetch(`${base}${suffix}`, { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": "manager" }, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() as any };
+    };
+    const mounted = await post("/for-repair/start", { recipient_name: "Pessoa de teste", repair_deadline: new Date(Date.now() + 20 * 86_400_000).toISOString() });
+    assert.equal(mounted.status, 201, JSON.stringify(mounted.body));
+    const initialVersion = mounted.body.data.version as string;
+    const approved = await post("/approve", { authority_reference: "OFICIO-TESTE", ...(await attachReleaseDocument({ tenantId }, processId)) });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    const missing = await post("/for-repair/start", {});
+    assert.deepEqual([missing.status, missing.body.error.reason], [422, "release_version_required"]);
+    const changed = await post("/recipient", { expected_version: initialVersion, recipient_phone: "11999990000" });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    const stale = await post("/for-repair/start", { expected_version: initialVersion });
+    assert.deepEqual([stale.status, stale.body.error.reason], [409, "release_version_stale"]);
+    assert.deepEqual(stale.body.error.details, { currentVersion: changed.body.data.version, changedFields: ["recipientPhone"] });
+    assert.equal((await impound.findProcessById(tenantId, processId))?.status, "ACTIVE_CUSTODY");
+    const accepted = await post("/for-repair/start", { expected_version: changed.body.data.version });
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.equal((await impound.findProcessById(tenantId, processId))?.status, "RELEASED_FOR_REPAIR");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
