@@ -92,6 +92,7 @@ export class InMemoryTariffRepository implements TariffRepository {
     const updated: Tariff = {
       ...current,
       ...definedFields(input),
+      serviceCatalogId: input.serviceCatalogId === null ? undefined : input.serviceCatalogId ?? current.serviceCatalogId,
       updatedAt: new Date(),
     };
     this.tariffs.set(updated.id, updated);
@@ -172,6 +173,10 @@ export function pickApplicableTariff(candidates: readonly Tariff[], customerId: 
     const leftFrom = left.validFrom ? left.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     const rightFrom = right.validFrom ? right.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     if (leftFrom !== rightFrom) return rightFrom - leftFrom;
+
+    const leftScope = left.serviceCatalogId ? 0 : 1;
+    const rightScope = right.serviceCatalogId ? 0 : 1;
+    if (leftScope !== rightScope) return leftScope - rightScope;
 
     const leftCreated = left.createdAt.getTime();
     const rightCreated = right.createdAt.getTime();

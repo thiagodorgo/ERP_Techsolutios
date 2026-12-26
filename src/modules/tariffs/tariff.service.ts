@@ -134,17 +134,28 @@ export class TariffService {
     const onlyDeactivate = (body.is_active === false || body.isActive === false) && Object.keys(body).every((key) => key === "is_active" || key === "isActive");
     const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode) ?? current.billingMode;
     const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom") ?? current.validFrom;
-    if (!onlyDeactivate && (!billingMode || !validFrom)) {
+    if ((!onlyDeactivate || current.legacyAllServices) && (!billingMode || !validFrom)) {
       throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "billingMode and validFrom are required.");
+    }
+
+    const selectedService = parseOptionalUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
+    const selectedAll = readOptionalBoolean(body.applies_to_all_services ?? body.appliesToAllServices);
+    const changingScope = selectedService !== undefined || selectedAll !== undefined;
+    if (current.legacyAllServices && !changingScope) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
+    }
+    if (changingScope && ((!selectedService && selectedAll !== true) || (selectedService && selectedAll === true))) {
+      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
     }
 
     // RN-TAR-01 ponto (ii) — reativar/ajustar uma tarifa numa tabela publicada revalida a não-sobreposição
     // (serviço/cliente são imutáveis no update, então usa os da tarifa atual). Inerte se a tabela não publicada.
-    await this.assertNoOverlap(actor.tenantId, current.priceTableId, current.serviceCatalogId, current.customerId);
+    await this.assertNoOverlap(actor.tenantId, current.priceTableId, changingScope ? selectedService : current.serviceCatalogId, current.customerId);
 
     const input: UpdateTariffInput = {
       tenantId: actor.tenantId,
       tariffId: parseRequiredUuid(tariffId, "tariffId"),
+      ...(changingScope ? { serviceCatalogId: selectedService ?? null, appliesToAllServices: selectedAll === true, legacyAllServices: false } : {}),
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
       unitPrice: parseOptionalUnitPrice(body.unit_price ?? body.unitPrice),
       currency: body.currency === undefined ? undefined : parseCurrency(body.currency),

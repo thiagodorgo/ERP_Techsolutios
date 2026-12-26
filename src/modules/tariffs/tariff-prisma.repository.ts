@@ -92,6 +92,9 @@ export class PrismaTariffRepository implements TariffRepository {
       const updated = await this.client.tariff.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.tariffId },
         data: compactRecord({
+          service_catalog_id: input.serviceCatalogId,
+          applies_to_all_services: input.appliesToAllServices,
+          legacy_all_services: input.legacyAllServices,
           name: nullable(input.name),
           unit_price: input.unitPrice,
           currency: input.currency,

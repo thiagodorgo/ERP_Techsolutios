@@ -78,6 +78,9 @@ export type UpdateTariffInput = Partial<
 > & {
   readonly tenantId: string;
   readonly tariffId: string;
+  readonly serviceCatalogId?: string | null;
+  readonly appliesToAllServices?: boolean;
+  readonly legacyAllServices?: boolean;
 };
 
 export class TariffError extends Error {
