@@ -253,3 +253,28 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
   );
 }
 
+
+let emailChangeServicePromise: Promise<import("./services/email-change.service.js").EmailChangeService> | undefined;
+export function getEmailChangeService(): Promise<import("./services/email-change.service.js").EmailChangeService> {
+  emailChangeServicePromise ??= createEmailChangeService();
+  return emailChangeServicePromise;
+}
+
+async function createEmailChangeService(): Promise<import("./services/email-change.service.js").EmailChangeService> {
+  const [{ prisma }, { env, getAccountSecurityRootSecret }, { PrismaEmailChangeRepository }, { EmailChangeService }, { createTransactionalEmailSender, emailDeliveryConfigFromEnv }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../../config/env.js"),
+    import("./repositories/email-change.repository.js"),
+    import("./services/email-change.service.js"),
+    import("../../infra/email/create-email-sender.js"),
+  ]);
+  const sender = createTransactionalEmailSender(emailDeliveryConfigFromEnv(env));
+  return new EmailChangeService(new PrismaEmailChangeRepository(prisma), {
+    async sendConfirmation(input) {
+      if (!sender.enabled) return false;
+      const link = `${env.EMAIL_LINK_BASE_URL}/confirm-email-change#t=${encodeURIComponent(input.token)}`;
+      await sender.send({ to: input.email, subject: "Confirmação de alteração de e-mail", text: `Abra o link para confirmar a alteração de e-mail: ${link}`, html: `<p>Abra o link para confirmar a alteração de e-mail:</p><p>${link}</p>` });
+      return true;
+    },
+  }, getAccountSecurityRootSecret());
+}
