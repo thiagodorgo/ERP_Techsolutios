@@ -25,7 +25,10 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
   }
 
   summary(tenantId: string, filters: LegacyImportIssueListFilters) {
-    return withTenantRls(this.client, tenantId, (tx) => summarize(tx, tenantId, filters));
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      return summarize(tx, tenantId, filters);
+    }, { isolationLevel: "RepeatableRead", timeout: 60000 });
   }
 
   listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters) {

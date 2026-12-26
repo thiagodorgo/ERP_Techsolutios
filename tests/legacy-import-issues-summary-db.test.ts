@@ -41,7 +41,7 @@ if (!connectionString) {
           } });
           const identified = await tx.impoundProcess.create({ data: {
             tenant_id: tenant.id, profile_id: profile.id, origin_authority: "Autoridade sintética",
-            vehicle_unidentified: false, regime_scope: "PUBLIC_AGREEMENT",
+            vehicle_unidentified: false, vehicle_plate: "ABC1D23", regime_scope: "PUBLIC_AGREEMENT",
             regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
             regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS",
             regime_daily_service_catalog_id: service.id, regime_release_requirements: [],

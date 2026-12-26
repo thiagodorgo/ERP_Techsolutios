@@ -92,13 +92,15 @@ test("F5 serviço: leitura e resumo recusam as mesmas permissões ausentes", asy
 test("F5 lista e resumo compartilham uma transação", async () => {
   const client = memoryPrisma();
   let transactions = 0;
+  let options: unknown;
   const original = client.$transaction;
-  client.$transaction = async (fn) => { transactions++; return original(fn); };
+  client.$transaction = async (fn, ...args: unknown[]) => { transactions++; options = args[0]; return original(fn); };
   const repo = new PrismaLegacyImportIssueRepository(client as never);
   const result = await (repo as any).listWithSummary("a", {});
   assert.equal(result.data.length, 4);
   assert.equal(result.summary.total, 4);
   assert.equal(transactions, 1);
+  assert.deepEqual(options, { isolationLevel: "RepeatableRead", timeout: 60000 });
 });
 
 test("F5 contagem pagina IDs distintos e limita cada consulta", async () => {
