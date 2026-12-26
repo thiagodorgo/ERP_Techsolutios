@@ -264,6 +264,7 @@ if (!connectionString) {
     await h.admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: user.id, role_id: role.id } });
 
     for (const key of grantedPermissions) await concessaoNoPar(h, org.tenantId, user.id, key);
+    await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     const token = await signAccessToken({
       user_id: user.id,
@@ -293,6 +294,7 @@ if (!connectionString) {
     });
 
     await h.admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: user.id, role_id: platform.id } });
+    await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     await concessaoNoPar(h, org.tenantId, user.id, "users.manage");
 
     const token = await signAccessToken({
@@ -567,6 +569,7 @@ if (!connectionString) {
       for (const roleKey of roleKeys) await permissaoNoPapel(h, org.tenantId, roleKey, key);
     }
     for (const key of options.concessoes ?? []) await concessaoNoPar(h, org.tenantId, user.id, key);
+    await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     const token = await signAccessToken({
       user_id: user.id,
@@ -1042,10 +1045,7 @@ if (!connectionString) {
     assert.deepEqual(await fotoDosPatios(), antesDaRecusa, "TA-06: recusa do dar acesso nao grava nada em X nem em Y");
 
     const actor = await actorOf(h, x, "legacy_unit_manager", ["users.manage"]);
-    // B-USUARIOS-POR-PATIO F2 — a criação exige alcance; o gestor de unidade planta o par no alcance da empresa inteira.
-    await h.admin.userAccessScope.create({
-      data: { tenant_id: x.tenantId, user_id: actor.userId, scope_type: "ORGANIZATION", created_by: actor.userId, updated_by: actor.userId },
-    });
+    // B-USUARIOS-POR-PATIO F2 — a criação exige alcance; `actorOf` já o grava como empresa inteira.
 
     // O contorno A-953-02: pela rota do "dar acesso" o atacante planta em X o par da MESMA identidade
     // do administrador de Y. A montagem é a do teste C3 da sonda `j806-cl-953-sonda-db.test.ts`, que o
