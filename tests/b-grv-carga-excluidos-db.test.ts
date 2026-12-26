@@ -34,6 +34,7 @@ type World = Awaited<ReturnType<typeof createWorld>>;
 
 const csv = (file: string): string[][] => readFileSync(`docs/migracao-legado/${file}`, "utf8").trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";"));
 const VEHICLE_COLUMNS = csv("esquema-esperado.csv").filter(([table]) => table === "veiculos").map(([, column]) => column!);
+const ADDITIONAL_COLUMNS = csv("esquema-esperado.csv").filter(([table]) => table === "veiculos_adicional").map(([, column]) => column!);
 const M08_INVENTORY = csv("inventario-esquema-m08.csv").map((fields) => ({ itemId: fields[0]!, description: fields[3]!, usage: fields[5]! }));
 const STATUS_MAP = compileM01StatusMap(parseM01Delimited(readFileSync("docs/migracao-legado/m01/estados.csv", "utf8"), M01_STATUS_CSV_HEADER));
 
@@ -612,7 +613,7 @@ async function createWorld(label: string) {
     /** M08 de verdade: grava o arquivo `veiculos@2` e as pessoas. */
     async archive(rows: readonly Row[], target: { readonly id: string } = batch, additional: readonly Row[] = [{ vea_id: "999999", vea_id_veic: "999999", vea_empresa: "E1" }]) {
       return applyLegacyM08People({
-        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additional },
+        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additional.map((row) => ({ ...Object.fromEntries(ADDITIONAL_COLUMNS.map((column) => [column, ""])), ...row })) },
         target: await createPrismaM08PeopleTarget(role.client as PrismaClient, { actor, importBatchId: target.id, accessScopeReader }),
       });
     },
@@ -677,10 +678,17 @@ async function createWorld(label: string) {
       await db.legacyImportIssue.deleteMany({ where });
       await db.legacyRecordMap.deleteMany({ where });
       await db.historicalRecord.deleteMany({ where });
+      await db.processLegalRestriction.deleteMany({ where });
+      await db.legacyBilledPeriodCheck.deleteMany({ where });
+      await db.impoundRelease.deleteMany({ where });
+      await db.processCharge.deleteMany({ where });
       await db.impoundProcess.deleteMany({ where });
       await db.legacyImportBatch.deleteMany({ where });
       await db.party.deleteMany({ where });
       await db.jurisdictionProfile.deleteMany({ where });
+      await db.tariff.deleteMany({ where });
+      await db.priceTable.deleteMany({ where });
+      await db.serviceCatalog.deleteMany({ where });
       await db.yard.deleteMany({ where });
       await db.userAccessScope.deleteMany({ where });
       await db.branch.deleteMany({ where });
