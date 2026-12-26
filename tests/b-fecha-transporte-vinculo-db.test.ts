@@ -5,7 +5,7 @@ import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
-import { buildApplicationName, waitForOwnBlockedOrSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { buildApplicationName, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
@@ -67,7 +67,10 @@ test("T-08 · CA-08: exclusão concorrente devolve 422 sem gravar vínculo", asy
     await remover.query("DELETE FROM party_kinds WHERE tenant_id = $1 AND party_id = $2", [tenant, party.id]);
     await remover.query("DELETE FROM parties WHERE tenant_id = $1 AND id = $2", [tenant, party.id]);
     const pending = request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: party.id });
-    await waitForOwnBlockedStatement(h.admin, { applicationName, fragment: "provider_vehicles", label: "vínculo aguarda exclusão" });
+    // Barreira SEM fragmento: sem o conserto o vínculo bloqueia na FK de provider_vehicles; com o conserto,
+    // bloqueia antes, no FOR UPDATE da pessoa. As duas formas bloqueiam atrás da exclusão.
+    const deletionState = await waitForOwnBlockedOrSettled(h.admin, { applicationName, loser: pending, label: "vínculo aguarda exclusão" });
+    assert.match(deletionState, /^bloqueado/, `a gravação do vínculo deveria bloquear atrás da exclusão (resolveu: ${deletionState})`);
     await remover.query("COMMIT");
     const result = await pending;
     assert.equal(result.status, 422, JSON.stringify(result.body));
