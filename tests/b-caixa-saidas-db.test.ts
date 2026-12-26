@@ -41,6 +41,17 @@ after(async () => {
 }, { timeout: 120_000 });
 
 test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do comprovante", { timeout: 120_000 }, async () => {
+  const grants = await admin.$queryRaw<Array<{ role_key: string; permission_key: string }>>`
+    SELECT r.key AS role_key, p.key AS permission_key FROM role_permissions rp
+      JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+     WHERE r.tenant_id IS NULL AND p.key IN ('charging:cash_out', 'charging:cash_out_approve')
+     ORDER BY r.key, p.key
+  `;
+  assert.deepEqual(grants.map((row) => `${row.role_key}:${row.permission_key}`), [
+    "legacy_release_operator:charging:cash_out", "legacy_unit_manager:charging:cash_out", "legacy_unit_manager:charging:cash_out_approve",
+    "legacy_yard_supervisor:charging:cash_out", "legacy_yard_supervisor:charging:cash_out_approve", "manager:charging:cash_out",
+    "manager:charging:cash_out_approve", "tenant_admin:charging:cash_out", "tenant_admin:charging:cash_out_approve",
+  ]);
   const index = await admin.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'cash_out_requests_paid_day_idx'`;
   assert.equal(index.length, 1);
   assert.equal(index[0]?.indexdef.replace(/\s+/g, " ").trim(), "CREATE INDEX cash_out_requests_paid_day_idx ON public.cash_out_requests USING btree (tenant_id, yard_id, COALESCE(approved_at, requested_at)) WHERE ((status = 'paid'::text) AND (deleted_at IS NULL))");

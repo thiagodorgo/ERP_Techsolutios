@@ -19,7 +19,7 @@ test("rota isolada recusa quem não tem a chave antes de chamar o serviço", asy
     const addr = server.address();
     assert.ok(addr && typeof addr !== "string");
     const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/${session}/cash-outs`, {
-      method: "POST", headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" }, body: "{}",
+      method: "POST", headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin", "x-permissions": "charging:settle,screen:impound_settlement" }, body: "{}",
     });
     assert.equal(response.status, 403);
     const body = await response.json() as { error?: { message?: string } };
@@ -41,7 +41,7 @@ test("consulta e alteração do limite recusam quem não tem autorização", asy
     assert.ok(addr && typeof addr !== "string");
     for (const method of ["GET", "PATCH"]) {
       const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/cash-out-limit`, {
-        method, headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" },
+        method, headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin", "x-permissions": "charging:settle,screen:impound_settlement" },
         ...(method === "PATCH" ? { body: JSON.stringify({ limit_cents: 100 }) } : {}),
       });
       assert.equal(response.status, 403);
@@ -64,7 +64,7 @@ test("autorização e recusa exigem chave própria de gestor", async () => {
     assert.ok(addr && typeof addr !== "string");
     for (const action of ["approve", "reject"]) {
       const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/cash-outs/${session}/${action}`, {
-        method: "POST", headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" },
+        method: "POST", headers: { "content-type": "application/json", "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin", "x-permissions": "charging:settle,screen:impound_settlement" },
         body: JSON.stringify({ reason: "Motivo" }),
       });
       assert.equal(response.status, 403);
@@ -85,7 +85,7 @@ test("lista de pendências exige a chave de gestor", async () => {
     const addr = server.address();
     assert.ok(addr && typeof addr !== "string");
     const response = await fetch(`http://127.0.0.1:${addr.port}/yard-cash-sessions/cash-outs/pending`, {
-      headers: { "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin" },
+      headers: { "x-tenant-id": session, "x-user-id": session, "x-role": "tenant_admin", "x-permissions": "charging:settle,screen:impound_settlement" },
     });
     assert.equal(response.status, 403);
     const body = await response.json() as { error?: { message?: string } };
