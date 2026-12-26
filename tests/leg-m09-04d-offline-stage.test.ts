@@ -116,3 +116,22 @@ test("entrada com permissão apenas de despacho não devolve recibo de OS após 
   assert.equal(replay.summary.already_applied, 0);
   assert.equal(calls, 1);
 });
+
+test("reenvio concorrente acha recibo mesmo se despacho avançou entre leituras", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const id = "00000000-0000-4000-8000-000000000003";
+  const actor = { tenantId: "org", userId: "ator", roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  let receiptReads = 0;
+  let transitions = 0;
+  const repo = {
+    findById: async () => ({ id, operatorUserId: "ator", status: "in_service", workOrderId: "os" }),
+    findMobileStageReceipt: async () => ++receiptReads === 1 ? undefined : { kind: "already_applied", dispatchId: id, workOrderId: "os" },
+    transitionMobileStage: async () => { transitions++; throw new Error("não deve aplicar novamente"); },
+  };
+  const svc = new FieldDispatchService(repo as never, {} as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const body = { actions: [{ client_action_id: "replay-em-corrida", type: "field_dispatch.status_change", payload: { dispatch_id: id, status: "arrived" } }] };
+  const result = await syncMobileWorkOrderActions(actor as never, body, async () => ({} as never), { dispatches: async () => svc });
+  assert.equal(result.summary.already_applied, 1);
+  assert.equal(transitions, 0);
+  assert.equal(receiptReads, 2);
+});

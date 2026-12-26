@@ -774,7 +774,17 @@ export class FieldDispatchService {
     }
     this.assertDispatchMutationScope(actor, current);
     if (replay) return replay;
-    assertStatusTransition(current.status, input.status);
+    try {
+      assertStatusTransition(current.status, input.status);
+    } catch (error) {
+      // O primeiro envio pode ter confirmado depois da leitura do recibo e outra etapa já avançou.
+      // Relê antes de tratar a transição como inválida; a autorização do despacho já foi conferida.
+      if (error instanceof FieldDispatchError && error.reason === "invalid_status_transition") {
+        const concurrentReplay = await this.repository.findMobileStageReceipt(receipt);
+        if (concurrentReplay) return concurrentReplay;
+      }
+      throw error;
+    }
     const result = await this.repository.transitionMobileStage({
       tenantId: actor.tenantId,
       dispatchId: current.id,
