@@ -127,6 +127,7 @@ export type ListCommissionPoliciesInput = ListCommissionsInput & {
   readonly status?: CommissionPolicyStatus;
   readonly vertical?: string;
   readonly allowedYardIds?: readonly string[];
+  readonly duplicatesOnly?: boolean;
 };
 
 export type ListCommissionBasisEventsInput = ListCommissionsInput & {

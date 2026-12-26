@@ -98,6 +98,7 @@ export class CommissionService {
     return this.repository.listPolicies({
       tenantId: actor.tenantId,
       allowedYardIds: reach.organizationWide ? undefined : [...reach.yardIds],
+      duplicatesOnly: parseBoolean(query.duplicates, false),
       status: query.status ? parsePolicyStatus(query.status) : undefined,
       vertical: optionalString(query.vertical, 80),
       limit: parseLimit(query.limit),

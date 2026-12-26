@@ -200,8 +200,13 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
   }
 
   async listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {
+    const counts = new Map<string, number>();
+    if (input.duplicatesOnly) for (const policy of this.policies.values()) {
+      if (policy.tenantId === input.tenantId && policy.status !== "archived" && (!input.allowedYardIds || policy.scope !== "yard" || (!!policy.yardId && input.allowedYardIds.includes(policy.yardId)))) counts.set(policy.name, (counts.get(policy.name) ?? 0) + 1);
+    }
     const items = this.sortedPolicies()
       .filter((policy) => policy.tenantId === input.tenantId)
+      .filter((policy) => !input.duplicatesOnly || (policy.status !== "archived" && (counts.get(policy.name) ?? 0) > 1))
       .filter((policy) => !input.allowedYardIds || policy.scope !== "yard" || (!!policy.yardId && input.allowedYardIds.includes(policy.yardId)))
       .filter((policy) => !input.status || policy.status === input.status)
       .filter((policy) => !input.vertical || policy.vertical === input.vertical);

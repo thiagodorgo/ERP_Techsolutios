@@ -123,7 +123,8 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
   }
 
   async listPolicies(input: ListCommissionPoliciesInput): Promise<ListResult<CommissionPolicy>> {
-    const where = buildPolicyWhere(input);
+    const duplicateNames = input.duplicatesOnly ? (await this.client.commissionPolicy.groupBy({ by: ["name"], where: { AND: [buildPolicyWhere({ ...input, status: undefined, vertical: undefined }), { status: { not: "archived" } }] }, _count: { name: true }, having: { name: { _count: { gt: 1 } } } })).map((row) => row.name) : undefined;
+    const where: Prisma.CommissionPolicyWhereInput = { AND: [buildPolicyWhere(input), ...(duplicateNames ? [{ name: { in: duplicateNames }, status: { not: "archived" } }] : [])] };
     const [items, total] = await Promise.all([
       this.client.commissionPolicy.findMany({
         where,
