@@ -61,3 +61,8 @@ function normalizeCountry(documentCountry: string | null | undefined): string | 
   const value = documentCountry?.trim().toUpperCase();
   return value ? value : null;
 }
+
+// Novas pessoas precisam de documento e telefone ou e-mail válido.
+export function hasNewOwnerRequirements(owner: { documentType: string; documentKey?: string; phone?: string; email?: string }): boolean {
+  return owner.documentType !== "NONE" && Boolean(owner.documentKey?.trim()) && Boolean(owner.phone?.trim() || (owner.email && /^\S+@\S+\.\S+$/.test(owner.email.trim())));
+}
