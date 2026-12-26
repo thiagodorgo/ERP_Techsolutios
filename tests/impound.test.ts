@@ -319,3 +319,33 @@ test("PATCH com financial_institution_id null remove a financeira do processo", 
   assert.equal(updated.financialInstitutionId, undefined);
   assert.equal(updated.financialInstitutionName, undefined);
 });
+
+test("update: tipo existente não pode ser apagado e erro não grava outros campos", async () => {
+  const service = setup();
+  const a = actor();
+  const process = await service.create(a, withVehicleType(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" }));
+  await service.transition(a, process.id, { to: "RECEPTION" });
+  const before = await service.get(a, process.id);
+  for (const body of [{ vehicle_type_id: null }, { vehicle_type_id: "" }, { vehicleTypeId: null }, { vehicleTypeId: "" }]) {
+    await assert.rejects(() => service.update(a, process.id, { ...body, vehicle_brand: "Alterada" }),
+      (error: unknown) => error instanceof ImpoundError && error.statusCode === 422 && error.reason === "vehicle_type_required");
+    const after = await service.get(a, process.id);
+    assert.equal(after.vehicleTypeId, before.vehicleTypeId);
+    assert.equal(after.vehicleBrand, before.vehicleBrand);
+    assert.equal(after.custodySeqHead, before.custodySeqHead);
+  }
+  const updated = await service.update(a, process.id, { vehicle_brand: "Alterada" });
+  assert.equal(updated.vehicleTypeId, before.vehicleTypeId);
+});
+
+test("update: processo legado sem tipo continua editável quando campo é omitido", async () => {
+  const service = setup();
+  const a = actor();
+  const process = await service.create(a, withVehicleType(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" }));
+  await service.transition(a, process.id, { to: "RECEPTION" });
+  await getMemoryImpoundRepositoryForTests().updateProcess({ tenantId: a.tenantId, processId: process.id, vehicleTypeId: null,
+    event: { type: "ADJUSTMENT", payload: { fields: ["vehicleTypeId"], reason: "legacy_fixture" }, occurredAt: new Date() } });
+  const updated = await service.update(a, process.id, { vehicle_brand: "Legado" });
+  assert.equal(updated.vehicleTypeId, undefined);
+  assert.equal(updated.vehicleBrand, "Legado");
+});

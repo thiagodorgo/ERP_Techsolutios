@@ -1634,6 +1634,12 @@ export class ImpoundService {
         : rawFinancialInstitution === null || rawFinancialInstitution === ""
           ? null
           : await this.resolveOptionalFinancialInstitution(actor.tenantId, rawFinancialInstitution);
+    const rawVehicleTypeId = Object.prototype.hasOwnProperty.call(body, "vehicle_type_id")
+      ? body.vehicle_type_id : body.vehicleTypeId;
+    const vehicleTypeId = parseNullableUuid(rawVehicleTypeId, "vehicleTypeId");
+    if (current.vehicleTypeId && vehicleTypeId === null) {
+      throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
+    }
     const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
       vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
@@ -1645,7 +1651,7 @@ export class ImpoundService {
       vehicleCategory: body.vehicle_category === undefined && body.vehicleCategory === undefined
         ? undefined
         : parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory) ?? null,
-      vehicleTypeId: parseNullableUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      vehicleTypeId,
       removalDocumentNumber: nullableString(body.removal_document_number ?? body.removalDocumentNumber, 80),
       driverName: nullableString(body.driver_name ?? body.driverName, 160),
       ownerName: nullableString(body.owner_name ?? body.ownerName, 160),
