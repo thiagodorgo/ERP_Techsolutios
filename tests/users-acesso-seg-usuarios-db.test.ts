@@ -117,6 +117,7 @@ if (!connectionString) {
     try {
       await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
       await h.admin.yard.deleteMany({ where: { id: { in: createdYardIds } } });
+      await h.admin.branch.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
       // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
@@ -558,7 +559,8 @@ if (!connectionString) {
         const org = await seedOrganization(h, `s3-amplo-${acao}`);
         const gestor = await addUser(h, org, `gestor-${acao}`, { roleKeys: ["operator"] });
         const restrito = await addUser(h, org, `restrito-${acao}`, { roleKeys: ["tenant_admin"] });
-        const patio = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "Pátio", address: "Rua Um" } });
+        const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, org.tenantId);
+        const patio = await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: branchId, name: "Pátio", address: "Rua Um" } });
         createdYardIds.push(patio.id);
         await h.admin.userAccessScope.createMany({ data: [
           { tenant_id: org.tenantId, user_id: gestor.id, scope_type: "ORGANIZATION", created_by: gestor.id, updated_by: gestor.id },

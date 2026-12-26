@@ -180,8 +180,9 @@ if (!grvConnectionString) {
   }
 
   async function grvSeedYard(rig: GrvHarness, ctx: GrvCtx, tag: string): Promise<string> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(rig.admin, ctx.tenantId);
     const yard = await withTenantRls(rig.admin, ctx.tenantId, (tx) =>
-      tx.yard.create({ data: { tenant_id: ctx.tenantId, name: `Pátio sintético ${tag}`, address: `Rua sintética ${tag}` } }),
+      tx.yard.create({ data: { tenant_id: ctx.tenantId, branch_id: branchId, name: `Pátio sintético ${tag}`, address: `Rua sintética ${tag}` } }),
     );
     return yard.id;
   }

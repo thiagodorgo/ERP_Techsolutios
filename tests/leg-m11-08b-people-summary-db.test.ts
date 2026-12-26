@@ -103,8 +103,10 @@ if (connectionString) {
     // Lotação: elos do importador. A: patios "7" → pátio de A; setores "5" → setor de A. B: patios "7" → pátio de B.
     const batchA = await admin.legacyImportBatch.create({ data: { tenant_id: tenantA, source_snapshot: "s", extractor_version: "1", transformer_version: "m11-08b0@1", dictionary_version: "d", scope: "people" } });
     const batchB = await admin.legacyImportBatch.create({ data: { tenant_id: tenantB, source_snapshot: "s", extractor_version: "1", transformer_version: "m11-08b0@1", dictionary_version: "d", scope: "people" } });
-    const yardA = (await admin.yard.create({ data: { tenant_id: tenantA, name: "Pátio Sintético Norte", address: "Rua sintética, 1" } })).id;
-    const yardB = (await admin.yard.create({ data: { tenant_id: tenantB, name: "Pátio Sintético de B", address: "Rua sintética, 2" } })).id;
+    const filialA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA);
+    const filialB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB);
+    const yardA = (await admin.yard.create({ data: { tenant_id: tenantA, branch_id: filialA, name: "Pátio Sintético Norte", address: "Rua sintética, 1" } })).id;
+    const yardB = (await admin.yard.create({ data: { tenant_id: tenantB, branch_id: filialB, name: "Pátio Sintético de B", address: "Rua sintética, 2" } })).id;
     const branchA = (await admin.branch.create({ data: { tenant_id: tenantA, name: "Setor Sintético Cinco", code: `s5-${suffix}` } })).id;
     const map = (tenantId: string, batch: string, sourceTable: string, key: string, targetModel: string, targetId: string) =>
       admin.legacyRecordMap.create({ data: {
@@ -142,7 +144,7 @@ if (connectionString) {
   after(async () => {
     try {
       if (tenantIds.length) {
-        for (const table of ["legacy_user_reconciliations", "legacy_record_maps", "historical_records", "legacy_import_batches", "users", "branches", "yards"]) {
+        for (const table of ["legacy_user_reconciliations", "legacy_record_maps", "historical_records", "legacy_import_batches", "users", "yards", "branches"]) {
           await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
         }
         await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });

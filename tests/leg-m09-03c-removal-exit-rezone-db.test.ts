@@ -370,8 +370,9 @@ async function seedProcess(h: Harness, removalAmount: string, exitAmount: string
   h.tenantIds.push(tenant.id);
   return h.withTenantRls(h.client, tenant.id, async (tx) => {
     const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: `Perfil ${marker}`, scope: "PUBLIC_AGREEMENT" } });
-    const yard = await tx.yard.create({ data: { tenant_id: tenant.id, name: `Patio ${marker}`, address: "Endereco A" } });
-    const otherYard = await tx.yard.create({ data: { tenant_id: tenant.id, name: `Outro patio ${marker}`, address: "Endereco B" } });
+    const branch = await tx.branch.create({ data: { tenant_id: tenant.id, name: `Filial ${marker}`, code: `F-${marker}`, kind: "FILIAL", status: "active" } });
+    const yard = await tx.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: `Patio ${marker}`, address: "Endereco A" } });
+    const otherYard = await tx.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: `Outro patio ${marker}`, address: "Endereco B" } });
     const service = await tx.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Remocao ${marker}`, service_type: "reboque", custody_profile_id: profile.id } });
     const table = await tx.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${marker}`, currency: "BRL", status: "published", is_active: true } });
     const tariff = await tx.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Remocao", unit_price: exitAmount, currency: "BRL", origin: "test", status: "active", is_active: true } });
