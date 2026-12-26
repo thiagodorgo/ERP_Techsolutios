@@ -63,3 +63,10 @@ test("M04 plano identifica destinos do valor e da chave", async () => {
   const key = plan.find((row) => row.itemId === "contas.ct_id");
   assert.equal(key?.destination, "record_map");
 });
+
+test("M04 projeta valor de conta em centavos sem alterar o original e retém sujeira", async () => {
+  const { projectLegacyM04AccountAmount } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.deepEqual(projectLegacyM04AccountAmount("12,34"), { kind: "ready", original: "12,34", cents: 1234n });
+  assert.deepEqual(projectLegacyM04AccountAmount(""), { kind: "empty", original: "" });
+  assert.deepEqual(projectLegacyM04AccountAmount("1,234"), { kind: "hold", reason: "invalid_money", original: "1,234" });
+});

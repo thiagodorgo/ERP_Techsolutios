@@ -93,3 +93,19 @@ export function validateLegacyM04Entries(ids: readonly string[]): readonly strin
   }
   return Object.freeze([...ids]);
 }
+
+export type LegacyM04AccountAmountProjection =
+  | { readonly kind: "ready"; readonly original: string; readonly cents: bigint }
+  | { readonly kind: "empty"; readonly original: string | null | undefined }
+  | { readonly kind: "hold"; readonly reason: "invalid_money"; readonly original: string };
+
+/** Projeção pura: não promove o valor nem altera o registro de origem. */
+export function projectLegacyM04AccountAmount(value: string | null | undefined): LegacyM04AccountAmountProjection {
+  try {
+    const cents = legacyM04MoneyToCents(value);
+    if (cents === null) return { kind: "empty", original: value };
+    return { kind: "ready", original: value!, cents };
+  } catch {
+    return { kind: "hold", reason: "invalid_money", original: value! };
+  }
+}
