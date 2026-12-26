@@ -60,3 +60,11 @@ export function needsCashOutApproval(amountCents: number, sameDestDayCents: numb
   const needsApproval = amountCents + sameDestDayCents > limitCents; // CASH_OUT_LIMIT_SUM
   return needsApproval;
 }
+
+export function cashOutInsufficientDrawerError(drawerCents: number): FinancialCashSessionError {
+  return new FinancialCashSessionError(422, "cash_out_insufficient_drawer", `Insufficient cash in drawer: ${drawerCents} cents.`);
+}
+
+export function assertCashOutDrawerLimit(amountCents: number, drawerCents: number): void {
+  if (amountCents > drawerCents) throw cashOutInsufficientDrawerError(drawerCents); // CASH_OUT_DRAWER_LIMIT
+}
