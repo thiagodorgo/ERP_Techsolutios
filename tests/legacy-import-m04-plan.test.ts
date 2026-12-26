@@ -38,3 +38,11 @@ test("M04 recusa a substituição de uma coluna por outra desconhecida", () => {
   const changed = rows.map((row, index) => index === 0 ? { ...row, itemId: row.itemId.replace(/\.[^.]+$/, ".campo_inexistente") } : row);
   assert.throws(() => compileLegacyM04ColumnPlan(changed), /legacy_m04_column_unknown/);
 });
+
+test("M04 classifica estado conhecido e retém registros de teste e estados desconhecidos", async () => {
+  const { classifyLegacyM04Row } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.equal(classifyLegacyM04Row({ table: "contas", state: "open", isTest: false }), "work");
+  assert.equal(classifyLegacyM04Row({ table: "contas", state: "closed", isTest: false }), "history");
+  assert.equal(classifyLegacyM04Row({ table: "contas", state: "open", isTest: true }), "hold");
+  assert.equal(classifyLegacyM04Row({ table: "contas", state: "unknown", isTest: false }), "hold");
+});

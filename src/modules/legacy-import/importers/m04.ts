@@ -73,3 +73,11 @@ export function readLegacyM04Columns(
   }
   return { kind: "ready", values: Object.freeze(values) };
 }
+
+/** Classificação conservadora: somente contas explicitamente abertas são candidatas a trabalho. */
+export function classifyLegacyM04Row(input: { readonly table: string; readonly state: string; readonly isTest: boolean }): "work" | "history" | "hold" {
+  if (input.isTest || input.table !== "contas") return "hold";
+  if (input.state === "open") return "work";
+  if (input.state === "closed" || input.state === "cancelled" || input.state === "deleted") return "history";
+  return "hold";
+}
