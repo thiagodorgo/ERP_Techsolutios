@@ -84,6 +84,9 @@ export async function reapplyOwnRows(
             }>
           ).map((row) => ({ kind: row.kind, id: row.id, roleId: row.role_id, permissionKey: row.permission_key }));
 
+        // Papel apagado por outra suíte no meio da medição quebraria a chave estrangeira das concessões: a escrita em `roles`
+        // espera esta transação. LOCK não abre o instantâneo do REPEATABLE READ, então a fotografia nasce depois da trava.
+        await tx.$executeRawUnsafe(`LOCK TABLE roles IN SHARE MODE`);
         for (const statement of input.arrange ?? []) await tx.$executeRawUnsafe(statement);
 
         const before = await read();
