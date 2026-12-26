@@ -163,7 +163,7 @@ export class FuelLogService {
               if (!before.has(input.fuelLogId)) before.set(input.fuelLogId, await target.findById(input.tenantId, input.fuelLogId));
               return target.update(input);
             };
-            const value = Reflect.get(target, key, target);
+            const value: unknown = target[key as keyof typeof target];
             return typeof value === "function" ? value.bind(target) : value;
           } });
           return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true,

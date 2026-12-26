@@ -1041,7 +1041,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
@@ -1051,8 +1051,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
   { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
-  { permission: "charging:cash_out", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
-  { permission: "charging:cash_out_approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
+  { permission: "charging:cash_out", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out_approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2916" },
   { permission: "presentation:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
@@ -1099,6 +1099,11 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // (leitura declarada no plano). Esta chave estava na herança do marco; a retirada nominal vence a baseline.
   { permission: "charging:reverse_settlement", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "charging:reverse_settlement", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  // B-CAIXA-SAIDAS — tirar dinheiro do caixa do pátio e autorizar a saída são atos da organização, nunca da plataforma.
+  { permission: "charging:cash_out", role: "super_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out_approve", role: "super_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out", role: "platform_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "charging:cash_out_approve", role: "platform_admin", decisionRef: "decisoes-dono.md:2916" },
   // B-LEG-M05-01 — repasse do pátio é da organização: as duas chaves param no tenant_admin (ADMIN_EXPLICIT_GRANTS).
   { permission: "payouts:read", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
@@ -2014,10 +2019,10 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
-  { role: "super_admin", permission: "charging:cash_out", decision: "Plataforma não registra saídas da organização." },
-  { role: "platform_admin", permission: "charging:cash_out", decision: "Plataforma não registra saídas da organização." },
-  { role: "super_admin", permission: "charging:cash_out_approve", decision: "Plataforma não autoriza saídas da organização." },
-  { role: "platform_admin", permission: "charging:cash_out_approve", decision: "Plataforma não autoriza saídas da organização." },
+  { role: "super_admin", permission: "charging:cash_out", decision: "B-CAIXA-SAIDAS — Plataforma não registra saídas da organização." },
+  { role: "platform_admin", permission: "charging:cash_out", decision: "B-CAIXA-SAIDAS — Plataforma não registra saídas da organização." },
+  { role: "super_admin", permission: "charging:cash_out_approve", decision: "B-CAIXA-SAIDAS — Plataforma não autoriza saídas da organização." },
+  { role: "platform_admin", permission: "charging:cash_out_approve", decision: "B-CAIXA-SAIDAS — Plataforma não autoriza saídas da organização." },
   {
     role: "super_admin",
     permission: "charging:reverse_settlement",

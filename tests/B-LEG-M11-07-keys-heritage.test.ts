@@ -86,7 +86,10 @@ const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:updat
 // B-J4-FINANCEIRO-DIA (trem 20/12, união com o #979) — a mesma retirada, pela EMENDA R2 do B-J4; uma constante só
 // para não duplicar a chave nas uniões abaixo.
 // B-LEG-M03-08a — a mesma retirada no estorno da quitação do pátio (plataforma sozinha não estorna).
-const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse", "charging:reverse_settlement"];
+// B-CAIXA-SAIDAS — a mesma retirada nas saídas do caixa do pátio (registrar e autorizar).
+const REVERSE_ADMIN_WITHDRAWN: readonly string[] = [
+  "financial_entries:reverse", "charging:reverse_settlement", "charging:cash_out", "charging:cash_out_approve",
+];
 
 // B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
 // tenant_admin.

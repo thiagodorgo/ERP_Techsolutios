@@ -640,9 +640,13 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
       "legacy_unit_authority_manager → charging:settle",
       "manager → checklist_runs:acknowledge",
       "manager → checklist_runs:update",
+      "platform_admin → charging:cash_out", // B-CAIXA-SAIDAS
+      "platform_admin → charging:cash_out_approve",
       "platform_admin → charging:reverse_settlement", // B-LEG-M03-08a
       "platform_admin → financial_entries:reverse",
       "platform_admin → fiscal_documents:cancel",
+      "super_admin → charging:cash_out", // B-CAIXA-SAIDAS
+      "super_admin → charging:cash_out_approve",
       "super_admin → charging:reverse_settlement", // B-LEG-M03-08a
       "super_admin → financial_entries:reverse",
       "super_admin → fiscal_documents:cancel",
@@ -654,7 +658,7 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
     const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
     assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
-    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01|LEG-M07-04|LEG-M08-05P|SEG-PERM-NOVA-BLOQUEADA)/, "cada revogação carrega a decisão que a nomeia");
+    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01|LEG-M07-04|LEG-M08-05P|SEG-PERM-NOVA-BLOQUEADA|CAIXA-SAIDAS)/, "cada revogação carrega a decisão que a nomeia");
   }
   assert.match(lista.find((r) => r.role === "legacy_complement_notify_presentations" && r.permission === "parties:update")?.decision ?? "", /^B-LEG-M08-05P /, "a revogação do complemento carrega a decisão do 05P");
 });

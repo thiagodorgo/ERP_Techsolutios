@@ -5,6 +5,7 @@ import { acquireNamedLockExclusive, acquirePeriodLockShared } from "../../databa
 import { deriveCompetencia } from "../../config/business-time.js";
 import { accountInactiveError, currencyMismatchError, periodClosedError } from "../financial-entries/financial-entry.repository.js";
 import { reverseEntryInUnit } from "../financial-entries/financial-entry.service.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { effectiveCashOutLimit, type CashOutLimitTransaction, type CashOutLimitUow } from "./cash-out-limit.js";
@@ -177,10 +178,11 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
       };
       return work(ctx);
     });
-    try { return await attempt(); }
+    // A saída trava caixa → pátio; a quitação trava pátio → caixa. O conflito que o banco desfaz se repete, como nas outras portas.
+    try { return await runLedgerWrite(attempt); }
     catch (error) {
       // Outra sessão pode ter reivindicado a mesma ação; a primeira transação já foi revertida.
-      if ((error as { code?: unknown } | null)?.code === "P2002") return attempt();
+      if ((error as { code?: unknown } | null)?.code === "P2002") return runLedgerWrite(attempt);
       throw error;
     }
   }

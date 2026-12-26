@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaAttachmentRepository } from "../src/modules/attachments/attachment-prisma.repository.js";
@@ -19,6 +20,11 @@ assert.ok(url, "DATABASE_URL é obrigatória para o teste de banco");
 const admin = createPrismaClient(url);
 let role: EphemeralRole | undefined;
 const tenants: string[] = [];
+
+// O job `backend` só migra: Gestor e Administrador globais nascem do provisionamento do deploy (idempotente, sob trava).
+before(() => {
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: process.env, stdio: "pipe" });
+});
 
 after(async () => {
   try {

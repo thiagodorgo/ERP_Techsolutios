@@ -106,7 +106,8 @@ test('login com prazo pessoal vencido assina sessão restrita', async () => {
 
 test('token integral emitido antes do vencimento é barrado depois do prazo', async () => {
   const express = (await import('express')).default;
-  const { attachAuthenticatedActor, personalDataAccess } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { attachAuthenticatedActor } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { personalDataAccess } = await import('../src/modules/auth/services/personal-data-access.service.js');
   const { signAccessToken } = await import('../src/modules/auth/services/jwt.service.js');
   const { sessionLiveness } = await import('../src/modules/auth/services/session-liveness.service.js');
   const original = sessionLiveness.check;
@@ -144,7 +145,8 @@ test('GET me devolve prazo e campos pessoais faltantes', async () => {
 
 test('sem conseguir conferir o prazo, o portão falha fechado: 503 e a rota não roda', async () => {
   const express = (await import('express')).default;
-  const { attachAuthenticatedActor, personalDataAccess } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { attachAuthenticatedActor } = await import('../src/modules/auth/middleware/authenticated-actor.middleware.js');
+  const { personalDataAccess } = await import('../src/modules/auth/services/personal-data-access.service.js');
   const { signAccessToken } = await import('../src/modules/auth/services/jwt.service.js');
   const { sessionLiveness } = await import('../src/modules/auth/services/session-liveness.service.js');
   const original = sessionLiveness.check;

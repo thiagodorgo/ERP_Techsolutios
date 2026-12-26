@@ -1,5 +1,6 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after, before } from "node:test";
@@ -33,6 +34,8 @@ before(async () => {
   const [{ createPrismaClient, createPgAdapter }, { PrismaClient }] = await Promise.all([
     import("../src/database/pg-connection.js"), import("@prisma/client"),
   ]);
+  // O job `backend` só migra: as permissões dos perfis nascem do provisionamento do deploy (idempotente, sob trava).
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: process.env, stdio: "pipe" });
   admin = createPrismaClient(connectionString!);
   locker = createPrismaClient(connectionString!);
   role = await createEphemeralRole(admin, withApplicationName(connectionString!, applicationName), (url) =>

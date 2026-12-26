@@ -114,17 +114,24 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /yard-cash-sessions/history",
   ]),
 
-  // Saídas do caixa: escopo validado pelo serviço na mesma transação.
+  // Saídas do caixa: escopo validado pelo serviço na mesma transação. Registrar e estornar pedem uma chave; autorizar,
+  // recusar, ver a fila e mexer no limite pedem a outra.
   ...area({
     area: "caixa-do-patio", class: "SEPARA", owner: null,
-    reach: ["charging:settle", "screen:impound_settlement"],
+    reach: ["charging:settle", "screen:impound_settlement", "charging:cash_out"],
     evidence: "tests/b-caixa-saidas-db.test.ts",
   }, [
     "POST /yard-cash-sessions/:cashSessionId/cash-outs",
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/reverse",
+  ]),
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement", "charging:cash_out_approve"],
+    evidence: "tests/b-caixa-saidas-db.test.ts",
+  }, [
     "GET /yard-cash-sessions/cash-outs/pending",
     "POST /yard-cash-sessions/cash-outs/:cashOutId/approve",
     "POST /yard-cash-sessions/cash-outs/:cashOutId/reject",
-    "POST /yard-cash-sessions/cash-outs/:cashOutId/reverse",
     "GET /yard-cash-sessions/cash-out-limit",
     "PATCH /yard-cash-sessions/cash-out-limit",
   ]),

@@ -33,6 +33,9 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   "modules/charging/charge.service.ts · baixa": 1,
   // Compensar e devolver cheque: título → cheque → conta → INSERT.
   "modules/cheques/cheque.service.ts · unidade": 1,
+  // Saída de caixa (B-CAIXA-SAIDAS): limite → usuário → período → caixa → pátio → pedido → conta → INSERT. O caixa vem antes do
+  // pátio (na quitação é o contrário), então o conflito é possível e a unidade inteira passa por `runLedgerWrite`.
+  "modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts · unidade": 1,
 };
 
 const FORMAS: ReadonlyArray<readonly [string, RegExp, ((arquivo: string) => boolean)?]> = [

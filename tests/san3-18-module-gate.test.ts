@@ -180,8 +180,15 @@ test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a
     token: comFinanceiro.token,
     body: { vehicle_id: v2.body.data.id, liters: 40, total_value: 320.5, odometer: 1000 },
   });
+  assert.equal(f2.status, 201, `abastecimento com o Financeiro: ${JSON.stringify(f2.body)}`);
+  // B-FROTA-CUSTO-FINANCEIRO: com o Financeiro ligado, o próprio abastecimento já lança a conta; a rota antiga passa pelo
+  // portão, encontra essa conta e não cria a segunda.
+  const lancada = await gate.chamar("GET", `/api/v1/fuel-logs/${f2.body.data.id}/payable`, { token: comFinanceiro.token });
+  assert.equal(lancada.status, 200, `com o Financeiro a conta a pagar existe: ${JSON.stringify(lancada.body)}`);
+  assert.ok(lancada.body.data?.id, `a conta do abastecimento veio na leitura: ${JSON.stringify(lancada.body)}`);
   const pagar = await gate.chamar("POST", `/api/v1/fuel-logs/${f2.body.data.id}/payable`, { token: comFinanceiro.token, body: PAGAR });
-  assert.equal(pagar.status, 201, `com o Financeiro o lançamento a pagar é criado: ${JSON.stringify(pagar.body)}`);
+  assert.equal(pagar.status, 409, `a segunda conta do mesmo abastecimento é recusada: ${JSON.stringify(pagar.body)}`);
+  assert.equal(pagar.body.error?.reason, "source_already_launched");
 });
 
 test("P1-legado (R-A3, R2-06) — NODE_ENV=production: a credencial legada não chega a handler nenhum do instantâneo", async () => {

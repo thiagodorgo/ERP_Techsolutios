@@ -159,6 +159,8 @@ test("A12/G2 — APIs JWT, segredo do ERP e exceção da sessão restrita ficam 
   ], "(a) jose só nos pontos fechados de autenticação e links opacos");
   assert.deepEqual([...a.jwtNamespace].sort(), [], "(b) import * de jwt.service.js fora da lista");
   assert.deepEqual([...a.sign].sort(), [
+    // B-CAD-PESSOAL — completar os dados pessoais devolve um token novo, da MESMA sessão, sem o bloqueio.
+    "src/modules/account/personal-data.service.ts",
     "src/modules/auth/routes/auth.routes.ts",
     "src/modules/auth/services/auth-session.service.ts",
   ], "(b) quem chega a signAccessToken");
@@ -190,8 +192,12 @@ test("A12/G2 — APIs JWT, segredo do ERP e exceção da sessão restrita ficam 
 // -----------------------------------------------------------------------------------------------
 
 const LIVENESS = "src/modules/auth/services/session-liveness.service.ts";
+// B-CAD-PESSOAL — a segunda consulta do portão (dados pessoais em atraso) segue a mesma regra: banco só por import().
+const PERSONAL_DATA_ACCESS = "src/modules/auth/services/personal-data-access.service.ts";
+const CONFERENCIAS = [LIVENESS, PERSONAL_DATA_ACCESS];
 const IMPORTS_DO_PORTAO = [
   "../services/jwt.service.js",
+  "../services/personal-data-access.service.js",
   "../services/session-liveness.service.js",
   "../types/auth.types.js",
   "express",
@@ -215,8 +221,8 @@ function nomeDoChamado(expression: ts.Expression): string | null {
 
 test("T17 — o portão consulta só pela conferência, que importa o banco tarde; todo token nasce com a sessão", () => {
   const importsDoPortao: string[] = [];
-  const declaracoesDaConferencia: string[] = [];
-  const dinamicosDaConferencia: string[] = [];
+  const declaracoesDaConferencia = new Map<string, string[]>(CONFERENCIAS.map((file) => [file, []]));
+  const dinamicosDaConferencia = new Map<string, string[]>(CONFERENCIAS.map((file) => [file, []]));
   const assinaturas: Array<{ readonly onde: string; readonly temSessao: boolean }> = [];
   const trocas: string[] = [];
 
@@ -230,9 +236,9 @@ test("T17 — o portão consulta só pela conferência, que importa o banco tard
 
       if (mod !== null && relative === MIDDLEWARE) importsDoPortao.push(mod);
 
-      if (mod !== null && relative === LIVENESS) {
-        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) declaracoesDaConferencia.push(mod);
-        else dinamicosDaConferencia.push(mod);
+      if (mod !== null && CONFERENCIAS.includes(relative)) {
+        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) declaracoesDaConferencia.get(relative)!.push(mod);
+        else dinamicosDaConferencia.get(relative)!.push(mod);
       }
 
       if (ts.isCallExpression(node)) {
@@ -276,16 +282,19 @@ test("T17 — o portão consulta só pela conferência, que importa o banco tard
   }
 
   assert.deepEqual([...new Set(importsDoPortao)].sort(), [...IMPORTS_DO_PORTAO].sort(), "(d') a lista fechada de imports do portão");
-  assert.deepEqual(
-    declaracoesDaConferencia.filter((m) => /(^|\/)database\/(prisma|rls)(\.js|\.ts)?$/.test(m)),
-    [],
-    "(d'') a conferência não importa prisma nem rls por declaração",
-  );
-  assert.deepEqual(
-    dinamicosDaConferencia.filter((m) => /(^|\/)database\/(prisma|rls)(\.js|\.ts)?$/.test(m)).sort(),
-    ["../../../database/prisma.js", "../../../database/rls.js"],
-    "(d'') a conferência importa prisma e rls por import()",
-  );
+  for (const file of CONFERENCIAS) {
+    assert.deepEqual(
+      // O `personal-data.store.ts` importa o rls por declaração: também só entra por import().
+      declaracoesDaConferencia.get(file)!.filter((m) => /(^|\/)database\/(prisma|rls)(\.js|\.ts)?$|personal-data\.store/.test(m)),
+      [],
+      `(d'') ${file} não importa prisma nem rls por declaração`,
+    );
+    assert.deepEqual(
+      dinamicosDaConferencia.get(file)!.filter((m) => /(^|\/)database\/(prisma|rls)(\.js|\.ts)?$/.test(m)).sort(),
+      ["../../../database/prisma.js", "../../../database/rls.js"],
+      `(d'') ${file} importa prisma e rls por import()`,
+    );
+  }
   assert.ok(assinaturas.length >= 3, `(e) as chamadas de assinatura existem (${assinaturas.length})`);
   assert.deepEqual(
     assinaturas.filter((a) => !a.temSessao).map((a) => a.onde),

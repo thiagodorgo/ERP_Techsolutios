@@ -557,6 +557,10 @@ if (!connectionString) {
     try {
       await seedLine(c, importId, "2034-10-01T00:00:00.000Z", "2034-11-01T00:00:00.000Z", "100.000000");
       const flaky = Object.create(c.allocation) as typeof c.allocation;
+      // A varredura é global e o banco é partilhado com outras suítes, que criam importações pelo serviço real: a consulta é a
+      // de verdade, e o caso conta só a importação dele.
+      flaky.listImportsForAutoAllocation = async (limit) =>
+        (await c.allocation.listImportsForAutoAllocation(limit)).filter((costImport) => costImport.id === importId);
       flaky.createImportRun = async () => {
         throw Object.assign(new Error("conexão caiu (simulado)"), { code: "P1017" });
       };

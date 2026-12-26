@@ -1988,6 +1988,24 @@
       ],
       "falta": null,
       "motivo": "link de uso único que o servidor gera para uma credencial já cadastrada; a rota só reenvia para o e-mail gravado e não recebe dado de cadastro"
+    },
+    "cashOutRequest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-cash-sessions/cash-out-payment.service.ts",
+        "funcao": "register"
+      },
+      "tela": null,
+      "teste": "tests/b-caixa-saidas-payment.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse"
+      ],
+      "falta": null,
+      "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras três rotas agem sobre a saída que já existe"
     }
   },
   "semCriterio": [

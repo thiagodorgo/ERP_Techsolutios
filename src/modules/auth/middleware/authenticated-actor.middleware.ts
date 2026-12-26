@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { verifyAccessToken } from "../services/jwt.service.js";
+import { personalDataAccess } from "../services/personal-data-access.service.js";
 import { sessionLiveness, type SessionLivenessVerdict } from "../services/session-liveness.service.js";
 import type {
   AuthenticatedActor,
@@ -21,15 +22,6 @@ export function permitsPersonalDataCompletion(method: string, path: string): boo
   return method === 'PATCH' && path === '/users/me/personal-data';
 }
 
-export const personalDataAccess = { check: async (input: { tenantId: string; userId: string }): Promise<boolean> => {
-  const { env } = await import("../../../config/env.js");
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return false;
-  const [{ prisma }, { withTenantRls }, { personalDataStatusInTransaction }] = await Promise.all([
-    import("../../../database/prisma.js"), import("../../../database/rls.js"), import("../../account/personal-data.store.js"),
-  ]);
-  const status = await withTenantRls(prisma, input.tenantId, tx => personalDataStatusInTransaction(tx, input, new Date(), false));
-  return !!status?.bloqueado;
-} };
 const personalDataByRequest = new WeakMap<Request, Promise<boolean>>();
 
 export type AttachAuthenticatedActorOptions = {

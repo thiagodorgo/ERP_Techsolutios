@@ -14,7 +14,7 @@ const prepareSession: SessionPreparer = async (record, tx, scope) => {
   const roles = [...new Set(assignments.map(row => row.role.key))];
   const credential = await tx.localAuthCredential.findFirst({ where: { tenant_id: scope.tenantId, user_id: scope.userId }, select: { must_change_password: true } });
   const access = resolveAccessTokenScope(credential?.must_change_password === true, roles);
-  const token = await signAccessToken({ user_id: scope.userId, tenant_id: scope.tenantId, email: record.email, roles: access.roles, ...(access.scope ? { scope: access.scope } : {}), ...(scope.sessionId ? { session_id: scope.sessionId } : {}) });
+  const token = await signAccessToken({ user_id: scope.userId, tenant_id: scope.tenantId, email: record.email, roles: access.roles, ...(access.scope ? { scope: access.scope } : {}), session_id: scope.sessionId });
   return { accessToken: token, access_token: token, expiresIn: getAccessTokenExpiresInSeconds(), roles: [...access.roles], permissions: access.restricted ? [] : resolveKnownRolePermissions(access.roles), must_change_password: access.scope === "password_change" };
 };
 export class PersonalDataService {

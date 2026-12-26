@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 
+import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
@@ -243,7 +244,7 @@ if (!connectionString) {
         exigir(await passo("transicao", () => ({ to: "ACTIVE_CUSTODY" })), 200);
         assert.equal(await situacao(), "ACTIVE_CUSTODY");
 
-        const iniciada = await passo("liberacao", () => ({}));
+        const iniciada = await passo("liberacao", () => ({ ...recipientForStart }));
         assert.ok(iniciada.status === 200 || iniciada.status === 201, JSON.stringify(iniciada.corpo));
         assert.equal(await situacao(), "RELEASE_IN_PROGRESS");
       });
