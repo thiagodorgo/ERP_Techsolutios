@@ -7030,6 +7030,12 @@ model ImpoundPresentation {
   voided_at    DateTime? @db.Timestamptz(6)
   voided_by    String?   @db.Uuid
   void_reason  String?
+  // B-LEG-M05-08b — procedência da importação das apresentações antigas (A14.3 adaptada à base entregue): a linha
+  // LEGACY_IMPORT admite autor/motivo ausentes nos CHECKs; origin/legacy_source_key/legacy_payload_hash são
+  // imutáveis após atribuição (trigger impound_presentations_lock_import_origin). Backfill não rotula linha MANUAL.
+  origin              String   @default("MANUAL") @db.VarChar(20) // MANUAL|LEGACY_IMPORT (app-validado + CHECK)
+  legacy_source_key   String?  @db.VarChar(190)
+  legacy_payload_hash String?  @db.Char(64)
   created_by   String?   @db.Uuid
   updated_by   String?   @db.Uuid
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
@@ -7041,6 +7047,7 @@ model ImpoundPresentation {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, release_id])
+  @@unique([tenant_id, legacy_source_key])
   @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
   @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")
   @@map("impound_presentations")

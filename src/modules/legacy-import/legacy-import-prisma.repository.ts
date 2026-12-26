@@ -27,6 +27,7 @@ import {
   type ProjectLegacyGeographicCatalogInput,
   type ProjectLegacyM02InspectionsInput,
   type ProjectLegacyM01ProcessesInput,
+  type ProjectLegacyM05PresentationsInput,
   type ProjectLegacyM09FoundationInput,
   type PutLegacyRecordMapInput,
   type ResumeLegacyImportBatchInput,
@@ -34,6 +35,7 @@ import {
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import { planLegacyDepartmentTeams, type LegacyDepartmentRow, type LegacyDepartmentUserRow } from "./importers/departments.js";
 import { legacyIssueKeyRef } from "./legacy-import-issues.service.js";
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
@@ -51,6 +53,16 @@ import {
 import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
+import {
+  LEGACY_M05_PRESENTATION_SOURCE_TABLE,
+  LEGACY_M05_PRESENTATION_TARGET_MODEL,
+  projectLegacyM05Presentations,
+  type LegacyM05PresentationCounters,
+  type LegacyM05PresentationProjection,
+  type LegacyM05PresentationTarget,
+} from "./importers/m05.presentations.js";
+import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
@@ -1245,6 +1257,141 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   }
 
   /**
+   * B-LEG-M05-08b — projeção do acervo M14 (veiculos_apresentar) nas apresentações antigas. Uma transação grava
+   * obrigação, mapa 1:1, esperas (M05_E08..M05_E13) e reconciliação; erro reverte a projeção inteira (âncora M23:
+   * nada de confirmação parcial). Replay idêntico grava zero — o mapa resolve a obrigação existente e o hash do
+   * arquivo é revalidado; origem alterada falha fechado. O planejador puro vive em importers/m05.presentations.ts;
+   * este target é o ÚNICO escritor de obrigação/mapa/espera da origem no fluxo de importação (E15/A15.1).
+   */
+  projectM05Presentations(
+    tenantId: string,
+    input: ProjectLegacyM05PresentationsInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM05PresentationCounters> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const actor = input.actorUserId ?? null;
+      // A14.2: só o target interno recebe o HistoricalRecord do lote — projeta do arquivo já persistido.
+      const archived = await tx.historicalRecord.findMany({
+        where: { tenant_id: tenantId, source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE },
+        orderBy: { source_key: "asc" },
+        select: { source_key: true, integrity_sha256: true, payload: true },
+      });
+      const target: LegacyM05PresentationTarget = {
+        findExistingProjection: async (sourceKey) => {
+          const map = await tx.legacyRecordMap.findFirst({
+            where: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
+              source_key: sourceKey,
+              target_model: LEGACY_M05_PRESENTATION_TARGET_MODEL,
+            },
+            orderBy: { created_at: "asc" },
+          });
+          if (!map) return null;
+          const presentation = await tx.impoundPresentation.findFirst({
+            where: { tenant_id: tenantId, id: map.target_id },
+            select: { id: true, legacy_payload_hash: true },
+          });
+          if (!presentation) {
+            throw new Error(`legacy_m05_presentation_projection_failed:map_without_presentation:${sourceKey}`);
+          }
+          return { presentationId: presentation.id, payloadHash: presentation.legacy_payload_hash };
+        },
+        resolveCandidates: async ({ placa, dataSaida }) => {
+          // (empresa, placa normalizada, data de saída) → exatamente um processo e uma liberação FOR_REPAIR com
+          // prazo (art. 23 §1º). Sob RLS a organização é o tenant do lote: não há travessia (T-BD01).
+          const dayStart = dataSaida === null ? null : new Date(`${dataSaida}T00:00:00.000Z`);
+          const dayEnd = dayStart === null ? null : new Date(dayStart.getTime() + 86_400_000);
+          const releases = await tx.impoundRelease.findMany({
+            where: {
+              tenant_id: tenantId,
+              kind: "FOR_REPAIR",
+              repair_deadline: { not: null },
+              ...(dayStart !== null && dayEnd !== null ? { released_at: { gte: dayStart, lt: dayEnd } } : {}),
+              process: { tenant_id: tenantId, vehicle_plate: { equals: placa, mode: "insensitive" } },
+            },
+            select: { id: true, process_id: true, repair_deadline: true },
+            orderBy: { created_at: "asc" },
+          });
+          return releases.map((release) => ({
+            processId: release.process_id,
+            releaseId: release.id,
+            dueAt: release.repair_deadline!,
+          }));
+        },
+        persist: async (row) => {
+          const projection: M05PresentationPersistInput = { tenantId, actor, row };
+          const persisted = await persistM05PresentationTx(tx, projection);
+          return persisted;
+        },
+        putMap: async ({ sourceKey, targetId, relationType }) => {
+          await tx.legacyRecordMap.upsert({
+            where: {
+              tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId,
+                source_system: input.sourceSystem,
+                source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
+                source_key: sourceKey,
+                target_model: LEGACY_M05_PRESENTATION_TARGET_MODEL,
+                target_id: targetId,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
+              source_key: sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(sourceKey),
+              target_model: "ImpoundPresentation",
+              target_id: targetId,
+              relation_type: relationType,
+              import_batch_id: input.importBatchId,
+              created_by: actor,
+              updated_by: actor,
+            },
+            update: {},
+          });
+        },
+        hold: async (issue) => {
+          await putM05PresentationIssueTx(tx, {
+            tenantId,
+            actor,
+            importBatchId: input.importBatchId,
+            issue,
+          });
+        },
+      };
+      const counters = await projectLegacyM05Presentations(
+        {
+          sourceSystem: input.sourceSystem,
+          importBatchId: input.importBatchId,
+          actorUserId: actor,
+          records: archived.map((item) => ({
+            sourceKey: item.source_key,
+            payloadHash: item.integrity_sha256,
+            payload: (item.payload ?? {}) as Record<string, unknown>,
+          })),
+        },
+        target,
+      );
+      if (input.saveReconciliation !== false) {
+        const report = reconcileLegacySnapshot({
+          batchId: input.importBatchId,
+          tables: counters.tables,
+          money: [],
+          fiscal: [],
+          media: [],
+          parity: [],
+        });
+        await saveLegacyReconciliationTx(tx, tenantId, actor, report);
+      }
+      return counters;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  /**
    * B-LEG-M09-01 — fundação de remoção e prestadores sob RLS. O executor (importers/m09.import.ts)
    * planeja e aplica; este alvo concreto grava com idempotência por origem+id legado (LegacyRecordMap)
    * e preserva o original íntegro no acervo antes de qualquer espera. Replay não duplica: o mapa
@@ -1995,4 +2142,75 @@ async function releaseLeaseOnTx(
       AND owner_token = ${lease.ownerToken}::uuid
       AND generation = ${lease.generation}
   `;
+}
+
+
+/** B-LEG-M05-08b — entrada do único escritor físico da obrigação importada (E15/A15.1). */
+export type M05PresentationPersistInput = {
+  readonly tenantId: string;
+  readonly actor: string | null;
+  readonly row: LegacyM05PresentationProjection;
+};
+
+/**
+ * Único escritor de ImpoundPresentation no fluxo de importação de veiculos_apresentar (E15): obrigação +
+ * procedência LEGACY_IMPORT num só create. Autor/motivo ausentes permanecem ausentes (E14/A14.2); a exceção dos
+ * CHECKs vale só para origin='LEGACY_IMPORT' (migração 20261230120100_m05_presentation_import_origin).
+ */
+async function persistM05PresentationTx(
+  tx: Prisma.TransactionClient,
+  projection: M05PresentationPersistInput,
+): Promise<{ presentationId: string }> {
+  const created = await tx.impoundPresentation.create({
+    data: {
+      tenant_id: projection.tenantId,
+      process_id: projection.row.processId,
+      release_id: projection.row.releaseId,
+      due_at: projection.row.dueAt,
+      presented_at: projection.row.presentedAt,
+      voided_at: projection.row.voidedAt,
+      origin: projection.row.origin,
+      legacy_source_key: projection.row.sourceKey,
+      legacy_payload_hash: projection.row.payloadHash,
+      created_by: projection.actor,
+      updated_by: projection.actor,
+    },
+    select: { id: true },
+  });
+  return { presentationId: created.id };
+}
+
+/** Só grava a espera da projeção (E15): chave tenant/lote/tabela/origem/código, idempotente em replay. */
+async function putM05PresentationIssueTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    readonly tenantId: string;
+    readonly actor: string | null;
+    readonly importBatchId: string;
+    readonly issue: LegacyImportIssueDraft;
+  },
+): Promise<void> {
+  await tx.legacyImportIssue.upsert({
+    where: {
+      tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+        tenant_id: input.tenantId,
+        import_batch_id: input.importBatchId,
+        source_table: input.issue.sourceTable,
+        source_key_ref: input.issue.sourceKeyRef,
+        issue_code: input.issue.issueCode,
+      },
+    },
+    create: {
+      tenant_id: input.tenantId,
+      import_batch_id: input.importBatchId,
+      source_table: input.issue.sourceTable,
+      source_key_ref: input.issue.sourceKeyRef,
+      issue_code: input.issue.issueCode,
+      severity: input.issue.severity,
+      reason: input.issue.reason,
+      created_by: input.actor,
+      updated_by: input.actor,
+    },
+    update: {},
+  });
 }

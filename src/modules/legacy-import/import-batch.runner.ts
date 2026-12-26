@@ -83,6 +83,14 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./importers/m04.import.js").M04ArchiveInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  /**
+   * B-LEG-M05-08b — projeta do acervo M14 JÁ arquivado (veiculos_apresentar); a entrada não carrega linhas.
+   * Requer o arquivamento do lote (commitTable) e roda depois da projeção M01 (processos/liberações).
+   */
+  readonly m05PresentationsProjection?: {
+    /** Padrão true: grava a reconciliação da projeção na mesma transação. */
+    readonly saveReconciliation?: boolean;
+  };
   /** Resumo financeiro F6: provas vêm do recibo físico das fontes. */
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
@@ -233,6 +241,11 @@ export class LegacyImportBatchRunner {
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
       }
+
+      // B-LEG-M05-08b — projeção do acervo não toca os contadores genéricos: as linhas de veiculos_apresentar já
+      // foram contadas uma vez no commitTable do acervo (lição M10: não contar o acervo duas vezes). A
+      // reconciliação própria da projeção fecha lidas = projetadas + repetidas + histórico + espera.
+      await this.projectM05Presentations(input, batch.id, lease);
 
       await this.projectM03ConferenceEvidence(input, batch.id, lease);
 
@@ -395,6 +408,21 @@ export class LegacyImportBatchRunner {
       importBatchId,
       actorUserId: input.actorUserId,
       sourceOrganizationMap: input.sourceOrganizationMap,
+    }, lease);
+  }
+
+  private async projectM05Presentations(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<void> {
+    if (!input.m05PresentationsProjection) return;
+    if (!this.repository.projectM05Presentations) throw new Error("legacy_m05_presentation_target_missing");
+    await this.repository.projectM05Presentations(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      saveReconciliation: input.m05PresentationsProjection.saveReconciliation,
     }, lease);
   }
 

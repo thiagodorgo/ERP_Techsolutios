@@ -24,7 +24,9 @@ const m05E07Codes = ["M05_E07"];
 const f12Codes = ["hold_missing_criteria"];
 // B-PATIO-FILIAL-OBRIGATORIA F2 — entra depois do M05_E07 (migração 20261226040100_add_patio_filial_issue_codes).
 const patioFilialCodes = ["PATIO_FILIAL_DIVERGENTE"];
-const preAuctionCodes = LEGACY_IMPORT_ISSUE_CODES.filter((code) => !auctionCodes.includes(code) && !m05E07Codes.includes(code) && !f12Codes.includes(code) && !patioFilialCodes.includes(code));
+// B-LEG-M05-08b — seis códigos da projeção das apresentações antigas entram por último (migração 20261230120000).
+const m05PresentationCodes = ["M05_E08", "M05_E09", "M05_E10", "M05_E11", "M05_E12", "M05_E13"];
+const preAuctionCodes = LEGACY_IMPORT_ISSUE_CODES.filter((code) => !auctionCodes.includes(code) && !m05E07Codes.includes(code) && !f12Codes.includes(code) && !patioFilialCodes.includes(code) && !m05PresentationCodes.includes(code));
 
 function migrationSource(): string {
   const file = path.join(ROOT, "prisma/migrations", MIGRATION, "migration.sql");
@@ -51,7 +53,7 @@ test("T-R1854-G1-01 migração transacional recria o CHECK com nome exato e os 3
   const migrationCodes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(migrationCodes, [...preAuctionCodes]);
   assert.equal(new Set(migrationCodes).size, 31);
-  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 43);
+  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 49);
 
   const oldDefinition = await definition();
   for (const prefix of [1, 2]) {
