@@ -3,16 +3,19 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Request } from "express";
 
-import { prisma } from "../src/database/prisma.js";
-import { JobQueue } from "../src/infra/jobs/job.queue.js";
-import { ImpoundPaymentController } from "../src/modules/impound-payments/impound-payment.controller.js";
-import { writeLedgerInTx } from "../src/modules/impound-payments/impound-payment-ledger.prisma.js";
-import { buildLedgerSnapshot } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
-import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
-import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
-import { PrismaPatioChargeRepository } from "../src/modules/impound-payments/patio-charge.prisma.js";
-import { leaseOf } from "../src/modules/impound-payments/patio-charge.repository.js";
-import { sqlStateOf } from "./helpers/pg-barrier.js";
+// O job backend também executa esta prova com Postgres disponível, mas inicia em memory.
+process.env.CORE_SAAS_PERSISTENCE = "prisma";
+
+const { prisma } = await import("../src/database/prisma.js");
+const { JobQueue } = await import("../src/infra/jobs/job.queue.js");
+const { ImpoundPaymentController } = await import("../src/modules/impound-payments/impound-payment.controller.js");
+const { writeLedgerInTx } = await import("../src/modules/impound-payments/impound-payment-ledger.prisma.js");
+const { buildLedgerSnapshot } = await import("../src/modules/impound-payments/impound-payment-ledger.service.js");
+const { RlsPrismaImpoundPaymentRepository } = await import("../src/modules/impound-payments/impound-payment-prisma.repository.js");
+const { ImpoundPaymentService } = await import("../src/modules/impound-payments/impound-payment.service.js");
+const { PrismaPatioChargeRepository } = await import("../src/modules/impound-payments/patio-charge.prisma.js");
+const { leaseOf } = await import("../src/modules/impound-payments/patio-charge.repository.js");
+const { sqlStateOf } = await import("./helpers/pg-barrier.js");
 
 test.after(() => prisma.$disconnect());
 
