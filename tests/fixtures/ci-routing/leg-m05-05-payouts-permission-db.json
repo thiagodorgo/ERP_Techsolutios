@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-05-payouts-permission-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere a migração e as concessões de repasse no PostgreSQL e exercita o portão M05_E07 da rota com sessões reais."
+}
