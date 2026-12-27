@@ -212,6 +212,7 @@ if (!connectionString) {
         bank: "Banco G15",
         amount: 900,
         account_id: accountId,
+        is_sight: true,
       });
       const cancelado = await h.chequeService.cancel(seed.actor, outro.id);
       assert.equal(cancelado.status, "cancelled");

@@ -159,11 +159,13 @@ if (!connectionString) {
           },
         })
       ).id;
+    let nextChequeNumber = 0;
     const cheque = async (yardId: string | null, accountId: string, extra: Record<string, unknown> = {}) =>
       (
         await admin.cheque.create({
           data: {
-            tenant_id: tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: "1", bank: "001",
+            tenant_id: tenantId, yard_id: yardId, account_id: accountId, direction: "received",
+            cheque_number: String(++nextChequeNumber), bank: "001",
             amount: 100, currency: "BRL", status: "registered", ...extra,
           },
         })
