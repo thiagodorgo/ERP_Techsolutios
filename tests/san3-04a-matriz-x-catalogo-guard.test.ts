@@ -141,6 +141,9 @@ const VOCAB: Record<string, { u: string[]; q: string[]; none?: boolean }> = {
   "audit-full-read": { u: ["read"], q: [] },
   "support-scoped": { u: [], q: ["support"] },
   "scoped-support-only": { u: [], q: ["support"] },
+  // l.61 (B-LEG-M05-05): `payouts:reconcile` é incondicional no catálogo para o papel; o gate M14 e o perfil de
+  // repasse válido se somam na rota (PP-R3-M0510-RECONCILE-ADMIN), não são escopo que a célula qualifique.
+  "with M14 authorization": { u: ["reconcile"], q: [] },
 };
 
 // ---------- 3) linhas → famílias/permissões (CE-G1: linha sem mapeamento → ERRO) ----------
@@ -315,6 +318,9 @@ const ROWS: Record<string, RowSpec> = {
     FULLREAD: ["billing:read"],
   },
   "Payout rules (yard)": { family: ["payouts:read", "payouts:manage_rules"], act: { read: ["payouts:read"] }, FULL: ["payouts:read", "payouts:manage_rules"], FULLREAD: ["payouts:read"] },
+  // B-LEG-M05-05 (l.61) — decidir a pendência de repasse (M05_E07) exige `payouts:reconcile`: finance explícito e
+  // tenant_admin nominal (decisoes-dono.md:1217); o gate M14 e o perfil de repasse se somam na rota (medidos em T-10).
+  "Payout issue decision (M05_E07)": { family: ["payouts:reconcile"], act: { reconcile: ["payouts:reconcile"] }, FULL: ["payouts:reconcile"], FULLREAD: ["payouts:reconcile"] },
   "Commissions engine (rates, reconcile, settlement, overviews)": {
     family: [
       "commissions:read",
@@ -412,7 +418,7 @@ function evaluate(rows: readonly Row[], cat: Catalog): Evaluation {
         }
         continue;
       }
-      if (role === "platform_admin" && row.label !== "Payout rules (yard)") continue; // Repasse tem bloqueio administrativo explícito.
+      if (role === "platform_admin" && row.label !== "Payout rules (yard)" && row.label !== "Payout issue decision (M05_E07)") continue; // Repasse tem bloqueio administrativo explícito (l.60/l.61).
       if (v.none) {
         const has = spec.family.filter((p) => cat[role].has(p));
         if (has.length) findings.push({ line: row.line, row: row.label, role, cell, kind: "C", perms: has });
@@ -567,9 +573,9 @@ const CAT_REAL = catalogFromRolePermissions(ROLE_PERMISSIONS as Record<string, r
 const REAL = evaluate(ROWS_REAL, CAT_REAL);
 const byKind = (kind: Kind) => REAL.findings.filter((f) => f.kind === kind);
 
-test("[CE-G1a] a fonte é a tabela real: 30 linhas × 9 papéis canônicos = 270 células, todas no dicionário e todas mapeadas", () => {
-  assert.equal(ROWS_REAL.length, 30);
-  assert.equal(ROWS_REAL.length * CANON.length, 270);
+test("[CE-G1a] a fonte é a tabela real: 31 linhas × 9 papéis canônicos = 279 células, todas no dicionário e todas mapeadas", () => {
+  assert.equal(ROWS_REAL.length, 31);
+  assert.equal(ROWS_REAL.length * CANON.length, 279);
   for (const row of ROWS_REAL) {
     assert.ok(ROWS[row.label], `linha sem mapeamento: l.${row.line} "${row.label}"`);
     for (const role of CANON) assert.ok(VOCAB[row.cells[role]], `valor fora do dicionário: l.${row.line} ${role} = "${row.cells[role]}"`);
