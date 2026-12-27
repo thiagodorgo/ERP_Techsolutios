@@ -370,17 +370,31 @@ export class PayoutService {
   }
 }
 
+function parsePayoutVigency(value: string | Date | undefined): Date | undefined {
+  if (!value) return undefined;
+  if (typeof value === "string") {
+    const civilDate = /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/i.exec(value)?.[1];
+    if (!civilDate) return undefined;
+
+    // Confira o dia informado antes que o fuso ou a normalização de Date mude a data.
+    const midnight = new Date(`${civilDate}T00:00:00.000Z`);
+    if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== civilDate) return undefined;
+  }
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
 function requireRecipientVigency(value: string | Date | undefined): Date {
-  const date = value ? new Date(value) : undefined;
-  if (!date || !Number.isFinite(date.getTime())) {
+  const date = parsePayoutVigency(value);
+  if (!date) {
     throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
   }
   return date;
 }
 
 function requireRuleVigency(value: string | Date | undefined): Date {
-  const date = value ? new Date(value) : undefined;
-  if (!date || !Number.isFinite(date.getTime())) {
+  const date = parsePayoutVigency(value);
+  if (!date) {
     throw new PayoutError(422, "payout_rule_vigency_required", "Informe o início da vigência da regra de repasse.");
   }
   return date;
