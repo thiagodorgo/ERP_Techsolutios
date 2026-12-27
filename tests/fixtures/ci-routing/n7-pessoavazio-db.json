@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-pessoavazio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica no repositório Prisma que a recusa preserva os dados da pessoa."
+}
