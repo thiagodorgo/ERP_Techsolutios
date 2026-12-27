@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptInsurancePoliciesResponse, adaptInsurancePolicyResponse } from "./insurance.adapter";
 import type {
   InsuranceApiContext,
@@ -21,12 +21,13 @@ export async function listInsurancePoliciesFromApi(context: InsuranceApiContext,
   try {
     const response = await apiRequest<unknown>(`/insurance-policies${buildQuery(params)}`, context);
     return adaptInsurancePoliciesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as apólices de seguro.",
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
     };
   }
 }

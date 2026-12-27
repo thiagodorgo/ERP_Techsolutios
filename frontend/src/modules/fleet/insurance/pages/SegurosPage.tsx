@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, Ban, CalendarClock, CheckCircle2, Pencil, Plus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
@@ -121,14 +121,16 @@ function useSavedPolicies(rows: readonly InsurancePolicy[], total: number, scope
     [scope],
   );
 
-  return { items: merged, total: Math.max(total, merged.length), applySaved };
+  const forgetSaved = useCallback(() => setSaved({ scope: "", items: [] }), []);
+
+  return { items: merged, total: Math.max(total, merged.length), applySaved, forgetSaved };
 }
 
 export function SegurosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items: fetched, pagination, source, loading, error, refresh } = useInsurancePolicies(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, error, refresh } = useInsurancePolicies(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
@@ -143,12 +145,22 @@ export function SegurosPage() {
   // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
   const { rows, total: loadedTotal, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
-  const { items, total, applySaved } = useSavedPolicies(rows, loadedTotal, scope, unavailable);
+  const { items, total, applySaved, forgetSaved } = useSavedPolicies(rows, loadedTotal, scope, unavailable);
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
   const noData = unavailable || (loading && items.length === 0);
   const truncated = total > items.length;
 
-  const canRead = can("insurance_policies:read");
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+    setActionError(null);
+    forgetSaved();
+  }, [refused, forgetSaved]);
+
+  const canRead = can("insurance_policies:read") && !refused;
   const canCreate = can("insurance_policies:create");
   const canUpdate = can("insurance_policies:update");
 

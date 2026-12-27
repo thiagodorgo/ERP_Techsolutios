@@ -32,6 +32,8 @@ export type InsuranceData = {
   readonly pagination: InsurancePagination;
   readonly source: InsuranceSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a pessoa perdeu o acesso, não é queda. */
+  readonly refused?: boolean;
 };
 
 // Filtro de situação lógica (compatível com a dense-list: all/active/inactive → is_active).

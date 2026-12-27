@@ -29,7 +29,7 @@ const POLICIES = [
 type Policy = (typeof POLICIES)[number];
 
 const ALL = ["insurance_policies:read", "insurance_policies:create", "insurance_policies:update", "vehicles:read"];
-type Mode = "ok" | "fail" | "hang";
+type Mode = "ok" | "fail" | "hang" | "refused";
 type Cenario = { permissions?: readonly string[]; mode?: Mode; items?: Policy[]; total?: number; url?: string };
 
 async function montar(cenario: Cenario = {}) {
@@ -56,6 +56,7 @@ async function montar(cenario: Cenario = {}) {
     if (url.startsWith("/api/v1/vehicles")) return json({ items: vehicles, pagination: { limit: 100, offset: 0, total: vehicles.length } });
     if (/\/api\/v1\/insurance-policies(\?|$)/.test(url)) {
       if (server.mode === "hang") return new Promise<Response>(() => {});
+      if (server.mode === "refused") return json({ error: { message: "sem acesso" } }, 403);
       if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
       const response = list(); // a foto da lista é a do momento do pedido
       if (server.held) await server.held;
@@ -277,6 +278,44 @@ test("seguros: estados de carregando, vazio, erro, sem permissão e dados desatu
   assert.equal(negado.rows().length, 0);
   assert.equal(negado.botao("Nova apólice"), undefined);
   await negado.fechar();
+});
+
+// G-01 — perdeu o acesso: nada do que já estava na tela continua à vista.
+test("seguros: 403 na recarga tira a lista, os números, o detalhe e a janela; 500 mantém os dados com o aviso", async () => {
+  const tela = await montar();
+  await tela.clicar(tela.row("pol-1"));
+  await tela.clicar(tela.botao("Editar"));
+  assert.equal(tela.all((el) => el.localName === "form").length, 1);
+
+  await tela.segundoPlano("fail");
+  assert.equal(tela.state("stale"), 1);
+  assert.equal(tela.state("forbidden"), 0);
+  assert.equal(tela.rows().length, 5);
+  assert.ok(tela.detail());
+  assert.equal(tela.all((el) => el.localName === "form").length, 1);
+
+  const semNada = () => {
+    assert.equal(tela.state("forbidden"), 1);
+    assert.equal(tela.state("stale"), 0);
+    assert.equal(tela.rows().length, 0);
+    assert.equal(tela.byClass("pat-kpi").length, 0);
+    assert.equal(tela.bars().length, 0);
+    assert.equal(tela.detail(), undefined);
+    assert.equal(tela.all((el) => el.localName === "form").length, 0);
+    assert.doesNotMatch(tela.html(), /Seguradora Alfa|N-001|Nova apólice/);
+  };
+  await tela.segundoPlano("refused");
+  semNada();
+  // Uma queda de rede depois da recusa não traz a lista de volta.
+  await tela.segundoPlano("fail");
+  semNada();
+
+  // O acesso voltou: a lista volta, com detalhe e janela fechados.
+  await tela.segundoPlano("ok");
+  assert.equal(tela.rows().length, 5);
+  assert.equal(tela.detail(), undefined);
+  assert.equal(tela.all((el) => el.localName === "form").length, 0);
+  await tela.fechar();
 });
 
 test('seguros: lista cortada diz "nos primeiros N" nos cartões, nos dois gráficos e na lista', async () => {
