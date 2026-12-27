@@ -1,9 +1,11 @@
-// B-SAIDA-SEM-AUTORIZACAO — 3ª entrega, avisos, sem banco. A obrigação nasce na saída para reparo e fecha na volta
-// (memória); o aviso de mesma pessoa em `…/exits` e o de atraso do reparo são testados como fábricas, com audiência e
-// coleção injetadas — a audiência real e a cadência semanal moram em b-avisos-saida-db.test.ts.
+// B-SAIDA-SEM-AUTORIZACAO: reparo e troca em memória. A rota de troca usa audiência e emissor injetados.
+// A audiência persistida e a cadência semanal são verificadas em b-avisos-saida-db.test.ts.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import test, { type TestContext } from "node:test";
+import express from "express";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -13,8 +15,10 @@ import {
   createRepairOverdueNotice,
   overdueDays,
   overdueWeek,
+  type YardApproversInput,
 } from "../src/modules/impound/impound-exit.notifications.js";
-import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { resetAttachmentRuntimeForTests } from "../src/modules/attachments/attachment.service.js";
 import { getMemoryPresentationRepositoryForTests, resetPresentationRuntimeForTests } from "../src/modules/impound/impound.presentation.service.js";
 import {
@@ -23,6 +27,8 @@ import {
   resetReleaseRuntimeForTests,
 } from "../src/modules/release/release.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import type { CreateNotificationInput } from "../src/modules/notifications/notification.service.js";
+import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const MS_PER_DAY = 86_400_000;
@@ -39,12 +45,13 @@ function actor(tenantId: string): { tenantId: string; userId: string; permission
   return { tenantId, userId: randomUUID(), permissions: ["impound:read", "impound:transition", "release:approve", "legacy_archive:read_people"] };
 }
 
-async function seedProcess(tenantId: string): Promise<string> {
+async function seedProcess(tenantId: string, yardId?: string): Promise<string> {
   const now = new Date();
   const processId = randomUUID();
   const process: ImpoundProcess = {
     id: processId,
     tenantId,
+    yardId,
     vehicleUnidentified: false,
     profileId: randomUUID(),
     status: "ACTIVE_CUSTODY",
@@ -167,6 +174,100 @@ test("T-AV-03 (cadência pura): semana e dias de atraso; a mensagem cobre o dia 
   await notice({ tenantId: randomUUID(), processId: randomUUID(), presentationId: "pres-1", dueAt: due, now: new Date("2026-12-25T13:00:00.000Z") });
   assert.match(sent[0].message, /devia ter voltado em 25\/12\/2026 e ainda não voltou\.$/);
   assert.match(sent[0].idempotencyKey, /repair_overdue:pres-1:2026-12-25T12:00:00\.000Z:0$/);
+});
+
+async function transferScenario(t: TestContext, emit: (entries: readonly CreateNotificationInput[]) => void) {
+  const tenantId = await resetAll();
+  resetYardRuntimeForTests();
+  const who = actor(tenantId);
+  const other = actor(tenantId);
+  const originApprovers = [who.userId, other.userId, randomUUID()];
+  const destinationApprover = randomUUID();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const yards = getMemoryYardRepositoryForTests();
+  const createYard = (name: string) => yards.createYard({ tenantId, name, address: "Rua", timezone: "America/Sao_Paulo" });
+  const from = await createYard("Origem");
+  const to = await createYard("Destino");
+  const area = await yards.createArea({ tenantId, yardId: to.id, kind: "BLOCK", name: "Quadra" });
+  const audiences: YardApproversInput[] = [];
+  const notice = createExitSamePersonNotice({
+    readAudience: async (input) => {
+      audiences.push(input);
+      const users = input.yardId === from.id ? originApprovers : [destinationApprover];
+      return { plate: "ABC1D23", approverName: "Supervisão", recipientUserIds: users.filter((id) => id !== input.excludeUserId), yardTimezone: from.timezone };
+    },
+    notifications: async () => ({ createManyNotifications: async (entries) => { emit(entries); return []; } }),
+  });
+  const service = new ImpoundService(repo, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, notice);
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", createImpoundRouter(async () => service));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+
+  async function start(code: string, checkedBy: string, samePersonReason?: string) {
+    const processId = await seedProcess(tenantId, from.id);
+    const spot = await yards.createSpot({ tenantId, areaId: area.id, code });
+    getMemoryReleaseRepositoryForTests().setLegacyBilledPeriodForTests(tenantId, processId, { legacyMapped: false, checkedBy: [checkedBy] });
+    const document = await attachReleaseDocument(who, processId);
+    const response = await fetch(`http://127.0.0.1:${port}/api/v1/impound-processes/${processId}/exits`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": who.userId, "x-role": "tenant_admin" },
+      body: JSON.stringify({
+        ...document, document_kind: "RELEASE_DOCUMENT", authority_reference: "OF-TESTE",
+        destination_type: "SAME_TENANT_YARD", destination_yard_id: to.id, destination_spot_id: spot.id,
+        exit_at: new Date().toISOString(), reason: "Troca de pátio", same_person_reason: samePersonReason,
+      }),
+    });
+    const body = await response.json() as { data?: { id: string }; error?: { reason: string } };
+    return { status: response.status, body, processId };
+  }
+
+  return { tenantId, who, other, from, originApprovers, audiences, repo, start };
+}
+
+test("T-AV-06 (memória): início da troca responde 201 e avisa uma vez cada outro autorizador da origem", async (t) => {
+  const sent: CreateNotificationInput[] = [];
+  const { tenantId, who, other, from, originApprovers, audiences, start } = await transferScenario(t, (entries) => sent.push(...entries));
+  const motive = "Somente uma pessoa no plantão";
+  const same = await start("1", who.userId, motive);
+  assert.equal(same.status, 201, JSON.stringify(same.body));
+  assert.ok(same.body.data);
+  const transferId = same.body.data.id;
+  assert.deepEqual(sent.map((item) => [item.recipientUserId, item.idempotencyKey, item.sourceId]),
+    originApprovers.slice(1).map((id) => [id, `exit_same_person:${transferId}`, transferId]));
+  assert.deepEqual(audiences, [{ tenantId, processId: same.processId, yardId: from.id, excludeUserId: who.userId, authorId: who.userId }]);
+  assert.ok(sent.every((item) => !item.message.includes(motive)));
+
+  const different = await start("2", other.userId, motive);
+  assert.equal(different.status, 201, JSON.stringify(different.body));
+  const refused = await start("3", who.userId);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error?.reason, "release_second_person_required");
+  assert.equal(audiences.length, 1, "pessoas diferentes e início recusado não consultam audiência");
+  assert.equal(sent.length, 2);
+});
+
+test("T-AV-07 (memória): falha do emissor acontece após gravar e o início da troca responde 201", async (t) => {
+  const attempted: CreateNotificationInput[] = [];
+  let committed: Promise<unknown> | undefined;
+  const { tenantId, who, from, repo, start } = await transferScenario(t, (entries) => {
+    attempted.push(...entries);
+    const { sourceId, metadata } = entries[0];
+    committed = repo.findYardTransfer(tenantId, String(metadata?.processId), String(sourceId));
+    throw new Error("Emissor indisponível");
+  });
+  const reply = await start("1", who.userId, "Somente uma pessoa no plantão");
+  assert.equal(reply.status, 201, JSON.stringify(reply.body));
+  assert.ok(reply.body.data);
+  assert.equal(attempted.length, 2, "o emissor foi chamado");
+  const persisted = await repo.findYardTransfer(tenantId, reply.processId, reply.body.data.id);
+  assert.equal(persisted?.status, "IN_TRANSIT");
+  assert.equal(persisted.fromYardId, from.id);
+  assert.deepEqual(await committed, persisted, "a troca já estava gravada quando o emissor falhou");
 });
 
 test("T-AV-07 (memória): aviso que falha não sobe nem desfaz a saída / não para a varredura", async () => {

@@ -405,4 +405,59 @@ if (!connectionString) {
     await ok("outra pessoa sai", exit(people.supervisor2, second, { document_id: secondDoc, document_kind: "RELEASE_DOCUMENT", authority_reference: "OF-100/2026" }), 201);
     assert.equal((await noticesOf("impound_exit.same_person")).length, before, "pessoas diferentes não geram aviso");
   });
+
+  test("T-AV-06 (banco): início da troca avisa exatamente os outros autorizadores ativos da origem", async () => {
+    const who = people.supervisor;
+    const motive = "Somente uma pessoa no plantão";
+    const areaId = await one(
+      `INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Quadra da troca') RETURNING id`,
+      a.tenantId, a.yardY,
+    );
+    async function start(code: string, checkedBy: Person, samePersonReason?: string) {
+      const processId = await vehicle();
+      const documentId = await document(who, processId);
+      await checkedLegacy(processId, checkedBy);
+      const spotId = await one(
+        `INSERT INTO yard_spots (tenant_id, area_id, code) VALUES ($1::uuid, $2::uuid, $3) RETURNING id`,
+        a.tenantId, areaId, code,
+      );
+      const reply = await exit(who, processId, {
+        destination_type: "SAME_TENANT_YARD", destination_yard_id: a.yardY, destination_spot_id: spotId,
+        document_id: documentId, document_kind: "RELEASE_DOCUMENT", authority_reference: "OF-TROCA-2026",
+        same_person_reason: samePersonReason,
+      });
+      return { processId, reply };
+    }
+
+    const same = await start("1", who, motive);
+    assert.equal(same.reply.status, 201, JSON.stringify(same.reply.body));
+    const transfer = same.reply.body.data;
+    assert.equal(transfer.fromYardId, a.yardX);
+    assert.equal(transfer.status, "IN_TRANSIT");
+    const type = "impound_exit.same_person";
+    const notices = await noticesOf(type, a.tenantId, same.processId);
+    assert.deepEqual(notices.map((row) => row.recipient_user_id).sort(),
+      [people.supervisor2, people.gestorUnidade, people.gestor, people.admin].map((person) => person.userId).sort());
+    assert.deepEqual(notices.map((row) => row.idempotency_key), Array(4).fill(`exit_same_person:${transfer.id}`));
+    assert.ok(notices.every((row) => !row.message.includes(motive)));
+    assert.deepEqual(await noticesOf(type, b.tenantId, same.processId), []);
+
+    const received = await ok("recebe no destino", call(people.supervisorY, "POST",
+      `/impound-processes/${same.processId}/yard-transfers/${transfer.id}/receive`, { plate_confirmed: true }), 200);
+    assert.equal(received.data.status, "RECEIVED");
+    const { readYardApprovers } = await import("../src/modules/impound/impound-exit.notifications.js");
+    assert.ok(role);
+    const audience = await readYardApprovers(role.client)({
+      tenantId: a.tenantId, processId: same.processId, yardId: transfer.fromYardId, excludeUserId: who.userId,
+    });
+    assert.deepEqual([...audience.recipientUserIds].sort(), notices.map((row) => row.recipient_user_id).sort(),
+      "a audiência continua sendo a da origem depois da chegada ao destino");
+
+    const different = await start("2", people.supervisor2, motive);
+    assert.equal(different.reply.status, 201, JSON.stringify(different.reply.body));
+    assert.deepEqual(await noticesOf(type, a.tenantId, different.processId), []);
+    const refused = await start("3", who);
+    assert.deepEqual(reason(refused.reply), [409, "release_second_person_required"]);
+    assert.deepEqual(await noticesOf(type, a.tenantId, refused.processId), []);
+  });
 }
