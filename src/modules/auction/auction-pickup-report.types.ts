@@ -1,0 +1,48 @@
+export type AuctionPickupReportFilters = {
+  readonly source: "current";
+  readonly releasedFrom?: Date;
+  readonly releasedToExclusive?: Date;
+  readonly yardId?: string;
+  readonly branchId?: string;
+  readonly plate?: string;
+  readonly dfe?: string;
+  // `documents_pending` entra na parte das cabeças de documento (plano §3.2; dependência §9.1 do produtor).
+  readonly status: "all" | "dfe_missing";
+  readonly limit: number;
+  readonly offset: number;
+  readonly sort: "released_at" | "entered_at" | "plate";
+  readonly order: "asc" | "desc";
+};
+
+export type PickupFiscalHead = {
+  readonly type: string;
+  readonly number: string | null;
+  readonly issuedAt: Date | null;
+  readonly status: string;
+};
+
+export type AuctionPickupReportRow = {
+  readonly id: string;
+  readonly processId: string;
+  readonly eventId: string | null;
+  readonly lotNumber: string | null;
+  readonly seal: string | null;
+  readonly plate: string | null;
+  readonly brand: string | null;
+  readonly model: string | null;
+  readonly color: string | null;
+  readonly yardId: string | null;
+  readonly yardName: string | null;
+  readonly branchId: string | null;
+  readonly branchName: string | null;
+  readonly enteredAt: Date | null;
+  readonly releasedAt: Date;
+  readonly dfe: PickupFiscalHead | null;
+  readonly transportModality: string | null;
+  readonly soldAmount: string | null;
+};
+
+export type AuctionPickupReportPage = {
+  readonly items: readonly AuctionPickupReportRow[];
+  readonly total: number;
+};

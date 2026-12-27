@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-06-pickup-report-db.test.ts",
+  "destination": "postgres",
+  "reason": "A consulta HTTP usa saídas físicas, alcance persistido e o valor decimal da venda efetiva no PostgreSQL."
+}

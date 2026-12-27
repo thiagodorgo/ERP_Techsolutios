@@ -1,0 +1,234 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import type { BranchRepository } from "../branches/branch.repository.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
+import type { InMemoryImpoundRepository } from "../impound/impound.repository.js";
+import type { YardRepository } from "../yard/yard.repository.js";
+import { findActiveSoldRound, type InMemoryAuctionRepository } from "./auction.repository.js";
+import { AuctionError } from "./auction.types.js";
+import type { AuctionPickupReportFilters, AuctionPickupReportPage, AuctionPickupReportRow } from "./auction-pickup-report.types.js";
+import { normalizePickupPlate } from "./auction-pickup-report.validators.js";
+import { canReadPickupProcess, pickupScopeSql } from "./auction-pickup-scope.js";
+
+export interface AuctionPickupReportRepository {
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage>;
+}
+
+type SqlRow = Omit<AuctionPickupReportRow, "dfe"> & {
+  readonly allowed: boolean;
+  readonly total: bigint;
+  readonly dfeType: string | null;
+  readonly dfeNumber: string | null;
+  readonly dfeIssuedAt: Date | null;
+  readonly dfeStatus: string | null;
+};
+
+const SQL_SORT_COLUMN = {
+  released_at: Prisma.sql`page."releasedAt"`,
+  entered_at: Prisma.sql`page."enteredAt"`,
+  plate: Prisma.sql`page.plate COLLATE "C"`,
+} satisfies Record<AuctionPickupReportFilters["sort"], Prisma.Sql>;
+
+export class PrismaAuctionPickupReportRepository implements AuctionPickupReportRepository {
+  constructor(private readonly client: PrismaClient) {}
+
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const scopePredicate = pickupScopeSql(scope);
+      const sortDirection = filters.order === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+      const order = Prisma.sql`${SQL_SORT_COLUMN[filters.sort]} ${sortDirection} NULLS LAST, page.id ASC`;
+
+      const rows = await tx.$queryRaw<SqlRow[]>`
+        WITH requested_yards AS (
+          SELECT y.id, y.branch_id
+          FROM yards y
+          WHERE y.tenant_id = ${tenantId}::uuid
+            AND (y.id = ${filters.yardId ?? null}::uuid OR y.branch_id = ${filters.branchId ?? null}::uuid)
+            AND (
+              ${scope.organizationWide}
+              OR y.id = ANY(${[...scope.yardIds]}::uuid[])
+              OR y.branch_id = ANY(${[...scope.branchIds]}::uuid[])
+              OR EXISTS (
+                SELECT 1 FROM impound_processes p
+                WHERE p.tenant_id = y.tenant_id AND p.yard_id = y.id
+                  AND p.profile_id = ANY(${[...scope.authorityIds]}::uuid[])
+              )
+            )
+        ),
+        requested_reach AS (
+          SELECT (
+            (${filters.yardId ?? null}::uuid IS NULL OR EXISTS (
+              SELECT 1 FROM requested_yards y WHERE y.id = ${filters.yardId ?? null}::uuid
+            ))
+            AND (${filters.branchId ?? null}::uuid IS NULL OR EXISTS (
+              SELECT 1 FROM branches b
+              WHERE b.tenant_id = ${tenantId}::uuid AND b.id = ${filters.branchId ?? null}::uuid
+                AND (${scope.organizationWide} OR b.id = ANY(${[...scope.branchIds]}::uuid[]) OR EXISTS (
+                  SELECT 1 FROM requested_yards y WHERE y.branch_id = b.id
+                ))
+            ))
+          ) AS allowed
+        ),
+        pickup_rows AS MATERIALIZED (
+          SELECT ap.id, ap.tenant_id, ap.authorization_id, p.id AS "processId",
+                 p.vehicle_plate AS plate, p.vehicle_brand AS brand, p.vehicle_model AS model,
+                 p.vehicle_color AS color, p.seal_number AS seal, p.entered_at AS "enteredAt",
+                 ap.picked_up_at AS "releasedAt", y.id AS "yardId", y.name AS "yardName",
+                 b.id AS "branchId", b.name AS "branchName",
+                 dfe.document_type AS "dfeType", dfe.number AS "dfeNumber", dfe.issued_at AS "dfeIssuedAt", dfe.status AS "dfeStatus"
+          FROM auction_pickups ap
+          JOIN impound_processes p ON p.tenant_id = ap.tenant_id AND p.id = ap.process_id
+          LEFT JOIN yards y ON y.tenant_id = ap.tenant_id AND y.id = p.yard_id
+          LEFT JOIN branches b ON b.tenant_id = ap.tenant_id AND b.id = y.branch_id
+          LEFT JOIN LATERAL (
+            SELECT d.document_type, d.number, d.issued_at, d.status
+            FROM fiscal_documents d
+            WHERE d.tenant_id = ap.tenant_id AND d.process_id = ap.process_id
+              AND d.status IN ('CONFIRMED', 'CANCELLED')
+            ORDER BY d.issued_at DESC NULLS LAST, d.id DESC
+            LIMIT 1
+          ) dfe ON TRUE
+          WHERE ap.tenant_id = ${tenantId}::uuid
+            AND (SELECT allowed FROM requested_reach)
+            AND ${scopePredicate}
+            AND (${filters.yardId ?? null}::uuid IS NULL OR p.yard_id = ${filters.yardId ?? null}::uuid)
+            AND (${filters.branchId ?? null}::uuid IS NULL OR y.branch_id = ${filters.branchId ?? null}::uuid)
+            AND (${filters.releasedFrom ?? null}::timestamptz IS NULL OR ap.picked_up_at >= ${filters.releasedFrom ?? null}::timestamptz)
+            AND (${filters.releasedToExclusive ?? null}::timestamptz IS NULL OR ap.picked_up_at < ${filters.releasedToExclusive ?? null}::timestamptz)
+            AND (${filters.plate ?? null}::text IS NULL OR regexp_replace(upper(p.vehicle_plate), '[^A-Z0-9]', '', 'g') = ${filters.plate ?? null})
+            AND (${filters.dfe ?? null}::text IS NULL OR dfe.number = ${filters.dfe ?? null})
+            AND (${filters.status !== "dfe_missing"} OR dfe.number IS NULL)
+        ),
+        page AS (
+          SELECT page.* FROM pickup_rows page
+          ORDER BY ${order}
+          LIMIT ${filters.limit} OFFSET ${filters.offset}::bigint
+        )
+        SELECT page.id, page."processId", page.plate, page.brand, page.model, page.color, page.seal,
+               page."enteredAt", page."releasedAt", page."yardId", page."yardName", page."branchId", page."branchName",
+               page."dfeType", page."dfeNumber", page."dfeIssuedAt", page."dfeStatus",
+               r.allowed, counts.total, edict.event_id AS "eventId", lot.lot_number AS "lotNumber",
+               CASE WHEN a.transport_snapshot->>'modality' IN ('DRIVEN', 'TOWED', 'CARRIER')
+                    THEN a.transport_snapshot->>'modality' END AS "transportModality",
+               sale.sold_amount::text AS "soldAmount"
+        FROM requested_reach r
+        CROSS JOIN (SELECT count(*) AS total FROM pickup_rows) counts
+        LEFT JOIN page ON TRUE
+        LEFT JOIN auction_pickup_authorizations a
+          ON a.tenant_id = page.tenant_id AND a.process_id = page."processId" AND a.id = page.authorization_id
+        LEFT JOIN auction_edicts edict
+          ON edict.tenant_id = a.tenant_id AND edict.process_id = a.process_id AND edict.round_number = a.sold_round
+        LEFT JOIN auction_attempts lot
+          ON lot.tenant_id = a.tenant_id AND lot.process_id = a.process_id AND lot.round_number = a.sold_round AND lot.outcome = 'SOLD'
+        LEFT JOIN LATERAL (
+          SELECT s.sold_amount FROM auction_attempts s
+          WHERE s.tenant_id = page.tenant_id AND s.process_id = page."processId" AND s.outcome = 'SOLD'
+            AND NOT EXISTS (
+              SELECT 1 FROM auction_attempts d
+              WHERE d.tenant_id = s.tenant_id AND d.process_id = s.process_id
+                AND d.outcome = 'NO_PAYMENT' AND d.defaulted_sale_round = s.round_number
+            )
+          ORDER BY s.round_number DESC
+          LIMIT 1
+        ) sale ON TRUE
+        ORDER BY ${order}
+      `;
+
+      if (!rows[0].allowed) throw pickupFilterNotFound();
+      return {
+        total: Number(rows[0].total),
+        items: rows.filter((row) => row.id !== null).map(({ allowed, total, dfeType, dfeNumber, dfeIssuedAt, dfeStatus, ...row }) => ({
+          ...row,
+          dfe: dfeType && dfeStatus ? { type: dfeType, number: dfeNumber, issuedAt: dfeIssuedAt, status: dfeStatus } : null,
+        })),
+      };
+    });
+  }
+}
+
+export class MemoryAuctionPickupReportRepository implements AuctionPickupReportRepository {
+  constructor(
+    private readonly auction: InMemoryAuctionRepository,
+    private readonly impound: InMemoryImpoundRepository,
+    private readonly yards: YardRepository,
+    private readonly branches: BranchRepository,
+    private readonly fiscal: FiscalDocumentRepository,
+  ) {}
+
+  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+    const { items: processes } = await this.impound.listProcesses({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+    const allowedYard = (yard: { id: string; branchId?: string }) =>
+      scope.organizationWide || scope.yardIds.has(yard.id) || (yard.branchId !== undefined && scope.branchIds.has(yard.branchId)) ||
+      processes.some((process) => process.yardId === yard.id && scope.authorityIds.has(process.profileId));
+
+    if (filters.yardId) {
+      const yard = await this.yards.findYardById(tenantId, filters.yardId);
+      if (!yard || !allowedYard(yard)) throw pickupFilterNotFound();
+    }
+    if (filters.branchId) {
+      const branch = await this.branches.findById(tenantId, filters.branchId);
+      if (!branch) throw pickupFilterNotFound();
+      if (!scope.organizationWide && !scope.branchIds.has(branch.id)) {
+        const { items } = await this.yards.listYards({ tenantId, branchId: branch.id, offset: 0, limit: Number.MAX_SAFE_INTEGER });
+        if (!items.some(allowedYard)) throw pickupFilterNotFound();
+      }
+    }
+
+    const rows: AuctionPickupReportRow[] = [];
+    for (const process of processes) {
+      if (filters.yardId && process.yardId !== filters.yardId) continue;
+      const yard = process.yardId ? await this.yards.findYardById(tenantId, process.yardId) : undefined;
+      if (filters.branchId && yard?.branchId !== filters.branchId) continue;
+      if (!canReadPickupProcess(scope, { yardId: process.yardId, yardBranchId: yard?.branchId, profileId: process.profileId })) continue;
+
+      const act = this.auction.findRecordedPickup(tenantId, process.id);
+      if (!act) continue;
+      const { pickup, authorization } = act;
+      const { pickedUpAt } = pickup;
+      if (filters.releasedFrom && pickedUpAt < filters.releasedFrom) continue;
+      if (filters.releasedToExclusive && pickedUpAt >= filters.releasedToExclusive) continue;
+      if (filters.plate && normalizePickupPlate(process.vehiclePlate ?? "") !== filters.plate) continue;
+
+      const documents = await this.fiscal.listByProcessIds(tenantId, [process.id]);
+      const head = [...documents].reverse().find((document) => document.status === "CONFIRMED" || document.status === "CANCELLED");
+      const fullHead = head ? await this.fiscal.findById(tenantId, head.id) : undefined;
+      const dfe = head ? { type: head.documentType, number: fullHead?.number ?? null, issuedAt: head.issuedAt, status: head.status } : null;
+      if (filters.dfe !== undefined && dfe?.number !== filters.dfe) continue;
+      if (filters.status === "dfe_missing" && dfe?.number != null) continue;
+
+      const state = await this.auction.getState(tenantId, process.id);
+      const attempts = state?.attempts ?? [];
+      const activeRound = findActiveSoldRound(attempts);
+      const sale = attempts.find((attempt) => attempt.roundNumber === activeRound);
+      const pickupSale = attempts.find((attempt) => attempt.roundNumber === authorization.soldRound && attempt.outcome === "SOLD");
+      const edict = state?.edicts.find((item) => item.roundNumber === authorization.soldRound);
+      const branch = yard?.branchId ? await this.branches.findById(tenantId, yard.branchId) : undefined;
+      rows.push({
+        id: pickup.id, processId: process.id, eventId: edict?.eventId ?? null, lotNumber: pickupSale?.lotNumber ?? null,
+        seal: process.sealNumber ?? null, plate: process.vehiclePlate ?? null, brand: process.vehicleBrand ?? null,
+        model: process.vehicleModel ?? null, color: process.vehicleColor ?? null,
+        yardId: yard?.id ?? null, yardName: yard?.name ?? null, branchId: branch?.id ?? null, branchName: branch?.name ?? null,
+        enteredAt: process.enteredAt ?? null, releasedAt: pickedUpAt, dfe, transportModality: authorization.transport.modality,
+        soldAmount: sale?.soldAmount ?? null,
+      });
+    }
+
+    return { total: rows.length, items: rows.sort((left, right) => comparePickupRows(left, right, filters)).slice(filters.offset, filters.offset + filters.limit) };
+  }
+}
+
+function comparePickupRows(left: AuctionPickupReportRow, right: AuctionPickupReportRow, filters: AuctionPickupReportFilters): number {
+  const field = { plate: "plate", entered_at: "enteredAt", released_at: "releasedAt" } as const;
+  const a = left[field[filters.sort]];
+  const b = right[field[filters.sort]];
+  if (a === null && b !== null) return 1;
+  if (b === null && a !== null) return -1;
+  const sorted = a !== null && b !== null ? (a < b ? -1 : a > b ? 1 : 0) : 0;
+  return (filters.order === "asc" ? sorted : -sorted) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+}
+
+function pickupFilterNotFound(): AuctionError {
+  return new AuctionError(404, "NOT_FOUND", "not_found", "Recurso não encontrado.");
+}
