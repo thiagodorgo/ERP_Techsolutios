@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-carga-excluidos-db.test.ts",
+  "destination": "postgres",
+  "reason": "A carga e a preservação dos registros excluídos dependem do estado persistido no Postgres."
+}
