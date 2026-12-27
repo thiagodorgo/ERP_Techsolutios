@@ -215,11 +215,12 @@ if (!connectionString) {
           },
         })
       ).id;
+    let nextChequeNumber = 0;
     const cheque = async (yardId: string | null, accountId: string, status = "registered", extra: Record<string, unknown> = {}) =>
       (
         await admin.cheque.create({
           data: {
-            tenant_id: tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: "1", bank: "001",
+            tenant_id: tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: String(++nextChequeNumber), bank: "001",
             amount: 100, currency: "BRL", status, ...extra,
           },
         })
@@ -1196,7 +1197,7 @@ if (!connectionString) {
     }
     const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: org.tenantId, name, address: "x" } })).id;
     const accountId = (await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Conta", kind: "bank", currency: "BRL" } })).id;
-    const seed = async (yardId: string): Promise<Record<string, string>> => ({
+    const seed = async (yardId: string, chequeNumber: string): Promise<Record<string, string>> => ({
       "financial-titles": (
         await admin.financialTitle.create({
           data: {
@@ -1207,13 +1208,13 @@ if (!connectionString) {
       ).id,
       cheques: (
         await admin.cheque.create({
-          data: { tenant_id: org.tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: "1", bank: "001", amount: 10 },
+          data: { tenant_id: org.tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: chequeNumber, bank: "001", amount: 10 },
         })
       ).id,
     });
     const [mineYard, otherYard] = [await yard("Um"), await yard("Dois")];
     await grant(org, mineYard);
-    const [own, alien] = [await seed(mineYard), await seed(otherYard)];
+    const [own, alien] = [await seed(mineYard, "1"), await seed(otherYard, "2")];
 
     let login = (await requestJson(appBase, "/api/v1/auth/login", {
       method: "POST",

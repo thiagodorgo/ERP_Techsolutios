@@ -19,7 +19,7 @@ const input: CSSProperties = { font: "inherit", fontWeight: 400, fontSize: 13, b
 
 function FieldError({ text }: { readonly text: string | null }) {
   return text ? (
-    <span role="alert" style={{ color: "#B91C1C", fontSize: 12, fontWeight: 700 }}>
+    <span role="alert" style={{ color: "var(--color-status-danger)", fontSize: 12, fontWeight: 700 }}>
       {text}
     </span>
   ) : null;

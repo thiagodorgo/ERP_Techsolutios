@@ -8,6 +8,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import { WorkOrderError } from "../work-orders/work-order.types.js";
 import type { ConfirmCreationYardInput } from "../work-orders/work-order-create-unit.js";
@@ -462,7 +463,7 @@ export class ServiceQuoteService {
     if (effectiveWorkOrderId === undefined && quote.yardId) return true; // ORC-COMPLETO:patio-sem-os
     const yardId = effectiveWorkOrderId === undefined ? undefined : (await resolveServiceQuoteOsYard(actor.tenantId, effectiveWorkOrderId)).yardId;
     if (yardId === undefined) return quote.createdBy === actor.userId; // autor
-    return scope.yardIds.has(yardId);
+    return canAccessRequiredYard(scope, yardId);
   }
 }
 
@@ -538,7 +539,7 @@ async function loadReachableWorkOrderYard(
 ) {
   const scope = await resolveActorYardScope(actor);
   const order = await resolveServiceQuoteOsYard(actor.tenantId, workOrderId);
-  if (!scope.organizationWide && (!order.yardId || !scope.yardIds.has(order.yardId))) throw workOrderNotFoundError();
+  if (!scope.organizationWide && !canAccessRequiredYard(scope, order.yardId)) throw workOrderNotFoundError();
   if (!order.found) {
     if (isOption) throw workOrderNotFoundError();
     throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", "invalid_work_order_reference", "The referenced work order does not exist for this tenant.");

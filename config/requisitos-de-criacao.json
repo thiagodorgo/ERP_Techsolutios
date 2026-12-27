@@ -1552,9 +1552,22 @@
       },
       "tela": null,
       "teste": "tests/n9-notamao1-db.test.ts",
-      "rotas": [],
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents"],
       "falta": null,
       "motivo": "Registro fiscal manual criado pelo repositório com processo da organização e pátio obrigatório. Exige tipo, número, data, justificativa, chave de ação e exatamente um entre chave de acesso e URL fiscal."
+    },
+    "fiscalManualDocumentVoid": {
+      "classe": "INTERNO",
+      "exige": ["process_id", "yard_id", "document_id", "client_action_id", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.service.ts",
+        "funcao": "void"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao2.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void"],
+      "falta": null,
+      "motivo": "Anula nota já vinculada ao processo e ao pátio alcançável. Exige chave de ação e motivo na trilha."
     },
     "fiscal_dps_sequences": {
       "classe": "INTERNO",

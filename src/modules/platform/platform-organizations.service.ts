@@ -5,6 +5,7 @@ import { sendCreationInvitation, withCreationInvitation, type CreationInvitation
 import { InMemoryBillingProfileRepository, missingFields, type BillingProfileRepository } from "../subscription-billing/billing-profile/billing-profile.js";
 import { InMemoryEconomicGroupsRepository } from "../subscription-billing/economic-groups/economic-groups.repository.js";
 import { EconomicGroupsService, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
+import { SubscriptionBillingError } from "../subscription-billing/plans/plan-types.js";
 import type { SubscriptionsService } from "../subscription-billing/plans/subscriptions.service.js";
 import { createDefaultSubscriptionsService, getMemoryTenantLookupForTests } from "../subscription-billing/subscription-billing.service.js";
 import { getMemoryOverviewTenantListForTests } from "../subscription-billing/overview/overview.factory.js";
@@ -162,7 +163,18 @@ export class PlatformOrganizationsService {
   private async assertPlanAvailable(code: string) { const row = (await this.subscriptions.getPlansSummary()).find((plan) => plan.code === code && plan.currentVersion); if (!row) throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "plan_not_found", "Plan is unavailable."); }
   private async assertOrganizationNameAvailable(group: GroupDetail | null, name: string, exceptId?: string) { if (!group) return; const wanted = normalizedOrganizationName(name); for (const member of group.members) { if (member.tenantId === exceptId) continue; const row = await this.organizations.findById(member.tenantId); if (row && normalizedOrganizationName(row.name) === wanted) throw new CoreSaasError(409, "CONFLICT", "organization_name_conflict", "Organization name already exists in this group."); } }
   private async runOptional<T>(value: T | undefined, run: () => Promise<void>): Promise<ProvisioningStep> { if (value === undefined) return { status: "skipped" }; try { await run(); return { status: "done" }; } catch (error) { return failed(error); } }
-  private async groupOf(id: string): Promise<GroupDetail | null> { for (const group of await this.groups.listGroups()) { const detail = await this.groups.getGroup(group.id); if (detail.members.some((member) => member.tenantId === id)) return detail; } return null; }
+  private async groupOf(id: string): Promise<GroupDetail | null> {
+    for (const group of await this.groups.listGroups()) {
+      try {
+        const detail = await this.groups.getGroup(group.id);
+        if (detail.members.some((member) => member.tenantId === id)) return detail;
+      } catch (error) {
+        // O grupo pode ter sido excluído depois de entrar na lista.
+        if (!(error instanceof SubscriptionBillingError && error.reason === "group_not_found")) throw error;
+      }
+    }
+    return null;
+  }
   private async toOrganization(row: PlatformOrganizationRecord, knownGroup?: OrganizationGroupRef | null): Promise<PlatformOrganization> {
     const group = knownGroup === undefined ? await this.groupOf(row.id) : knownGroup;
     const setup = await organizationSetup(row.id, this.subscriptions, this.profiles, this.core);

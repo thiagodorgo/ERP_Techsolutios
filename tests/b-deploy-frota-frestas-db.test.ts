@@ -349,6 +349,7 @@ if (!connectionString) {
       vehicle_id: on.vehicleId,
       seguradora: "Seguradora",
       numero_apolice: "SIGILO-AGENDADA",
+      cobertura: "Colisão",
       vigencia_inicio: "2026-12-01T00:00:00Z",
       vigencia_fim: "2027-12-01T00:00:00Z",
       valor: 10,
