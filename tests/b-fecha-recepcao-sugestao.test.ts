@@ -49,3 +49,23 @@ test("chave completa e componentes sem equivalência são ignorados", () => {
     { componentKey: "vistoriacarro.vi_assinatura", label: "Assinatura", type: "signature", value: "A" },
   ]), { pneus: null, equipamentosAusentes: null, lataria: null, hodometro: null, observacoes: null });
 });
+
+// Cobertura complementar das respostas disponíveis em cada catálogo.
+
+test("equipamentos ausentes e respostas avariadas", () => {
+  const definition = YARD_CHECKLIST_TEMPLATE_DEFINITIONS.find((item) => item.vehicleInspectionType === "TRUCK")!;
+  const columns = ["vi_estepe", "vi_triangulo", "vi_macaco", "vi_chave_rodas", "vi_extintor", "vi_farol_d", "vi_pneus_t_d"];
+  const answers = columns.map((column) => {
+    const item = definition.components.find((entry) => entry.sourceColumn === column)!;
+    return { componentKey: item.key, label: "ignorado", type: item.type, value: "N" };
+  });
+  const absent = suggestEntryInspection(answers);
+  for (const label of ["Estepe", "Triangulo", "Macaco", "Chave rodas", "Extintor"]) assert.ok(absent.equipamentosAusentes?.includes(label));
+  assert.equal(absent.lataria, null);
+  assert.match(absent.pneus!, /Não/);
+  for (const answer of answers) answer.value = "A";
+  const damaged = suggestEntryInspection(answers);
+  assert.equal(damaged.equipamentosAusentes, null);
+  assert.match(damaged.lataria!, /Farol d/);
+  assert.match(damaged.pneus!, /Avariado/);
+});
