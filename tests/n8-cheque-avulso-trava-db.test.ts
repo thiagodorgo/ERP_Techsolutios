@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createPgAdapter, createPrismaClient } from "../src/database/pg-connection.js";
-import type { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaChequeRepository } from "../src/modules/cheques/cheque-prisma.repository.js";
